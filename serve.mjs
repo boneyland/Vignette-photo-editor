@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// Local server for Vignette: serves the app, shares one photos folder (read-only) and one exports folder
+// (write, no overwrite). Listens on 127.0.0.1 only. No dependencies: node serve.mjs --help
+import http from 'node:http';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const APP = path.dirname(fileURLToPath(import.meta.url));
+const argv = process.argv.slice(2);
+const opt = (name, d) => { const i = argv.indexOf('--' + name); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
+if (argv.includes('--help') || argv.includes('-h')) {
+  console.log('node serve.mjs [--port 8080] [--photos ./photos] [--exports ./exports] [--no-isolation]\n' +
+    '  Open http://localhost:<port>/ ; agents reach the editor through the WebMCP relay (see AGENTS.md).');
+  process.exit(0);
+}
+const PORT = Number(opt('port', process.env.PORT || 8080));
+const PHOTOS = path.resolve(opt('photos', process.env.VIGNETTE_PHOTOS || path.join(APP, 'photos')));
+const EXPORTS = path.resolve(opt('exports', process.env.VIGNETTE_EXPORTS || path.join(APP, 'exports')));
+const ISOLATE = !argv.includes('--no-isolation');   // COOP/COEP: lets the RAW decoder use threads
+const MAX_UPLOAD = 512 * 1024 * 1024;
+fs.mkdirSync(PHOTOS, { recursive: true }); fs.mkdirSync(EXPORTS, { recursive: true });
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.heic': 'image/heic', '.heif': 'image/heif', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
+const PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|raf|orf|rw2|rwl|pef|srw|x3f|3fr|iiq|erf|mef|mos|kdc|dcr)$/i;
+const HIDDEN = /(^|\/)\.|^\/(serve\.mjs|package(-lock)?\.json|node_modules|photos|exports)(\/|$)/;
+
+// inside(base, rel): the absolute path, or null when rel climbs out of base or goes through a link
+async function inside(base, rel) {
+  const p = path.resolve(base, '.' + path.sep + rel);
+  if (p !== base && !p.startsWith(base + path.sep)) return null;
+  try { const real = await fsp.realpath(p); const rb = await fsp.realpath(base); return real === rb || real.startsWith(rb + path.sep) ? real : null; } catch { return null; }
+}
+const hostOk = h => { const m = /^(localhost|127\.0\.0\.1|\[::1\]):(\d+)$/.exec(h || ''); return !!m && Number(m[2]) === PORT; };
+function send(res, code, body, type) {
+  const h = { 'content-type': type || 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+  if (ISOLATE) Object.assign(h, { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' });
+  res.writeHead(code, h); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+async function sendFile(req, res, file) {
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st || !st.isFile()) return send(res, 404, { error: 'not found' });
+  const h = { 'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream', 'content-length': st.size, 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff' };
+  if (ISOLATE) Object.assign(h, { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' });
+  res.writeHead(200, h);
+  if (req.method === 'HEAD') return res.end();
+  fs.createReadStream(file).pipe(res);
+}
+async function listPhotos(dir, rel = '', depth = 0, out = []) {
+  if (depth > 4 || out.length >= 2000) return out;
+  const ents = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
+    if (e.name.startsWith('.')) continue;
+    const r = rel ? rel + '/' + e.name : e.name;
+    if (e.isDirectory()) await listPhotos(path.join(dir, e.name), r, depth + 1, out);
+    else if (e.isFile() && PHOTO_EXT.test(e.name)) { const st = await fsp.stat(path.join(dir, e.name)); out.push({ path: r, bytes: st.size, modified: st.mtime.toISOString() }); }
+  }
+  return out;
+}
+async function saveExport(req, res, url) {
+  // only the editor page itself may write: same-origin requests from this server's own pages
+  const origin = req.headers.origin;
+  if (!origin || !hostOk(origin.replace(/^http:\/\//, ''))) return send(res, 403, { error: 'exports are accepted only from the editor page' });
+  let name = path.basename(String(url.searchParams.get('name') || 'export.jpg')).replace(/[^\w .()-]+/g, '_').slice(0, 120);
+  if (!/\.(jpe?g|png|webp)$/i.test(name)) return send(res, 400, { error: 'name must end in .jpg, .png or .webp' });
+  const chunks = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > MAX_UPLOAD) return send(res, 413, { error: 'too large' }); chunks.push(c); }
+  const ext = path.extname(name), stem = name.slice(0, -ext.length);
+  for (let i = 0; i < 1000; i++) {
+    const n = i ? `${stem} (${i})${ext}` : name;
+    try { await fsp.writeFile(path.join(EXPORTS, n), Buffer.concat(chunks), { flag: 'wx' }); return send(res, 200, { path: n, bytes: size }); }
+    catch (e) { if (e.code !== 'EEXIST') throw e; }
+  }
+  send(res, 409, { error: 'too many files with that name' });
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!hostOk(req.headers.host)) return send(res, 421, { error: 'use http://localhost:' + PORT + '/' });   // blocks DNS rebinding
+    const url = new URL(req.url, 'http://localhost');
+    const p = decodeURIComponent(url.pathname);
+    if (p === '/api/photos' && req.method === 'GET') return send(res, 200, { folder: PHOTOS, photos: await listPhotos(PHOTOS) });
+    if (p === '/api/exports' && req.method === 'POST') return await saveExport(req, res, url);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
+    if (p.startsWith('/photos/')) { const f = await inside(PHOTOS, p.slice(8)); return f && PHOTO_EXT.test(f) ? sendFile(req, res, f) : send(res, 404, { error: 'not found' }); }
+    if (HIDDEN.test(p)) return send(res, 404, { error: 'not found' });
+    const f = await inside(APP, p.endsWith('/') ? p + 'index.html' : p);
+    return f ? sendFile(req, res, f) : send(res, 404, { error: 'not found' });
+  } catch (e) { console.error(e); if (!res.headersSent) send(res, 500, { error: 'server error' }); else res.destroy(); }
+});
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Vignette on http://localhost:${PORT}/`);
+  console.log(`  photos  (read):  ${PHOTOS}`);
+  console.log(`  exports (write): ${EXPORTS}`);
+});

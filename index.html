@@ -3179,7 +3179,8 @@ const GL = E.ok;
 const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:500px)');   // a phone held sideways is still a phone
 const isPhone = () => phoneMQ.matches;
 const coarse = matchMedia('(pointer:coarse)').matches;
-const reduceMotion = matchMedia('(prefers-reduced-motion:reduce)').matches;
+const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
+let reduceMotion = REDUCE_MOTION0;   // an agent driving a hidden tab turns animations off (see __vignetteAgent)
 const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 const PROXY_MAX = coarse ? 1280 : 1680;
@@ -9282,7 +9283,19 @@ window.__app = {
   openExport, applyTemplate, TPL, claudeLooks,
   addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
 };
+// ---- agent hooks: what agent/vignette-webmcp.js needs to offer the editor's tools to any AI agent over WebMCP ------
+window.__vignetteAgent = {
+  tools: log => showTools(makeTools(log || (() => {}))),   // the same tools the in-app Claude uses
+  state: () => stateForClaude(),
+  current: () => S.cur ? { name: S.cur.name, width: S.cur.w, height: S.cur.h, history_step: S.cur.hi, webgl2: !!GL } : null,
+  open: files => openFiles(files),
+  preview: long => renditionBlob(long),
+  render: o => renderExport(o),
+  ready: () => LIB.ready,
+  setInstant(on) { reduceMotion = !!on || REDUCE_MOTION0; }
+};
 })();
 </script>
+<script src="agent/vignette-webmcp.js"></script>
 
 </body></html>

@@ -1,0 +1,4 @@
+Vendored, unmodified, from npm:
+- global/  @mcp-b/global@7.0.0 (dist/index.iife.js): WebMCP polyfill + MCP bridge
+- relay/   @mcp-b/webmcp-local-relay@7.0.0 (dist/browser/*): page side of the local relay
+Keep the relay CLI (package.json, AGENTS.md) on the same version.
