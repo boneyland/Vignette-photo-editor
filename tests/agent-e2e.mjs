@@ -8,7 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 // usage: npm test [-- chromium|firefox] [--no-isolation]
 //   Runs every check in each browser in turn (default: both). Browsers come from `npx playwright install chromium firefox`.
 //   CHROME=/path/to/chrome or FIREFOX=/path/to/firefox use an installed browser instead (Firefox then runs over WebDriver BiDi).
-//   Uses port 8080 and relay port 9333.
+//   Uses port 8080 and relay port 9333; PORT=… RELAY_PORT=… pick others (e.g. while your own editor and relay are running).
 import os from 'node:os';
 import path from 'node:path';
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -30,6 +30,7 @@ function png(w, h, rgb) {
     b[i] = 120 + 60 * t; b[i + 1] = 100 + 40 * (x / w); b[i + 2] = 90 + 50 * (y / h);
     if (rnd() < 0.1) { b[i] = b[i + 1] = b[i + 2] = rnd() < 0.5 ? 0 : 255; noisy++; } }
   fs.writeFileSync(PHOTOS + '/specks.png', png(w, h, b)); globalThis.SPECKS = noisy / (w * h); }
+const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
@@ -50,11 +51,11 @@ async function runSuite(name) {
   const cleanup = [];
   try {
     const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-    const srv = spawn('node', [APP + '/serve.mjs', '--port', '8080', '--photos', PHOTOS, '--exports', EXPORTS, ...(ISO ? [] : ['--no-isolation'])], { stdio: ['ignore', 'pipe', 'inherit'] });
+    const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS, ...(ISO ? [] : ['--no-isolation'])], { stdio: ['ignore', 'pipe', 'inherit'] });
     cleanup.push(() => { srv.kill(); return new Promise(r => srv.exitCode !== null ? r() : srv.once('exit', r)); });
     await sleep(800);
 
-    const transport = new StdioClientTransport({ command: new URL('../node_modules/.bin/webmcp-local-relay', import.meta.url).pathname, args: ['--widget-origin', 'http://localhost:8080,http://127.0.0.1:8080'], stderr: 'pipe' });
+    const transport = new StdioClientTransport({ command: new URL('../node_modules/.bin/webmcp-local-relay', import.meta.url).pathname, args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
     const client = new Client({ name: 'e2e', version: '1.0.0' });
     await client.connect(transport);
     cleanup.push(() => client.close());
@@ -65,7 +66,7 @@ async function runSuite(name) {
     const context = await browser.newContext();
     const page = await context.newPage();
     const errs = []; page.on('pageerror', e => errs.push(String(e))); page.on('console', m => { if (/vignette-agent|webmcp/i.test(m.text())) console.log('[page]', m.text()); });
-    await page.goto('http://localhost:8080/', { waitUntil: 'load' });
+    await page.goto(ORIGIN + (RELAY !== 9333 ? '/?relay=' + RELAY : '/'), { waitUntil: 'load' });
     const env = await page.evaluate(() => ({ iso: crossOriginIsolated, sab: typeof SharedArrayBuffer === 'function', gl2: !!document.createElement('canvas').getContext('webgl2') }));
     console.log(name + ' ' + browser.version() + '  crossOriginIsolated:', env.iso, ' webgl2:', env.gl2);
     check('page is cross-origin isolated (RAW decoder threads)', !ISO || (env.iso && env.sab), JSON.stringify(env));
@@ -141,6 +142,17 @@ async function runSuite(name) {
       const d = g.getImageData(0, 0, bm.width, bm.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] + d[i + 2]; if (s < 30 || s > 735) n++; } return n / (d.length / 4) * 100;
     });
     check('preview shows the cleaned photo', specks < 0.2, specks.toFixed(3) + '% near-black or near-white pixels');
+
+    // 100% must stay selectable when it is within a hair of Fit (it used to snap back to Fit and stick there)
+    { const vp = page.viewportSize(); await page.setViewportSize({ width: 2200, height: 1400 }); await sleep(300);
+      const v0 = await page.evaluate(() => { const v = document.querySelector('#view'); return [v.clientWidth, v.clientHeight]; });
+      await page.setViewportSize({ width: 2200 - v0[0] + Math.round(1200 * 1.01 + 52), height: 1400 }); await sleep(300);  // Fit = 1.01 for the 1200x900 photo
+      const zoomv = () => page.evaluate(() => document.querySelector('#zoomv').textContent);
+      const one = async () => { await page.evaluate(() => document.querySelector('#b-one').click()); await sleep(250); return zoomv(); };
+      await page.evaluate(() => document.querySelector('#b-fit').click()); await sleep(250);
+      const a = await zoomv(), b = await one(), c = await one(), d = await one();
+      check('100% and Fit toggle when they are nearly equal', a === 'Fit' && b === '100%' && c === 'Fit' && d === '100%', [a, b, c, d].join(' > '));
+      await page.evaluate(() => document.querySelector('#b-fit').click()); await page.setViewportSize(vp); await sleep(300); }
     x = await call('open_photo', { path: 'trip/field.png' });
 
     // a hidden tab gets no animation frames: the tools must still finish
@@ -150,10 +162,10 @@ async function runSuite(name) {
     check('works while the tab is in the background (' + vis + ')', !x.r.isError, (Date.now() - t0) + ' ms ' + x.t.slice(0, 80));
 
     // another site may not save files through the server
-    const r = await fetch('http://localhost:8080/api/exports?name=x.jpg', { method: 'POST', headers: { origin: 'https://evil.example' }, body: 'x' });
+    const r = await fetch(ORIGIN + '/api/exports?name=x.jpg', { method: 'POST', headers: { origin: 'https://evil.example' }, body: 'x' });
     check('exports refuse other origins', r.status === 403, 'HTTP ' + r.status);
     const http = await import('node:http');
-    const code = await new Promise(res => http.get({ host: '127.0.0.1', port: 8080, path: '/', headers: { host: 'evil.example:8080' } }, r => { r.resume(); res(r.statusCode); }).on('error', () => res(0)));
+    const code = await new Promise(res => http.get({ host: '127.0.0.1', port: PORT, path: '/', headers: { host: 'evil.example:' + PORT } }, r => { r.resume(); res(r.statusCode); }).on('error', () => res(0)));
     check('server refuses foreign Host headers (DNS rebinding)', code === 421, 'HTTP ' + code);
 
     check('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));

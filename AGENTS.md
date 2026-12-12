@@ -61,6 +61,12 @@ The relay also adds `webmcp_list_sources`, `webmcp_list_tools`, `webmcp_call_too
 - The page loads its WebMCP scripts from `lib/webmcp/`, which are pinned copies of `@mcp-b/global@7.0.0` and
   `@mcp-b/webmcp-local-relay@7.0.0` (MIT). If you upgrade the relay CLI, replace these at the same version.
 
+## Files
+
+There is no build step. `index.html` holds the markup, `css/vignette.css` the styles, `js/vignette.js` the editor,
+`agent/vignette-webmcp.js` the WebMCP tools, and `samples/` the five sample photos (loaded by URL, so the page needs
+to be served, not opened as a file).
+
 ## Notes
 
 - One editor tab at a time works best. With two tabs open, the relay adds a suffix to the tool names.

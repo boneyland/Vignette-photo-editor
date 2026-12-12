@@ -1,10 +1,10 @@
-// Impulse noise removal (the editor's own impulseDenoise, taken from index.html) on a synthetic photo-like image with
+// Impulse noise removal (the editor's own impulseDenoise, taken from js/vignette.js) on a synthetic photo-like image with
 // salt-and-pepper and random-valued impulse noise: quality (PSNR against the clean image) and speed, single thread.
 // usage: npm run test:impulse   (node only, no browser)
 import fs from 'node:fs';
-const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+const html = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
 const a = html.indexOf('function impulseDenoise('), b = html.indexOf('\n}\n', a) + 2;
-if (a < 0) { console.error('impulseDenoise not found in index.html'); process.exit(1); }
+if (a < 0) { console.error('impulseDenoise not found in js/vignette.js'); process.exit(1); }
 const impulseDenoise = new Function(html.slice(a, b) + '\nreturn impulseDenoise;')();
 const K = s => +(7 - 5 * s / 100).toFixed(2);   // strength to threshold, as the editor maps it
 
