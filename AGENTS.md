@@ -11,7 +11,7 @@ This only switches on when the page is served from `localhost`. The copy on clau
 
 ## Set up once
 
-Requirements: Node 18 or later, and Chrome, Edge, Opera or another Chromium browser.
+Requirements: Node 18 or later, and Firefox, Chrome, Edge, Opera or another Chromium browser.
 
 1. Start the local server. It shares one photos folder (read only) and one exports folder (write only, never overwrites):
 
@@ -72,8 +72,16 @@ The relay also adds `webmcp_list_sources`, `webmcp_list_tools`, `webmcp_call_too
 
 ```
 npm install
+npm run browsers   # once: Playwright's Chromium and Firefox
 npm test
 ```
 
-This runs a headless Chrome on the editor, connects an MCP client through the relay, and checks every tool,
-including that preview images come through. `npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser). Set `CHROME=/path/to/chrome` if Chrome is not at `/usr/bin/google-chrome`.
+This runs the editor in headless Chromium and then headless Firefox (Playwright), connects an MCP client through the
+relay, and checks every tool in each, including that preview images come through and that an unedited full-size
+render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
+`npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser).
+
+- `CHROME=/path/to/chrome` or `FIREFOX=/path/to/firefox` uses an installed browser instead of Playwright's
+  (an installed Firefox is driven over WebDriver BiDi).
+- Headless Firefox needs a GPU for WebGL2. On a machine without one (CI, containers), run the browsers headed in a
+  virtual display: `HEADED=1 xvfb-run -a npm test`. `HEADED=1` on its own shows the browser windows.

@@ -1817,8 +1817,11 @@ function Engine(canvas, force) {
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    const af = gl.getExtension('EXT_texture_filter_anisotropic'); if (af) gl.texParameterf(gl.TEXTURE_2D, af.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    aniso(ANISO);
   }
+  // anisotropic filtering of the bound source texture (keeps oblique downscales sharp when straightening)
+  const ANISO = 4;
+  function aniso(n) { const af = gl.getExtension('EXT_texture_filter_anisotropic'); if (af) gl.texParameterf(gl.TEXTURE_2D, af.TEXTURE_MAX_ANISOTROPY_EXT, n); }
   // a cleaned copy of a source texture: JPEG blocks (across vertical, then horizontal block edges), then ringing and halos
   // o: { block, B (block size in px), ring, halo, k (ring scale) }, amounts 0..1
   E.cleanSrc = function (src, o) {
@@ -1865,7 +1868,9 @@ function Engine(canvas, force) {
   };
   // small sRGB readback of a source texture (stats, masks, eyedropper, thumbnails)
   E.readSource = function (src, w, h) {
-    const T = target(w, h, '8'); use(progs.copy); bind(T); U.t('uT', 0, src.tex); U.f('uEnc', 1); draw();
+    const T = target(w, h, '8'); use(progs.copy); bind(T); U.t('uT', 0, src.tex); U.f('uEnc', 1);
+    // exact texels: some drivers (Mesa, which Firefox uses on Linux) blur with anisotropic filtering even at 1:1
+    aniso(1); draw(); aniso(ANISO);
     const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
     freeTarget(T); return px;
   };
@@ -1928,7 +1933,8 @@ function Engine(canvas, force) {
     const long = Math.max(w, h);
     if (stage <= 0) p.hdr = !!(src && src.hdr); if (share) p.hdr = !!share.hdr;
     if (stage <= 0) {
-      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
+      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
+      U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
         if (!p.L1) p.L1 = target(w, h, 'f');

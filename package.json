@@ -5,12 +5,15 @@
   "scripts": {
     "start": "node serve.mjs",
     "relay": "webmcp-local-relay --widget-origin http://localhost:8080,http://127.0.0.1:8080",
+    "browsers": "playwright install chromium firefox",
     "test": "node tests/agent-e2e.mjs",
+    "test:chromium": "node tests/agent-e2e.mjs chromium",
+    "test:firefox": "node tests/agent-e2e.mjs firefox",
     "test:impulse": "node tests/impulse.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "puppeteer-core": "26.1.0"
+    "playwright": "1.66.0"
   }
 }
