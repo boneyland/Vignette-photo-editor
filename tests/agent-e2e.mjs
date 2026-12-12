@@ -15,6 +15,8 @@ const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-e2e-')), PHOTOS = TMP + '/photos';
 fs.mkdirSync(PHOTOS + '/trip', { recursive: true });
 fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/trip/field.png');
+// the real sample photos, for Auto: none of them has impulse noise or stripes
+fs.mkdirSync(PHOTOS + '/samples'); const SAMPLES = fs.readdirSync(APP + '/samples').filter(f => /\.jpe?g$/i.test(f)); for (const f of SAMPLES) fs.copyFileSync(APP + '/samples/' + f, PHOTOS + '/samples/' + f);
 // a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
 import zlib from 'node:zlib';
 function png(w, h, rgb) {
@@ -277,6 +279,26 @@ async function runSuite(name) {
     x = await call('remove_stripe_noise', { strength: 50, direction: 'rows' }); const s2 = await q('stripes'); const jr2 = jp(x.t);
     check('remove_stripe_noise rows only', !x.r.isError && s2.row_rms < s0.row_rms * 0.45 && s2.col_rms > s0.col_rms * 0.7 && jr2.rows && !jr2.columns, `rows ${s2.row_rms}, columns ${s2.col_rms} (untouched ${s0.col_rms})`);
     x = await call('remove_stripe_noise', { strength: 0 });
+
+    // Auto finds the clean-up a photo needs: stripes, impulse noise; and leaves clean photos alone
+    const autoOf = () => page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { stripes: t.stripes || 0, stripeDir: t.stripeDir, impulse: t.impulse || 0, impulseWin: t.impulseWin, sharpen: t.sharpen || 0 }; });
+    let au = await autoOf();
+    check('Auto finds stripes in both directions', au.stripes > 0 && au.stripeDir === 0, JSON.stringify(au));
+    x = await call('open_photo', { path: 'specks.png' }); au = await autoOf();
+    check('Auto finds impulse noise', au.impulse > 0 && !au.stripes, JSON.stringify(au));
+    await page.evaluate(async () => { const a = window.__app; a.runAuto(); await new Promise(r => setTimeout(r, 900)); await a.idle(); });
+    au = await page.evaluate(() => ({ impulse: window.__app.P.impulse, hist: window.__app.S.cur.hist.at(-1).label }));
+    check('Auto sets impulse noise removal', au.impulse > 0 && au.hist === 'Auto tone', JSON.stringify(au));
+    await page.evaluate(() => window.__app.undo());
+    await page.evaluate(async () => { const a = window.__app; await a.developShow(); await a.idle(); });
+    au = await page.evaluate(() => ({ impulse: window.__app.P.impulse, hist: window.__app.S.cur.hist.at(-1).label }));
+    check('Fix it sets impulse noise removal too', au.impulse > 0 && /^Fix it/.test(au.hist), JSON.stringify(au));
+    await page.evaluate(() => window.__app.undo());
+    for (const f of ['trip/field.png', ...SAMPLES.map(f => 'samples/' + f)]) {
+      x = await call('open_photo', { path: f }); au = await autoOf();
+      const lv = await page.evaluate(() => { const a = window.__app, info = {}, r = a.findHorizon(a.S.cur, info); return (r == null ? 'none' : r) + ' conf ' + (info.conf || 0).toFixed(2); });
+      check('Auto leaves ' + f + ' without impulse or stripe removal', !x.r.isError && !au.impulse && !au.stripes, JSON.stringify(au) + '; horizon ' + lv);
+    }
     x = await call('open_photo', { path: 'specks.png' });
     // 100% must stay selectable when it is within a hair of Fit (it used to snap back to Fit and stick there)
     { const vp = page.viewportSize(); await page.setViewportSize({ width: 2200, height: 1400 }); await sleep(300);

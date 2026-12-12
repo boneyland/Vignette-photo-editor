@@ -1787,6 +1787,61 @@ function blockEst(px, w, h) {
   const r = (s, n) => { if (n[7] < 500) return null; let o = 0, c = 0; for (let i = 0; i < 7; i++) if (n[i]) { o += s[i] / n[i]; c++; } return c ? (s[7] / n[7]) / Math.max(1e-3, o / c) : null; };
   const a = r(sH, nH), b = r(sV, nV); return a == null || b == null ? null : (a + b) / 2;
 }
+// Impulse (salt-and-pepper) noise, on a sparse grid. r: the share of pixels that stand alone in some channel, with no
+// 3x3 neighbour within 12 levels and far (5 robust sigmas, at least 40 levels) from the neighbours' median: about 0 to
+// 0.05% on a clean photo, 0.2% and up with real impulse noise. Impulse noise is as often dark as bright, while spray,
+// stars, glints and hot pixels are bright only, so r counts the rarer sign twice. It saturates near 7% because dense
+// noise has noisy neighbours, so x adds the share of pure black or white pixels with at most 3 of 8 neighbours alike
+// (a clipped sky or shadow has most of them alike): about the salt-and-pepper density. Null without enough data.
+function impulseEst(px, w, h) {
+  if (w < 16 || h < 16) return null;
+  const st = Math.max(1, Math.round(Math.sqrt(w * h / 1.5e6))), v = new Int32Array(8), d = new Float64Array(8), w4 = w * 4;
+  const OFF = [-w4 - 4, -w4, -w4 + 4, -4, 4, w4 - 4, w4, w4 + 4]; let n = 0, hi = 0, lo = 0, ext = 0;
+  for (let y = 1; y < h - 1; y += st) for (let x = 1 + (y % st); x < w - 1; x += st) { const k = (y * w + x) * 4; n++; let hit = 0, ex = false;
+    for (let c = 0; c < 3; c++) { const cv = px[k + c]; let near = false, same = 0;
+      if (cv === 0 || cv === 255) { for (let j = 0; j < 8; j++) if (px[k + OFF[j] + c] === cv) same++; if (same <= 3) ex = true; }
+      if (hit) continue;
+      for (let j = 0; j < 8; j++) { const t = px[k + OFF[j] + c] - cv; if (t <= 12 && t >= -12) { near = true; break; } v[j] = px[k + OFF[j] + c]; }
+      if (near) continue;
+      v.sort(); const md = (v[3] + v[4]) / 2; for (let j = 0; j < 8; j++) d[j] = Math.abs(v[j] - md); d.sort();
+      if (Math.abs(cv - md) > Math.max(40, 1.4826 * (d[3] + d[4]) / 2 * 5)) hit = cv > md ? 1 : -1; }
+    if (hit > 0) hi++; else if (hit < 0) lo++; if (ex) ext++; }
+  return n < 2000 ? null : { r: 2 * Math.min(hi, lo) / n, x: ext / n };   // twice the rarer sign: spray, stars and glints are all bright
+}
+// Stripes (row and column offsets, fixed-pattern noise): each line's mean step against the two lines beside it, in
+// flat places, measured separately in eight segments along the line. A real stripe runs the whole line, so the
+// segments agree; image content and random noise do not, so each segment's product with the others' average estimates
+// the stripe variance alone, and a texture in only part of the frame leaves the segments outside it near nil. The 8-line JPEG grid is taken out first. Returns the offset spread in 8-bit levels for rows and for
+// columns ({ r, c }): about 0 to 0.2 on a clean photo, 1 and up for visible banding. Null without enough data.
+function stripeEst(px, w, h) {
+  if (w < 64 || h < 64) return null;
+  const Y = k => 0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2];
+  const S = 8, acc = (lines, along) => ({ lines, along, sum: new Float64Array(lines * S), cnt: new Float64Array(lines * S) });
+  const add = (o, l, a, y0, y1, y2) => { if (y1 < 6 || y1 > 249 || Math.abs(y2 - y0) > 24) return; const d = y1 - (y0 + y2) / 2; if (d > 24 || d < -24) return;
+    const i = l * S + Math.min(S - 1, (a * S / o.along) | 0); o.sum[i] += d; o.cnt[i]++; };
+  const R = acc(h, w), C = acc(w, h), sx = Math.max(1, Math.round(w / 1024)), sy = Math.max(1, Math.round(h / 1024)), w4 = w * 4;
+  for (let y = 1; y < h - 1; y++) for (let x = 0; x < w; x += sx) { const k = (y * w + x) * 4; add(R, y, x, Y(k - w4), Y(k), Y(k + w4)); }   // rows: every row, a sample along it
+  for (let y = 0; y < h; y += sy) { let k = (y * w + 1) * 4, a = Y(k - 4), b = Y(k); for (let x = 1; x < w - 1; x++, k += 4) { const c = Y(k + 4); add(C, x, y, a, b, c); a = b; b = c; } }   // columns, row by row
+  const fin = o => {
+    const { lines, sum, cnt } = o, m = new Float64Array(lines * S), ok = new Uint8Array(lines * S), ph = new Float64Array(8 * S), pn = new Float64Array(8 * S);
+    for (let i = 0; i < lines * S; i++) if (cnt[i] >= 24) { ok[i] = 1; m[i] = sum[i] / cnt[i]; const q = ((i / S | 0) % 8) * S + i % S; ph[q] += m[i]; pn[q]++; }
+    for (let i = 0; i < lines * S; i++) if (ok[i]) { const q = ((i / S | 0) % 8) * S + i % S; m[i] -= ph[q] / pn[q]; }
+    // each segment's agreement with the others' average: a stripe runs the whole line, so every segment agrees; a
+    // texture (grass, a fence) fills only part of the frame, so the segments outside it do not. The second lowest counts
+    // and line to line: offsets are independent from one line to the next, so a line's step d = o - (o1 + o2) / 2
+    // has 1.5 times their variance and minus 1 times it with the next line's step; a soft texture (rows of a crop, a
+    // fence in fog) changes smoothly between lines and fails that second test. The smaller of the two counts
+    const oth = new Float64Array(lines), oh = new Uint8Array(lines), cv = [];
+    for (let a = 0; a < S; a++) { let p0 = 0, n0 = 0, p1 = 0, n1 = 0;
+      for (let l = 0; l < lines; l++) { let o = 0, no = 0; for (let b = 0; b < S; b++) if (b !== a && ok[l * S + b]) { o += m[l * S + b]; no++; } oh[l] = no ? 1 : 0; oth[l] = no ? o / no : 0; }
+      for (let l = 0; l < lines; l++) { const i = l * S + a; if (!ok[i]) continue; if (oh[l]) { p0 += m[i] * oth[l]; n0++; } if (l + 1 < lines && oh[l + 1]) { p1 += m[i] * oth[l + 1]; n1++; } }
+      if (n0 >= 50 && n1 >= 50) cv.push(Math.min(p0 / n0 / 1.5, -p1 / n1)); }
+    if (cv.length < 3) return null; cv.sort((a, b) => a - b);
+    return Math.sqrt(Math.max(0, cv[1]));
+  };
+  const r = fin(R), c = fin(C);
+  return r == null && c == null ? null : { r: r || 0, c: c || 0 };
+}
 function fullTails(st) {
   const img = statsImg.get(st); if (!img) return null;
   const key = GL ? img.src : img.bitmap; if (!key) return null;
@@ -1805,7 +1860,10 @@ function fullTails(st) {
   try { const ns = noiseEst(px, w, h); if (ns) { t.noiseY = ns.y; t.noiseC = ns.c; } } catch (e) {}
   try { const bl = blotchEst(px, w, h); if (bl != null) t.blotch = bl; } catch (e) {}
   try { if (!(img.src && img.src.hdr) && Math.abs((img.origW || img.w) - img.w) <= 1) { const bk = blockEst(px, w, h); if (bk != null) t.block = bk; } } catch (e) {}   // the grid is only where it was saved: not after a resize, not in a RAW
+  try { const im = impulseEst(px, w, h); if (im) { t.imp = im.r; t.impX = im.x; } } catch (e) {}
+  try { const sp = stripeEst(px, w, h); if (sp) { t.stripeR = sp.r; t.stripeC = sp.c; } } catch (e) {}
   if (img.exif && img.exif.iso) t.iso = img.exif.iso;
+  if (img.exif && img.exif.raw) t.raw = true;
   tailCache.set(st, { k: key, t }); return t;
 }
 // Auto: a tone and colour starting point from the statistics alone
@@ -1859,6 +1917,15 @@ function autoParams(st) {
   if (st.blotch != null) { const nb = Math.round(clamp((st.blotch * lift - 0.45) * 70, 0, 60)); o.nrColor = Math.max(o.nrColor || 0, nb); }
   // JPEG blocks: clean-up in proportion to how much stronger the steps on the 8-pixel grid are than those inside the blocks
   if (st.block != null) o.deblock = Math.round(clamp((st.block - 1.1) * 100, 0, 60));
+  // impulse (salt and pepper): only when the photo really has it, since a clean photo measures about 0.02% isolated
+  // pixels; dense noise (a fifth of the pixels and more) needs the 5x5 window, whose median outvotes noisy neighbours
+  if (st.imp != null && st.imp >= 0.0015) { const D = Math.max(st.imp, st.imp > 0.01 ? st.impX : 0); o.impulse = D < 0.02 ? 45 : 55; o.impulseWin = D > 0.2 ? 5 : 3; }
+  // stripes and banding: line offsets as they will look after the brightening; a clean photo measures under about 0.1
+  // levels, banding starts to show near 0.5. Both directions when the weaker is at least 60% of the stronger
+  if (st.stripeR != null) { const r = st.stripeR * lift, c = st.stripeC * lift, A = Math.max(r, c);
+    if (A >= 0.5) { o.stripes = Math.round(clamp(25 + 20 * A, 30, 70)); o.stripeDir = Math.min(r, c) >= 0.6 * A ? 0 : r > c ? 1 : 2; } }
+  // a RAW file has had no sharpening in the camera: a modest capture sharpen, masked off the flat areas so noise stays put
+  if (st.raw) { o.sharpen = 30; o.sharpMask = 25; }
   o.clarity = 0; o.texture = 0;
   return o;
 }
@@ -2086,7 +2153,7 @@ function skyMask(img, o) {
   return { raster: upsampleMask(g, w, h), cover: cover / n };
 }
 // Horizon: the tilt (within ±12°) at which horizontal edges line up best. Returns degrees to straighten by, or null.
-function findHorizon(img) {
+function findHorizon(img, info) {   // info, if given, gets { conf }: how far the best angle's line energy beats level (1 = no better)
   const { L, w, h } = proxyPlanes(img), Ls = boxBlur(L, w, h, 1); const pts = [];
   for (let y = 2; y < h - 2; y++) for (let x = 2; x < w - 2; x++) { const i = y * w + x, gy = Ls[i + w] - Ls[i - w], gx = Ls[i + 1] - Ls[i - 1]; const mag = Math.abs(gy); if (mag > 0.035 && mag > Math.abs(gx) * 1.6) pts.push(x - w / 2, y - h / 2, mag); }
   if (pts.length < 150) return null;
@@ -2095,6 +2162,7 @@ function findHorizon(img) {
     for (let k = 0; k < pts.length; k += 3) { const r = pts[k + 1] - pts[k] * t + h; bins[clamp(Math.round(r), 0, bins.length - 1)] += pts[k + 2]; }
     let s = 0; for (let i = 0; i < bins.length; i++) s += bins[i] * bins[i];
     if (s > best) { best = s; ba = a; } if (Math.abs(a) < 0.01) flat = s; }
+  if (info) info.conf = flat > 0 ? best / flat : 0;
   if (best < flat * 1.04 && Math.abs(ba) > 0.01) return 0;        // no clear winner: leave it level
   return ba;
 }
@@ -6593,11 +6661,23 @@ function runAuto() {
   if (!S.cur || !S.cur.stats) return; endIntro();
   const t = autoParams(S.cur.stats);
   const I = S.cur, sc = sceneGuess(I.stats);
+  // the source clean-ups (impulse noise, stripes) are worked out once per setting: set them at once, not tweened
+  const got = {}; for (const k of AUTO_INSTANT) if (k in t) { P[k] = got[k] = t[k]; delete t[k]; }
+  const lev = autoTilt(I, P.geo); if (lev != null) { P.geo.angle = lev; refitCrop(); }
   tweenTo(t, 650).then(() => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift
     if (GL && sc.backlit && S.cur === I && !P.masks.some(m => m.type === 'subject') && P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; P.masks.push(m); syncAll(); invalidate(0); } }
     commit('Auto tone'); });
-  toast(sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics', 2400);
+  const fx = [got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
+  toast((sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
+}
+const AUTO_INSTANT = ['impulse', 'impulseWin', 'stripes', 'stripeDir'];
+// Auto's straightening: only a clear, small tilt (0.3° to 5°: more is likely meant), on a frame not yet rotated,
+// flipped or levelled by hand, and only when the winning line is plainly stronger than level. Null to leave it.
+function autoTilt(I, g) {
+  if (!I || !I.proxy || g.rot || g.flipH || g.flipV || g.angle || g.perspV || g.perspH) return null;
+  const info = {}, a = findHorizon(I, info);
+  return a == null || info.conf < 1.15 || Math.abs(a) < 0.3 || Math.abs(a) > 5 ? null : Math.round(a * 10) / 10;
 }
 
 // ---- dialogs --------------------------------------------------------------------------------
@@ -7319,13 +7399,18 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
   // a rich slide on a blue sky is dense already: keep the blacks and the warming in check, so glass and shadows keep detail
   if (look === 'saturday') { p.blacks = Math.max(p.blacks, -12); p.whites = Math.min(p.whites, 20); if (sky) sky.adj.exposure = -0.15; }
   if (sky && p.temp > 0) p.temp = Math.round(p.temp / 2);
-  p.look = look; p.lookAmt = 70; if (sc.night) { p.nr = 35; p.nrColor = 50; }
+  p.look = look; p.lookAmt = 70;
+  // the same clean-up Auto finds (noise, JPEG blocks, impulse noise, stripes, RAW sharpening), and its straightening
+  Object.assign(p, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'sharpen', 'sharpMask']));
+  if (sc.night) { p.nr = Math.max(p.nr, 35); p.nrColor = Math.max(p.nrColor, 50); }
+  const lev = autoTilt(I, p.geo); if (lev != null) { p.geo.angle = lev; p.geo.crop = fitCrop(I, p.geo, maxCrop(I, p.geo)); }
   const words = [];
   if (subj && subj.adj.exposure > 0) words.push(sc.backlit ? 'Subject lifted out of the shadow' : 'Brighter subject'); else if (p.exposure > 0.12) words.push('Brighter'); else if (p.exposure < -0.12) words.push('Richer, darker');
   if (p.shadows >= 25 && !sc.backlit) words.push('shadows opened'); else if (p.highlights <= -40 && !sky) words.push('highlights held');
   if (sky) words.push('sky held back');
   if (p.temp > 4) words.push('warmer light'); else if (p.temp < -4) words.push('cooler light');
   if (!words.length) words.push('Balanced light and colour');
+  if (p.impulse > 0) words.push('specks removed'); if (p.stripes > 0) words.push('stripes removed'); if (lev != null) words.push('levelled');
   const L = lookById(look); words[0] = words[0][0].toUpperCase() + words[0].slice(1);
   return { p, caption: words.join(', ') + '. ' + L.name + ' at 70%.', maskIx: subj ? p.masks.indexOf(subj) : sky ? 0 : -1 };
 }
