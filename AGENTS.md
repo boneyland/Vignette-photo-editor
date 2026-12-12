@@ -44,9 +44,11 @@ Requirements: Node 18 or later, and Firefox, Chrome, Edge, Opera or another Chro
 | `get_preview` | Returns the current edit as a JPEG the agent can see |
 | `get_photo_state` | Settings, masks and tonal statistics of the render |
 | `set_adjustments`, `set_tone_curve`, `set_color_mixer`, `set_color_grading`, `apply_look` | Global edits |
-| `add_mask`, `select_region`, `update_mask` | Local edits (sky, subject, gradients, a selected object) |
+| `add_mask`, `select_region`, `update_mask` | Local edits (sky, subject, gradients, a selected object), including local noise and moiré removal |
 | `set_geometry` | Crop aspect and straighten |
 | `remove_impulse_noise` | Removes salt-and-pepper specks, dead and hot pixels (median + MAD detector; only outliers are replaced) |
+| `remove_moire` | Removes colour moiré (rainbow waves on fabric, screens): colour is refitted to follow lightness, lightness is untouched. For one area, use a mask with `moire` in its adjustments |
+| `remove_stripe_noise` | Removes horizontal and/or vertical stripes and banding (row and column offsets) in dark, brightened high-ISO or long-exposure shots |
 | `export_photo` | Full-quality JPEG, PNG or WebP into the exports folder |
 
 The relay also adds `webmcp_list_sources`, `webmcp_list_tools`, `webmcp_call_tool` and `webmcp_open_page`.
@@ -86,6 +88,9 @@ This runs the editor in headless Chromium and then headless Firefox (Playwright)
 relay, and checks every tool in each, including that preview images come through and that an unedited full-size
 render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
 `npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser).
+The suite also measures moiré and stripe removal on synthetic photos with a known clean version (colour error on the
+fabric, row and column stripe energy, PSNR), checks that both leave a clean photo essentially untouched, and that
+Before shows the untouched original whatever clean-ups are on.
 
 - `CHROME=/path/to/chrome` or `FIREFOX=/path/to/firefox` uses an installed browser instead of Playwright's
   (an installed Firefox is driven over WebDriver BiDi).

@@ -176,6 +176,107 @@ void main(){
   }
   o=vec4(toLin(res),1.);
 }`;
+// Colour moiré: rainbow bands and waves of colour where a fine pattern (fabric, a screen, a fence) beats against the
+// sensor. Moiré changes colour without a matching change in lightness, so chroma (OKLab a,b) is fitted as a linear
+// function of lightness over a window (a guided filter with lightness as the guide): colour edges that follow
+// lightness edges are kept, and colour that swings on its own is replaced by the fit. The fit is used only where the
+// chroma it cannot explain is strong (the gate), on a fine window (about 8 photo pixels) and, at higher amounts, a
+// wide one (about 30) for broad bands. Lightness is untouched. uLocal: the copy a mask paints in, at full strength.
+const FS_MOIRE = `
+uniform sampler2D uT,uA,uB; uniform vec2 uPxA,uPxB; uniform float uAmt,uLocal;
+vec3 oklab(vec3 c){
+  float l=0.4122214708*c.r+0.5363325363*c.g+0.0514459929*c.b;
+  float m=0.2119034982*c.r+0.6806995451*c.g+0.1073969566*c.b;
+  float s=0.0883024619*c.r+0.2817188376*c.g+0.6299787005*c.b;
+  l=pow(max(l,0.),1./3.);m=pow(max(m,0.),1./3.);s=pow(max(s,0.),1./3.);
+  return vec3(0.2104542553*l+0.7936177850*m-0.0040720468*s,1.9779984951*l-2.4285922050*m+0.4505937099*s,0.0259040371*l+0.7827717662*m-0.8086757660*s);
+}
+vec3 unoklab(vec3 c){
+  float l=c.x+0.3963377774*c.y+0.2158037573*c.z;
+  float m=c.x-0.1055613458*c.y-0.0638541728*c.z;
+  float s=c.x-0.0894841775*c.y-1.2914855480*c.z;
+  l=l*l*l;m=m*m*m;s=s*s*s;
+  return vec3(4.0767416621*l-3.3077115913*m+0.2309699292*s,-1.2684380046*l+2.6097574011*m-0.3413193965*s,-0.0041960863*l-0.7034186147*m+1.7076147010*s);
+}
+// fit ab = alpha*L + beta over 7x7 taps of one pyramid level; returns the fitted ab at lightness L0, and in rv how
+// much moiré-like colour the fit leaves unexplained: the residual chroma covariance, its minor axis counted in full and
+// its major axis in part, since moiré swings through hues (round) while real colour texture mostly varies along one
+// line of hues (long and thin)
+vec2 fit(sampler2D t,vec2 px,float L0,out float rv){
+  float sw=0.,mL=0.,mLL=0.,mAB=0.; vec2 mC=vec2(0.),mLC=vec2(0.),mCC=vec2(0.);
+  for(int j=-3;j<=3;j++)for(int i=-3;i<=3;i++){ vec2 d=vec2(float(i),float(j)); float w=exp(-dot(d,d)/8.);
+    vec3 l=oklab(max(rd(t,vUv+d*px).rgb,0.)); sw+=w; mL+=w*l.x; mLL+=w*l.x*l.x; mC+=w*l.yz; mLC+=w*l.x*l.yz; mCC+=w*l.yz*l.yz; mAB+=w*l.y*l.z; }
+  mL/=sw; mLL/=sw; mC/=sw; mLC/=sw; mCC/=sw; mAB/=sw;
+  float vL=max(mLL-mL*mL,0.); vec2 cv=mLC-mL*mC, vC=max(mCC-mC*mC,0.);
+  vec2 al=clamp(cv/(vL+.0004),-3.,3.);
+  float x=max(vC.x-2.*al.x*cv.x+al.x*al.x*vL,0.), y=max(vC.y-2.*al.y*cv.y+al.y*al.y*vL,0.);
+  float z=(mAB-mC.x*mC.y)-al.y*cv.x-al.x*cv.y+al.x*al.y*vL;
+  float hm=.5*(x+y), dv=sqrt(.25*(x-y)*(x-y)+z*z);
+  rv=max(hm-dv,0.)+.35*(hm+dv);
+  return al*(L0-mL)+mC;
+}
+void main(){
+  vec4 c0=rd(uT,vUv); vec3 l0=oklab(max(c0.rgb,0.));
+  float a=uLocal>.5?1.:uAmt, t=.006*pow(.02,a);                // the unexplained chroma variance that counts as moiré
+  float rF,rW; vec2 fF=fit(uA,uPxA,l0.x,rF);
+  float gF=smoothstep(.4*t,t,rF), ww=uLocal>.5?1.:smoothstep(.25,.75,a);
+  vec2 ab=mix(l0.yz,fF,gF);
+  if(ww>0.){ vec2 fW=fit(uB,uPxB,l0.x,rW); ab=mix(ab,fW,smoothstep(.4*t,t,max(rF,rW))*ww); }   // fine moiré averages out at the wide level, so either level's evidence counts
+  if(distance(ab,l0.yz)<1e-4){ o=vec4(ST(c0.rgb),c0.a); return; }
+  o=vec4(ST(max(unoklab(vec3(l0.x,ab)),0.)),c0.a);
+}`;
+// Stripes and banding (fixed-pattern noise): every row (or column) of the sensor read out with its own small offset,
+// which shows as fine lines once dark, noisy shots are brightened. Worked on the source, in sRGB-like gamma, in two
+// passes per direction:
+//  - estimate (FS_STRIPE_EST): one fragment per line and per tile of TILE pixels along it. The offset is a robust mean
+//    of each pixel minus an edge-aware average of the lines beside it (1 to 20 lines away, times uSpan; lines across
+//    an edge from the pixel are left out of the average), and pixels on edges and texture (a big residual, or a big
+//    step across the line) carry almost no weight. The mean is shrunk by its own uncertainty, so
+//    on a clean photo, where the true offset is nil, the estimate stays at nil instead of following the noise
+//  - apply (FS_STRIPE_APPLY): each pixel loses its line's offset, interpolated between tile centres along the line
+// Run three times, with spans of 1, 1 and 4 lines, so bands several lines wide are caught too. Between estimate and
+// apply, each line's offset loses the average of the lines around it (about 3 spans either side): image content
+// that leans the estimate (a curved gradient, a region brighter than the next) moves smoothly from line to line and
+// goes, a real stripe pattern stays.
+const GLSL_ENCU = `
+vec3 encU(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-0.055,step(0.0031308,c));}
+vec3 decU(vec3 c){return mix(c/12.92,pow((max(c,0.)+0.055)/1.055,vec3(2.4)),step(0.04045,c));}
+`;
+const STRIPE_TILE = 512;
+const FS_STRIPE_EST = GLSL_ENCU + `
+uniform sampler2D uSrc; uniform vec2 uSize; uniform int uAxis; uniform float uT,uSpan;
+vec3 S(vec2 p){ return encU(texelFetch(uSrc,ivec2(clamp(p,vec2(0.),uSize-1.)),0).rgb); }
+const float KS[9]=float[9](1.,2.,3.,4.,6.,8.,11.,15.,20.);
+void main(){
+  vec2 f=floor(gl_FragCoord.xy); bool row=uAxis==0;
+  float ti=row?f.x:f.y, line=row?f.y:f.x, len=row?uSize.x:uSize.y;
+  vec2 A=row?vec2(1.,0.):vec2(0.,1.), N=row?vec2(0.,1.):vec2(1.,0.);
+  float a0=ti*${STRIPE_TILE}., a1=min(len,a0+${STRIPE_TILE}.); float it2=1./(uT*uT);
+  vec3 sw=vec3(0.),sr=vec3(0.),srr=vec3(0.); vec3 gw[8],gr[8]; for(int s=0;s<8;s++){ gw[s]=vec3(0.); gr[s]=vec3(0.); }
+  for(int i=0;i<${STRIPE_TILE};i++){ float a=a0+float(i); if(a>=a1) break; int sg=i/${STRIPE_TILE / 8};
+    vec2 p=A*a+N*line; vec3 c=S(p), rs=vec3(0.), rw=vec3(0.);
+    for(int k=0;k<9;k++){ float dk=KS[k]*uSpan, s0=exp(-KS[k]*KS[k]/288.); vec3 q=S(p-N*dk), e=(q-c)*.5, wq=s0*exp(-e*e*it2); rs+=wq*q; rw+=wq;
+      q=S(p+N*dk); e=(q-c)*.5; wq=s0*exp(-e*e*it2); rs+=wq*q; rw+=wq; }
+    vec3 ok=step(vec3(1e-5),rw), r=(c-rs/max(rw,vec3(1e-5)))*ok, g=abs(S(p-N)-S(p+N));   // ok: no line nearby on its side of an edge
+    vec3 w=ok*exp(-r*r*it2-g*g*it2*.25); sw+=w; sr+=w*r; srr+=w*r*r; gw[sg]+=w; gr[sg]+=w*r; }
+  vec3 m=sr/max(sw,1e-6), v=max(srr/max(sw,1e-6)-m*m,0.)/max(sw,1.);
+  // the eight segments of the tile must agree: a real stripe runs along the whole line, image texture does not, and
+  // texture runs along a line too far for the pixel-to-pixel spread above to see it
+  vec3 q=vec3(0.),qw=vec3(0.),ns=vec3(0.);
+  for(int s=0;s<8;s++){ vec3 on=step(vec3(2.),gw[s]), ms=gr[s]/max(gw[s],vec3(1e-6)); q+=on*gw[s]*(ms-m)*(ms-m); qw+=on*gw[s]; ns+=on; }
+  v=max(v,mix(vec3(1e9),q/max(qw,vec3(1e-6))/max(ns-1.,vec3(1.)),step(vec3(1.5),ns)));
+  vec3 k=max(1.-2.*v/max(m*m,1e-12),0.)*step(vec3(8.),sw);
+  o=vec4(m*k,1.);
+}`;
+const FS_STRIPE_APPLY = GLSL_ENCU + `
+uniform sampler2D uSrc,uOff; uniform int uAxis; uniform float uNT;
+void main(){
+  ivec2 p=ivec2(gl_FragCoord.xy); bool row=uAxis==0; vec4 c=texelFetch(uSrc,p,0);
+  float a=row?float(p.x):float(p.y); int line=row?p.y:p.x;
+  float t=(a+.5)/${STRIPE_TILE}.-.5, t0=floor(t), fr=t-t0; int i0=int(clamp(t0,0.,uNT-1.)), i1=int(clamp(t0+1.,0.,uNT-1.));
+  vec3 o0=texelFetch(uOff,row?ivec2(i0,line):ivec2(line,i0),0).rgb, o1=texelFetch(uOff,row?ivec2(i1,line):ivec2(line,i1),0).rgb;
+  o=vec4(decU(encU(c.rgb)-mix(o0,o1,fr)),c.a);
+}`;
 // separable gaussian of luma, for sharpening at a true radius (sigma in output pixels)
 const FS_GAUSS = `
 uniform sampler2D uT; uniform vec2 uDir; uniform float uSig; uniform float uFirst;
@@ -204,14 +305,14 @@ uniform sampler2D uT; uniform sampler2D uAdd; uniform vec2 uPx; uniform float uM
 void main(){ vec3 a=tent(uT,vUv,uPx); vec3 b=rd(uAdd,vUv).rgb; o=vec4(ST(mix(b,a,uMix)),1.); }`;
 
 const FS_DEV = `
-uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans; uniform sampler2DArray uMaskTex; uniform vec2 uSharpD; uniform float uHasT;
+uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans,uMoT; uniform sampler2DArray uMaskTex; uniform vec2 uSharpD; uniform float uHasT;
 uniform vec2 uPxF,uPxM,uPxC;
 uniform mat3 uH; uniform float uSrcAspect; uniform float uHi;
 uniform vec4 uLight; uniform vec3 uWB; uniform vec4 uDetail; uniform float uSharpMask; uniform vec3 uAir;
 uniform vec2 uSatVib; uniform vec3 uHsl[8];
 uniform vec3 uGrS,uGrM,uGrH; uniform vec2 uGrBB;
 uniform mat3 uLookM; uniform float uLookAmt; uniform vec4 uLookMono; uniform float uLookSat; uniform vec3 uLookTS,uLookTH,uLookTM;
-uniform int uNM; uniform int uSel; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM1[${MAXM}],uM2[${MAXM}],uM3[${MAXM}],uM4[${MAXM}];
+uniform int uNM; uniform int uSel; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM1[${MAXM}],uM2[${MAXM}],uM3[${MAXM}],uM4[${MAXM}],uM5[${MAXM}];
 const float W2=${(FILM_W * FILM_W).toFixed(1)}; const float PIV=${PIVOT};
 vec3 film(vec3 s){return s*(1.+s/W2)/(1.+s);}
 vec3 invFilm(vec3 d){vec3 b=1.-d;return .5*W2*(-b+sqrt(b*b+4.*d/W2));}
@@ -248,19 +349,20 @@ void main(){
   vec3 bf=tent(uBf,vUv,uPxF),bm=tent(uBm,vUv,uPxM),bc=tent(uBc,vUv,uPxC);
   vec2 s=suv(vUv);
   // ---- local masks: every mask adds its own deltas to the per-pixel parameters
-  vec4 l1=uLight; vec4 l2=vec4(0.); vec4 l3=vec4(0.); vec4 l4=vec4(0.); float selW=0.;
+  vec4 l1=uLight; vec4 l2=vec4(0.); vec4 l3=vec4(0.); vec4 l4=vec4(0.); vec4 l5=vec4(0.); float selW=0.;
   if(uNM>0){
     vec3 labm=oklab(bf); float lg=pow(max(luma(bf),0.),1./2.2);
     // masks come in groups: a mask, then components that add to it (1), subtract from it (2) or intersect it (3);
     // the group's combined weight carries the first mask's adjustments
     float gw=0.; int head=-1; bool hasSel=false;
     for(int i=0;i<${MAXM};i++){ if(i>=uNM)break; float w=maskW(i,s,labm,lg); int op=int(uMC[i].w+.5);
-      if(op==0||head<0){ if(head>=0){ l1+=gw*uM1[head]; l2+=gw*uM2[head]; l3+=gw*uM3[head]; l4+=gw*uM4[head]; if(hasSel)selW=gw; } head=i; gw=w; hasSel=false; }
+      if(op==0||head<0){ if(head>=0){ l1+=gw*uM1[head]; l2+=gw*uM2[head]; l3+=gw*uM3[head]; l4+=gw*uM4[head]; l5+=gw*uM5[head]; if(hasSel)selW=gw; } head=i; gw=w; hasSel=false; }
       else if(op==1) gw=max(gw,w); else if(op==2) gw*=1.-w; else gw*=w;
       if(i==uSel)hasSel=true; }
-    if(head>=0){ l1+=gw*uM1[head]; l2+=gw*uM2[head]; l3+=gw*uM3[head]; l4+=gw*uM4[head]; if(hasSel)selW=gw; }
+    if(head>=0){ l1+=gw*uM1[head]; l2+=gw*uM2[head]; l3+=gw*uM3[head]; l4+=gw*uM4[head]; l5+=gw*uM5[head]; if(hasSel)selW=gw; }
   }
   if(l4.w>0.){ float ed=abs(log2(luma(c)+.0025)-log2(luma(bf)+.0025)); c=mix(c,bf,clamp(l4.w,0.,1.)*.8*(1.-smoothstep(.04,.22,ed))); }   // local noise reduction
+  if(l5.x>0.) c=mix(c,rd(uMoT,vUv).rgb,clamp(l5.x,0.,1.));   // local moiré removal: the demoiréd copy, painted in
   float lb=clamp(l3.z,0.,1.);                         // lens blur painted in by a mask: fall back through the blur pyramid
   if(lb>0.){ vec3 bl=lb<.5?mix(bf,bm,lb*2.):mix(bm,bc,(lb-.5)*.7); c=mix(c,bl,smoothstep(0.,.12,lb)); }
   float clarity=uDetail.y+l2.w, dehaze=uDetail.z+l3.x, sharp=max(uDetail.w+l3.y,-1.), tex=uDetail.x+l3.w;
@@ -464,9 +566,9 @@ void main(){
   if(uWipe.z>0.){ vec2 d=(uv-uWipe.xy)*vec2(uAsp,1.); float r=length(d), an=atan(d.y,d.x);
     float e=uWipe.z*(1.+.055*sin(an*5.+uWipe.w*2.6)+.035*sin(an*9.-uWipe.w*3.9)+.02*sin(an*14.+uWipe.w*5.3));
     wb=1.-smoothstep(e-.003,e+.003,r); rim=exp(-pow((r-e)/.02,2.)); wn=r>0.?d/r:vec2(0.); }
-  if(isB){ c=toSRGB(rd(uBefore,uv).rgb); }
+  if(isB){ c=texture(uBefore,uv).rgb; }
   else {
-    if(wb>0.||rim>.01){ vec3 bc=toSRGB(rd(uBefore,uv-wn*rim*.012/vec2(uAsp,1.)).rgb); c=mix(c,bc,wb); c*=1.-rim*.07; }   // a faint darkening at the edge of the pool, not a bright line across a face
+    if(wb>0.||rim>.01){ vec3 bc=texture(uBefore,uv-wn*rim*.012/vec2(uAsp,1.)).rgb; c=mix(c,bc,wb); c*=1.-rim*.07; }   // a faint darkening at the edge of the pool, not a bright line across a face
     if(uOverlay>0.){ if(uOvMode<.5) c=mix(c,uOvCol,a.a*.6*uOverlay);
       else if(uOvMode<1.5) c=mix(c,vec3(a.a),uOverlay);
       else { float ed=clamp(length(vec2(dFdx(a.a),dFdy(a.a)))*9.,0.,1.); float d=step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/12.+uOvT)); c=mix(c,c*.55,(1.-a.a)*.4*uOverlay); c=mix(c,vec3(d),ed*uOverlay); } }
@@ -590,6 +692,7 @@ function Engine(canvas, force) {
     cur = null;
     progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
     progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS);
+    progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
     // LUT: row 0 user curves, row 1 look curves
     E.lut = tex2d(LUT_N, 2, E.float ? gl.RGBA16F : gl.RGBA8, gl.RGBA, E.float ? gl.FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
@@ -689,9 +792,9 @@ function Engine(canvas, force) {
   // ---- pipeline targets ---------------------------------------------------
   E.pipe = function () { return { w: 0, h: 0, D: [], B: [], Uc: [] }; };
   E.freePipe = function (p) {
-    if (!p.shared) [p.L0, p.L1, p.L2].forEach(freeTarget);
+    if (!p.shared) [p.L0, p.L1, p.L2, p.LMo, p.LB, p.bfin].forEach(freeTarget); freeTarget(p.LMl);
     [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget); p.S1 = p.S2 = null; if (!p.shared) p.D.forEach(freeTarget); p.B.forEach(freeTarget); p.Uc.forEach(freeTarget); (p.G || []).forEach(freeTarget);
-    p.L0 = p.L1 = p.L2 = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
+    p.L0 = p.L1 = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
   };
   function ensure(p, w, h) {
     if (p.w === w && p.h === h && !p.shared) return false;
@@ -733,6 +836,59 @@ function Engine(canvas, force) {
     }
   };
 
+  // colour moiré pass into T, from p.base and its pyramid. The windows are in photo pixels (about 8 and 30), so they
+  // keep their true size at any zoom: a level whose taps are 2^(k+1) render pixels apart covers 3 taps each way
+  function moirePass(p, T, u, local) {
+    const sc = Math.max(1e-3, u.scale || 1), lv = s => Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1, s))) - 1));
+    const kA = lv(8 * sc / 3), A = p.D[kA], B = p.D[Math.max(lv(30 * sc / 3), Math.min(p.D.length - 1, kA + 1))];
+    use(progs.moire); bind(T); U.t('uT', 0, p.base.tex); U.t('uA', 1, A.tex); U.t('uB', 2, B.tex);
+    U.v2('uPxA', 1 / A.w, 1 / A.h); U.v2('uPxB', 1 / B.w, 1 / B.h); U.f('uAmt', u.moire || 0); U.f('uLocal', local ? 1 : 0); draw();
+  }
+  // stripes and banding removed from a source texture; o: { T (residual scale, sRGB 0..1), rows, cols }.
+  // Returns { tex, w, h, stats } or the source itself when there is nothing to do (no float targets: the signed
+  // offsets need them). stats: per direction, the rms and largest offset in 8-bit levels and the share of lines moved
+  // by more than half a level.
+  E.destripe = function (src, o) {
+    if (!E.float || !(o.rows || o.cols)) return src;
+    const w = src.w, h = src.h, made = [], stats = {}; let tex = src.tex;
+    const axes = [o.rows ? 0 : -1, o.cols ? 1 : -1].filter(a => a >= 0);
+    const acc = { 0: null, 1: null };
+    for (const span of [1, 1, 4]) for (const ax of axes) {
+      const nt = Math.ceil((ax === 0 ? w : h) / STRIPE_TILE), ow = ax === 0 ? nt : w, oh = ax === 0 ? h : nt;
+      const off = target(ow, oh, 'f');
+      use(progs.stest); bind(off); U.t('uSrc', 0, tex); U.v2('uSize', w, h); U.i('uAxis', ax); U.f('uT', o.T); U.f('uSpan', span); draw();
+      while (gl.getError()) {}
+      const buf = new Float32Array(ow * oh * 4); gl.readPixels(0, 0, ow, oh, gl.RGBA, gl.FLOAT, buf);
+      let offTex = off.tex, hp = null;
+      if (!gl.getError()) {   // the high-pass across lines, then the offsets go back up for the apply pass
+        const lines = ax === 0 ? h : w, at = (l, t) => (ax === 0 ? l * nt + t : t * w + l) * 4, R = 3;
+        hp = new Float32Array(buf.length); const wk = []; for (let k = -2 * R; k <= 2 * R; k++) wk.push(Math.exp(-k * k / (2 * R * R)));
+        for (let t = 0; t < nt; t++) for (let l = 0; l < lines; l++) for (let c = 0; c < 3; c++) {
+          let s = 0, ws = 0; for (let k = -2 * R; k <= 2 * R; k++) { const q = l + k * span; if (q < 0 || q >= lines) continue; const v = buf[at(q, t) + c]; if (v !== v) continue; s += wk[k + 2 * R] * v; ws += wk[k + 2 * R]; }
+          const v = buf[at(l, t) + c]; hp[at(l, t) + c] = v === v && ws ? v - s / ws : 0;
+        }
+        offTex = tex2d(ow, oh, gl.RGBA16F, gl.RGBA, gl.FLOAT, gl.NEAREST, hp);
+        if (!acc[ax]) acc[ax] = new Float32Array(ow * oh * 3);
+        for (let i = 0, n = ow * oh; i < n; i++) for (let c = 0; c < 3; c++) acc[ax][i * 3 + c] += hp[i * 4 + c];
+      }
+      const T = target(w, h, 'f'); made.push(T);
+      use(progs.sapply); bind(T); U.t('uSrc', 0, tex); U.t('uOff', 1, offTex); U.i('uAxis', ax); U.f('uNT', nt); draw();
+      if (offTex !== off.tex) gl.deleteTexture(offTex); freeTarget(off); tex = T.tex;
+    }
+    for (const ax of axes) if (acc[ax]) {   // the total offset of each line, averaged over its tiles and channels
+      const a = acc[ax], nt = Math.ceil((ax === 0 ? w : h) / STRIPE_TILE), lines = ax === 0 ? h : w;
+      let s2 = 0, mx = 0, moved = 0;
+      for (let l = 0; l < lines; l++) {
+        let v = 0; for (let t = 0; t < nt; t++) { const i = (ax === 0 ? l * nt + t : t * w + l) * 3; v += (a[i] + a[i + 1] + a[i + 2]) / 3; }
+        v = v / nt * 255; s2 += v * v; mx = Math.max(mx, Math.abs(v)); if (Math.abs(v) > 0.5) moved++;
+      }
+      stats[ax === 0 ? 'rows' : 'columns'] = { rms_levels: +Math.sqrt(s2 / lines).toFixed(3), max_levels: +mx.toFixed(2), percent_moved: +(moved / lines * 100).toFixed(2) };
+    }
+    const last = made.pop(); made.forEach(freeTarget);
+    gl.bindTexture(gl.TEXTURE_2D, last.tex); srcParams(); gl.deleteFramebuffer(last.fbo);
+    return { tex: last.tex, w, h, hdr: src.hdr, stats };
+  };
+
   // ---- the pipeline -------------------------------------------------------
   // u: uniform bundle from buildUniforms(); stage: 0 = everything, 1 = develop onward, 2 = finish only
   // share: render the develop and finish passes on top of another pipe's geometry pass (same size)
@@ -746,6 +902,16 @@ function Engine(canvas, force) {
     if (stage <= 0) {
       use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
       U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
+      // Before: the same framing of the untouched photo, without the source clean-ups (salt and pepper, stripes, JPEG
+      // artefacts, halos) and pixel corrections (heal, fringing, lens vignetting and defringe) the edit made
+      const lz = u.lens || [0, 0, 0, 0], raw = u.rawSrc && u.rawSrc !== src ? u.rawSrc : null;
+      if (!share && (raw || u.ca || u.ns || lz[1] || lz[2] || lz[3])) {
+        if (!p.LB) p.LB = target(w, h, 'f');
+        bind(p.LB); U.t('uSrc', 0, (raw || src).tex); U.f('uCA', 0); U.v4('uLens', [lz[0], 0, 0, 0]); U.i('uNS', 0); draw();
+        p.before = p.LB;
+      } else p.before = p.L0;
+      // and encoded for display exactly as the finished frame is, so both sides are filtered (zoomed in or out) alike
+      if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
         if (!p.L1) p.L1 = target(w, h, 'f');
@@ -763,6 +929,12 @@ function Engine(canvas, force) {
         p.base = p.L2; use(progs.down); prev = p.base;
         for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
       }
+      if (u.moire > 0 && p.D.length > 2) {   // colour moiré, from the pyramid just built; then the pyramid again
+        if (!p.LMo) p.LMo = target(w, h, 'f');
+        moirePass(p, p.LMo, u, false);
+        p.base = p.LMo; use(progs.down); prev = p.base;
+        for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
+      }
     }
     if (stage <= 1) {
       const lvl = s => Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1, s))) - 1));
@@ -774,8 +946,9 @@ function Engine(canvas, force) {
         use(progs.gauss); bind(p.S1); U.t('uT', 0, p.base.tex); U.v2('uDir', 1 / w, 0); U.f('uSig', u.sharpSig); U.f('uFirst', 1); draw();
         bind(p.S2); U.t('uT', 0, p.S1.tex); U.v2('uDir', 0, 1 / h); U.f('uSig', u.sharpSig); U.f('uFirst', 0); draw();
       }
+      if (u.moLocal && p.D.length > 2) { if (!p.LMl) p.LMl = target(w, h, 'f'); moirePass(p, p.LMl, u, true); }   // the copy masks paint in
       use(progs.dev); bind(p.dev);
-      U.t('uBase', 0, p.base.tex); U.t('uBf', 1, f.tex); U.t('uBm', 2, m.tex); U.t('uBc', 3, c.tex); U.t('uLut', 4, E.lut);
+      U.t('uBase', 0, p.base.tex); U.t('uMoT', 8, u.moLocal && p.LMl ? p.LMl.tex : p.base.tex); U.t('uBf', 1, f.tex); U.t('uBm', 2, m.tex); U.t('uBc', 3, c.tex); U.t('uLut', 4, E.lut);
       U.t('uMaskTex', 5, E.maskTex, gl.TEXTURE_2D_ARRAY);
       U.t('uSharpB', 6, gs ? p.S2.tex : p.base.tex); U.v2('uSharpD', u.sharpDetail == null ? 0.25 : u.sharpDetail, gs ? 1 : 0);
       U.t('uTrans', 7, E.transTex); U.f('uHasT', u.hasTrans ? 1 : 0);
@@ -786,7 +959,7 @@ function Engine(canvas, force) {
       U.v3('uGrS', u.grS); U.v3('uGrM', u.grM); U.v3('uGrH', u.grH); U.v2('uGrBB', u.grBlend, u.grBal);
       U.m3('uLookM', u.lookM); U.f('uLookAmt', u.lookAmt); U.v4('uLookMono', u.lookMono); U.f('uLookSat', u.lookSat); U.v3('uLookTS', u.lookTS); U.v3('uLookTH', u.lookTH); U.v3('uLookTM', u.lookTM || [0, 0, 0]);
       U.i('uNM', u.nm); U.i('uSel', u.sel);
-      U.a4('uMA[0]', u.MA); U.a4('uMB[0]', u.MB); U.a4('uMC[0]', u.MC); U.a4('uM1[0]', u.M1); U.a4('uM2[0]', u.M2); U.a4('uM3[0]', u.M3); U.a4('uM4[0]', u.M4);
+      U.a4('uMA[0]', u.MA); U.a4('uMB[0]', u.MB); U.a4('uMC[0]', u.MC); U.a4('uM1[0]', u.M1); U.a4('uM2[0]', u.M2); U.a4('uM3[0]', u.M3); U.a4('uM4[0]', u.M4); U.a4('uM5[0]', u.M5);
       draw(); p.devOk = true; p.Gok = false;
       p.glow = (u.halation > 0 || u.bloom > 0) && Math.min(w, h) >= 48;
       if (p.glow) {
@@ -841,20 +1014,20 @@ function Engine(canvas, force) {
     gl.activeTexture(gl.TEXTURE0); filt(p); gl.uniform1i(cur.loc('uAfter'), 0);
     const b2 = v.mixB > 0 && v.pipeB && v.pipeB.fin && v.pipeB.w === p.w ? v.pipeB : null;
     gl.activeTexture(gl.TEXTURE2); if (b2) filt(b2); else gl.bindTexture(gl.TEXTURE_2D, p.fin.tex); gl.uniform1i(cur.loc('uAfter2'), 2);
-    U.t('uBefore', 1, p.L0.tex);
-    // the before image is filtered exactly like the after image: crisp pixels when zoomed in, mipmaps when zoomed out,
-    // so a before/after comparison shows the same resolution on both sides
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.L0.tex);
+    // the before image is display-encoded and filtered exactly like the after image: crisp pixels when zoomed in, the
+    // same mipmaps when zoomed out, so an unedited photo looks the same on both sides (the mipmaps of the linear-light
+    // copy used to average fine specks brighter than the after side did)
+    const bt = (p.bfin || p.fin).tex; U.t('uBefore', 1, bt);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, v.nearest ? gl.NEAREST : gl.LINEAR);
-    if (v.minify) { gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); }
-    else gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    if (v.minify && !p.bmip) { gl.generateMipmap(gl.TEXTURE_2D); p.bmip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, v.minify && p.bmip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     const cw = canvas.width, ch = canvas.height; gl.viewport(Math.round(rect[0] * cw), Math.round(ch - (rect[1] + rect[3]) * ch), Math.round(rect[2] * cw), Math.round(rect[3] * ch));
     U.f('uSplit', v.split); U.f('uClip', v.clip === true ? 3 : +v.clip || 0); U.f('uOverlay', v.overlay || 0); U.f('uProof', v.proof ? 1 : 0); U.f('uDim', v.dim == null ? 1 : v.dim);
     U.f('uMixB', b2 ? v.mixB : 0); U.v4('uWipe', v.wipe || [0, 0, 0, 0]); U.f('uAsp', p.w / p.h); U.v2('uDevIn', v.devIn == null ? 1 : v.devIn, 3.1); U.f('uShim', v.shim == null ? -9 : v.shim);
     U.v3('uOvCol', v.ovCol || [0.93, 0.16, 0.13]); U.f('uOvMode', v.ovMode || 0); U.f('uOvT', v.ovT || 0);
     draw();
     // the develop passes read the same texture pixel for pixel: give it back its plain linear filtering
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, p.L0.tex);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   };
   canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); E.lost = true; E.onlost && E.onlost(); });
@@ -1188,11 +1361,11 @@ const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/s
 
 const HSL_BANDS = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'];
 const HSL_HUES = [28, 58, 100, 142, 196, 256, 304, 340];   // OKLab hue centres, same table as the shader
-const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'hue', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'noise', 'blur'];
+const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'hue', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'noise', 'moire', 'blur'];
 const DEF = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3,
+  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0,
   lensDist: 0, lensVig: 0, defringeP: 0, defringeG: 0,
   pcHi: 0, pcLi: 0, pcDa: 0, pcSh: 0, pcS1: 25, pcS2: 50, pcS3: 75,
   vignette: 0, vigMid: 50, vigRound: 0, vigFeather: 50, grain: 0, grainSize: 25, grainRough: 50, ca: 0, halation: 0, bloom: 0,
@@ -1210,7 +1383,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -1222,7 +1395,7 @@ const NAMES = {
   exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
-  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window',
+  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -1474,7 +1647,8 @@ function buildUniforms(img, P, o) {
   const [ow, oh] = outSize(img, geo, o.full); u.fullW = ow; u.fullH = oh; u.scale = o.scale;
   u.srcAspect = img.w / img.h;
   u.ca = e.ca / 100 * 0.014;
-  u.nr = [e.nr / 100, e.nrColor / 100]; u.mot = (e.mottle || 0) / 100;
+  u.nr = [e.nr / 100, e.nrColor / 100]; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
+  u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
   u.light = [e.exposure, e.contrast / 100, e.highlights / 100, e.shadows / 100];
   u.wb = wbGain(e.temp / 100, e.tint / 100);
   u.detail = [e.texture / 100 * 0.9, e.clarity / 100 * 0.8, e.dehaze / 100, e.sharpen / 100 * 1.5];
@@ -1500,7 +1674,7 @@ function buildUniforms(img, P, o) {
   u.outSharp = o.outSharp || 0; u.seed = o.seed || 0;
   const n = Math.min(MAXM, P.masks.length);
   u.MA = new Float32Array(MAXM * 4); u.MB = new Float32Array(MAXM * 4); u.MC = new Float32Array(MAXM * 4);
-  u.M1 = new Float32Array(MAXM * 4); u.M2 = new Float32Array(MAXM * 4); u.M3 = new Float32Array(MAXM * 4); u.M4 = new Float32Array(MAXM * 4);
+  u.M1 = new Float32Array(MAXM * 4); u.M2 = new Float32Array(MAXM * 4); u.M3 = new Float32Array(MAXM * 4); u.M4 = new Float32Array(MAXM * 4); u.M5 = new Float32Array(MAXM * 4);
   u.nm = n; u.sel = o.sel == null ? -1 : o.sel;
   for (let i = 0; i < n; i++) {
     const m = P.masks[i], k = i * 4, raster = m.type === 'brush' || m.type === 'sky' || m.type === 'subject';
@@ -1517,6 +1691,7 @@ function buildUniforms(img, P, o) {
     u.M2.set([A.temp / 100, A.tint / 100, A.saturation / 100, A.clarity / 100 * 0.8], k);
     u.M3.set([A.dehaze / 100, A.sharpen / 100 * 1.5, Math.max(0, A.blur || 0) / 100, (A.texture || 0) / 100], k);
     u.M4.set([(A.whites || 0) / 100, (A.blacks || 0) / 100, (A.hue || 0) / 100, Math.max(0, A.noise || 0) / 100], k);
+    u.M5.set([Math.max(0, A.moire || 0) / 100, 0, 0, 0], k);
     u.MC[k + 3] = i > 0 ? ({ add: 1, sub: 2, int: 3 })[m.op] || 0 : 0;
   }
   const sp = P.spots || []; u.ns = Math.min(MAX_SPOTS, sp.length); u.SP = new Float32Array(MAX_SPOTS * 4); u.SS = new Float32Array(MAX_SPOTS * 4);
@@ -1756,7 +1931,7 @@ function subjectMask(img, o) {
   let cover = 0, ys = 0; for (let i = 0; i < n; i++) { cover += g[i]; ys += g[i] * Y[i]; }
   return { raster: upsampleMask(g, w, h), cover: cover / n, ym: cover > 0 ? ys / cover : 0.5 };
 }
-const newAdj = () => ({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, blur: 0 });
+const newAdj = () => ({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 });
 const MASK_TYPES = { brush: 'Brush', linear: 'Linear gradient', radial: 'Radial gradient', sky: 'Sky', subject: 'Subject', lum: 'Luminance range', color: 'Colour range' };
 let maskSeq = 1;
 function newMask(type, extra) {
@@ -1837,7 +2012,7 @@ function sanitizeMask(s) {
   if (m.type === 'sky' || m.type === 'subject') m.feather = num(s.feather, 0, 100, 15);
   if (m.type === 'lum') { m.lo = num(s.lo, 0, 100, 60); m.hi = num(s.hi, 0, 100, 100); if (m.hi < m.lo) m.hi = m.lo; m.smooth = num(s.smooth, 0, 100, 30); }
   if (m.type === 'color') { if (Array.isArray(s.lab)) m.lab = [num(s.lab[0], 0, 1, 0.6), num(s.lab[1], -0.5, 0.5, 0), num(s.lab[2], -0.5, 0.5, 0)]; m.tol = num(s.tol, 1, 100, 30); }
-  if (s.adj && typeof s.adj === 'object') for (const k of MASK_ADJ) if (k in s.adj) m.adj[k] = num(s.adj[k], k === 'exposure' ? -4 : k === 'noise' || k === 'blur' ? 0 : -100, k === 'exposure' ? 4 : 100, 0);
+  if (s.adj && typeof s.adj === 'object') for (const k of MASK_ADJ) if (k in s.adj) m.adj[k] = num(s.adj[k], k === 'exposure' ? -4 : k === 'noise' || k === 'moire' || k === 'blur' ? 0 : -100, k === 'exposure' ? 4 : 100, 0);
   return m;
 }
 function decodeRecipe(str) { try { return JSON.parse(new TextDecoder().decode(b62dec(str))); } catch (e) { return null; } }
@@ -2155,7 +2330,7 @@ function closeImage(img, quiet) {
     if (!quiet) renderStrip(); return;
   }
   if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex);
+  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
@@ -2175,7 +2350,7 @@ function selectImage(img) {
 }
 
 // ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'moire', 'stripes', 'stripeDir', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
@@ -2397,9 +2572,21 @@ async function impulseReady(img, p) {
 function freeImpulse(img) { if (img && img.imp) { if (GL) E.freeTex(img.imp.out.tex); img.imp = null; } if (img && img.impQ) img.impQ.want = null; }
 // the source the pipeline starts from: the photo itself, or its cleaned copy (impulse noise, JPEG blocks and ringing, sharpening halos),
 // made once per setting and kept on the photo
+// stripes and banding (row and column offsets), on the source; made once per setting and kept on the photo
+const stripeOpts = p => !(p.stripes > 0) ? null : { T: (2 + 16 * Math.pow(Math.min(100, p.stripes) / 100, 2)) / 255, rows: p.stripeDir !== 2, cols: p.stripeDir !== 1 };
+function stripeSrc(img, p, base) {
+  const o = stripeOpts(p);
+  if (!o || !GL || !E.float || !img || !img.id || !base || E.lost) return base;
+  const key = o.T.toFixed(5) + ':' + o.rows + ':' + o.cols, d = img.stp;
+  if (d && d.src === base && d.key === key) return d.out;
+  if (d) freeStripes(img);
+  const t0 = performance.now(), out = E.destripe(base, o);
+  img.stp = { src: base, key, out, ms: Math.round(performance.now() - t0) }; return out;
+}
+function freeStripes(img) { if (img && img.stp) { if (GL && img.stp.out !== img.stp.src) E.freeTex(img.stp.out.tex); img.stp = null; } }
 function deblockSrc(img, p) {
-  const base = impulseSrc(img, p);
-  if (!GL || !img || !img.id || !img.src || img.src.hdr) return base;
+  const base = stripeSrc(img, p, impulseSrc(img, p));
+  if (!GL || !img || !img.id || !img.src || img.src.hdr || base.hdr) return base;
   const B = 8 * img.w / (img.origW || img.w);
   const blk = B >= 4 && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0;   // shrunk so far that the blocks are gone: nothing to do
   const halo = p.halo > 0 ? Math.round(p.halo) / 100 : 0;
@@ -2412,7 +2599,7 @@ function deblockSrc(img, p) {
 function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
 function renderWith(pipe, img, p, w, h, stage, o) {
   if (GL && needsTrans(p)) ensureTrans(img);
-  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut);
+  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src;
   E.render(pipe, deblockSrc(img, p), u, w, h, stage, o.share); return u;
 }
 let lastPipeKey = '';
@@ -2732,7 +2919,7 @@ async function libLoad(img) {
 }
 function libUnload(img) {
   const i = S.imgs.indexOf(img); if (i >= 0) S.imgs.splice(i, 1);
-  freeDeblock(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
+  freeDeblock(img); freeStripes(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
   img.src = null; img.bitmap = null; img.proxy = null;
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
@@ -3528,14 +3715,16 @@ function buildDevelop() {
 
   buildCurve(); buildHSL(); buildGrade();
 
-  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
+  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'moire', 'halo', 'impulse', 'impulseWin', 'stripes', 'stripeDir'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
   ['texture', 'clarity', 'dehaze'].forEach(k => b.appendChild(pslider(k)));
   b.appendChild(sub('Sharpening')); ['sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask'].forEach(k => b.appendChild(pslider(k, k === 'sharpen' ? { label: 'Amount', name: 'Sharpening' } : { name: 'Sharpening ' + NAMES[k].toLowerCase() })));
   { const r = el('div', 'frow sm'); const t = el('span', 'note', 'Judge sharpening and noise at 100%: at fit size they are scaled to the screen.'); const z = el('button', 'chip', 'View 100%'); z.type = 'button'; z.id = 'b-det100'; z.onclick = () => zoom100(); r.append(t, z); r.style.alignItems = 'center'; r.style.gap = '8px'; b.appendChild(r); }
-  b.appendChild(sub('Noise reduction')); b.appendChild(pslider('nr', { label: 'Luminance', name: 'Noise reduction' })); b.appendChild(pslider('nrColor', { label: 'Colour', name: 'Colour noise reduction' })); b.appendChild(pslider('mottle', { label: 'Mottling', name: 'Brightness mottling' }));
+  b.appendChild(sub('Noise reduction')); b.appendChild(pslider('nr', { label: 'Luminance', name: 'Noise reduction' })); b.appendChild(pslider('nrColor', { label: 'Colour', name: 'Colour noise reduction' })); b.appendChild(pslider('mottle', { label: 'Mottling', name: 'Brightness mottling' })); b.appendChild(pslider('moire', { label: 'Moiré', name: 'Moiré removal' }));
   b.appendChild(sub('Clean-up')); b.appendChild(pslider('deblock', { label: 'JPEG artefacts', name: 'JPEG clean-up' })); b.appendChild(pslider('halo', { label: 'Halos', name: 'Halo reduction' }));
   b.appendChild(pslider('impulse', { label: 'Salt & pepper', name: 'Impulse noise removal' }));
   { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => P.impulseWin, v => { if (P.impulseWin === v) return; P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
+  b.appendChild(pslider('stripes', { label: 'Stripes', name: 'Stripe and banding removal' }));
+  { const r = el('div', 'frow sm'); r.id = 'stripe-dir'; r.append(el('span', null, 'Lines'), seg([[0, 'Both'], [1, 'Rows'], [2, 'Columns']], () => P.stripeDir, v => { if (P.stripeDir === v) return; P.stripeDir = v; invalidate(0); commit('Stripes: ' + ['rows and columns', 'rows', 'columns'][v]); })); r.title = 'Rows removes horizontal lines, Columns vertical ones'; b.appendChild(r); }
 
   b = section('lens', 'Lens corrections', { home: 'r:develop', short: 'Lens', glOnly: true, shut: true, keys: ['lensDist', 'lensVig', 'defringeP', 'defringeG'], reset: () => resetKeys(SEC.lens.keys, 'Lens corrections') });
   b.appendChild(sub('Profile, by hand')); b.appendChild(pslider('lensDist', { name: 'Lens distortion' })); b.appendChild(pslider('lensVig', { name: 'Lens vignetting' }));
@@ -4641,7 +4830,7 @@ function buildMasks() {
   const bw = el('div'); [['size', 'Brush size', 1, 60], ['feather', 'Brush feather', 0, 100], ['flow', 'Flow', 5, 100]].forEach(([k, l, a, z]) => bw.appendChild(slider({ id: 'brush-' + k, label: l, min: a, max: z, def: -1, get: () => S.brush[k], set: v => { S.brush[k] = v; } }))); ed.appendChild(bw);
   ed.appendChild(ms('opacity', 'Amount', 0, 100, 100, 'amount'));
   ed.appendChild(sub('Adjust inside the mask'));
-  const AR = { exposure: [-4, 4, 0.01, 2], blur: [0, 100, 1, 0], noise: [0, 100, 1, 0] }, ML = { hue: 'Hue', noise: 'Noise', sharpen: 'Sharpness', blur: 'Blur' };
+  const AR = { exposure: [-4, 4, 0.01, 2], blur: [0, 100, 1, 0], noise: [0, 100, 1, 0], moire: [0, 100, 1, 0] }, ML = { hue: 'Hue', noise: 'Noise', moire: 'Moiré', sharpen: 'Sharpness', blur: 'Blur' };
   const adjWrap = el('div'); ed.appendChild(adjWrap); const compNote = el('p', 'note'); ed.appendChild(compNote);
   MASK_ADJ.forEach(k => { const r = AR[k] || [-100, 100, 1, 0]; adjWrap.appendChild(slider(Object.assign({ id: 'madj-' + k, label: ML[k] || NAMES[k], name: 'Mask ' + (ML[k] || NAMES[k]).toLowerCase(), min: r[0], max: r[1], step: r[2], dec: r[3], get: () => selMask() ? selMask().adj[k] : 0, set: v => { const m = selMask(); if (m) { m.adj[k] = v; invalidate(1); } }, grad: k === 'temp' ? 'linear-gradient(90deg,#3c66b0,#8a8a8a 50%,#c79a3a)' : k === 'tint' ? 'linear-gradient(90deg,#3f9a4c,#8a8a8a 50%,#b44aa6)' : null }, hold))); });
   // mask arithmetic: a mask can add to, subtract from, or intersect the mask above it
@@ -6579,7 +6768,7 @@ function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 function makeTools(log) {
   let chain = Promise.resolve();
@@ -6587,7 +6776,7 @@ function makeTools(log) {
   const done = async (label, target, ms) => { log(label); if (target) await tweenTo(target, ms || 520); syncAll(); invalidate(0); commit('Claude: ' + label); };
   const adjIn = (src, lim) => { const out = {}; for (const k in src) { if (!(k in lim)) continue; const v = Number(src[k]); if (!Number.isFinite(v)) continue; out[k] = clamp(v, lim[k][0], lim[k][1]); } return out; };
   const scal = {}; for (const k in DEF) if (typeof DEF[k] === 'number') scal[k] = rangeOf(k);
-  const madj = {}; MASK_ADJ.forEach(k => { madj[k] = k === 'exposure' ? [-4, 4] : [-100, 100]; });
+  const madj = {}; MASK_ADJ.forEach(k => { madj[k] = k === 'exposure' ? [-4, 4] : k === 'moire' || k === 'noise' || k === 'blur' ? [0, 100] : [-100, 100]; });
   const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
   const short = o => Object.entries(o).slice(0, 5).map(([k, v]) => (NAMES[k] || k) + ' ' + (v > 0 ? '+' : '') + (Math.abs(v) < 10 && v % 1 ? v.toFixed(2) : Math.round(v))).join(', ') + (Object.keys(o).length > 5 ? ' …' : '');
   return [
@@ -6605,6 +6794,19 @@ function makeTools(log) {
         if (!r) return { applied: { strength: P.impulse, window: win }, note: GL ? 'set; this photo (camera RAW, float source) is not cleaned by this tool' : 'needs WebGL2' };
         return { applied: { strength: P.impulse, window: win }, pixels_restored: r.n, percent_of_pixels: +(r.n / (r.w * r.h) * 100).toFixed(3), size: [r.w, r.h], ms: r.ms };
       }) },
+    { name: 'remove_moire', description: 'Removes colour moiré: rainbow bands, waves and blotches of false colour where a fine pattern (fabric, a screen, a fence, feathers) beats against the sensor. Colour is refitted to follow lightness, so colour that swings without a matching change in lightness is replaced; lightness and detail are untouched. strength 0..100 (0 turns it off; 40 to 60 suits most moiré; high values also flatten fine colour texture). Moiré is usually local: for one area, add a mask (add_mask or select_region) with adjustments { moire: 80 } instead, which works at full strength inside the mask.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Moiré ' + s : 'Moiré off', { moire: s }); return { applied: { strength: s }, note: s > 0 ? 'check with get_preview, zoomed into the patterned area (crop or a large long_edge)' : undefined }; }) },
+    { name: 'remove_stripe_noise', description: 'Removes stripe and banding noise: fine horizontal and/or vertical lines (fixed-pattern noise) that show in dark, high-ISO or long-exposure shots once they are brightened. Each row (or column) offset is estimated robustly from the pixels beside it, ignoring edges and texture, then subtracted; the estimate is shrunk by its own uncertainty, so a clean photo is left as it is. strength 0..100 (0 turns it off; 50 is a sound start; higher accepts stronger lines and more textured areas as evidence), direction both (default), rows (horizontal lines) or columns (vertical lines). Returns the offsets found, in 8-bit levels.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, direction: { type: 'string', enum: ['both', 'rows', 'columns'] } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : P.stripeDir;
+        P.stripes = s; P.stripeDir = dir; const dname = ['both', 'rows', 'columns'][dir];
+        if (s > 0) { await impulseReady(S.cur, P); deblockSrc(S.cur, P); }
+        await done(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        const st = S.cur.stp;
+        if (!st || !st.out.stats) return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
+        return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
+      }) },
     { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
       execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: P.curve[ch] }; }) },
     { name: 'set_color_mixer', description: 'Adjusts one colour band: hue shift, saturation and luminance, each -100..100. band is one of red, orange, yellow, green, aqua, blue, purple, magenta. Skin lives mostly in orange.', inputSchema: { type: 'object', properties: { band: { type: 'string' }, hue: { type: 'number' }, saturation: { type: 'number' }, luminance: { type: 'number' } }, required: ['band'] },
@@ -6613,7 +6815,7 @@ function makeTools(log) {
       execute: q(async i => { const g = JSON.parse(JSON.stringify(P.grade)); for (const [a, z] of [['shadows', 'sh'], ['midtones', 'mid'], ['highlights', 'hi']]) if (i[a] && typeof i[a] === 'object') g[z] = [((num(i[a].hue, -720, 720, g[z][0]) % 360) + 360) % 360, num(i[a].saturation, 0, 100, g[z][1]), num(i[a].luminance, -100, 100, g[z][2])]; g.blend = num(i.blending, 0, 100, g.blend); g.balance = num(i.balance, -100, 100, g.balance); await done('Colour grading', { grade: g }); return { applied: g }; }) },
     { name: 'apply_look', description: 'Applies a look (a recipe plus colour response) at a strength 0..100. Looks: ' + LOOKS.filter(l => !l.legacy).map(l => l.id + (l.tag ? ' (' + l.tag + ')' : '')).join(', ') + '.', inputSchema: { type: 'object', properties: { look: { type: 'string' }, strength: { type: 'number' } }, required: ['look'] },
       execute: q(async i => { const L = LOOKS.find(l => l.id === String(i.look).toLowerCase() || l.name.toLowerCase() === String(i.look).toLowerCase()); if (!L) throw new Error('unknown look; use one of ' + LOOKS.filter(l => !l.legacy).map(l => l.id).join(', ')); P.look = L.id; const a = num(i.strength, 0, 100, 100); await done('Look ' + L.name + ' ' + Math.round(a) + '%', { lookAmt: a }); return { applied: { look: L.id, strength: a } }; }) },
-    { name: 'add_mask', description: 'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100).',
+    { name: 'add_mask', description: 'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
       inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['sky', 'subject', 'linear', 'radial', 'luminance', 'color'] }, name: { type: 'string' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, center: { type: 'array', items: { type: 'number' } }, radius: { type: 'array', items: { type: 'number' } }, feather: { type: 'number' }, range_from: { type: 'number' }, range_to: { type: 'number' }, color: { type: 'string' }, tolerance: { type: 'number' }, invert: { type: 'boolean' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } } }, required: ['type'] },
       execute: q(async i => {
         if (!GL) throw new Error('masks are unavailable in this browser');
@@ -6793,7 +6995,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
   const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
   // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
-  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, imp: null, impQ: null }) : img;
+  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null }) : img;
   await impulseReady(srcImg, p);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
@@ -6811,7 +7013,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeImpulse(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
   return cv;
 }
 
@@ -8197,9 +8399,9 @@ function wire() {
   if (GL) {
     E.onlost = () => { busy(true, 'The graphics context was lost. Restoring…', 0); };
     E.onrestored = () => {
-      drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
+      drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
       uploaded = []; lutKey = ''; lastPipeKey = '';
-      for (const img of S.imgs) { if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
+      for (const img of S.imgs) { img.dbk = img.stp = img.imp = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
       busy(false); invalidate(0); if (S.cur.kind === 'demo') upgradeDemo(S.cur);
     };
   }

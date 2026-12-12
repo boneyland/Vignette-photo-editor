@@ -30,6 +30,48 @@ function png(w, h, rgb) {
     b[i] = 120 + 60 * t; b[i + 1] = 100 + 40 * (x / w); b[i + 2] = 90 + 50 * (y / h);
     if (rnd() < 0.1) { b[i] = b[i + 1] = b[i + 2] = rnd() < 0.5 ? 0 : 255; noisy++; } }
   fs.writeFileSync(PHOTOS + '/specks.png', png(w, h, b)); globalThis.SPECKS = noisy / (w * h); }
+
+// synthetic photos with a known clean version (under truth/), for remove_moire and remove_stripe_noise
+const srgb8 = v => Math.max(0, Math.min(255, Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(Math.max(v, 0), 1 / 2.4) - 0.055) * 255)));
+const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+const fromLab = (L, a, b) => { const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.2914855480 * b) ** 3;
+  return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]; };
+const toLab = (r, g, b) => { const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]; };
+fs.mkdirSync(PHOTOS + '/truth');
+// moiré: a scene with real colour edges and a woven grey-blue fabric (fine lightness texture) in the box MOIRE_BOX;
+// on the fabric, rainbow colour waves whose period drifts from about 7 to 18 px
+globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
+{ const w = 1024, h = 768, clean = Buffer.alloc(w * h * 3), moir = Buffer.alloc(w * h * 3), [bx0, by0, bx1, by1] = MOIRE_BOX;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x / w, v = y / h, i = (y * w + x) * 3; let L = 0.45 + 0.25 * v, a = 0.02, b = -0.03;
+    if (u < 0.22) { a = 0.12; b = 0.06; L = 0.55; }                       // a red panel
+    else if (u < 0.26) { a = -0.08; b = 0.09; L = 0.7; }                  // a green stripe beside it
+    if (v > 0.86) { a = 0.03 * Math.sin(u * 40); b = 0.05; L = 0.5 + 0.1 * Math.sin(u * 12); }   // colourful ground
+    const fab = u > bx0 && u < bx1 && v > by0 && v < by1;
+    if (fab) { L = 0.52 + 0.05 * Math.sin(x * 1.9) * Math.sin(y * 2.1); a = -0.01; b = -0.04; }
+    const c = fromLab(L, a, b); clean[i] = srgb8(c[0]); clean[i + 1] = srgb8(c[1]); clean[i + 2] = srgb8(c[2]);
+    let am = a, bm = b;
+    if (fab) { const per = 7 + 11 * (u - bx0) / (bx1 - bx0), ph = 2 * Math.PI * (x * 0.8 + y * 0.6) / per + 3 * Math.sin(y / 60), A = 0.06;
+      am += A * Math.cos(ph); bm += A * Math.sin(ph); }
+    const d = fromLab(L, am, bm); moir[i] = srgb8(d[0]); moir[i + 1] = srgb8(d[1]); moir[i + 2] = srgb8(d[2]);
+  }
+  fs.writeFileSync(PHOTOS + '/moire.png', png(w, h, moir)); fs.writeFileSync(PHOTOS + '/truth/moire.png', png(w, h, clean)); }
+// stripes: a dark, noisy frame (a gradient, a bright horizontal bar and a vertical post as real lines, a textured patch)
+// with row offsets (random, plus bands 8 rows wide) and column offsets, as an underexposed high-ISO shot has
+{ const w = 1024, h = 768, clean = Buffer.alloc(w * h * 3), str = Buffer.alloc(w * h * 3); let sd = 11;
+  const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296, gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
+  const ro = Float32Array.from({ length: h }, (_, y) => 1.6 * gauss() + (Math.floor(y / 8) % 9 === 4 ? 2.5 : 0)), co = Float32Array.from({ length: w }, () => 1.2 * gauss());
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x / w, v = y / h, i = (y * w + x) * 3;
+    let base = 22 + 18 * u + 10 * v;
+    if (v > 0.45 && v < 0.5) base = 120;                                   // a lit horizontal bar
+    if (u > 0.7 && u < 0.72) base = 90;                                    // a vertical post
+    if (u < 0.25 && v > 0.6) base += 12 * Math.sin(x * 0.7) * Math.sin(y * 0.9);   // texture
+    const n = 3 * gauss();
+    for (let c = 0; c < 3; c++) { const t = base * [1, 0.95, 1.1][c] + n + gauss(); clean[i + c] = Math.max(0, Math.min(255, Math.round(t))); str[i + c] = Math.max(0, Math.min(255, Math.round(t + ro[y] + co[x]))); }
+  }
+  fs.writeFileSync(PHOTOS + '/stripes.png', png(w, h, str)); fs.writeFileSync(PHOTOS + '/truth/stripes.png', png(w, h, clean)); }
 const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -74,7 +116,7 @@ async function runSuite(name) {
 
     let names = [];
     for (let i = 0; i < 60; i++) { const t = await client.listTools(); names = t.tools.map(x => x.name); if (names.includes('open_photo')) break; await sleep(500); }
-    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise'].every(n => names.includes(n)), names.join(','));
+    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise'].every(n => names.includes(n)), names.join(','));
 
     const call = async (name, args) => { const r = await client.callTool({ name, arguments: args || {} }); const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' '); return { r, t }; };
 
@@ -127,6 +169,22 @@ async function runSuite(name) {
       if (a.length !== b.length) return 100; let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) > 6 || Math.abs(a[i + 1] - b[i + 1]) > 6 || Math.abs(a[i + 2] - b[i + 2]) > 6) n++; return n / (a.length / 4) * 100;
     });
     check('unedited full-size render matches the photo', blur < 0.5, blur.toFixed(3) + '% of pixels differ');
+    // the view as shown: with Before on or off (Space), and how far two such screenshots are apart (mean levels)
+    const shot = async on => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); document.activeElement && document.activeElement.blur(); });
+      if (await page.evaluate(() => document.querySelector('#b-before').classList.contains('on')) !== on) await page.keyboard.press(' '); await sleep(700);
+      await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b')) l.style.visibility = 'hidden'; });   // the Before / After labels are not the photo
+      return (await page.locator('#view').screenshot()).toString('base64'); };
+    const diff = (a, b) => page.evaluate(async ([a, b]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
+      const p = await px(a), q = await px(b); let d = 0, n = 0; for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3) }; }, [a, b]);
+    // an unedited photo looks the same in Before and After, zoomed out and at 100% (Before was mipmapped in linear light, so specks looked different)
+    const vb = await page.locator('#view').boundingBox();
+    for (const z of ['fit', 'one', 'in', 'out']) {   // Fit, 100%, and two zooms in between (a full-size frame shown smaller, so mipmapped)
+      await page.evaluate(z => document.querySelector(z === 'one' || z === 'in' ? '#b-one' : '#b-fit').click(), z); await sleep(400);
+      if (z === 'in' || z === 'out') { await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2); await page.mouse.wheel(0, z === 'in' ? -300 : -120); await sleep(500); }
+      const zl = await page.evaluate(() => document.querySelector('#zoomv').textContent);
+      const a = await shot(false), b = await shot(true); await shot(false); const d = await diff(a, b);
+      check('unedited: Before and After look the same at ' + zl, d.mean < 0.6 && d.over2_pct < 0.5, JSON.stringify(d)); }
+    await page.evaluate(() => { document.querySelector('#b-fit').click(); window.__vignetteAgent.setInstant(false); });
     x = await call('remove_impulse_noise', { strength: 50, window: 3 });
     jr = {}; try { jr = JSON.parse(x.t); } catch (e) {}
     const want = globalThis.SPECKS * 100;
@@ -143,6 +201,83 @@ async function runSuite(name) {
     });
     check('preview shows the cleaned photo', specks < 0.2, specks.toFixed(3) + '% near-black or near-white pixels');
 
+
+    // Before shows the untouched photo, with or without the source clean-ups (it used to show the cleaned copy)
+    { 
+      await call('remove_stripe_noise', { strength: 60 });
+      const b1 = await shot(true), a1 = await shot(false);
+      await call('remove_impulse_noise', { strength: 0 }); await call('remove_stripe_noise', { strength: 0 });
+      const b0 = await shot(true); await shot(false); await page.evaluate(() => window.__vignetteAgent.setInstant(false));
+      const dB = (await diff(b1, b0)).mean, dA = (await diff(a1, b0)).mean;
+      check('Before shows the original, not the cleaned photo', dB < 0.5 && dA > 3, `Before with and without salt-and-pepper and stripe removal differs by ${dB.toFixed(3)} levels; the cleaned After differs from Before by ${dA.toFixed(2)}`); }
+
+    // ---- moiré and stripes: measured against the clean versions of the synthetic photos ----
+    // q(): renders the open photo at full size and compares it with truth/<name>.png and with the photo as it came in:
+    // OKLab chroma and lightness error (x100) inside and outside a box, and the row and column stripe energy
+    const q = (name, box) => page.evaluate(async ([name, box]) => {
+      const px = async b => { const bm = await createImageBitmap(b), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(0, 0, bm.width, bm.height).data, bm.width, bm.height]; };
+      const [T, w, h] = await px(await (await fetch('photos/truth/' + name + '.png')).blob()), [I] = await px(await (await fetch('photos/' + name + '.png')).blob());
+      const [R] = await px((await window.__vignetteAgent.render({ fmt: 'png', sharp: 0, frame: false, exif: false })).blob);
+      const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      const lab = (d, i) => { const r = lin(d[i]), g = lin(d[i + 1]), b = lin(d[i + 2]), l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+        return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]; };
+      const acc = () => ({ c: 0, l: 0, n: 0, moved: 0 }), A = { in: acc(), out: acc() }, rowE = new Float64Array(h), colE = new Float64Array(w); let se = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4, t = lab(T, i), r = lab(R, i), inb = box && x >= box[0] * w && x < box[2] * w && y >= box[1] * h && y < box[3] * h, a = A[inb ? 'in' : 'out'];
+        a.c += Math.hypot(r[1] - t[1], r[2] - t[2]) * 100; a.l += Math.abs(r[0] - t[0]) * 100; a.n++;
+        if (Math.abs(R[i] - I[i]) > 2 || Math.abs(R[i + 1] - I[i + 1]) > 2 || Math.abs(R[i + 2] - I[i + 2]) > 2) a.moved++;
+        const e = (R[i] + R[i + 1] + R[i + 2] - T[i] - T[i + 1] - T[i + 2]) / 3; rowE[y] += e / w; colE[x] += e / h; se += e * e;
+      }
+      const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length), f = a => ({ chroma_err: +(a.c / a.n).toFixed(3), light_err: +(a.l / a.n).toFixed(3), moved_pct: +(a.moved / a.n * 100).toFixed(2) });
+      return { in: f(A.in), out: f(A.out), row_rms: +rms(rowE).toFixed(3), col_rms: +rms(colE).toFixed(3), psnr: +(10 * Math.log10(255 * 255 / (se / (w * h)))).toFixed(2) };
+    }, [name, box]);
+    const jp = t => { try { return JSON.parse(t); } catch (e) { return {}; } };
+
+    // clean photo: both tools at their usual strength leave it essentially as it was
+    x = await call('open_photo', { path: 'trip/field.png' });
+    const cleanMoved = async () => page.evaluate(async () => {
+      const px = async b => { const bm = await createImageBitmap(b), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
+      const a = await px((await window.__vignetteAgent.render({ fmt: 'png', sharp: 0, frame: false, exif: false })).blob); window.__ref = window.__ref || a;
+      const r = window.__ref; let n = 0, s = 0; for (let i = 0; i < a.length; i += 4) { const d = Math.max(Math.abs(a[i] - r[i]), Math.abs(a[i + 1] - r[i + 1]), Math.abs(a[i + 2] - r[i + 2])); s += d; if (d > 2) n++; }
+      return { moved_pct: +(n / (a.length / 4) * 100).toFixed(3), mean_abs: +(s / (a.length / 4)).toFixed(3) };
+    });
+    await page.evaluate(() => { window.__ref = null; }); await cleanMoved();
+    x = await call('remove_moire', { strength: 50 }); const cm = await cleanMoved();
+    check('remove_moire leaves a clean photo almost untouched', !x.r.isError && cm.moved_pct < 2, JSON.stringify(cm));
+    x = await call('remove_moire', { strength: 0 });
+    x = await call('remove_stripe_noise', { strength: 50 }); const cs = await cleanMoved(), jcs = jp(x.t);
+    check('remove_stripe_noise leaves a clean photo almost untouched', !x.r.isError && cs.moved_pct < 1, JSON.stringify(cs) + ' ' + x.t.slice(0, 200));
+    x = await call('remove_stripe_noise', { strength: 0 });
+
+    // moiré, globally
+    x = await call('open_photo', { path: 'moire.png' });
+    const m0 = await q('moire', MOIRE_BOX);
+    x = await call('remove_moire', { strength: 60 });
+    const m1 = await q('moire', MOIRE_BOX);
+    check('remove_moire takes the colour waves out', !x.r.isError && m1.in.chroma_err < m0.in.chroma_err * 0.35 && m1.in.light_err < 1.0,
+      `fabric chroma error ${m0.in.chroma_err} > ${m1.in.chroma_err} (${(100 - m1.in.chroma_err / m0.in.chroma_err * 100).toFixed(0)}% less), lightness error ${m0.in.light_err} > ${m1.in.light_err}`);
+    check('remove_moire keeps real colour edges', m1.out.chroma_err < m0.out.chroma_err + 0.4 && m1.out.moved_pct < 3, `outside the fabric: chroma error ${m0.out.chroma_err} > ${m1.out.chroma_err}, ${m1.out.moved_pct}% of pixels moved`);
+    x = await call('get_photo_state');
+    check('moiré setting shows in the photo state', /"moire":60/.test(x.t), x.t.slice(0, 160));
+    // moiré, painted in with a mask over the fabric only
+    x = await call('remove_moire', { strength: 0 });
+    x = await call('add_mask', { type: 'radial', name: 'Fabric', center: [0.575, 0.525], radius: [0.55, 0.33], feather: 10, adjustments: { moire: 100 } });
+    const m2 = await q('moire', MOIRE_BOX);
+    check('a mask with moire removes it locally', !x.r.isError && m2.in.chroma_err < m0.in.chroma_err * 0.5 && m2.out.moved_pct < 3,
+      `fabric chroma error ${m0.in.chroma_err} > ${m2.in.chroma_err}, outside ${m2.out.moved_pct}% of pixels moved`);
+
+    // stripes
+    x = await call('open_photo', { path: 'stripes.png' });
+    const s0 = await q('stripes', [0, 0.44, 1, 0.51]);
+    x = await call('remove_stripe_noise', { strength: 50 }); const js = jp(x.t);
+    const s1 = await q('stripes', [0, 0.44, 1, 0.51]);
+    check('remove_stripe_noise removes row and column offsets', !x.r.isError && s1.row_rms < s0.row_rms * 0.45 && s1.col_rms < s0.col_rms * 0.45 && s1.psnr > s0.psnr + 3,
+      `row stripes ${s0.row_rms} > ${s1.row_rms}, column ${s0.col_rms} > ${s1.col_rms} levels rms; PSNR ${s0.psnr} > ${s1.psnr} dB; ${js.ms} ms; found ${JSON.stringify({ rows: js.rows, columns: js.columns })}`);
+    check('remove_stripe_noise keeps the real lines', s1.in.light_err < s0.in.light_err + 0.3, `on the lit bar: lightness error ${s0.in.light_err} > ${s1.in.light_err}`);
+    x = await call('remove_stripe_noise', { strength: 50, direction: 'rows' }); const s2 = await q('stripes'); const jr2 = jp(x.t);
+    check('remove_stripe_noise rows only', !x.r.isError && s2.row_rms < s0.row_rms * 0.45 && s2.col_rms > s0.col_rms * 0.7 && jr2.rows && !jr2.columns, `rows ${s2.row_rms}, columns ${s2.col_rms} (untouched ${s0.col_rms})`);
+    x = await call('remove_stripe_noise', { strength: 0 });
+    x = await call('open_photo', { path: 'specks.png' });
     // 100% must stay selectable when it is within a hair of Fit (it used to snap back to Fit and stick there)
     { const vp = page.viewportSize(); await page.setViewportSize({ width: 2200, height: 1400 }); await sleep(300);
       const v0 = await page.evaluate(() => { const v = document.querySelector('#view'); return [v.clientWidth, v.clientHeight]; });
