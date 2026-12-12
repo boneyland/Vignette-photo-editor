@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node serve.mjs",
     "relay": "webmcp-local-relay --widget-origin http://localhost:8080,http://127.0.0.1:8080",
-    "test": "node tests/agent-e2e.mjs"
+    "test": "node tests/agent-e2e.mjs",
+    "test:impulse": "node tests/impulse.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",

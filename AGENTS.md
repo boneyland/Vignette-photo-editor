@@ -46,6 +46,7 @@ Requirements: Node 18 or later, and Chrome, Edge, Opera or another Chromium brow
 | `set_adjustments`, `set_tone_curve`, `set_color_mixer`, `set_color_grading`, `apply_look` | Global edits |
 | `add_mask`, `select_region`, `update_mask` | Local edits (sky, subject, gradients, a selected object) |
 | `set_geometry` | Crop aspect and straighten |
+| `remove_impulse_noise` | Removes salt-and-pepper specks, dead and hot pixels (median + MAD detector; only outliers are replaced) |
 | `export_photo` | Full-quality JPEG, PNG or WebP into the exports folder |
 
 The relay also adds `webmcp_list_sources`, `webmcp_list_tools`, `webmcp_call_tool` and `webmcp_open_page`.
@@ -75,4 +76,4 @@ npm test
 ```
 
 This runs a headless Chrome on the editor, connects an MCP client through the relay, and checks every tool,
-including that preview images come through. Set `CHROME=/path/to/chrome` if Chrome is not at `/usr/bin/google-chrome`.
+including that preview images come through. `npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser). Set `CHROME=/path/to/chrome` if Chrome is not at `/usr/bin/google-chrome`.

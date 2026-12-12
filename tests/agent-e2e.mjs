@@ -12,6 +12,21 @@ const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-e2e-')), PHOTOS = TMP + '/photos', EXPORTS = TMP + '/exports';
 fs.mkdirSync(PHOTOS + '/trip', { recursive: true }); fs.mkdirSync(EXPORTS);
 fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/trip/field.png');
+// a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
+import zlib from 'node:zlib';
+function png(w, h, rgb) {
+  const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = b => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (~c) >>> 0; };
+  const chunk = (t, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(t), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
+  const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) rgb.copy(raw, y * (w * 3 + 1) + 1, y * w * 3, (y + 1) * w * 3);
+  const hd = Buffer.alloc(13); hd.writeUInt32BE(w, 0); hd.writeUInt32BE(h, 4); hd[8] = 8; hd[9] = 2;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', hd), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+{ const w = 1200, h = 900, b = Buffer.alloc(w * h * 3); let sd = 3; const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296; let noisy = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3, t = Math.sin(x * 0.05) * Math.cos(y * 0.04);
+    b[i] = 120 + 60 * t; b[i + 1] = 100 + 40 * (x / w); b[i + 2] = 90 + 50 * (y / h);
+    if (rnd() < 0.1) { b[i] = b[i + 1] = b[i + 2] = rnd() < 0.5 ? 0 : 255; noisy++; } }
+  fs.writeFileSync(PHOTOS + '/specks.png', png(w, h, b)); globalThis.SPECKS = noisy / (w * h); }
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
@@ -34,7 +49,7 @@ console.log('crossOriginIsolated:', iso, ' webgl2:', await page.evaluate(() => !
 
 let names = [];
 for (let i = 0; i < 60; i++) { const t = await client.listTools(); names = t.tools.map(x => x.name); if (names.includes('open_photo')) break; await sleep(500); }
-check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask'].every(n => names.includes(n)), names.join(','));
+check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise'].every(n => names.includes(n)), names.join(','));
 
 const call = async (name, args) => { const r = await client.callTool({ name, arguments: args || {} }); const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' '); return { r, t }; };
 
@@ -72,6 +87,30 @@ const saved = /"saved":"([^"]+)"/.exec(x.t);
 check('export_photo writes a file', !!saved && fs.existsSync(EXPORTS + '/' + saved[1]) && fs.statSync(EXPORTS + '/' + saved[1]).size > 1000, x.t.slice(0, 200));
 x = await call('export_photo', { name: 'field-edit', format: 'jpg' });
 check('export_photo never overwrites', /field-edit \(1\)\.jpg/.test(x.t), x.t.slice(0, 120));
+
+// impulse noise: a clean photo is barely touched, a speckled one is restored, and the preview waits for it
+x = await call('remove_impulse_noise', { strength: 50 });
+let jr = {}; try { jr = JSON.parse(x.t); } catch (e) {}
+check('remove_impulse_noise leaves a clean photo almost untouched', !x.r.isError && jr.percent_of_pixels < 1, x.t.slice(0, 200));
+x = await call('remove_impulse_noise', { strength: 0 });
+x = await call('open_photo', { path: 'specks.png' });
+check('open_photo (speckled)', !x.r.isError, x.t.slice(0, 120));
+x = await call('remove_impulse_noise', { strength: 50, window: 3 });
+jr = {}; try { jr = JSON.parse(x.t); } catch (e) {}
+const want = globalThis.SPECKS * 100;
+check('remove_impulse_noise restores the specks', !x.r.isError && Math.abs(jr.percent_of_pixels - want) < 2, `${jr.percent_of_pixels}% restored (noise ${want.toFixed(1)}%), ${jr.ms} ms at ${jr.size}`);
+x = await call('get_photo_state');
+check('impulse setting shows in the photo state', /"impulse":50/.test(x.t), x.t.slice(0, 160));
+x = await call('remove_impulse_noise', { strength: 70, window: 5 });
+jr = {}; try { jr = JSON.parse(x.t); } catch (e) {}
+check('remove_impulse_noise 5x5', !x.r.isError && jr.pixels_restored > 0, `${jr.percent_of_pixels}% restored, ${jr.ms} ms`);
+// the rendered preview has no black or white specks left (a speckled render would have ~5% of each)
+const specks = await page.evaluate(async () => {
+  const b = await window.__vignetteAgent.preview(1200), bm = await createImageBitmap(b), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+  const d = g.getImageData(0, 0, bm.width, bm.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) { const s = d[i] + d[i + 1] + d[i + 2]; if (s < 30 || s > 735) n++; } return n / (d.length / 4) * 100;
+});
+check('preview shows the cleaned photo', specks < 0.2, specks.toFixed(3) + '% near-black or near-white pixels');
+x = await call('open_photo', { path: 'trip/field.png' });
 
 // a hidden tab gets no animation frames: the tools must still finish
 const hidden = await browser.newPage(); await hidden.goto('about:blank'); await hidden.bringToFront();

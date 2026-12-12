@@ -2383,7 +2383,7 @@ const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'bl
 const DEF = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0,
+  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3,
   lensDist: 0, lensVig: 0, defringeP: 0, defringeG: 0,
   pcHi: 0, pcLi: 0, pcDa: 0, pcSh: 0, pcS1: 25, pcS2: 50, pcS3: 75,
   vignette: 0, vigMid: 50, vigRound: 0, vigFeather: 50, grain: 0, grainSize: 25, grainRough: 50, ca: 0, halation: 0, bloom: 0,
@@ -2401,7 +2401,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -2413,7 +2413,7 @@ const NAMES = {
   exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
-  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction',
+  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -3345,7 +3345,7 @@ function closeImage(img, quiet) {
     if (!quiet) renderStrip(); return;
   }
   if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); if (GL && img.src) E.freeTex(img.src.tex);
+  S.imgs.splice(i, 1); freeDeblock(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
@@ -3365,7 +3365,7 @@ function selectImage(img) {
 }
 
 // ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
@@ -3418,18 +3418,186 @@ function ensureTrans(img) {
 }
 let transSeq = 0;
 const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || (lookById(p.look).adj || {}).dehaze;
-// the source the pipeline starts from: the photo itself, or its cleaned copy (JPEG blocks and ringing, sharpening halos),
+// Impulse (salt-and-pepper / random-valued) noise removal: a local median + MAD detector, then only the flagged
+// pixels are restored from the median of their clean neighbours (the window grows when it has none).
+// After "Impulse noise removal via local statistical analysis and vectorized matrix processing" (Frontiers in
+// Applied Mathematics and Statistics, 2026), detection path C (MAD). Self-contained: it also runs in a worker.
+// px: RGBA bytes, changed in place. k: threshold in robust sigmas (1.4826 * MAD). R: window radius, 1 (3x3) or 2 (5x5).
+// Only rows r0..r1 are restored (a strip with a halo, for parallel workers). Returns the number of pixels restored.
+function impulseDenoise(px, w, h, k, R, r0, r1) {
+  if (r0 == null) { r0 = 0; r1 = h; }
+  const n = w * h, side = 2 * R + 1, cap = side * side;
+  const flag = new Uint8Array(n);
+  const v = new Int32Array(cap), d = new Int32Array(cap);
+  const S0 = 4;                       // sigma floor in 8-bit levels: flat areas measure MAD 0
+  // the median of a[0..m) (lower middle when m is even), by Wirth's selection; reorders a
+  const med = (a, m) => {
+    const kk = (m - 1) >> 1; let l = 0, r = m - 1;
+    while (l < r) {
+      const x = a[kk]; let i = l, j = r;
+      do { while (a[i] < x) i++; while (x < a[j]) j--; if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; } } while (i <= j);
+      if (j < kk) l = i; if (kk < i) r = j;
+    }
+    return a[kk];
+  };
+  const xs = new Int32Array(w + 2 * R), ys = new Int32Array(h + 2 * R);   // clamped coordinates, offset by R
+  for (let i = -R; i < w + R; i++) xs[i + R] = (i < 0 ? 0 : i >= w ? w - 1 : i) * 4;
+  for (let i = -R; i < h + R; i++) ys[i + R] = (i < 0 ? 0 : i >= h ? h - 1 : i) * w * 4;
+  const xs2 = new Int32Array(w + 4), ys2 = new Int32Array(h + 4);
+  for (let i = -2; i < w + 2; i++) xs2[i + 2] = (i < 0 ? 0 : i >= w ? w - 1 : i) * 4;
+  for (let i = -2; i < h + 2; i++) ys2[i + 2] = (i < 0 ? 0 : i >= h ? h - 1 : i) * w * 4;
+  const w4 = w * 4, kExt = 0.5 * k, QT = Math.max(3, Math.round(k * 1.5));
+  // 1. detection, channel by channel; a pixel is noise when any of its channels is
+  for (let c = 0; c < 3; c++) {
+    for (let y = 0; y < h; y++) {
+      const row = y * w * 4;
+      for (let x = 0; x < w; x++) {
+        const i = y * w + x; if (flag[i]) continue;
+        const cx = px[row + x * 4 + c], ext = cx === 0 || cx === 255;
+        // quick accept: at least two of the 4 nearest neighbours agree with the centre; an impulse rarely has even one
+        if (!ext) {
+          const o = row + x * 4 + c, inner = x > 0 && x < w - 1 && y > 0 && y < h - 1;
+          let t = (inner ? px[o - 4] : px[row + xs[x - 1 + R] + c]) - cx, a = (t <= QT && t >= -QT) ? 1 : 0;
+          t = (inner ? px[o + 4] : px[row + xs[x + 1 + R] + c]) - cx; if (t <= QT && t >= -QT) a++;
+          t = (inner ? px[o - w4] : px[ys[y - 1 + R] + x * 4 + c]) - cx; if (t <= QT && t >= -QT) a++;
+          if (a < 2) { t = (inner ? px[o + w4] : px[ys[y + 1 + R] + x * 4 + c]) - cx; if (t <= QT && t >= -QT) a++; }
+          if (a >= 2) continue;
+        }
+        // statistics from the window's non-extreme values: salt and pepper must not drag the median
+        let m = 0, same = 0;
+        if (ext) {                                       // a clipped area (blown sky, black shadow), not an impulse?
+          for (let dy = -2; dy <= 2; dy++) { const ro = ys2[y + dy + 2]; for (let dx = -2; dx <= 2; dx++) if ((dx || dy) && px[ro + xs2[x + dx + 2] + c] === cx) same++; }
+          if (same >= 12) continue;
+        }
+        for (let dy = -R; dy <= R; dy++) {
+          const ro = ys[y + dy + R];
+          for (let dx = -R; dx <= R; dx++) {
+            const t = px[ro + xs[x + dx + R] + c];
+            if (t !== 0 && t !== 255) v[m++] = t;
+          }
+        }
+        if (ext) {
+          if (!m) { flag[i] = 1; continue; }
+        } else if (m < 3) continue;                     // too little to judge
+        const md = med(v, m), dev = cx > md ? cx - md : md - cx, kt = ext ? kExt : k;
+        if (dev <= kt * S0) continue;                   // within the floor: never noise
+        for (let j = 0; j < m; j++) { const t = v[j] - md; d[j] = t < 0 ? -t : t; }
+        let s = 1.4826 * med(d, m); if (s < S0) s = S0;
+        if (dev > kt * s) flag[i] = 1;
+      }
+    }
+  }
+  // 2. restoration: each flagged pixel takes the per-channel median of its unflagged neighbours
+  const RMAX = 6, big = new Int32Array((2 * RMAX + 1) ** 2), gb = new Int32Array((2 * RMAX + 1) ** 2), bb = new Int32Array((2 * RMAX + 1) ** 2);
+  const out = new Uint8Array((r1 - r0) * w * 3), fixed = new Int32Array((r1 - r0) * w); let nf = 0;
+  for (let y = r0; y < r1; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (!flag[i]) continue;
+    for (let r = R; r <= RMAX; r++) {
+      let m = 0;
+      const y0 = y - r < 0 ? 0 : y - r, y1 = y + r >= h ? h - 1 : y + r, x0 = x - r < 0 ? 0 : x - r, x1 = x + r >= w ? w - 1 : x + r;
+      for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) {
+        const j = yy * w + xx; if (flag[j]) continue;
+        const o = j * 4; big[m] = px[o]; gb[m] = px[o + 1]; bb[m] = px[o + 2]; m++;
+      }
+      if (m) { out[nf * 3] = med(big, m); out[nf * 3 + 1] = med(gb, m); out[nf * 3 + 2] = med(bb, m); fixed[nf++] = i; break; }
+    }
+  }
+  for (let f = 0; f < nf; f++) { const o = fixed[f] * 4; px[o] = out[f * 3]; px[o + 1] = out[f * 3 + 1]; px[o + 2] = out[f * 3 + 2]; }
+  return nf;
+}
+// ---- impulse noise (salt and pepper, dead and hot pixels) ------------------------------
+// Made on the CPU, in workers (one strip each), once per setting, and kept on the photo as a cleaned source.
+// strength 1..100 sets the detector threshold (7 robust sigmas down to 2); window 3 or 5 is the detection window.
+const impulseOpts = p => !(p.impulse > 0) ? null : { k: +(7 - 5 * Math.min(100, p.impulse) / 100).toFixed(2), R: p.impulseWin === 5 ? 2 : 1 };
+const IMP_HALO = 8;   // rows a strip needs around it: restoration looks up to 6 rows away, at flags that look 2 further
+const IMP = { pool: null, failed: false };
+function impulsePool() {
+  if (IMP.pool || IMP.failed) return IMP.pool;
+  try {
+    const code = impulseDenoise.toString() + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
+    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
+    IMP.pool = Array.from({ length: n }, () => new Worker(url)); IMP.seq = 0;
+  } catch (e) { IMP.failed = true; IMP.pool = null; }
+  return IMP.pool;
+}
+// cleans RGBA bytes in place; resolves the number of pixels restored
+async function impulseRun(px, w, h, k, R) {
+  const pool = h >= 256 ? impulsePool() : null;
+  if (!pool) return impulseDenoise(px, w, h, k, R);
+  const parts = pool.length, rows = Math.ceil(h / parts), row = w * 4;
+  const jobs = pool.map((wk, j) => new Promise((res, rej) => {
+    const y0 = j * rows, y1 = Math.min(h, y0 + rows); if (y0 >= y1) return res(0);
+    const a = Math.max(0, y0 - IMP_HALO), b = Math.min(h, y1 + IMP_HALO), id = ++IMP.seq;
+    const buf = px.slice(a * row, b * row).buffer;
+    const on = e => { if (e.data.id !== id) return; wk.removeEventListener('message', on); wk.removeEventListener('error', err);
+      px.set(new Uint8Array(e.data.buf, (y0 - a) * row, (y1 - y0) * row), y0 * row); res(e.data.n); };
+    const err = e => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); rej(e); };
+    wk.addEventListener('message', on); wk.addEventListener('error', err);
+    wk.postMessage({ id, buf, w, h: b - a, k, R, r0: y0 - a, r1: y1 - a }, [buf]);
+  }));
+  try { return (await Promise.all(jobs)).reduce((s, n) => s + n, 0); }
+  catch (e) { IMP.failed = true; IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; return impulseDenoise(px, w, h, k, R); }
+}
+const impulseKey = o => o.k + ':' + o.R;
+const impulseUsable = img => GL && img && img.id && img.src && !img.src.hdr && !E.lost;
+const impulseDone = (img, key) => img.imp && img.imp.src === img.src && img.imp.key === key;
+// one job at a time per photo; a slider drag asks many times and only the latest setting is made next
+async function impulsePump(img) {
+  const q = img.impQ; if (q.busy) return; q.busy = true;
+  try {
+    while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
+      const { key, k, R } = q.want, src = img.src, w = src.w, h = src.h;
+      const show = S.cur === img && w * h > 2e6; if (show) busy(true, 'Removing impulse noise', 0.5);
+      const px = E.readSource(src, w, h), t0 = performance.now();
+      let n = 0; try { n = await impulseRun(px, w, h, k, R); } finally { if (show) busy(false); }
+      const ms = Math.round(performance.now() - t0);
+      if (img.src !== src || E.lost) continue;
+      const out = E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
+      if (img.imp) E.freeTex(img.imp.out.tex);
+      img.imp = { src, key, out, n, w, h, ms };
+      if (S.cur === img) invalidate(0);
+      q.waiters.splice(0).forEach(r => r());
+    }
+  } catch (e) { console.warn('impulse noise removal failed', e); q.want = null; }
+  finally { q.busy = false; q.waiters.splice(0).forEach(r => r()); }
+}
+const impQ = img => img.impQ || (img.impQ = { busy: false, want: null, waiters: [] });
+function impulseAsk(img, o) {
+  const q = impQ(img);
+  q.want = Object.assign({ key: impulseKey(o) }, o); impulsePump(img);
+}
+// the photo's source with impulse noise removed when the setting asks for it; until the worker is done, the last result
+// made from this source (or the photo itself), and the view renders again when it lands
+function impulseSrc(img, p) {
+  const o = impulseOpts(p); if (!o || !impulseUsable(img)) return img && img.src;
+  const key = impulseKey(o); if (impulseDone(img, key)) return img.imp.out;
+  impulseAsk(img, o);
+  return img.imp && img.imp.src === img.src ? img.imp.out : img.src;
+}
+// resolves once the source for p is ready (export, previews and agent tools wait for it); returns img.imp or null
+async function impulseReady(img, p) {
+  const o = impulseOpts(p); if (!o || !impulseUsable(img)) return null;
+  const key = impulseKey(o);
+  for (let tries = 0; tries < 4 && !impulseDone(img, key); tries++) {
+    await new Promise(r => { impQ(img).waiters.push(r); impulseAsk(img, o); });
+  }
+  return impulseDone(img, key) ? img.imp : null;
+}
+function freeImpulse(img) { if (img && img.imp) { if (GL) E.freeTex(img.imp.out.tex); img.imp = null; } if (img && img.impQ) img.impQ.want = null; }
+// the source the pipeline starts from: the photo itself, or its cleaned copy (impulse noise, JPEG blocks and ringing, sharpening halos),
 // made once per setting and kept on the photo
 function deblockSrc(img, p) {
-  if (!GL || !img || !img.id || !img.src || img.src.hdr) return img && img.src;
+  const base = impulseSrc(img, p);
+  if (!GL || !img || !img.id || !img.src || img.src.hdr) return base;
   const B = 8 * img.w / (img.origW || img.w);
   const blk = B >= 4 && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0;   // shrunk so far that the blocks are gone: nothing to do
   const halo = p.halo > 0 ? Math.round(p.halo) / 100 : 0;
-  if (!blk && !halo) return img.src;
+  if (!blk && !halo) return base;
   const key = blk + ':' + halo, d = img.dbk;
-  if (d && d.src === img.src && d.key === key) return d.out;
+  if (d && d.src === base && d.key === key) return d.out;
   if (d) E.freeTex(d.out.tex);
-  img.dbk = { src: img.src, key, out: E.cleanSrc(img.src, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
+  img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
 }
 function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
 function renderWith(pipe, img, p, w, h, stage, o) {
@@ -3754,7 +3922,7 @@ async function libLoad(img) {
 }
 function libUnload(img) {
   const i = S.imgs.indexOf(img); if (i >= 0) S.imgs.splice(i, 1);
-  freeDeblock(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
+  freeDeblock(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
   img.src = null; img.bitmap = null; img.proxy = null;
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
@@ -4550,12 +4718,14 @@ function buildDevelop() {
 
   buildCurve(); buildHSL(); buildGrade();
 
-  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'halo'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
+  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
   ['texture', 'clarity', 'dehaze'].forEach(k => b.appendChild(pslider(k)));
   b.appendChild(sub('Sharpening')); ['sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask'].forEach(k => b.appendChild(pslider(k, k === 'sharpen' ? { label: 'Amount', name: 'Sharpening' } : { name: 'Sharpening ' + NAMES[k].toLowerCase() })));
   { const r = el('div', 'frow sm'); const t = el('span', 'note', 'Judge sharpening and noise at 100%: at fit size they are scaled to the screen.'); const z = el('button', 'chip', 'View 100%'); z.type = 'button'; z.id = 'b-det100'; z.onclick = () => zoom100(); r.append(t, z); r.style.alignItems = 'center'; r.style.gap = '8px'; b.appendChild(r); }
   b.appendChild(sub('Noise reduction')); b.appendChild(pslider('nr', { label: 'Luminance', name: 'Noise reduction' })); b.appendChild(pslider('nrColor', { label: 'Colour', name: 'Colour noise reduction' })); b.appendChild(pslider('mottle', { label: 'Mottling', name: 'Brightness mottling' }));
   b.appendChild(sub('Clean-up')); b.appendChild(pslider('deblock', { label: 'JPEG artefacts', name: 'JPEG clean-up' })); b.appendChild(pslider('halo', { label: 'Halos', name: 'Halo reduction' }));
+  b.appendChild(pslider('impulse', { label: 'Salt & pepper', name: 'Impulse noise removal' }));
+  { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => P.impulseWin, v => { if (P.impulseWin === v) return; P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
 
   b = section('lens', 'Lens corrections', { home: 'r:develop', short: 'Lens', glOnly: true, shut: true, keys: ['lensDist', 'lensVig', 'defringeP', 'defringeG'], reset: () => resetKeys(SEC.lens.keys, 'Lens corrections') });
   b.appendChild(sub('Profile, by hand')); b.appendChild(pslider('lensDist', { name: 'Lens distortion' })); b.appendChild(pslider('lensVig', { name: 'Lens vignetting' }));
@@ -7582,6 +7752,7 @@ function placeFix() {
 async function renditionBlob(long) {
   if (!GL) { const r = cpuRender(S.cur, P, ...fitWH(long), false); return canvasBlob(r.after, 'image/jpeg', 0.86); }
   const img = S.cur, [ow, oh] = outSize(img, P.geo), s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
+  await impulseReady(img, P);
   const pipe = E.pipe(); syncMasks(img, P); renderWith(pipe, img, P, w, h, 0, { scale: s, sel: -1 });
   const px = E.readFinal(pipe); E.freePipe(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
@@ -7598,7 +7769,7 @@ function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 function makeTools(log) {
   let chain = Promise.resolve();
@@ -7614,6 +7785,16 @@ function makeTools(log) {
       execute: q(async () => { await new Promise(r => setTimeout(r, 260)); return stateForClaude(); }) },
     { name: 'set_adjustments', description: 'Sets global sliders. Pass only the ones you want to change, as absolute values. Returns the values applied. Sliders: ' + ADJ_DOC + '.', inputSchema: { type: 'object', properties: { values: { type: 'object', description: 'slider name to number', additionalProperties: { type: 'number' } } }, required: ['values'] },
       execute: q(async i => { const v = adjIn(i.values && typeof i.values === 'object' ? i.values : i, scal); if (!Object.keys(v).length) throw new Error('no known slider names in values'); await done(short(v), v); return { applied: v }; }) },
+    { name: 'remove_impulse_noise', description: 'Removes impulse noise: salt-and-pepper specks, dead or hot pixels, isolated random-valued pixels. Each pixel is compared with the median and median absolute deviation (MAD) of its window and only outliers are replaced, by the median of their clean neighbours, so detail elsewhere is untouched. strength 0..100 (0 turns it off; 50 is a sound start; higher catches fainter specks but may take fine points like stars), window 3 (default, keeps finer detail) or 5 (denser noise). Returns how many pixels were restored.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, window: { type: 'number', enum: [3, 5] } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = num(i.strength, 0, 100, 50), win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : P.impulseWin;
+        P.impulse = Math.round(s); P.impulseWin = win;
+        const r = await impulseReady(S.cur, P);
+        await done(s > 0 ? 'Impulse noise ' + P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        if (!r) return { applied: { strength: P.impulse, window: win }, note: GL ? 'set; this photo (camera RAW, float source) is not cleaned by this tool' : 'needs WebGL2' };
+        return { applied: { strength: P.impulse, window: win }, pixels_restored: r.n, percent_of_pixels: +(r.n / (r.w * r.h) * 100).toFixed(3), size: [r.w, r.h], ms: r.ms };
+      }) },
     { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
       execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: P.curve[ch] }; }) },
     { name: 'set_color_mixer', description: 'Adjusts one colour band: hue shift, saturation and luminance, each -100..100. band is one of red, orange, yellow, green, aqua, blue, purple, magenta. Skin lives mostly in orange.', inputSchema: { type: 'object', properties: { band: { type: 'string' }, hue: { type: 'number' }, saturation: { type: 'number' }, luminance: { type: 'number' } }, required: ['band'] },
@@ -7801,7 +7982,9 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
   const [ow] = outSize(img, p.geo), long = Math.max(w, h);
   const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
-  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans }) : img;
+  // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
+  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, imp: null, impQ: null }) : img;
+  await impulseReady(srcImg, p);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
@@ -7818,7 +8001,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); if (big) E.freeTex(big.tex); lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeImpulse(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
   return cv;
 }
 
