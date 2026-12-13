@@ -7,6 +7,7 @@ A photo editor that runs in the browser. No build step, no framework, no install
 - **Develop**: light, white balance, colour mixer (HSL), tone curve, colour grading, lens corrections and defringe, effects (vignette, grain, halation, bloom, film damage, light leaks, tilt-shift and motion blur).
 - **HDR look**: one-click HDR for a single photo with blown-looking highlights and blocked shadows. Local tone mapping with the fast local Laplacian filter (Paris et al. 2011, Aubry et al. 2014) on log luminance compresses the range between large bright and dark areas while keeping (or boosting) the detail in each, without halos; S-curves for brightness, contrast and colour follow. Agents call it as `apply_hdr_look`.
 - **Detail and clean-up**: sharpening, luminance and colour noise reduction, mottling, moiré removal, JPEG artefacts, halos, salt-and-pepper (impulse) noise with a 3×3 or 5×5 window, stripe and banding removal, and Descreen for scans of printed pages (removes the halftone dot screen, and the moiré it leaves in a scan made smaller).
+- **Stacking**: select several shots of the same scene in the Library and press Stack. They are lined up on the sharpest one (shift, rotation and scale, so a handheld burst works) and merged pixel by pixel, so noise falls by about the square root of the number of shots: 4 shots halve it. Average (the default) keeps the reference shot wherever something moved, so there are no ghosts; Median removes people or cars that pass through fewer than half of the shots; Plain average suits a tripod and a still scene. The result is a new 16-bit TIFF in the Library. Up to 16 shots, decoded at 8 bits per channel.
 - **Auto and Fix it**: Auto works out tone from the photo and recognises prints (scanned pages, magazines, posters) by their paper and ink, mapping paper to white and ink to black. It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those. Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
@@ -55,6 +56,7 @@ npm test             # end-to-end in headless Chromium, then Firefox
 
 - `npm run test:chromium` or `test:firefox` runs one browser.
 - `test:impulse`, `test:descreen` and `test:auto` are quicker checks of the impulse noise filter, Descreen and Auto's detection.
+- `test:stack` checks stacking without a browser on synthetic bursts with known motion: alignment, noise reduction, no ghosts, the 16-bit TIFF. `test:stack-e2e` stacks a burst in the browser, through the agent tool and through the Library.
 - `test:library` checks the Library picks up added and removed photos.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser instead.
@@ -67,6 +69,7 @@ index.html               markup
 css/vignette.css         styles
 js/vignette.js           the editor (rendering, panels, Library, Auto, Claude)
 js/formats.js            TIFF and HEIF/HEIC decoding, run by js/formats-worker.js
+js/stack.js              multi-shot stacking (alignment, merge, 16-bit TIFF), run by js/stack-worker.js
 agent/vignette-webmcp.js agent tools over WebMCP (localhost only)
 serve.mjs                local server
 lib/flashraw/            RAW decoder (vendored, unmodified)

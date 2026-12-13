@@ -1,0 +1,158 @@
+// Multi-shot stacking (js/stack.js) without a browser: synthetic handheld bursts of a known scene, each frame shifted,
+// rotated and scaled by a known amount and given its own noise. Checks the alignment against the truth, that noise falls
+// by about √N, that a subject moving through one frame leaves no ghost (robust and median), that a blurred frame is not
+// picked as the reference, that a frame of another scene is left out, and that the 16-bit TIFF reads back exactly.
+// usage: node tests/stack.mjs
+import fs from 'node:fs';
+
+const APP = new URL('..', import.meta.url).pathname;
+// evaluated in this realm: typed arrays passed into a vm context from outside run several times slower
+globalThis.self = globalThis;
+for (const f of ['js/stack.js', 'lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
+const ctx = globalThis;
+const S = ctx.VignetteStack, UTIF = ctx.UTIF;
+
+let fails = 0;
+const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : '')); };
+
+// ---- a scene with detail at every scale --------------------------------------------------------------------------
+let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+const GW = 1400, GH = 1000, gt = new Float32Array(GW * GH * 3);
+const shapes = Array.from({ length: 140 }, () => ({ x: rnd() * GW, y: rnd() * GH, r: 6 + rnd() * 60, c: [rnd() * 200 + 20, rnd() * 200 + 20, rnd() * 200 + 20], sq: rnd() < 0.5 }));
+for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
+  const i = (y * GW + x) * 3; let c = [60 + 100 * x / GW, 80 + 60 * y / GH, 140 - 50 * x / GW];
+  for (const s of shapes) { const dx = x - s.x, dy = y - s.y; if (s.sq ? Math.abs(dx) < s.r && Math.abs(dy) < s.r * 0.6 : dx * dx + dy * dy < s.r * s.r) c = s.c; }
+  const t = 12 * Math.sin(x * 0.21) * Math.sin(y * 0.17) + 8 * Math.sin((x + 2 * y) * 0.05);
+  gt[i] = c[0] + t; gt[i + 1] = c[1] + t; gt[i + 2] = c[2] + t;
+}
+const sampleGT = (u, v, c) => { if (u < 0 || v < 0 || u > GW - 1.001 || v > GH - 1.001) return 0; const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i = (y0 * GW + x0) * 3 + c, j = i + GW * 3; const a = gt[i] + (gt[i + 3] - gt[i]) * fx, b = gt[j] + (gt[j + 3] - gt[j]) * fx; return a + (b - a) * fy; };
+
+// frame k shows the scene through M_k: frame pixel (x, y) = GT(M_k (x - cx, y - cy) + (GCX + ox, GCY + oy))
+const W = 1200, H = 800, cx = (W - 1) / 2, cy = (H - 1) / 2, GCX = (GW - 1) / 2, GCY = (GH - 1) / 2, SIG = 10;
+const poses = [[0, 0, 0, 1], [23, -14, 0.6, 1.004], [-31, 9, -0.4, 0.997], [12, 27, 0.9, 1.0], [-8, -33, -0.8, 1.003], [36, 4, 0.2, 0.996]];
+const M = ([ox, oy, deg, s]) => { const a = deg * Math.PI / 180; return { a: s * Math.cos(a), b: -s * Math.sin(a), c: s * Math.sin(a), d: s * Math.cos(a), ox, oy }; };
+const mover = { k: 3, x: 520, y: 380, r: 70 };   // a bright square that is in frame 3 only, at these frame coordinates
+function render(pose, o) {
+  const m = M(pose), px = new Uint8Array(W * H * 3);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const X = x - cx, Y = y - cy, u = m.a * X + m.b * Y + GCX + m.ox, v = m.c * X + m.d * Y + GCY + m.oy, i = (y * W + x) * 3;
+    for (let c = 0; c < 3; c++) {
+      let val = sampleGT(u, v, c);
+      if (o.mover && Math.abs(x - mover.x) < mover.r && Math.abs(y - mover.y) < mover.r) val = [250, 240, 60][c];
+      px[i + c] = Math.max(0, Math.min(255, Math.round(val + (o.noise ? SIG * gauss() : 0))));
+    }
+  }
+  if (o.blur) {   // a soft frame: 7 x 7 box blur
+    const src = px.slice(), r = 3;
+    for (let y = r; y < H - r; y++) for (let x = r; x < W - r; x++) for (let c = 0; c < 3; c++) { let s = 0; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) s += src[((y + dy) * W + x + dx) * 3 + c]; px[(y * W + x) * 3 + c] = Math.round(s / 49); }
+  }
+  return px;
+}
+const t0 = Date.now();
+const frames = poses.map((p, k) => render(p, { noise: true, mover: k === mover.k, blur: k === 0 }));
+console.log('scene and ' + frames.length + ' frames in ' + (Date.now() - t0) + ' ms');
+
+// the truth seen from the reference: GT through the reference's pose, without noise
+function truthFor(ri) { return render(poses[ri], {}); }
+// RMS error against the truth over the middle of the picture, outside the mover's area (in reference coordinates: its area there is checked separately)
+function rms(px, truth, scale, skip) {
+  let s = 0, n = 0;
+  for (let y = 120; y < H - 120; y += 2) for (let x = 120; x < W - 120; x += 2) { if (skip && skip(x, y)) continue; for (let c = 0; c < 3; c++) { const i = (y * W + x) * 3 + c, d = px[i] / scale - truth[i]; s += d * d; n++; } }
+  return Math.sqrt(s / n);
+}
+// where frame k's pixel (fx, fy) lands in reference coordinates, from the known poses
+function toRef(k, ri, fx, fy) {
+  const mk = M(poses[k]), mr = M(poses[ri]), X = fx - cx, Y = fy - cy;
+  const gx = mk.a * X + mk.b * Y + mk.ox - mr.ox, gy = mk.c * X + mk.d * Y + mk.oy - mr.oy, det = mr.a * mr.d - mr.b * mr.c;
+  return [(mr.d * gx - mr.b * gy) / det + cx, (-mr.c * gx + mr.a * gy) / det + cy];
+}
+
+function stack(method, list, ref) {
+  const job = new S.Job(); for (const k of list) job.add(frames[k], W, H, 'f' + k);
+  const t = Date.now(), r = job.run({ method, ref }); r.ms = Date.now() - t; return r;
+}
+
+// ---- robust (the default) ----------------------------------------------------------------------------------------
+const all = poses.map((_, k) => k);
+let r = stack('robust', all);
+const ri = r.report.reference, truth = truthFor(ri);
+check('the blurred frame is not chosen as the reference', ri !== 0, 'reference f' + ri);
+check('every frame is used', r.report.used === 6, JSON.stringify(r.report.frames.map(f => f.used)));
+// alignment: the affine found maps reference pixels (centred) to frame pixels; map a grid of reference points into
+// the frame through it, then back to the reference through the true poses: they must come back where they started
+{
+  let worst = 0;
+  for (let k = 0; k < 6; k++) {
+    if (k === ri) continue; const A = r.report.frames[k].affine; if (!A) { worst = Infinity; continue; }
+    for (let y = 100; y < H; y += 150) for (let x = 100; x < W; x += 200) {
+      const X = x - cx, Y = y - cy, [bx, by] = toRef(k, ri, A[0] * X + A[1] * Y + A[4] + cx, A[2] * X + A[3] * Y + A[5] + cy);
+      worst = Math.max(worst, Math.hypot(bx - x, by - y));
+    }
+  }
+  check('alignment within 0.25 px of the truth everywhere', worst < 0.25, 'worst ' + worst.toFixed(3) + ' px');
+}
+const ghost = (x, y) => { const [rx, ry] = toRef(mover.k, ri, mover.x, mover.y); return Math.abs(x - rx) < mover.r + 30 && Math.abs(y - ry) < mover.r + 30; };
+const eRef = rms(frames[ri], truth, 1, ghost), eOut = rms(r.px, truth, 257, ghost);
+check('robust: noise falls by most of √6 (2.45x)', eRef / eOut > 2.0, 'error vs truth ' + eRef.toFixed(2) + ' -> ' + eOut.toFixed(2) + ' (' + (eRef / eOut).toFixed(2) + 'x), ' + r.ms + ' ms');
+check('robust: the report sees the noise fall', r.report.noise_reduction > 1.6, 'noise ' + r.report.noise_before + ' -> ' + r.report.noise_after);
+// the mover, in reference coordinates: the robust result there must look like the scene, not a yellow ghost
+function moverErr(px) {
+  const [rx, ry] = toRef(mover.k, ri, mover.x, mover.y); let s = 0, n = 0;
+  for (let y = Math.round(ry - mover.r + 8); y < ry + mover.r - 8; y++) for (let x = Math.round(rx - mover.r + 8); x < rx + mover.r - 8; x++) for (let c = 0; c < 3; c++) { const i = (y * W + x) * 3 + c; s += Math.abs(px[i] / 257 - truth[i]); n++; }
+  return s / n;
+}
+const gRobust = moverErr(r.px);
+check('robust: no ghost where a subject moved through one frame', gRobust < 8, 'mean error there ' + gRobust.toFixed(2));
+
+// ---- mean ---------------------------------------------------------------------------------------------------------
+r = stack('mean', all, ri);
+const gMean = moverErr(r.px), eMean = rms(r.px, truth, 257, ghost);
+check('mean: noise falls by about √6', eRef / eMean > 2.1, (eRef / eMean).toFixed(2) + 'x');
+check('mean: the moving subject leaves a ghost (as it should, the control)', gMean > gRobust + 5, 'mean error there ' + gMean.toFixed(2));
+
+// ---- median -------------------------------------------------------------------------------------------------------
+r = stack('median', all, ri);
+const gMed = moverErr(r.px), eMed = rms(r.px, truth, 257, ghost);
+check('median: noise falls', eRef / eMed > 1.6, (eRef / eMed).toFixed(2) + 'x');
+check('median: no ghost', gMed < 8, 'mean error there ' + gMed.toFixed(2));
+
+// ---- a frame of another scene is left out -------------------------------------------------------------------------
+{
+  const other = new Uint8Array(W * H * 3); for (let i = 0; i < other.length; i++) other[i] = Math.random() * 256;
+  const job = new S.Job(); job.add(frames[1], W, H, 'a'); job.add(frames[2], W, H, 'b'); job.add(other, W, H, 'noise');
+  const rr = job.run({ method: 'robust', ref: 0 });
+  check('a frame of a different scene is left out', rr.report.used === 2 && !rr.report.frames[2].used, rr.report.frames[2].why_left_out || '');
+}
+// ---- two frames of nothing in common: an error, not a picture -----------------------------------------------------
+{
+  const a = new Uint8Array(W * H * 3), b = new Uint8Array(W * H * 3); for (let i = 0; i < a.length; i++) { a[i] = Math.random() * 256; b[i] = Math.random() * 256; }
+  const job = new S.Job(); job.add(a, W, H); job.add(b, W, H); let err = null; try { job.run({}); } catch (e) { err = e; }
+  check('frames that do not line up give an error', !!err && /lined up/.test(err.message), err && err.message);
+}
+// ---- the left and right edge columns are denoised like the rest (robust) ------------------------------------------
+{
+  const job = new S.Job(); for (let k = 0; k < 4; k++) job.add(render(poses[1], { noise: true }), W, H, 't' + k);
+  const rr = job.run({ method: 'robust', ref: 0 }), tr = render(poses[1], {});
+  const colErr = x => { let s = 0, n = 0; for (let y = 120; y < H - 120; y++) for (let c = 0; c < 3; c++) { const i = (y * W + x) * 3 + c, d = rr.px[i] / 257 - tr[i]; s += d * d; n++; } return Math.sqrt(s / n); };
+  const edge = (colErr(0) + colErr(W - 1)) / 2, mid = (colErr(W >> 1) + colErr((W >> 1) + 1)) / 2;
+  check('robust: the edge columns are denoised too (about as much as the middle; before, not at all: 2.3x worse)', edge < mid * 1.4, 'error at the edges ' + edge.toFixed(2) + ', in the middle ' + mid.toFixed(2));
+}
+// ---- tiny frames still line up ----------------------------------------------------------------------------------------
+{
+  const w = 16, h = 16, a = new Uint8Array(w * h * 3); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) a[(y * w + x) * 3 + c] = (x * 13 + y * 7 + c * 40) & 255;
+  const job = new S.Job(); job.add(a, w, h, 'a'); job.add(a.slice(), w, h, 'b'); let err = null, rr = null; try { rr = job.run({ method: 'robust', ref: 0 }); } catch (e) { err = e; }
+  check('two identical 16 x 16 frames stack', !err && rr.report.used === 2, err ? err.message : '');
+}
+// ---- 16-bit TIFF round trip -----------------------------------------------------------------------------------------
+for (const raw of [false, true]) {
+  const w = 333, h = 211, px = new Uint16Array(w * h * 3); for (let i = 0; i < px.length; i++) px[i] = (i * 2654435761 >>> 7) & 0xFFFF;
+  const tif = await S.tiff16(px, w, h, { raw });
+  const ifds = UTIF.decode(tif.buffer); UTIF.decodeImage(tif.buffer, ifds[0]); const d = ifds[0];
+  const got = new Uint16Array(d.data.buffer, d.data.byteOffset, w * h * 3);
+  let same = d.width === w && d.height === h; for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
+  check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ') reads back exactly', same, tif.length + ' bytes');
+}
+
+console.log(fails ? fails + ' FAILED' : 'all passed');
+process.exit(fails ? 1 : 0);
