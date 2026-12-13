@@ -56,6 +56,22 @@ for (const [name, px, ink] of [['page, white paper', page(250, 1.6)], ['page, gr
 }
 for (const ev of [0, 1, 2]) { const f = printPeaks(hist(noisy, ev), W * H);
   check('scene' + (ev ? ' +' + ev + ' EV' : '') + ': not a print', !printLevels(f), `paper ${(f.paperY * 255).toFixed(0)} (${(f.paper * 100).toFixed(0)}%, narrow ${f.paperFlat.toFixed(2)}), ink ${(f.inkY * 255).toFixed(0)} (${(f.inkFlat * 100).toFixed(0)}% of the darks), mid ${(f.mid * 100).toFixed(0)}%`); }
+// Auto on a print: Whites and Blacks bend the curve as y = x + whites/400 x^2 + blacks/400 (1 - x)^2, both sliders
+// within their ranges. The paper has to land on white, and where the sliders cannot take the ink to black (greyish
+// ink), Auto and Fix it must not say they did (printTone's black is what they say)
+{ const line = s => { const a = js.indexOf(s); if (a < 0) { console.error(s + ' not found'); process.exit(1); } return js.slice(a, js.indexOf('\n', a) + 1); };
+  const has = n => js.includes('function ' + n + '(');
+  const { autoParams, printTone } = new Function(['const clamp =', 'const FILM_W =', 'const W2 =', 'const toLin =', 'const toSRGB =', 'const film =', 'const invFilm ='].map(line).join('') +
+    'const fullTails = () => null;\n' + line('function printRange(') + grab('printLevels') + (has('printTone') ? grab('printTone') : 'const printTone = null;\n') + grab('autoParams') +
+    '\nreturn { autoParams, printTone };')();
+  const curve = (o, x) => Math.min(1, Math.max(0, x + o.whites / 400 * x * x + o.blacks / 400 * (1 - x) * (1 - x)));
+  for (const [pY, kY] of [[0.99, 0.02], [0.98, 0.06], [0.95, 0.12], [0.92, 0.17], [0.90, 0.25], [0.86, 0.2], [0.83, 0.1], [0.83, 0.25]]) {
+    const st = { paperY: pY, paper: 0.5, paperFlat: 0.8, inkY: kY, ink: 0.1, inkFlat: 0.7, mid: 0.1, p01: kY, p10: kY + 0.05, p50: 0.8, p90: pY, p99: pY + 0.01, pCap: pY, fracHi: 0, fracLo: 0.1, chroma: 0.02, darkLow: 0.1 };
+    const lv = printLevels(st), o = autoParams(st), said = printTone ? printTone(lv).black : true;   // before printTone, Auto always said black
+    const over = (lv.white + o.whites / 400 * lv.white ** 2 + o.blacks / 400 * (1 - lv.white) ** 2) * 255;   // past white, the light tones next to the paper clip too
+    const pw = curve(o, lv.white) * 255, kb = curve(o, lv.black) * 255, reach = o.whites <= 100 && o.whites >= 0 && o.blacks >= -100 && o.blacks <= 0;
+    check(`print, paper ${(pY * 255).toFixed(0)} ink ${(kY * 255).toFixed(0)}: paper on white` + (said ? ', ink on black' : ', ink not said to be black'),
+      reach && (pw >= 254 || o.whites === 100) && over <= 256.5 && (said ? kb <= 1.5 : kb > 1.5), `whites ${o.whites}, blacks ${o.blacks}: paper to ${over.toFixed(1)}, ink to ${kb.toFixed(1)}`); } }
 const failed = results.filter(x => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

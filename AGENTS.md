@@ -88,10 +88,14 @@ npm test
 This runs the editor in headless Chromium and then headless Firefox (Playwright), connects an MCP client through the
 relay, and checks every tool in each, including that preview images come through and that an unedited full-size
 render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
-`npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser).
+`npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser), and that in workers,
+also with one that fails, it gives the same result as in one piece.
 `npm run test:descreen` checks descreen alone on synthetic scans (no browser): it finds one- and four-colour screens
 (also undersampled ones and a picture on a page of type), finds none on photo prints, type, tables and textures,
-removes the dots and leaves the type beside them as it was.
+removes the dots and leaves the type beside them as it was, and gives the same result in workers as in one piece, also
+with a thin last strip or a worker that fails.
+`npm run test:auto` checks Auto's detectors, and that on a print Whites and Blacks put the paper on white and the ink
+on black, or Auto does not say so when the ink is too grey to reach it.
 The suite also measures moiré and stripe removal on synthetic photos with a known clean version (colour error on the
 fabric, row and column stripe energy, PSNR), checks that both leave a clean photo essentially untouched, and that
 Before shows the untouched original whatever clean-ups are on.

@@ -6,6 +6,18 @@ const html = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf
 const a = html.indexOf('function impulseDenoise('), b = html.indexOf('\n}\n', a) + 2;
 if (a < 0) { console.error('impulseDenoise not found in js/vignette.js'); process.exit(1); }
 const impulseDenoise = new Function(html.slice(a, b) + '\nreturn impulseDenoise;')();
+// impulseRun as the editor runs it, with a stand-in for the worker pool (setPool)
+const c = html.indexOf('async function impulseRun('), d = html.indexOf('\n}\n', c) + 2, e = html.indexOf('const IMP_HALO');
+if (c < 0 || e < 0) { console.error('impulseRun not found in js/vignette.js'); process.exit(1); }
+const { impulseRun, setPool } = new Function(html.slice(a, b) + html.slice(e, html.indexOf('\n', e) + 1) +
+  'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\n' + html.slice(c, d) +
+  '\nreturn { impulseRun, setPool: p => { IMP.pool = p; IMP.failed = false; } };')();
+// workers that run impulseDenoise on the message they are sent, a turn later, as real ones do; the one numbered bad fails
+const fakePool = (n, bad = -1) => Array.from({ length: n }, (_, j) => { const L = { message: [], error: [] }; return {
+  addEventListener: (t, f) => L[t].push(f), removeEventListener: (t, f) => { L[t] = L[t].filter(g => g !== f); }, terminate() {},
+  postMessage(m) { setTimeout(() => { if (j === bad) { [...L.error].forEach(f => f(new Error('out of memory'))); return; }
+    const n = impulseDenoise(new Uint8Array(m.buf), m.w, m.h, m.k, m.R, m.r0, m.r1);
+    [...L.message].forEach(f => f({ data: { id: m.id, buf: m.buf, n } })); }, 5 * (n - j)); } }; });
 const K = s => +(7 - 5 * s / 100).toFixed(2);   // strength to threshold, as the editor maps it
 
 let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -36,6 +48,16 @@ for (const [name, fn, p, R, min] of cases) {
   const noisy = fn(clean, p), o = noisy.slice(), t0 = performance.now(), n = impulseDenoise(o, W, H, K(50), R), ms = performance.now() - t0;
   check(`${name} ${p * 100}%, ${2 * R + 1}x${2 * R + 1}`, psnr(clean, o) >= min, `${psnr(clean, noisy).toFixed(1)} -> ${psnr(clean, o).toFixed(1)} dB (need ${min}), ${n} px restored, ${ms.toFixed(0)} ms`);
 }
+// in workers, as the editor runs it: 4 strips with the rows around them; and when one worker fails, the strips not yet
+// back are done on the main thread from the original, not over a frame the others have already cleaned. Either way, the
+// same result as in one piece
+{ const noisy = spn(clean, 0.1), ref = noisy.slice(), n0 = impulseDenoise(ref, W, H, K(50), 1);
+  for (const [name, bad] of [['4 workers', -1], ['4 workers, one of them fails', 1]]) {
+    const q = noisy.slice(); setPool(fakePool(4, bad)); let err = null, n = 0;
+    try { n = await impulseRun(q, W, H, K(50), 1); } catch (e) { err = e; }
+    let d = 0, y0 = -1; for (let i = 0; i < q.length; i++) { const e = Math.abs(q[i] - ref[i]); if (e > d) d = e; if (e > 0 && y0 < 0) y0 = Math.floor(i / 4 / W); }
+    check(`impulse noise in workers (${W} x ${H}), ${name}: the same as in one piece`, !err && d === 0 && n === n0, err ? String(err) : `largest difference ${d}` + (y0 >= 0 ? `, first off from row ${y0}` : '') + `, ${n} px restored (in one piece ${n0})`); }
+  setPool(null); }
 for (const [w, h] of [[1024, 1024], [4096, 3072]]) for (const R of [1, 2]) {
   const img = spn(w === W ? clean : scene(w, h), 0.1), t0 = performance.now(); impulseDenoise(img, w, h, K(50), R);
   console.log(`time  ${w}x${h} (${(w * h / 1e6).toFixed(1)} MP), 10% salt and pepper, ${2 * R + 1}x${2 * R + 1}: ${(performance.now() - t0).toFixed(0)} ms on one thread`);

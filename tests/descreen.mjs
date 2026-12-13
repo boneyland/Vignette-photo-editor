@@ -7,7 +7,16 @@ import fs from 'node:fs';
 const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
 const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js'); process.exit(1); } return js.slice(a, b); };
 const one = name => { const a = js.indexOf('function ' + name + '('); if (a < 0) { console.error(name + ' not found'); process.exit(1); } return js.slice(a, js.indexOf('\n', a) + 1); };
-const { screenEst, descreenRows, dsSpan } = new Function(grab('dsFFT') + grab('dsLoad') + one('dsWin') + one('dsSpan') + one('dsPow') + grab('screenEst') + grab('dsBox') + grab('dsMask') + grab('descreenRows') + '\nreturn { screenEst, descreenRows, dsSpan };')();
+// descreenRun as the editor runs it, with a stand-in for the worker pool (setPool)
+const { screenEst, descreenRows, dsSpan, descreenRun, setPool } = new Function(grab('dsFFT') + grab('dsLoad') + one('dsWin') + grab('dsSpan') + one('dsPow') + grab('screenEst') + grab('dsBox') + grab('dsMask') + grab('descreenRows') +
+  'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\nasync ' + grab('descreenRun') +
+  '\nreturn { screenEst, descreenRows, dsSpan, descreenRun, setPool: p => { IMP.pool = p; IMP.failed = false; } };')();
+// workers that run descreenRows on the message they are sent, a turn later, as real ones do; the one numbered bad fails
+const fakePool = (n, bad = -1) => Array.from({ length: n }, (_, j) => { const L = { message: [], error: [] }; return {
+  addEventListener: (t, f) => L[t].push(f), removeEventListener: (t, f) => { L[t] = L[t].filter(g => g !== f); }, terminate() {},
+  postMessage(d) { setTimeout(() => { if (j === bad) { [...L.error].forEach(f => f(new Error('out of memory'))); return; }
+    const n = descreenRows(new Uint8Array(d.buf), d.w, d.H, d.oy, d.r0, d.r1, d.N, d.peaks, d.fund, d.s, d.f0);
+    [...L.message].forEach(f => f({ data: { id: d.id, buf: d.buf, n } })); }, 5 * (n - j)); } }; });
 const f0 = r => r.pitch >= 2.6 && r.pitch <= 12 ? r.N / r.pitch : 0;   // as screenF0 in the editor
 
 let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -83,6 +92,18 @@ for (const [name, make, pitch] of cases) {
     check(name + ': in strips the same as in one piece', d === 0, `largest difference ${d}`);
   }
 }
+// in workers, as the editor runs it: 1000 x 1540 in 4 workers leaves a last strip of 4 rows (1536 to 1540), whose tiles
+// read rows mirrored back up past the bottom edge; and when one worker fails, the rest are thrown away and the frame is
+// done once, on the main thread, from the original. Either way, the same result as in one piece
+{ const w = 1000, h = 1540, px = scan(w, h, (x, y) => print(x, y, picture(x / w, y / h), 6, CMYK)), r = screenEst(px, w, h, false);
+  const o = { N: r.N, peaks: r.peaks, fund: r.fund, s: 0.6, f0: f0(r) }, ref = px.slice(); descreenRows(ref, w, h, 0, 0, h, r.N, r.peaks, r.fund, 0.6, f0(r));
+  const cmp = q => { let d = 0, nan = 0, y0 = -1; for (let i = 0; i < q.length; i++) { const e = Math.abs(q[i] - ref[i]); if (e > d) d = e; if (e > 0 && y0 < 0) y0 = Math.floor(i / 4 / w); } return { d, y0 }; };
+  for (const [name, bad] of [['4 workers, a last strip of 4 rows', -1], ['4 workers, one of them fails', 1]]) {
+    const q = px.slice(); setPool(fakePool(4, bad)); let err = null;
+    try { await descreenRun(q, w, h, o); } catch (e) { err = e; }
+    const { d, y0 } = cmp(q);
+    check(`descreen in workers (${w} x ${h}), ${name}: the same as in one piece`, !err && d === 0, err ? String(err) : `largest difference ${d}` + (y0 >= 0 ? `, first off from row ${y0}` : '')); }
+  setPool(null); }
 const quiet = [
   ['a photo print (continuous tone, grain)', () => scan(W, H, (x, y) => picture(x / W, y / H), 1, 2.5)],
   ['a page of type', () => { lines.clear(); return scan(W, H, (x, y) => ink(x, y, 60, W - 60, 100, H - 60) ? TYPE : PAPER); }],
