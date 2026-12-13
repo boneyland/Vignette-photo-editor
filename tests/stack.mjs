@@ -130,6 +130,20 @@ check('median: no ghost', gMed < 8, 'mean error there ' + gMed.toFixed(2));
   const job = new S.Job(); job.add(a, W, H); job.add(b, W, H); let err = null; try { job.run({}); } catch (e) { err = e; }
   check('frames that do not line up give an error', !!err && /lined up/.test(err.message), err && err.message);
 }
+// ---- the left and right edge columns are denoised like the rest (robust) ------------------------------------------
+{
+  const job = new S.Job(); for (let k = 0; k < 4; k++) job.add(render(poses[1], { noise: true }), W, H, 't' + k);
+  const rr = job.run({ method: 'robust', ref: 0 }), tr = render(poses[1], {});
+  const colErr = x => { let s = 0, n = 0; for (let y = 120; y < H - 120; y++) for (let c = 0; c < 3; c++) { const i = (y * W + x) * 3 + c, d = rr.px[i] / 257 - tr[i]; s += d * d; n++; } return Math.sqrt(s / n); };
+  const edge = (colErr(0) + colErr(W - 1)) / 2, mid = (colErr(W >> 1) + colErr((W >> 1) + 1)) / 2;
+  check('robust: the edge columns are denoised too (about as much as the middle; before, not at all: 2.3x worse)', edge < mid * 1.4, 'error at the edges ' + edge.toFixed(2) + ', in the middle ' + mid.toFixed(2));
+}
+// ---- tiny frames still line up ----------------------------------------------------------------------------------------
+{
+  const w = 16, h = 16, a = new Uint8Array(w * h * 3); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) a[(y * w + x) * 3 + c] = (x * 13 + y * 7 + c * 40) & 255;
+  const job = new S.Job(); job.add(a, w, h, 'a'); job.add(a.slice(), w, h, 'b'); let err = null, rr = null; try { rr = job.run({ method: 'robust', ref: 0 }); } catch (e) { err = e; }
+  check('two identical 16 x 16 frames stack', !err && rr.report.used === 2, err ? err.message : '');
+}
 // ---- 16-bit TIFF round trip -----------------------------------------------------------------------------------------
 for (const raw of [false, true]) {
   const w = 333, h = 211, px = new Uint16Array(w * h * 3); for (let i = 0; i < px.length; i++) px[i] = (i * 2654435761 >>> 7) & 0xFFFF;

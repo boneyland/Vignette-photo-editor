@@ -84,10 +84,12 @@
         try {
           if (!Array.isArray(paths) || paths.length < 2 || paths.length > 16 || paths.some(p => typeof p !== 'string' || !p)) throw new Error('paths must list 2 to 16 photos');
           if (reference != null && paths.indexOf(reference) < 0) throw new Error('reference must be one of paths');
+          // each original is checked now but read only when its turn to be decoded comes, so at most one is held at a time
           const files = [];
           for (const path of paths) {
-            const r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root)); if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
-            const blob = await r.blob(); files.push(new File([blob], path.split('/').pop(), { type: blob.type || '' }));
+            const url = new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root), h = await fetch(url, { method: 'HEAD' });
+            if (!h.ok) throw new Error(h.status === 404 ? 'no such photo: ' + path : 'HTTP ' + h.status);
+            files.push({ name: path.split('/').pop(), get: async () => { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.blob(); return new File([b], path.split('/').pop(), { type: b.type || '' }); } });
           }
           const out = await A.stack(files, { method, ref: reference != null ? paths.indexOf(reference) : undefined });
           const R = out.report;

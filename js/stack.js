@@ -112,7 +112,7 @@
           for (let i = 0; i < 6; i++) { const ji = wt * J[i]; g[i] += ji * r; for (let j = i; j < 6; j++) H[i * 6 + j] += ji * J[j]; }
         }
       }
-      if (nr < 200) return false;
+      if (nr < Math.min(200, (w - 4) * (h - 4) / (2 * step * step))) return false;   // too little overlap (fewer on a tiny picture)
       for (let i = 0; i < 6; i++) { for (let j = 0; j < i; j++) H[i * 6 + j] = H[j * 6 + i]; H[i * 6 + i] = H[i * 6 + i] * 1.000001 + 1e-6; }
       const d = solve(H, g, 6); if (!d) return false;
       for (let i = 0; i < 6; i++) p[i] -= d[i];
@@ -178,6 +178,7 @@
         why_left_out: used ? undefined : !p ? 'could not be lined up' : q.cover < MIN_COVER ? 'overlaps the reference too little' : 'does not match the reference (a different scene, or too much changed)' };
       fr.Ln = null; prog({ stage: 'align', done: ++done, of: N - 1 });
     }
+    for (const fr of Fr) { fr.small = fr.L = fr.lv = null; }   // the alignment planes are done with: free them before the merge
     const use = [ri].concat(Fr.map((_, i) => i).filter(i => i !== ri && report.frames[i].used));
     report.used = use.length; report.left_out = N - use.length;
     if (use.length < 2) { report.ms = Date.now() - t0; const e = new Error('none of the other frames lined up with the reference'); e.report = report; throw e; }
@@ -238,7 +239,8 @@
     const lumR = new Float32Array((BH + 2) * w), lumF = new Float32Array((BH + 2) * w), boxR = new Float32Array(BH * w), okR = new Uint8Array(BH * w);
     const luma = (b, L, n) => { for (let i = 0; i < n; i++) L[i] = b.v[i] ? 0.299 * b.c[i * 3] + 0.587 * b.c[i * 3 + 1] + 0.114 * b.c[i * 3 + 2] : -1; };
     // the 3x3 mean luminance of row r (1..rh) of a band, or -1 where any of the nine is not covered
-    const box = (L, r, x) => { if (x < 1 || x >= w - 1) return -1; let s = 0; for (let dy = -1; dy <= 1; dy++) { const o = (r + dy) * w + x; for (let dx = -1; dx <= 1; dx++) { const v = L[o + dx]; if (v < 0) return -1; s += v; } } return s / 9; };
+    // (clamped at the left and right edges, as rows are at the top and bottom, so the edge columns are denoised too)
+    const box = (L, r, x) => { let s = 0; for (let dy = -1; dy <= 1; dy++) { const o = (r + dy) * w; for (let dx = -1; dx <= 1; dx++) { const v = L[o + Math.min(w - 1, Math.max(0, x + dx))]; if (v < 0) return -1; s += v; } } return s / 9; };
     for (let y0 = 0; y0 < h; y0 += BH) {
       const rh = Math.min(BH, h - y0), n = rh * w;
       sum.fill(0); wsum.fill(0);
