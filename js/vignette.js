@@ -277,6 +277,72 @@ void main(){
   vec3 o0=texelFetch(uOff,row?ivec2(i0,line):ivec2(line,i0),0).rgb, o1=texelFetch(uOff,row?ivec2(i1,line):ivec2(line,i1),0).rgb;
   o=vec4(decU(encU(c.rgb)-mix(o0,o1,fr)),c.a);
 }`;
+// HDR look: tone mapping of one photo with the fast local Laplacian filter (Paris, Hasinoff and Kautz 2011; the fast
+// version of Aubry et al. 2014). It works on log luminance, normalised to 0..1 over [uLo, uLo+uRng] stops: LLF_K levels
+// g_j spread over that range, each remapping the image around g_j (details under uSig scaled by 1+uLam, edges above it
+// by uBeta), and every Laplacian coefficient of the result is interpolated between the two levels nearest the input's
+// own Gaussian value there. To keep half floats precise, the remapped pyramids are stored as their difference from the
+// input's pyramid (R = G[r_j(I)] - G[I], small wherever the remapping leaves the pixel alone) and the collapse builds
+// the change D = Out - G[I], in 32-bit floats. Colour comes back as ratios to luminance, raised to uSat.
+const LLF_K = 12;
+const GLSL_LLF = `
+uniform float uLo,uRng,uEps,uSig,uLam,uBeta;
+const int K=${LLF_K};
+float nrm(vec3 c){ return clamp((log2(max(dot(c,LW),0.)+uEps)-uLo)/uRng,0.,1.); }
+// the remapping about g, smooth everywhere (Paris et al.'s piecewise curve, with its kinks at 0 and +-sigma, leaves a
+// ripple at the spacing of the levels in smooth gradients once the fast filter interpolates between them): differences
+// well under sigma (detail) get slope 1+uLam, differences well over it (edges, large-scale range) slope uBeta
+float rmp(float i,float g){ float d=i-g, e=exp(-d*d/(2.*uSig*uSig)); return g+d*(uBeta+(1.-uBeta+uLam)*e); }
+float lev(int j){ return float(j)/float(K-1); }
+vec4 tf(sampler2D t,ivec2 i,ivec2 s){ return texelFetch(t,clamp(i,ivec2(0),s-1),0); }
+// the value of the next coarser level at this pixel: bilinear, texel centres aligned (coarse = fine/2 - .25)
+vec4 upc(sampler2D t,ivec2 s,vec2 p){ vec2 c=p*.5-.25, f=floor(c), r=c-f; ivec2 i=ivec2(f);
+  return mix(mix(tf(t,i,s),tf(t,i+ivec2(1,0),s),r.x),mix(tf(t,i+ivec2(0,1),s),tf(t,i+ivec2(1,1),s),r.x),r.y); }
+float wd(int k){ return k==-1||k==2?1.:3.; }   // the 4-tap binomial [1 3 3 1]/8 of the 2:1 reduction
+`;
+// level 1: the input's Gaussian (uMode 0, into .r) or four remapped levels from uJ0 (uMode 1), less the input's own
+const FS_LLF_DOWN0 = GLSL_LLF + `
+uniform sampler2D uSrc; uniform ivec2 uS; uniform int uMode,uJ0;
+void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*2; float g=0.; vec4 r=vec4(0.);
+  for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++){ float w=wd(x)*wd(y)/64., n=nrm(tf(uSrc,c+ivec2(x,y),uS).rgb); g+=w*n;
+    if(uMode==1) r+=w*vec4(rmp(n,lev(uJ0)),rmp(n,lev(uJ0+1)),rmp(n,lev(uJ0+2)),rmp(n,lev(uJ0+3))); }
+  o=uMode==1?r-g:vec4(g,0.,0.,1.); }`;
+// the next level down of any pyramid (the R pyramids reduce like the input's: G[I] is linear in I)
+const FS_LLF_DOWN = GLSL_LLF + `
+uniform sampler2D uT; uniform ivec2 uS;
+void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*2; vec4 s=vec4(0.);
+  for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++) s+=wd(x)*wd(y)*tf(uT,c+ivec2(x,y),uS);
+  o=s/64.; }`;
+// the coarsest level: the residual, its spread around the mean compressed by uBres
+const FS_LLF_TOP = GLSL_LLF + `
+uniform sampler2D uG; uniform float uBres,uMean;
+void main(){ o=vec4((uBres-1.)*(texelFetch(uG,ivec2(gl_FragCoord.xy),0).r-uMean),0.,0.,1.); }`;
+// one level of the collapse: D = up(D coarser) + the interpolated Laplacian coefficient of the remapped levels
+const FS_LLF_COLLAPSE = GLSL_LLF + `
+uniform sampler2D uR0,uR1,uR2,uQ0,uQ1,uQ2,uG,uD; uniform ivec2 uS,uSc;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); float t=texelFetch(uG,p,0).r*float(K-1);
+  vec4 j=vec4(0.,1.,2.,3.), w0=max(1.-abs(t-j),0.), w1=max(1.-abs(t-j-4.),0.), w2=max(1.-abs(t-j-8.),0.);
+  float c=dot(w0,texelFetch(uR0,p,0)-upc(uQ0,uSc,pf))+dot(w1,texelFetch(uR1,p,0)-upc(uQ1,uSc,pf))+dot(w2,texelFetch(uR2,p,0)-upc(uQ2,uSc,pf));
+  o=vec4(upc(uD,uSc,pf).r+c,0.,0.,1.); }`;
+// full size: the finest coefficients from the pixel itself, then the S-curves and colour
+const FS_LLF_OUT = GLSL_LLF + `
+uniform sampler2D uSrc,uQ0,uQ1,uQ2,uD; uniform ivec2 uSc; uniform float uA,uBr,uCt,uSat;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); vec4 c=texelFetch(uSrc,p,0); float Y=max(dot(c.rgb,LW),0.), n=nrm(c.rgb);
+  float q[K]; vec4 a=upc(uQ0,uSc,pf), b=upc(uQ1,uSc,pf), e=upc(uQ2,uSc,pf);
+  q[0]=a.x;q[1]=a.y;q[2]=a.z;q[3]=a.w;q[4]=b.x;q[5]=b.y;q[6]=b.z;q[7]=b.w;q[8]=e.x;q[9]=e.y;q[10]=e.z;q[11]=e.w;
+  float t=n*float(K-1); int j0=int(min(floor(t),float(K-2))); float f=t-float(j0);
+  float k0=rmp(n,lev(j0))-n-q[j0], k1=rmp(n,lev(j0+1))-n-q[j0+1];
+  float n2=n+upc(uD,uSc,pf).r+mix(k0,k1,f);
+  // the S-curves, in stops about the photo's mean: brightness lifts the middle and fades out towards both ends,
+  // contrast adds a tanh S (steeper through the middle, back to the plain slope in deep shadow and bright highlight)
+  float x=uLo+n2*uRng-uA;
+  x+=uBr*1.5*exp(-x*x/18.);
+  x+=uCt*2.*tanh(x*.5);
+  float Yo=max(exp2(uA+x)-uEps,0.);
+  // colour as ratios to luminance; the floor keeps near-black pixels, whose ratios are mostly noise (JPEG chroma
+  // blotches), from coming out of the lifted shadows as saturated colour
+  vec3 r=pow((max(c.rgb,0.)+.004)/(Y+.004),vec3(uSat)); r/=max(dot(r,LW),1e-6);
+  o=vec4(Yo*r,c.a); }`;
 // separable gaussian of luma, for sharpening at a true radius (sigma in output pixels)
 const FS_GAUSS = `
 uniform sampler2D uT; uniform vec2 uDir; uniform float uSig; uniform float uFirst;
@@ -699,6 +765,7 @@ function Engine(canvas, force) {
     progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
     progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
     progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
+    progs.llf0 = prog(FS_LLF_DOWN0); progs.llfd = prog(FS_LLF_DOWN); progs.llft = prog(FS_LLF_TOP); progs.llfc = prog(FS_LLF_COLLAPSE); progs.llfo = prog(FS_LLF_OUT);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
     // LUT: row 0 user curves, row 1 look curves
     E.lut = tex2d(LUT_N, 2, E.float ? gl.RGBA16F : gl.RGBA8, gl.RGBA, E.float ? gl.FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
@@ -903,6 +970,63 @@ function Engine(canvas, force) {
     const last = made.pop(); made.forEach(freeTarget);
     gl.bindTexture(gl.TEXTURE_2D, last.tex); srcParams(); gl.deleteFramebuffer(last.fbo);
     return { tex: last.tex, w, h, hdr: src.hdr, stats };
+  };
+
+  // HDR look on a source texture (see GLSL_LLF); o: { a (strength 0..1), detail (-1..1), bright, contrast, color (-1..1) }.
+  // Returns a new float source (src is kept: Before shows it) or src itself without float targets.
+  function targetR(w, h, ifmt) {   // one channel, exact texels; RGBA16F where the format cannot be rendered to
+    const tex = tex2d(w, h, ifmt, gl.RED, gl.FLOAT, gl.NEAREST), fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) return { tex, fbo, w, h };
+    gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); return target(w, h, 'f');
+  }
+  E.toneMap = function (src, o) {
+    if (!E.float || E.lost) return src;
+    const t0 = performance.now(), w = src.w, h = src.h, made = [], mk = T => { made.push(T); return T; };
+    const eps = 1 / 1024, lo = Math.log2(eps), hi = Math.log2((src.hdr && !src.fmt ? 64 : 1) + eps), rng = hi - lo;
+    const a = clamp(o.a, 0, 1), d = clamp(o.detail, -1, 1);
+    const set = () => { U.f('uLo', lo); U.f('uRng', rng); U.f('uEps', eps); U.f('uSig', 1.3 / rng); U.f('uLam', clamp(0.4 * a + 0.8 * d, -0.9, 1.5)); U.f('uBeta', 1 - 0.7 * a); };
+    // the pyramid goes down to about 8 to 16 px on the short side, so its coarsest level covers the same share of the
+    // photo at any size (the working copy and the full-size export agree)
+    const nl = Math.max(1, Math.floor(Math.log2(Math.min(w, h) / 8)));
+    const sz = [[w, h]]; for (let l = 1; l <= nl; l++) { const [pw, ph] = sz[l - 1]; sz.push([Math.ceil(pw / 2), Math.ceil(ph / 2)]); }
+    const G = [null], R = [null];   // per level 1..nl: the input's Gaussian, and the three textures of remapped levels
+    try {
+      for (let l = 1; l <= nl; l++) {
+        const [lw, lh] = sz[l], [pw, ph] = sz[l - 1];
+        G[l] = mk(targetR(lw, lh, gl.R16F)); R[l] = [0, 1, 2].map(() => mk(target(lw, lh, 'f')));
+        if (l === 1) {
+          use(progs.llf0); set(); U.t('uSrc', 0, src.tex); gl.uniform2i(cur.loc('uS'), w, h);
+          bind(G[1]); U.i('uMode', 0); draw();
+          for (let k = 0; k < 3; k++) { bind(R[1][k]); U.i('uMode', 1); U.i('uJ0', k * 4); draw(); }
+        } else {
+          use(progs.llfd); gl.uniform2i(cur.loc('uS'), pw, ph);
+          bind(G[l]); U.t('uT', 0, G[l - 1].tex); draw();
+          for (let k = 0; k < 3; k++) { bind(R[l][k]); U.t('uT', 0, R[l - 1][k].tex); draw(); }
+        }
+      }
+      // the anchor the residual is compressed about and the S-curves turn on: from the coarsest level, halfway between its
+      // mean and its brightest, so a photo that is mostly shadow has its shadows lifted, not only its highlights lowered
+      const [cw, ch] = sz[nl]; let mean = 0.6;
+      bind(G[nl]); while (gl.getError()) {}
+      const buf = new Float32Array(cw * ch * 4); gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.FLOAT, buf);
+      if (!gl.getError()) { let s = 0, mn = 1, mx = 0; for (let i = 0; i < cw * ch; i++) { const v = buf[i * 4]; s += v; mn = Math.min(mn, v); mx = Math.max(mx, v); } mean = 0.5 * s / (cw * ch) + 0.5 * mx; }
+      let D = mk(targetR(cw, ch, gl.R32F));
+      use(progs.llft); bind(D); U.t('uG', 0, G[nl].tex); U.f('uBres', 1 - 0.5 * a); U.f('uMean', mean); draw();
+      for (let l = nl - 1; l >= 1; l--) {
+        const [lw, lh] = sz[l], Dn = mk(targetR(lw, lh, gl.R32F));
+        use(progs.llfc); set(); bind(Dn); gl.uniform2i(cur.loc('uS'), lw, lh); gl.uniform2i(cur.loc('uSc'), sz[l + 1][0], sz[l + 1][1]);
+        for (let k = 0; k < 3; k++) { U.t('uR' + k, k, R[l][k].tex); U.t('uQ' + k, 3 + k, R[l + 1][k].tex); }
+        U.t('uG', 6, G[l].tex); U.t('uD', 7, D.tex); draw(); D = Dn;
+      }
+      const T = target(w, h, 'f');
+      use(progs.llfo); set(); bind(T); gl.uniform2i(cur.loc('uSc'), sz[1][0], sz[1][1]);
+      U.t('uSrc', 0, src.tex); for (let k = 0; k < 3; k++) U.t('uQ' + k, 1 + k, R[1][k].tex); U.t('uD', 4, D.tex);
+      U.f('uA', lo + mean * rng); U.f('uBr', clamp(o.bright, -1, 1)); U.f('uCt', 0.6 * clamp(o.contrast, -1, 1)); U.f('uSat', clamp((1 - 0.15 * a) * (1 + 0.7 * clamp(o.color, -1, 1)), 0, 3));
+      draw();
+      gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
+      return { tex: T.tex, w, h, hdr: src.hdr, fmt: src.fmt, stats: { levels: nl + 1, mean_stops: +(lo + mean * rng).toFixed(2), ms: Math.round(performance.now() - t0) } };
+    } finally { made.forEach(freeTarget); }
   };
 
   // ---- the pipeline -------------------------------------------------------
@@ -1389,6 +1513,7 @@ const DEF = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
   texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0, descreen: 0,
+  hdr: 0, hdrDetail: 0, hdrBright: 0, hdrContrast: 0, hdrColor: 0,
   lensDist: 0, lensVig: 0, defringeP: 0, defringeG: 0,
   pcHi: 0, pcLi: 0, pcDa: 0, pcSh: 0, pcS1: 25, pcS2: 50, pcS3: 75,
   vignette: 0, vigMid: 50, vigRound: 0, vigFeather: 50, grain: 0, grainSize: 25, grainRough: 50, ca: 0, halation: 0, bloom: 0,
@@ -1406,7 +1531,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0], hdr: [0, 100, 1, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -1419,6 +1544,7 @@ const NAMES = {
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
   pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction',
+  hdr: 'HDR', hdrDetail: 'HDR detail', hdrBright: 'HDR brightness', hdrContrast: 'HDR contrast', hdrColor: 'HDR colour',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -2473,7 +2599,7 @@ function closeImage(img, quiet) {
     if (!quiet) renderStrip(); return;
   }
   if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex);
+  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
@@ -2493,7 +2619,7 @@ function selectImage(img) {
 }
 
 // ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
@@ -3047,6 +3173,22 @@ function deblockSrc(img, p) {
   img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
 }
 function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
+// the HDR look (fast local Laplacian tone mapping), last of the source passes: on the cleaned source, made once per setting
+const HDR_KEYS = ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor'];
+const HDR_ONE_CLICK = { hdr: 65, hdrDetail: 30, hdrBright: 0, hdrContrast: 10, hdrColor: 15 };
+const hdrOpts = p => HDR_KEYS.every(k => !p[k]) ? null : { a: (p.hdr || 0) / 100, detail: (p.hdrDetail || 0) / 100, bright: (p.hdrBright || 0) / 100, contrast: (p.hdrContrast || 0) / 100, color: (p.hdrColor || 0) / 100 };
+function toneSrc(img, p, base) {
+  const o = hdrOpts(p);
+  if (!o || !GL || !E.float || !img || !img.id || !base || E.lost) return base;
+  const key = HDR_KEYS.map(k => p[k] || 0).join(':'), d = img.tmo;
+  if (d && d.src === base && d.key === key) return d.out;
+  if (d) freeTone(img);
+  const out = E.toneMap(base, o);
+  img.tmo = { src: base, key, out }; return out;
+}
+function freeTone(img) { if (img && img.tmo) { if (GL && img.tmo.out !== img.tmo.src) E.freeTex(img.tmo.out.tex); img.tmo = null; } }
+// every source pass, in order: impulse noise and descreen, stripes, JPEG blocks and halos, then the HDR look
+const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
 // true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
 // at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
 const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire',
@@ -3058,7 +3200,7 @@ function devIdentity(p, e) {
 function renderWith(pipe, img, p, w, h, stage, o) {
   if (GL && needsTrans(p)) ensureTrans(img);
   const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src; u.ident = !u.outSharp && devIdentity(p, u._e);
-  E.render(pipe, deblockSrc(img, p), u, w, h, stage, o.share); return u;
+  E.render(pipe, sourceFor(img, p), u, w, h, stage, o.share); return u;
 }
 let lastPipeKey = '';
 function renderMain(stage) {
@@ -3377,7 +3519,7 @@ async function libLoad(img) {
 }
 function libUnload(img) {
   const i = S.imgs.indexOf(img); if (i >= 0) S.imgs.splice(i, 1);
-  freeDeblock(img); freeStripes(img); freeImpulse(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
+  freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
   img.src = null; img.bitmap = null; img.proxy = null;
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
@@ -3631,6 +3773,7 @@ function libAlbumDialog(list) {
 // what Sync can carry, grouped the way a photographer thinks about it
 const SYNC_GROUPS = [
   ['light', 'Light', ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']],
+  ['hdr', 'HDR look', ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor']],
   ['wb', 'White balance', ['temp', 'tint']],
   ['color', 'Colour', ['vibrance', 'saturation', 'hsl']],
   ['curve', 'Tone curve', ['curve']],
@@ -4240,6 +4383,19 @@ function buildDevelop() {
   let b = section('light', 'Light', { home: 'r:develop', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'], reset: () => resetKeys(SEC.light.keys, 'Light') });
   ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].forEach(k => b.appendChild(pslider(k)));
 
+  // HDR look: one photo with blown highlights and blocked shadows, tone-mapped with the fast local Laplacian filter
+  b = section('hdr', 'HDR look', { home: 'r:develop', short: 'HDR', glOnly: true, shut: true, keys: HDR_KEYS.slice(), reset: () => resetKeys(SEC.hdr.keys, 'HDR look') });
+  { const r = el('div', 'row'); r.style.margin = '2px 0 4px';
+    const one = el('button', 'chip'); one.type = 'button'; one.id = 'b-hdr'; one.append(icon('sparkle'), el('span', null, 'One-click HDR'));
+    one.title = 'Brings detail back into the bright and dark parts of the photo, without halos';
+    one.onclick = () => { Object.assign(P, HDR_ONE_CLICK); syncAll(); invalidate(0); commit('HDR look'); };
+    r.appendChild(one); b.appendChild(r); }
+  b.appendChild(pslider('hdr', { label: 'Strength', name: 'HDR strength' }));
+  b.appendChild(pslider('hdrDetail', { label: 'Detail' }));
+  b.appendChild(sub('S-curves'));
+  b.appendChild(pslider('hdrBright', { label: 'Brightness' })); b.appendChild(pslider('hdrContrast', { label: 'Contrast' })); b.appendChild(pslider('hdrColor', { label: 'Colour' }));
+  if (!E || !E.float) b.appendChild(el('p', 'note', 'Needs float rendering, which this browser’s graphics do not offer.'));
+
   b = section('color', 'Colour', { home: 'r:develop', keys: ['temp', 'tint', 'vibrance', 'saturation'], reset: () => resetKeys(SEC.color.keys, 'Colour') });
   const wbRow = el('div', 'row'); wbRow.style.margin = '2px 0 4px';
   const wbB = el('button', 'chip'); wbB.type = 'button'; wbB.append(icon('drop'), el('span', null, 'Pick a neutral')); wbB.onclick = () => setTool(S.tool === 'wb' ? 'view' : 'wb');
@@ -4531,7 +4687,7 @@ function renderStrip() {
 // ---- tabs and layout -------------------------------------------------------------------------------------------
 const LTABS = [['looks', 'Looks'], ['presets', 'Presets'], ['history', 'History'], ['snaps', 'Snapshots']];
 const RTABS = [['develop', 'Develop'], ['masks', 'Masks'], ['geo', 'Crop'], ['frame', 'Frame']];
-const MTABS = ['strip', 'looks', 'light', 'color', 'curve', 'hsl', 'grade', 'detail', 'lens', 'fx', 'masks', 'geo', 'frame', 'presets', 'history', 'snaps'];
+const MTABS = ['strip', 'looks', 'light', 'hdr', 'color', 'curve', 'hsl', 'grade', 'detail', 'lens', 'fx', 'masks', 'geo', 'frame', 'presets', 'history', 'snaps'];
 let ltab = store.get('ltab', 'looks'), rtab = 'develop', mtab = 'looks';
 function buildTabs() {
   const mk = (host, tabs, get, set) => { tabs.forEach(([id, name]) => { const b = el('button', 'tab', name); b.type = 'button'; b.dataset.tab = id; b.onclick = () => set(id); host.appendChild(b); }); };
@@ -7360,7 +7516,7 @@ function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 function makeTools(log) {
   let chain = Promise.resolve();
@@ -7398,6 +7554,16 @@ function makeTools(log) {
         const st = S.cur.stp;
         if (!st || !st.out.stats) return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
         return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
+      }) },
+    { name: 'apply_hdr_look', description: 'Gives one photo an HDR look: local tone mapping with the fast local Laplacian filter, which compresses the range between large bright and dark areas (a bright sky and a shaded foreground) while keeping, or boosting, the detail inside each, without the halos of a plain local contrast boost. Use it for a single exposure with blown-looking highlights and blocked shadows. strength 0..100 (0 turns it off; 40 is natural, 65 the one-click look, 90 strong); detail -100..100 (positive boosts fine detail, negative smooths it); brightness, contrast and colour -100..100 are S-curves applied after the mapping (brightness lifts the midtones, contrast steepens the middle of the tonal range, colour sets how much colour the remapped tones keep). Omitted values keep their current setting. Returns the values applied and how long the mapping took.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, detail: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, colour: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => {
+        const v = { hdr: Math.round(num(i.strength, 0, 100, 65)), hdrDetail: Math.round(num(i.detail, -100, 100, P.hdrDetail)), hdrBright: Math.round(num(i.brightness, -100, 100, P.hdrBright)), hdrContrast: Math.round(num(i.contrast, -100, 100, P.hdrContrast)), hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, P.hdrColor)) };
+        Object.assign(P, v);   // a source pass, made once per setting: set at once, not tweened
+        const out = GL && E.float && S.cur ? sourceFor(S.cur, P) : null;
+        await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
+        const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
+        if (!out || !out.stats) return { applied, note: HDR_KEYS.some(k => P[k]) ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
+        return { applied, size: [out.w, out.h], pyramid_levels: out.stats.levels, ms: out.stats.ms, note: 'check with get_preview' };
       }) },
     { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A scan made smaller after scanning folds the screen back as a coarser moiré; that is found and reduced too, though less completely (most where a plain resize kept every dot edge). A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found, its pitch in pixels and whether the pixels undersample it (then the pitch is where it folds to). Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => {
@@ -7597,7 +7763,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
   const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
   // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
-  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null }) : img;
+  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
   await impulseReady(srcImg, p);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
@@ -7615,7 +7781,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
   return cv;
 }
 
@@ -9016,7 +9182,7 @@ function wire() {
     E.onrestored = () => {
       drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
       uploaded = []; lutKey = ''; lastPipeKey = '';
-      for (const img of S.imgs) { img.dbk = img.stp = img.imp = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
+      for (const img of S.imgs) { img.dbk = img.stp = img.imp = img.tmo = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
       busy(false); invalidate(0); if (S.cur.kind === 'demo') upgradeDemo(S.cur);
     };
   }
