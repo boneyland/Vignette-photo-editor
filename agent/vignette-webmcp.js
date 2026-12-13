@@ -55,7 +55,7 @@
     }
     tools.push({
       name: 'list_photos',
-      description: 'Lists the photos in the photos folder that the local server shares (JPEG, PNG, WebP, HEIC and camera RAW files), with paths to pass to open_photo.',
+      description: 'Lists the photos in the photos folder that the local server shares (JPEG, PNG, WebP, TIFF, HEIC/HEIF and camera RAW files), with paths to pass to open_photo.',
       inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true },
       execute: serial(async () => { try { return text(await api('api/photos')); } catch (e) { return fail(e); } })
     });

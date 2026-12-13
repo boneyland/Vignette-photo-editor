@@ -1,0 +1,5 @@
+Vendored, unmodified, from npm:
+- libheif.js, libheif.wasm  libheif-js@1.23.7 (libheif-wasm/): libheif 1.23 with the libde265 HEVC decoder,
+  compiled to WebAssembly. LGPL-3.0 (LICENSE.txt is libheif's, LICENSE-libheif-js.txt the npm package's).
+Loaded only when a HEIF/HEIC file is opened that the browser cannot decode itself (Safari can), by js/formats.js.
+To replace it with another build of libheif, swap these two files: the app uses only HeifDecoder from them.

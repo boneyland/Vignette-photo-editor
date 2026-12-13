@@ -15,6 +15,8 @@ const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-e2e-')), PHOTOS = TMP + '/photos';
 fs.mkdirSync(PHOTOS + '/trip', { recursive: true });
 fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/trip/field.png');
+// TIFF and HEIC, for list_photos and open_photo
+fs.mkdirSync(PHOTOS + '/formats'); for (const f of ['rgb16-zip-be.tif', 'rgb-lossless.heic']) fs.copyFileSync(APP + '/tests/fixtures/' + f, PHOTOS + '/formats/' + f);
 // the real sample photos, for Auto: none of them has impulse noise or stripes
 fs.mkdirSync(PHOTOS + '/samples'); const SAMPLES = fs.readdirSync(APP + '/samples').filter(f => /\.jpe?g$/i.test(f)); for (const f of SAMPLES) fs.copyFileSync(APP + '/samples/' + f, PHOTOS + '/samples/' + f);
 // a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
@@ -144,11 +146,16 @@ async function runSuite(name) {
 
     let x;
 
-    x = await call('list_photos');
+    x = await call('list_photos'); const x0 = x;
     check('list_photos', /trip\/field\.png/.test(x.t), x.t.slice(0, 160));
 
     x = await call('open_photo', { path: '../serve.mjs' });
     check('open_photo refuses paths outside the photos folder', x.r.isError, x.t.slice(0, 120));
+    check('list_photos includes TIFF and HEIC files', /formats\/rgb16-zip-be\.tif/.test(x0.t) && /formats\/rgb-lossless\.heic/.test(x0.t), x0.t.slice(0, 300));
+    for (const f of ['formats/rgb16-zip-be.tif', 'formats/rgb-lossless.heic']) {
+      x = await call('open_photo', { path: f }); const stem = f.split('/').pop().replace(/\.[a-z]+$/, '');
+      check('open_photo opens ' + f, !x.r.isError && x.t.includes('"name":"' + stem + '"'), x.t.slice(0, 200));
+    }
 
     x = await call('open_photo', { path: 'trip/field.png' });
     check('open_photo', !x.r.isError && /"name":"field"/.test(x.t), x.t.slice(0, 200));

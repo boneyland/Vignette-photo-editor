@@ -2239,7 +2239,8 @@ function healSource(img, x, y, r) {
 // EXIF, read from the JPEG's APP1 segment here in the page. Returns {} when there is none.
 function readExif(buf) {
   const out = {}; try {
-    const v = new DataView(buf); if (v.getUint16(0) !== 0xFFD8) return out; let o = 2;
+    const v = new DataView(buf), m0 = v.getUint16(0); if (m0 === 0x4949 || m0 === 0x4D4D) { parse(0); return out; }   // a TIFF is its own EXIF block
+    if (m0 !== 0xFFD8) return out; let o = 2;
     while (o + 4 < v.byteLength) { const mk = v.getUint16(o), len = v.getUint16(o + 2); if ((mk & 0xFF00) !== 0xFF00) break;
       if (mk === 0xFFE1 && v.getUint32(o + 4) === 0x45786966) { parse(o + 10); break; } if (mk === 0xFFDA) break; o += 2 + len; }
     function parse(t) {
@@ -2410,12 +2411,12 @@ async function openFiles(files) {
   for (let fi = 0; fi < files.length; fi++) {
     const f = files[fi];
     const isRaw = f && isRawName(f.name);
-    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
+    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
     try {
       busy(true, (many ? 'Importing ' + (fi + 1) + ' of ' + files.length : (isRaw ? 'Developing ' : 'Opening ') + (f.name || 'photo')), many ? (fi + 0.5) / files.length : 0.3);
       const dec = await decodeOriginal(f, SRC_MAX, first ? { eightBit: true } : null); let bmp = dec.bmp;
-      const fsrc = GL && !first ? sourceOfDecoded(dec, SRC_MAX) : null;   // a RAW, developed in float on the GPU
-      let w = fsrc ? fsrc.w : bmp.width, h = fsrc ? fsrc.h : bmp.height, src = bmp, scaled = fsrc ? fsrc.scaled : false;
+      const fsrc = GL && !first ? sourceOfDecoded(dec, SRC_MAX) : null;   // a RAW or 16-bit TIFF, developed in float on the GPU
+      let w = fsrc ? fsrc.w : bmp.width, h = fsrc ? fsrc.h : bmp.height, src = bmp, scaled = (fsrc ? fsrc.scaled : false) || !!dec.binned;
       if (!fsrc && Math.max(w, h) > SRC_MAX) { const k = SRC_MAX / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h); src = c; scaled = true; }
       const name = (f.name || 'Pasted photo').replace(/\.[a-z0-9]+$/i, '');
       const img = makeImage({ name, kind: 'user', w, h, bitmap: src, origW: dec.size ? dec.size[0] : bmp.width, origH: dec.size ? dec.size[1] : bmp.height });
@@ -3813,10 +3814,10 @@ const isRawName = n => RAW_RX.test(n || '');
 // a file is RAW by its name, or (for a stored original without one) by its first bytes
 async function isRawFile(b) {
   if (!b) return false; if (b.name && isRawName(b.name)) return true;
-  if (b.name && /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif)$/i.test(b.name)) return false;
-  if (b.type && /^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif)/.test(b.type)) return false;
-  try { const u = new Uint8Array(await b.slice(0, 16).arrayBuffer()), s = String.fromCharCode(...u);
-    if (u[0] === 0xFF && u[1] === 0xD8) return false;
+  if (b.name && /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(b.name)) return false;
+  if (b.type && /^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif|tiff)/.test(b.type)) return false;
+  try { const u = await headBytes(b, 65536), s = String.fromCharCode(...u.subarray(0, 16));
+    if (u[0] === 0xFF && u[1] === 0xD8 || plainTiff(u)) return false;
     return /^(II\*\0|MM\0\*|IIRO|IIU\0|IIRS|FUJIFILM|FOVb|\0MRM)/.test(s) || /^....ftypcrx/.test(s);
   } catch (e) { return false; }
 }
@@ -3984,10 +3985,89 @@ function sourceOfDecoded(dec, lim) {
   return null;
 }
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
+// TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
 async function decodeOriginal(file, long, o) {
   if (await isRawFile(file)) return decodeRaw(file, long, o);
-  let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmp = await createImageBitmap(file); }
+  if (await isTiffFile(file)) return decodeFormat('tiff', file, long, o);
+  let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) {
+    try { bmp = await createImageBitmap(file); } catch (e2) { if (await isHeifFile(file)) return decodeFormat('heif', file, long, o); throw e2; } }
   return { bmp, exif: null, preview: false };
+}
+// ============================================================================
+// TIFF and HEIF/HEIC. TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,
+// palette or CMYK). A 16-bit TIFF keeps its precision: it reaches the GPU as half floats through the RAW path, with a
+// curve that changes nothing. HEIF/HEIC is decoded by the browser where it can (Safari), else by libheif compiled to
+// WebAssembly. Both libraries are vendored (lib/utif, lib/libheif), load only when such a file is opened, and run in
+// js/formats-worker.js, or on the page if workers are blocked.
+// ============================================================================
+const TIFF_RX = /\.tiff?$/i, HEIF_RX = /\.(heic|heif|hif)$/i;
+const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
+const IDENT_CURVE = (() => { const c = new Float32Array(256); for (let i = 0; i < 256; i++) c[i] = RAW_CR[0] + (RAW_CR[1] - RAW_CR[0]) * i / 255; return c; })();
+async function headBytes(b, n) { try { return new Uint8Array(await b.slice(0, n).arrayBuffer()); } catch (e) { return new Uint8Array(0); } }
+// a TIFF that is a picture, not a TIFF-based RAW: judged by its first IFD
+function plainTiff(u) {
+  if (u.length < 16) return false; const le = u[0] === 0x49 && u[1] === 0x49; if (!le && !(u[0] === 0x4D && u[1] === 0x4D)) return false;
+  const v = new DataView(u.buffer, u.byteOffset, u.length); if (v.getUint16(2, le) !== 42 || u[8] === 0x43 && u[9] === 0x52) return false;   // CR2 says "CR" here
+  const o = v.getUint32(4, le); if (o + 2 > u.length) return false; const n = v.getUint16(o, le), t = {};
+  for (let k = 0; k < n && o + 14 + k * 12 <= u.length; k++) { const e = o + 2 + k * 12, ty = v.getUint16(e + 2, le); t[v.getUint16(e, le)] = ty === 3 ? v.getUint16(e + 8, le) : v.getUint32(e + 8, le); }
+  if (t[50706] != null || t[330] != null || (t[254] || 0) & 1) return false;   // DNGVersion, SubIFDs or a preview first: a RAW's layout
+  return [1, 5, 8, 32773, 32946].includes(t[259] == null ? 1 : t[259]) && [0, 1, 2, 3, 5].includes(t[262] == null ? 2 : t[262]);
+}
+// by name or type, or, for a stored original without them, by its first bytes
+async function isTiffFile(b) {
+  if (!b) return false; if (b.name && TIFF_RX.test(b.name) || b.type === 'image/tiff') return true;
+  if (b.name && /\.[a-z0-9]+$/i.test(b.name) || b.type && b.type !== 'application/octet-stream') return false;
+  return plainTiff(await headBytes(b, 65536));
+}
+async function isHeifFile(b) {
+  if (!b) return false; if (b.name && HEIF_RX.test(b.name) || /^image\/hei[cf]/.test(b.type || '')) return true;
+  const u = await headBytes(b, 64), s = String.fromCharCode(...u); if (s.slice(4, 8) !== 'ftyp') return false;
+  const end = Math.min(u.length, ((u[0] << 24) | (u[1] << 16) | (u[2] << 8) | u[3]) >>> 0), brands = [];
+  for (let i = 8; i + 4 <= end; i += 4) if (i !== 12) brands.push(s.slice(i, i + 4));
+  return brands.some(x => /^(heic|heix|hevc|hevx|heim|heis|hevm|hevs)$/.test(x)) || brands.includes('mif1') && !brands.some(x => /^avi[fs]$/.test(x));
+}
+function fmtWorker() {
+  if (FMT.worker || FMT.broken) return FMT.worker;
+  try {
+    const w = new Worker(new URL('js/formats-worker.js', document.baseURI));
+    w.onmessage = e => { const m = e.data || {}, p = FMT.wait.get(m.id); if (!p) return; FMT.wait.delete(m.id); if (m.ok) p.res(m.r); else p.rej(Object.assign(new Error(m.err), { load: m.load })); };
+    w.onerror = e => { if (e.preventDefault) e.preventDefault(); console.warn('format worker failed', e.message || e); FMT.broken = true; FMT.worker = null; try { w.terminate(); } catch (x) {}
+      for (const p of FMT.wait.values()) p.rej(Object.assign(new Error('the decoder worker failed'), { load: true })); FMT.wait.clear(); };
+    FMT.worker = w;
+  } catch (e) { console.warn('format worker unavailable', e); FMT.broken = true; }
+  return FMT.worker;
+}
+async function fmtPage() {
+  if (!window.VignetteFormats) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = new URL('js/formats.js', document.baseURI).href; s.onload = res; s.onerror = () => rej(new Error('Could not load js/formats.js')); document.head.appendChild(s); });
+  return window.VignetteFormats;
+}
+// decode in the worker; if it cannot start or load its library, on the page
+async function fmtDecode(kind, file, o) {
+  const w = fmtWorker();
+  if (w) {
+    const buf = await file.arrayBuffer(), exif = kind === 'tiff' ? readExif(buf) : null;
+    // a damaged file can send a decoder round in circles: past a generous time, the worker is replaced
+    const ms = 30000 + buf.byteLength / 2e5; let timer = 0;
+    try { const r = await new Promise((res, rej) => { const id = ++FMT.seq; FMT.wait.set(id, { res, rej }); w.postMessage({ id, kind, buf, o }, [buf]);
+        timer = setTimeout(() => { if (!FMT.wait.delete(id)) return; try { w.terminate(); } catch (e) {} if (FMT.worker === w) FMT.worker = null; for (const p of FMT.wait.values()) p.rej(new Error('the decoder was restarted')); FMT.wait.clear(); rej(new Error('Decoding took too long; the file may be damaged')); }, ms); });
+      FMT.how = 'worker'; r.exif = exif; return r; }
+    catch (e) { if (!e.load) throw e; console.warn('decoding ' + kind + ' on the page', e); FMT.broken = true; }
+    finally { clearTimeout(timer); }
+  }
+  const V = await fmtPage(), base = new URL('.', document.baseURI).href; await V.load(kind, base);
+  const buf = await file.arrayBuffer(), exif = kind === 'tiff' ? readExif(buf) : null, r = kind === 'tiff' ? V.tiff(buf, o) : await V.heif(buf, { ...o, base });
+  FMT.how = 'page'; r.exif = exif; return r;
+}
+// same shape as decodeRaw's result: an oriented 8-bit bitmap, and for a 16-bit TIFF, `hdr` for the float source
+async function decodeFormat(kind, file, long, o) {
+  o = o || {}; const t0 = performance.now();
+  const r = await fmtDecode(kind, file, { long: long || 0, maxTex: (GL && E.maxTex) || 4096, hdr: kind === 'tiff' && rawFloatOK() && !o.eightBit && !o.thumb });
+  const bmp = await orientBitmap(await createImageBitmap(new ImageData(r.rgba, r.w8, r.h8)), r.orient);
+  const sw = r.orient >= 5, size = sw ? [r.size[1], r.size[0]] : r.size;
+  const hdr = r.lin ? { data: r.lin, w: r.w, h: r.h, orient: r.orient, ow: sw ? r.h : r.w, oh: sw ? r.w : r.h, curve: IDENT_CURVE, range: RAW_CR } : null;
+  const x = r.exif || {}; delete x.orientation; const exif = Object.keys(x).length ? x : null;
+  FMT.last = { kind, w: r.w, h: r.h, size, bits: r.bits, binned: r.binned, float: !!hdr, how: FMT.how, ms: Math.round(performance.now() - t0) };
+  return { bmp, exif, size, hdr, preview: false, binned: r.binned > 1 };
 }
 // ============================================================================
 // Panels and components
@@ -4390,7 +4470,7 @@ function renderStrip() {
   }
   const add = el('button', 'th-add'); add.type = 'button'; add.append(icon('plus'), el('span', null, 'Open')); add.onclick = () => $('#file').click(); st.appendChild(add);
   const info = el('div', 'info'); const I = S.cur;
-  if (I) { const [ow, oh] = outSize(I, P.geo); info.append(el('b', null, I.name), el('span', 'num', (I.origW && I.origW > I.w ? Math.round(ow * I.origW / I.w) + ' × ' + Math.round(oh * I.origW / I.w) : ow + ' × ' + oh) + ' px  ·  ' + (I.kind === 'demo' ? 'rendered scene' : I.exif && I.exif.raw ? I.exif.raw + ' RAW, ' + (I.src && I.src.hdr ? 'developed in float' : 'developed to 8-bit') : '8-bit source') + ', ' + (E.mode === 'gl16' ? 'float pipeline' : E.mode === 'gl8' ? '8-bit pipeline' : 'canvas mode'))); }
+  if (I) { const [ow, oh] = outSize(I, P.geo); info.append(el('b', null, I.name), el('span', 'num', (I.origW && I.origW > I.w ? Math.round(ow * I.origW / I.w) + ' × ' + Math.round(oh * I.origW / I.w) : ow + ' × ' + oh) + ' px  ·  ' + (I.kind === 'demo' ? 'rendered scene' : I.exif && I.exif.raw ? I.exif.raw + ' RAW, ' + (I.src && I.src.hdr ? 'developed in float' : 'developed to 8-bit') : I.src && I.src.hdr ? '16-bit source' : '8-bit source') + ', ' + (E.mode === 'gl16' ? 'float pipeline' : E.mode === 'gl8' ? '8-bit pipeline' : 'canvas mode'))); }
   if (I) { const xl = exifLine(I.exif); if (xl) info.appendChild(el('span', 'num', xl)); info.onclick = openInfo; info.style.cursor = 'pointer'; info.title = 'Photo info'; }
   st.appendChild(info);
 }
@@ -6749,7 +6829,7 @@ async function openCarousel() {
 // cannot keep a live link to it, so it says so and offers Re-link. Either way: list first, thumbnails in a queue,
 // originals decoded only when a photo is opened; thousands of files without freezing; RAW listed as unsupported.
 const FOLD = { roots: [], files: new Map(), handles: new Map(), q: [], pumping: false, sideT: new Map() };
-const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif)$/i, RAW_EXT = RAW_RX, SIDE_EXT = '.' + APP_SLUG + '.json', OLD_SIDES = ['.brightloom.json', '.lumens.json'];   // sidecars written under the old names are still read
+const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif)$/i, RAW_EXT = RAW_RX, SIDE_EXT = '.' + APP_SLUG + '.json', OLD_SIDES = ['.brightloom.json', '.lumens.json'];   // sidecars written under the old names are still read
 const fkey = (root, path) => root + '/' + path;
 // what this view can do: the live link needs showDirectoryPicker and a top-level (or permitted) frame
 function folderSupport() {
@@ -6886,7 +6966,7 @@ function folderPump() {
 async function folderThumb(img) {
   if (S.lib.indexOf(img) < 0 || img.lib.thumb0) return; const f = await folderFile(img.lib.fsrc, true); if (!f) return;
   const isRaw = RAW_EXT.test(f.name); let b, dec = null;
-  try { if (isRaw) { dec = await decodeRaw(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
+  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
   // a RAW's size is its developed size, not its preview's
   const big = dec && dec.size; img.w = img.origW = big ? big[0] : b.width; img.h = img.origH = big ? big[1] : b.height; const c = smallCanvas(b, b.width, b.height, 360); if (b.close) b.close();
   img.lib.thumb0 = await blobOf(c, 0.84); img.lib.pending = false; img.lib.stale = false;
@@ -8249,7 +8329,7 @@ async function focusSharp(img) {
   let src = null;
   try {
     const blob = img.lib ? await libOriginal(img) : null;
-    if (blob && await isRawFile(blob)) { const b = (await decodeRaw(blob, 1200, { thumb: true })).bmp; src = smallCanvas(b, b.width, b.height, Math.min(1200, Math.max(b.width, b.height))); if (b.close) b.close(); }
+    if (blob && (await isRawFile(blob) || await isTiffFile(blob) || await isHeifFile(blob))) { const b = (await decodeOriginal(blob, 1200, { thumb: true })).bmp; src = smallCanvas(b, b.width, b.height, Math.min(1200, Math.max(b.width, b.height))); if (b.close) b.close(); }
     else if (blob) { const W = img.origW || img.w, H = img.origH || img.h, s = Math.min(1, 1200 / Math.max(W, H)); try { src = await createImageBitmap(blob, { resizeWidth: Math.max(16, Math.round(W * s)), resizeHeight: Math.max(16, Math.round(H * s)), resizeQuality: 'high', imageOrientation: 'from-image' }); } catch (e) { src = await createImageBitmap(blob); } }
     else if (img.bitmap) src = img.bitmap;
   } catch (e) { src = null; }
@@ -8951,7 +9031,7 @@ window.__app = {
   mockDownloads(spec) { const saved = []; S.downloads = { save: async req => { if (spec && spec.fail) throw { code: spec.fail, message: 'mock' }; saved.push({ filename: req.filename, size: req.data.size, type: req.data.type }); return { status: 'saved' }; } }; return saved; },
   setDrawerState: setDrawer, ask: t => askClaude(t), toggleClaude, syncAskPanel, stop: () => askCtl && askCtl.abort(), askBusy: () => askBusy,
   set(k, v) { P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
-  renderExport, openFiles, raw: () => RAW, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, autoParams, skyMask, subjectMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
+  renderExport, openFiles, raw: () => RAW, formats: () => FMT, decodeOriginal, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, autoParams, skyMask, subjectMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
   pixel(u, v) { if (!GL) { if (!r2d) return null; const c = r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
   idle() { return new Promise(res => { const t = () => { if (dirtyStage >= 3 && !tweens.length && !thumbJobs.length && !S.cur.upgrading && !raf) res(true); else setTimeout(t, 60); }; t(); }); },
   intro() { startIntro(); },

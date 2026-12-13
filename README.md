@@ -11,7 +11,9 @@ A photo editor that runs in the browser. No build step, no framework, no install
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
 - **History and snapshots**: every edit is a named history step; snapshots save named states to return to. Hold Before to see the original.
 - **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos. When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files. In Chromium you can also link a local folder.
-- **RAW**: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF and more, decoded in the browser by the vendored `lib/flashraw` (WebAssembly). Also opens JPEG, PNG, WebP, GIF, AVIF, BMP and HEIC where the browser can read them.
+- **RAW**: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF and more, decoded in the browser by the vendored `lib/flashraw` (WebAssembly).
+- **TIFF and HEIF/HEIC**: TIFF (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey, palette or CMYK; stripped or tiled) is decoded by the vendored `lib/utif`, and a 16-bit TIFF is edited in float, keeping its precision. HEIF/HEIC opens natively where the browser can (Safari) and otherwise through the vendored `lib/libheif` (WebAssembly, about 1.5 MB, fetched only when a HEIC is opened). Both decode in a worker. Not supported: floating-point, BigTIFF and JPEG-compressed TIFFs, and embedded colour profiles in TIFFs (pixels are taken as sRGB).
+- **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
 - **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
 - **Claude**: when the page runs where Claude is available (as a claude.ai artifact), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
 - **Agents (MCP/WebMCP)**: on localhost, the editing tools are exposed to MCP clients such as Claude Code through a local relay. See [AGENTS.md](AGENTS.md).
@@ -53,6 +55,7 @@ npm test             # end-to-end in headless Chromium, then Firefox
 - `npm run test:chromium` or `test:firefox` runs one browser.
 - `test:impulse`, `test:descreen` and `test:auto` are quicker checks of the impulse noise filter, Descreen and Auto's detection.
 - `test:library` checks the Library picks up added and removed photos.
+- `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser instead.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
 
@@ -62,12 +65,15 @@ npm test             # end-to-end in headless Chromium, then Firefox
 index.html               markup
 css/vignette.css         styles
 js/vignette.js           the editor (rendering, panels, Library, Auto, Claude)
+js/formats.js            TIFF and HEIF/HEIC decoding, run by js/formats-worker.js
 agent/vignette-webmcp.js agent tools over WebMCP (localhost only)
 serve.mjs                local server
 lib/flashraw/            RAW decoder (vendored, unmodified)
+lib/utif/                TIFF decoder: UTIF.js and pako (vendored, unmodified)
+lib/libheif/             HEIF/HEIC decoder: libheif-js, LGPL-3.0 (vendored, unmodified)
 lib/webmcp/              WebMCP polyfill and relay widget (vendored, unmodified)
 samples/                 sample photos
 photos/, exports/        default shared folders (git-ignored)
-tests/                   Playwright end-to-end and unit checks
+tests/                   Playwright end-to-end and unit checks; fixtures/ holds small TIFF and HEIC samples
 AGENTS.md                notes for AI agents working on or with the editor
 ```

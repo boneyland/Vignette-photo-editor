@@ -1,0 +1,4 @@
+Vendored, unmodified, from npm:
+- UTIF.js              utif@3.1.0 (UTIF.js): TIFF decoder, MIT (LICENSE-UTIF.txt)
+- pako_inflate.min.js  pako@1.0.11 (dist/pako_inflate.min.js): Deflate for UTIF, MIT (LICENSE-pako.txt)
+Loaded only when a TIFF is opened, by js/formats.js (in js/formats-worker.js when workers are available).
