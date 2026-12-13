@@ -2430,6 +2430,7 @@ async function openFiles(files) {
       n++;
       if (isRaw && dec.preview && !many) toast('Opened the camera\'s built-in preview of this RAW file: its sensor data could not be developed here', 4200);
       else if (isRaw && !many) toast('Developed the ' + ((dec.exif && dec.exif.raw) || 'RAW') + ' file' + (dec.exif && dec.exif.model ? ' from the ' + [dec.exif.make, dec.exif.model].filter(Boolean).join(' ').replace(/^(\S+) \1/i, '$1') : '') + (scaled || dec.size && dec.size[0] > w ? ', working at ' + w + ' × ' + h : ''), 3200);
+      else if (dec.profile && !many) toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
       else if (scaled && !many) toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
     } catch (e) { console.warn(e); toast('Could not decode ' + (f.name || 'that image')); }
   }
@@ -3994,7 +3995,7 @@ async function decodeOriginal(file, long, o) {
   return { bmp, exif: null, preview: false };
 }
 // ============================================================================
-// TIFF and HEIF/HEIC. TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,
+// TIFF and HEIF/HEIC (with their colour profiles, see js/formats.js). TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,
 // palette or CMYK). A 16-bit TIFF keeps its precision: it reaches the GPU as half floats through the RAW path, with a
 // curve that changes nothing. HEIF/HEIC is decoded by the browser where it can (Safari), else by libheif compiled to
 // WebAssembly. Both libraries are vendored (lib/utif, lib/libheif), load only when such a file is opened, and run in
@@ -4066,8 +4067,8 @@ async function decodeFormat(kind, file, long, o) {
   const sw = r.orient >= 5, size = sw ? [r.size[1], r.size[0]] : r.size;
   const hdr = r.lin ? { data: r.lin, w: r.w, h: r.h, orient: r.orient, ow: sw ? r.h : r.w, oh: sw ? r.w : r.h, curve: IDENT_CURVE, range: RAW_CR } : null;
   const x = r.exif || {}; delete x.orientation; const exif = Object.keys(x).length ? x : null;
-  FMT.last = { kind, w: r.w, h: r.h, size, bits: r.bits, binned: r.binned, float: !!hdr, how: FMT.how, ms: Math.round(performance.now() - t0) };
-  return { bmp, exif, size, hdr, preview: false, binned: r.binned > 1 };
+  FMT.last = { kind, w: r.w, h: r.h, size, bits: r.bits, binned: r.binned, float: !!hdr, profile: r.profile || null, how: FMT.how, ms: Math.round(performance.now() - t0) };
+  return { bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null };
 }
 // ============================================================================
 // Panels and components

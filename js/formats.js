@@ -56,6 +56,99 @@
     return f;
   }
 
+
+  // ---- colour profiles -------------------------------------------------------------------------------------------
+  // The app works in sRGB. A file in another colour space is converted on load: a tone curve per channel (65536-entry
+  // tables) to linear light, then a 3x3 matrix to linear sRGB. That covers matrix/TRC ICC profiles (RGB and grey:
+  // Adobe RGB, ProPhoto, Display P3, camera-neutral working spaces...) and HEIF's nclx colour descriptions. A profile
+  // built on lookup tables (A2B0) or for CMYK is not converted: the pixels are taken as sRGB, as without a profile.
+  // Colours outside sRGB are clipped in the 8-bit frame; the float frame keeps values above 1 and clips below 0.
+  const D50 = [0.9642, 1, 0.8249];
+  const inv3 = m => { const [a, b, c, d, e, f, g, h, i] = m, det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+    return [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det, (f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det, (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]; };
+  const mul3 = (a, b) => { const o = new Array(9); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c]; return o; };
+  const mv3 = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+  // sRGB's colorants as ICC profiles state them (D50-adapted): linear sRGB to XYZ D50, and back
+  const SRGB_XYZ = [0.4360747, 0.3850649, 0.1430804, 0.2225045, 0.7168786, 0.0606169, 0.0139322, 0.0971045, 0.7141733], XYZ_SRGB = inv3(SRGB_XYZ);
+  const srgbDecode = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  let ENC = null;   // linear 0..1 (65536 steps) to sRGB-encoded 0..1
+  function enc() { if (ENC) return ENC; ENC = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const v = i / 65535; ENC[i] = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055; } return ENC; }
+  // RGB to XYZ D50 from chromaticities (x, y of red, green, blue and white), adapted by Bradford
+  function primariesToXYZ(p) {
+    const xyz = (x, y) => [x / y, 1, (1 - x - y) / y], R = xyz(p[0], p[1]), Gn = xyz(p[2], p[3]), B = xyz(p[4], p[5]), W = xyz(p[6], p[7]);
+    let M = [R[0], Gn[0], B[0], R[1], Gn[1], B[1], R[2], Gn[2], B[2]]; const S = mv3(inv3(M), W); M = M.map((v, i) => v * S[i % 3]);
+    const BR = [0.8951, 0.2664, -0.1614, -0.7502, 1.7135, 0.0367, 0.0389, -0.0685, 1.0296], sw = mv3(BR, W), dw = mv3(BR, D50);
+    return mul3(mul3(inv3(BR), mul3([dw[0] / sw[0], 0, 0, 0, dw[1] / sw[1], 0, 0, 0, dw[2] / sw[2]], BR)), M);
+  }
+  // a colour transform: curves[c](v) gives linear light for an encoded v in 0..1; toXYZ is the device's matrix to XYZ D50
+  function transform(curves, toXYZ, gray, name) {
+    const T = gray ? null : mul3(XYZ_SRGB, toXYZ), lut = [], seen = new Map();
+    for (let c = 0; c < (gray ? 1 : 3); c++) { const fn = curves[c]; if (seen.has(fn)) { lut.push(seen.get(fn)); continue; }
+      const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) t[i] = fn(i / 65535); seen.set(fn, t); lut.push(t); }
+    // the same as sRGB, give or take rounding: no conversion, so such files keep their exact pixels
+    let same = true; for (let i = 0; i < 65536 && same; i += 97) for (const t of lut) if (Math.abs(t[i] - srgbDecode(i / 65535)) > 4e-4) { same = false; break; }
+    if (same && T) for (let i = 0; i < 9; i++) if (Math.abs(T[i] - (i % 4 === 0 ? 1 : 0)) > 2e-3) { same = false; break; }
+    if (same) return null;
+    const E8 = enc(), L0 = lut[0], L1 = lut[gray ? 0 : 1], L2 = lut[gray ? 0 : 2];
+    // C: encoded device colour in, encoded sRGB out (clipped to 0..1); CL: linear sRGB out (clipped below 0 only)
+    const apply = (C, CL) => {
+      const r = L0[Math.round(C[0] * 65535)], g = L1[Math.round(C[1] * 65535)], b = L2[Math.round(C[2] * 65535)];
+      let x, y, z; if (gray) x = y = z = r; else { x = T[0] * r + T[1] * g + T[2] * b; y = T[3] * r + T[4] * g + T[5] * b; z = T[6] * r + T[7] * g + T[8] * b; }
+      CL[0] = x > 0 ? x : 0; CL[1] = y > 0 ? y : 0; CL[2] = z > 0 ? z : 0;
+      C[0] = E8[Math.round(Math.min(1, CL[0]) * 65535)]; C[1] = E8[Math.round(Math.min(1, CL[1]) * 65535)]; C[2] = E8[Math.round(Math.min(1, CL[2]) * 65535)];
+    };
+    return { name: name || '', gray: !!gray, apply };
+  }
+  const iccName = (v, o) => { try { const ty = String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+      if (ty === 'desc') { const n = Math.min(v.getUint32(o + 8), 120); let s = ''; for (let i = 0; i < n; i++) { const c = v.getUint8(o + 12 + i); if (!c) break; s += String.fromCharCode(c); } return s; }
+      if (ty === 'mluc') { const len = v.getUint32(o + 20), off = v.getUint32(o + 24); let s = ''; for (let i = 0; i + 1 < Math.min(len, 240); i += 2) s += String.fromCharCode(v.getUint16(o + off + i)); return s; }
+    } catch (e) {} return ''; };
+  function iccCurve(v, o) {
+    const ty = String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)), s15 = p => v.getInt32(p) / 65536;
+    if (ty === 'curv') {
+      const n = v.getUint32(o + 8); if (n === 0) return x => x;
+      if (n === 1) { const g = v.getUint16(o + 12) / 256; return x => Math.pow(x, g); }
+      const t = new Float32Array(n); for (let i = 0; i < n; i++) t[i] = v.getUint16(o + 12 + 2 * i) / 65535;
+      return x => { const f = x * (n - 1), i = Math.min(n - 2, Math.floor(f)), k = f - i; return t[i] + (t[i + 1] - t[i]) * k; };
+    }
+    if (ty === 'para') {
+      const fn = v.getUint16(o + 8), np = [1, 3, 4, 5, 7][fn]; if (np == null) return null;
+      const [g, a, b, c, d, e, f] = Array.from({ length: 7 }, (_, i) => i < np ? s15(o + 12 + 4 * i) : 0);
+      const pw = u => u > 0 ? Math.pow(u, g) : 0;
+      if (fn === 0) return x => pw(x);
+      if (fn === 1) return x => x >= -b / a ? pw(a * x + b) : 0;
+      if (fn === 2) return x => x >= -b / a ? pw(a * x + b) + c : c;
+      if (fn === 3) return x => x >= d ? pw(a * x + b) : c * x;
+      return x => x >= d ? pw(a * x + b) + e : c * x + f;
+    }
+    return null;
+  }
+  // an ICC profile (bytes) to a transform; null when it is sRGB already, or not a kind this converts
+  F.icc = function (u8) {
+    try {
+      if (!u8 || u8.length < 132) return null; const v = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+      const four = o => String.fromCharCode(u8[o], u8[o + 1], u8[o + 2], u8[o + 3]), space = four(16), pcs = four(20);
+      if (four(36) !== 'acsp' || pcs !== 'XYZ ' || space !== 'RGB ' && space !== 'GRAY') return null;
+      const tags = {}, n = Math.min(v.getUint32(128), 100);
+      for (let i = 0; i < n; i++) { const e = 132 + 12 * i; if (e + 12 > u8.length) break; const off = v.getUint32(e + 4); if (off + 12 <= u8.length) tags[four(e)] = off; }
+      const name = tags.desc != null ? iccName(v, tags.desc) : '';
+      if (space === 'GRAY') { const k = tags.kTRC != null && iccCurve(v, tags.kTRC); return k ? transform([k], null, true, name) : null; }
+      const need = ['rXYZ', 'gXYZ', 'bXYZ', 'rTRC', 'gTRC', 'bTRC']; if (need.some(t => tags[t] == null)) return null;   // a LUT-based profile
+      const col = t => [0, 1, 2].map(i => v.getInt32(tags[t] + 8 + 4 * i) / 65536), R = col('rXYZ'), Gn = col('gXYZ'), B = col('bXYZ');
+      const curves = ['rTRC', 'gTRC', 'bTRC'].map(t => iccCurve(v, tags[t])); if (curves.some(c => !c)) return null;
+      // channels whose curve tags point at the same data share one table
+      if (tags.gTRC === tags.rTRC) curves[1] = curves[0]; if (tags.bTRC === tags.rTRC) curves[2] = curves[0]; else if (tags.bTRC === tags.gTRC) curves[2] = curves[1];
+      return transform(curves, [R[0], Gn[0], B[0], R[1], Gn[1], B[1], R[2], Gn[2], B[2]], false, name);
+    } catch (e) { return null; }
+  };
+  // HEIF's nclx description: primaries as chromaticities, and an H.273 transfer code
+  F.nclx = function (prim, transfer, code) {
+    // BT.709-family curves are shown as sRGB, as browsers show such HEIF and AVIF files
+    const fn = { 1: srgbDecode, 2: srgbDecode, 6: srgbDecode, 13: srgbDecode, 14: srgbDecode, 15: srgbDecode, 4: x => Math.pow(x, 2.2), 5: x => Math.pow(x, 2.8), 8: x => x }[transfer];
+    if (!fn || !prim || prim.some(p => !(p > 0 && p < 1))) return null;   // PQ, HLG and the like are not handled
+    return transform([fn, fn, fn], primariesToXYZ(prim), false, ({ 9: 'BT.2020', 11: 'DCI-P3', 12: 'Display P3', 4: 'BT.470M', 5: 'BT.601 PAL', 6: 'BT.601 NTSC' }[code] || 'primaries ' + code) + ' (nclx)');
+  };
+
   // ---- TIFF ------------------------------------------------------------------------------------------------------
   // UTIF parses the tags and supplies the codecs (none, LZW, Deflate, PackBits, CCITT); the strips or tiles are walked
   // here so that tiles with a predictor and planar (one plane per channel) files come out right too
@@ -122,7 +215,8 @@
     };
     // a pixel's colour, sRGB-encoded in 0..1, alpha unassociated
     const map = page.t320, nmap = 1 << bps, ai = photo === 2 ? 3 : photo === 5 ? 4 : 1, hasA = extra >= 0 && spp > ai, assoc = extra === 1;
-    const C = new Float32Array(4);
+    const C = new Float32Array(4), CL = new Float32Array(3);
+    let X = page.t34675 && photo !== 5 ? F.icc(page.t34675) : null; if (X && X.gray !== (photo <= 1)) X = null;   // a profile for the wrong kind of image is ignored
     const color = x => {
       const s = x * spp; let r, gr, b;
       if (photo <= 1) { r = gr = b = photo === 0 ? 1 - S[s] : S[s]; }
@@ -132,6 +226,7 @@
       const a = hasA ? S[s + ai] : 1;
       if (assoc && a > 0 && a < 1) { r = Math.min(1, r / a); gr = Math.min(1, gr / a); b = Math.min(1, b / a); }
       C[0] = r; C[1] = gr; C[2] = b; C[3] = a;
+      if (X) X.apply(C, CL); else if (hdr) { CL[0] = L[Math.round(r * 65535)]; CL[1] = L[Math.round(gr * 65535)]; CL[2] = L[Math.round(b * 65535)]; }
     };
     // box averages, one source row at a time: sRGB-encoded for the 8-bit frame, linear light for the float one
     const A8 = new Float64Array(w8 * 4), AL = hdr ? new Float64Array(ow * 3) : null, n8 = 1 / (g * g), nL = 1 / (f * f);
@@ -141,16 +236,45 @@
       for (let x = 0, xe = Math.max(inL ? xL : 0, in8 ? x8 : 0); x < xe; x++) {
         color(x);
         if (in8 && x < x8) { const q = Math.floor(x / g) * 4; A8[q] += C[0]; A8[q + 1] += C[1]; A8[q + 2] += C[2]; A8[q + 3] += C[3]; }
-        if (inL && x < xL) { const q = Math.floor(x / f) * 3; AL[q] += L[Math.round(C[0] * 65535)]; AL[q + 1] += L[Math.round(C[1] * 65535)]; AL[q + 2] += L[Math.round(C[2] * 65535)]; }
+        if (inL && x < xL) { const q = Math.floor(x / f) * 3; AL[q] += CL[0]; AL[q + 1] += CL[1]; AL[q + 2] += CL[2]; }
       }
       if (in8 && (y + 1) % g === 0) { const d = (y + 1) / g - 1; for (let i = 0; i < w8 * 4; i++) rgba[d * w8 * 4 + i] = Math.round(A8[i] * n8 * 255); A8.fill(0); }
       if (inL && (y + 1) % f === 0) { const d = ((y + 1) / f - 1) * ow * 3; for (let i = 0; i < ow * 3; i++) lin[d + i] = half(AL[i] * nL); AL.fill(0); }
     }
     const ori = tag(page, 274, 1);
-    return { w: ow, h: oh, rgba, w8, h8, lin, orient: ori >= 1 && ori <= 8 ? ori : 1, size: [w, h], bits: bps, binned: f };
+    return { w: ow, h: oh, rgba, w8, h8, lin, profile: X ? X.name || 'embedded' : null, orient: ori >= 1 && ori <= 8 ? ori : 1, size: [w, h], bits: bps, binned: f };
   };
 
   // ---- HEIF / HEIC -----------------------------------------------------------------------------------------------
+  // the image's ICC profile or nclx description, read through libheif's C API; null when absent, sRGB, or unreadable
+  function heifProfile(lh, handle) {
+    // the handle is an embind object; the C functions take the pointer inside it
+    const h = typeof handle === 'number' ? handle : handle && handle.$$ && handle.$$.ptr;
+    if (typeof h !== 'number' || !h || !lh._malloc) return null;
+    const cc = s => ((s.charCodeAt(0) << 24) | (s.charCodeAt(1) << 16) | (s.charCodeAt(2) << 8) | s.charCodeAt(3)) >>> 0, ptrs = [];
+    const alloc = n => { const p = lh._malloc(n); ptrs.push(p); return p; };
+    try {
+      const type = lh._heif_image_handle_get_color_profile_type(h) >>> 0;
+      if (type === cc('prof') || type === cc('rICC')) {
+        const n = lh._heif_image_handle_get_raw_color_profile_size(h) >>> 0; if (!n || n > 4e6) return null;
+        const err = alloc(16), p = alloc(n); lh._heif_image_handle_get_raw_color_profile(err, h, p);
+        if (lh.HEAP32[err >> 2] !== 0) return null;
+        return F.icc(lh.HEAPU8.slice(p, p + n));
+      }
+      if (type === cc('nclx')) {
+        const err = alloc(16), pp = alloc(4); lh.HEAP32[pp >> 2] = 0; lh._heif_image_handle_get_nclx_color_profile(err, h, pp);
+        const q = lh.HEAP32[pp >> 2]; if (lh.HEAP32[err >> 2] !== 0 || !q) return null;
+        // struct heif_color_profile_nclx: version (u8), primaries, transfer, matrix (enums), full range (u8), then red x y, green, blue, white (floats)
+        const H32 = lh.HEAP32, HF = new Float32Array(lh.HEAPU8.buffer), transfer = H32[(q + 8) >> 2], prim = [], primCode = H32[(q + 4) >> 2];
+        for (let i = 0; i < 8; i++) prim.push(HF[(q + 20 + 4 * i) >> 2]);
+        if (lh._heif_nclx_color_profile_free) lh._heif_nclx_color_profile_free(q);
+        if ((primCode === 1 || primCode === 2) && [1, 2, 6, 13, 14, 15].includes(transfer)) return null;   // sRGB primaries, an sRGB-like curve: nothing to do
+        return F.nclx(prim, transfer, primCode);
+      }
+    } catch (e) { console.warn('HEIF colour profile not read', e); }
+    finally { for (const p of ptrs) try { lh._free(p); } catch (e) {} }
+    return null;
+  }
   F.heif = async function (buf, o) {
     o = o || {}; const lh = await F.load('heif', o.base || ''); const d = new lh.HeifDecoder();
     let imgs = [];
@@ -160,7 +284,11 @@
       if (!(w > 0 && h > 0) || w * h > 4e8) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
       const rgba = new Uint8ClampedArray(w * h * 4);
       await new Promise((res, rej) => im.display({ data: rgba, width: w, height: h }, r => r ? res() : rej(new Error('This HEIF image could not be decoded (its codec may not be HEVC)'))));
-      return { w, h, rgba, w8: w, h8: h, lin: null, orient: 1, size: [w, h], bits: 8, binned: 1 };
+      // libheif hands back the stored RGB; its colour profile is applied here
+      const X = heifProfile(lh, im.handle);
+      if (X) { const C = new Float32Array(4), CL = new Float32Array(3);
+        for (let i = 0; i < rgba.length; i += 4) { C[0] = rgba[i] / 255; C[1] = rgba[i + 1] / 255; C[2] = rgba[i + 2] / 255; X.apply(C, CL); rgba[i] = Math.round(C[0] * 255); rgba[i + 1] = Math.round(C[1] * 255); rgba[i + 2] = Math.round(C[2] * 255); } }
+      return { w, h, rgba, w8: w, h8: h, lin: null, orient: 1, size: [w, h], bits: 8, binned: 1, profile: X ? X.name || 'embedded' : null };
     } finally {
       for (const i of imgs) { try { i.free(); } catch (e) {} }
       try { if (d.decoder) { lh.heif_context_free(d.decoder); d.decoder = null; } } catch (e) {}

@@ -31,6 +31,14 @@ const CASES = {
   'palette.tif': ['palette-ref.png', null, 0],
   'orient6.tif': ['ref.png', 'cw', 0],
   'rgb-lossless.heic': ['ref.png', null, 3],
+  // colour profiles (tests/fixtures/icc): converted to sRGB on load; the references are lcms's conversions of the same files
+  'srgb-tagged.tif': ['ref.png', null, 0],
+  'p3-8.tif': ['p3-8-ref.png', null, 2, true],
+  'adobergb-16.tif': ['adobergb-16-ref.png', null, 1, true],
+  'prophoto-16.tif': ['prophoto-16-ref.png', null, 2, true],
+  'gray22.tif': ['gray22-ref.png', null, 1, true],
+  'p3-icc.heic': ['p3-8-ref.png', null, 2, true],
+  'p3-nclx.heic': ['p3-8-ref.png', null, 2, true],
 };
 
 // in the page: open a File the given way, wait for it, and compare the unedited source with a reference
@@ -69,13 +77,13 @@ async function run(name) {
     console.log('  [' + name + '] renderer ' + gl.mode);
 
     // the file picker
-    for (const [f, [ref, rot, tol]] of Object.entries(CASES)) {
+    for (const [f, [ref, rot, tol, prof]] of Object.entries(CASES)) {
       await page.setInputFiles('#file', pick(f));
       const ok = await page.evaluate(n => window.__t.opened(n), f);
       if (!ok) { check(f + ' opens from the file picker', false, await page.evaluate(() => { const c = window.__app.S.cur; return 'current: ' + (c && c.name) + '; ' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '); })); continue; }
       const r = await page.evaluate(async ([ref, rot]) => window.__t.compare(await window.__t.ref('/tests/fixtures/' + ref, rot)), [ref, rot]);
-      const fl = /16/.test(f) && gl.float ? r.float : !r.float;
-      check(f + ' opens from the file picker with the reference\'s pixels' + (/16/.test(f) && gl.float ? ', in float' : ''), r.max <= tol && fl, JSON.stringify(r));
+      const fl = /16/.test(f) && gl.float ? r.float : !r.float, pr = await page.evaluate(() => window.__app.formats().last.profile);
+      check(f + ' opens from the file picker with the reference\'s pixels' + (/16/.test(f) && gl.float ? ', in float' : '') + (prof ? ', converted from its profile' : ''), r.max <= tol && fl && !!pr === !!prof, JSON.stringify({ ...r, profile: pr }));
     }
     let r = await page.evaluate(() => window.__app.formats().last);
     check('TIFF and HEIF decode in the worker', r && r.how === 'worker', JSON.stringify(r));
