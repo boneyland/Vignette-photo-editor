@@ -77,6 +77,27 @@
       })
     });
     tools.push({
+      name: 'stack_photos',
+      description: 'Reduces noise by stacking several shots of the same scene: they are lined up on one of them (shift, rotation and scale, so handheld bursts work) and merged pixel by pixel, so random noise falls by about the square root of the number of shots (4 shots: half). The result is added as a new 16-bit photo and opened, ready to edit; the originals are not changed. paths: 2 to 16 photos from the photos folder, as list_photos gives them, all the same shape. method: robust (default: averages where the shots agree and keeps the reference where something moved, so no ghosts), median (removes things that pass through fewer than half of the shots, such as people; best with 5 or more) or mean (plain average, for a tripod and a still scene). reference: one of the paths to line up on and to take moving things from; omit to use the sharpest. Returns how each shot was lined up, which were left out and why, and the noise before and after.',
+      inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 16 }, method: { type: 'string', enum: ['robust', 'median', 'mean'] }, reference: { type: 'string' } }, required: ['paths'] },
+      execute: serial(async ({ paths, method, reference }) => {
+        try {
+          if (!Array.isArray(paths) || paths.length < 2 || paths.length > 16 || paths.some(p => typeof p !== 'string' || !p)) throw new Error('paths must list 2 to 16 photos');
+          if (reference != null && paths.indexOf(reference) < 0) throw new Error('reference must be one of paths');
+          const files = [];
+          for (const path of paths) {
+            const r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root)); if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
+            const blob = await r.blob(); files.push(new File([blob], path.split('/').pop(), { type: blob.type || '' }));
+          }
+          const out = await A.stack(files, { method, ref: reference != null ? paths.indexOf(reference) : undefined });
+          const R = out.report;
+          return text({ opened: out.photo, method: R.method, reference: R.frames[R.reference].name, reference_chosen: R.reference_chosen,
+            used: R.used, noise_before: R.noise_before, noise_after: R.noise_after, noise_reduction: R.noise_reduction, skipped: out.skipped.length ? out.skipped : undefined,
+            frames: R.frames.map(f => ({ name: f.name, used: f.used, reference: f.reference || undefined, why_left_out: f.why_left_out, match: f.match, shift_px: f.shift_px, rotation_deg: f.rotation_deg, scale: f.scale })), ms: R.ms });
+        } catch (e) { return fail(e); }
+      })
+    });
+    tools.push({
       name: 'get_preview',
       description: 'Returns the current edit as a JPEG image so you can see it. long_edge is the size in pixels of the longer side (256 to 2048, default 1024).',
       inputSchema: { type: 'object', properties: { long_edge: { type: 'number' } } }, annotations: { readOnlyHint: true },
