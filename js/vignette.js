@@ -99,6 +99,10 @@ void main(){
 // whose midpoints all stay within uTh (8-bit levels, gamma-encoded) of the pixel is a smooth place and the pixel takes
 // their mean; the largest ring that passes wins. An edge, a wire, texture or noise puts some midpoint far from the
 // pixel and the ring is refused, and a pixel only ever takes values from around itself, so nothing thin is smeared.
+// Near the frame's edges a pair that would reach off the picture is shortened to fit (a clamped tap is not on the ramp
+// and would refuse the ring), so the gradient is smoothed nearer the edges; a pair shorter than a pixel is skipped, and
+// a ring needs two pairs. Within a band's width of an edge that a gradient runs into, the pairs are too short to span the
+// steps, so some of them stay there.
 // The random taps leave a fraction of a level of fine noise, which dithers the result; an 8-bit pipeline adds a level.
 const FS_DEBAND = `
 uniform sampler2D uT; uniform vec2 uPx; uniform float uR,uTh,uAmt;
@@ -108,15 +112,17 @@ void main(){
   vec4 c0=rd(uT,vUv); vec3 c=enc(c0.rgb), r=c;
   vec2 fc=gl_FragCoord.xy; float a0=hash12(fc)*3.14159;
   for(int k=1;k<=4;k++){
-    float rad=uR*float(k)*.25; vec3 acc=vec3(0.); float ok=1.;
+    float rad=uR*float(k)*.25; vec3 acc=vec3(0.); float ok=1., n=0.;
     for(int i=0;i<4;i++){
       float an=a0+float(i)*.785398+float(k)*1.1, rr=rad*(.4+.6*hash12(fc+float(k*4+i)*17.31));
-      vec2 d=vec2(cos(an),sin(an))*rr*uPx;
+      vec2 d=vec2(cos(an),sin(an))*rr*uPx, lim=min(vUv,1.-vUv), ad=max(abs(d),vec2(1e-9));
+      d*=min(1.,min(lim.x/ad.x,lim.y/ad.y));
+      if(length(d/uPx)<1.) continue;
       vec3 m=(enc(rd(uT,vUv+d).rgb)+enc(rd(uT,vUv-d).rgb))*.5, e=abs(m-c);
       ok=min(ok,1.-smoothstep(.55*uTh,uTh,max(e.r,max(e.g,e.b))));
-      acc+=m;
+      acc+=m; n+=1.;
     }
-    r=mix(r,acc*.25,ok*uAmt);
+    if(n>=2.) r=mix(r,acc/n,ok*uAmt);
   }
   vec3 s=ST(dec(r));
 #ifdef ENC8
@@ -1455,7 +1461,7 @@ const NAMES = {
   exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
-  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction', deband: 'Debanding',
+  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction', deband: 'Gradient debanding',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -5916,7 +5922,8 @@ function loupeAt(x, y) {
   if (!GL || !S.cur) return; const o = scr2out(x, y); if (o[0] < 0 || o[0] > 1 || o[1] < 0 || o[1] > 1) { S.loupe = null; return; }
   const R = Math.round(84 * DPR()) * 2, c = P.geo.crop, [fw, fh] = frameSize(S.cur, P.geo), fx = c[0] + o[0] * c[2], fy = c[1] + o[1] * c[3];
   const hw = R / 2 / fw, hh = R / 2 / fh, Pl = Object.assign({}, P, { geo: Object.assign({}, P.geo, { crop: [fx - hw, fy - hh, hw * 2, hh * 2] }), vignette: 0 });
-  syncMasks(S.cur, P); renderWith(loupePipe, S.cur, Pl, R, R, 0, { scale: 1, sel: -1, seed: 0 });
+  // longPx: the whole frame's long edge at this scale, so passes that reach a share of the frame (debanding) reach as far as in the view
+  syncMasks(S.cur, P); renderWith(loupePipe, S.cur, Pl, R, R, 0, { scale: 1, sel: -1, seed: 0, longPx: Math.max(fw, fh) });
   const px = E.readFinal(loupePipe); lastPipeKey = ''; lutKey = '';
   if (!loupeCv) loupeCv = document.createElement('canvas'); loupeCv.width = R; loupeCv.height = R; const id = new ImageData(new Uint8ClampedArray(px.buffer), R, R); for (let i = 3; i < px.length; i += 4) px[i] = 255;
   loupeCv.getContext('2d').putImageData(id, 0, 0); S.loupe = { x, y }; invalidate(1);
@@ -7427,7 +7434,7 @@ function makeTools(log) {
     { name: 'remove_moire', description: 'Removes colour moiré: rainbow bands, waves and blotches of false colour where a fine pattern (fabric, a screen, a fence, feathers) beats against the sensor. Colour is refitted to follow lightness, so colour that swings without a matching change in lightness is replaced; lightness and detail are untouched. strength 0..100 (0 turns it off; 40 to 60 suits most moiré; high values also flatten fine colour texture). Moiré is usually local: for one area, add a mask (add_mask or select_region) with adjustments { moire: 80 } instead, which works at full strength inside the mask.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Moiré ' + s : 'Moiré off', { moire: s }); return { applied: { strength: s }, note: s > 0 ? 'check with get_preview, zoomed into the patterned area (crop or a large long_edge)' : undefined }; }) },
     { name: 'remove_banding', description: 'Removes gradient banding (posterisation): the visible steps of colour or brightness in smooth gradients such as skies, walls, studio backdrops and vignettes, left by 8-bit JPEGs, heavy compression or strong edits. Each pixel in a smooth place takes the mean of point pairs mirrored around it, which follows a ramp exactly, so the steps become a smooth ramp; edges, wires, texture and noise are left alone. strength 0..100 (0 turns it off; 40 to 60 suits most skies; higher reaches wider and accepts steps of several levels). Not for fine horizontal or vertical sensor lines: that is remove_stripe_noise.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
-      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Gradient debanding ' + s : 'Gradient debanding off', { deband: s }); return { applied: s }; }) },
+      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Gradient debanding ' + s : 'Gradient debanding off', { deband: s }); return { applied: { strength: s }, note: GL ? (s > 0 ? 'check with get_preview' : undefined) : 'needs WebGL2' }; }) },
     { name: 'remove_stripe_noise', description: 'Removes stripe and banding noise: fine horizontal and/or vertical lines (fixed-pattern noise) that show in dark, high-ISO or long-exposure shots once they are brightened. Each row (or column) offset is estimated robustly from the pixels beside it, ignoring edges and texture, then subtracted; the estimate is shrunk by its own uncertainty, so a clean photo is left as it is. strength 0..100 (0 turns it off; 50 is a sound start; higher accepts stronger lines and more textured areas as evidence), direction both (default), rows (horizontal lines) or columns (vertical lines). Returns the offsets found, in 8-bit levels.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, direction: { type: 'string', enum: ['both', 'rows', 'columns'] } }, required: ['strength'] },
       execute: q(async i => {
         const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : P.stripeDir;
@@ -7642,7 +7649,8 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
-  const T = EXPORT_TILE, M = Math.min(512, Math.max(48, Math.round(long * 0.06))), pipe = E.pipe();
+  // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
+  const db = (p.deband || 0) / 100, T = EXPORT_TILE, M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0), pipe = E.pipe();
   const one = w <= T + 2 * M && h <= T + 2 * M;
   const nx = one ? 1 : Math.ceil(w / T), ny = one ? 1 : Math.ceil(h / T); let done = 0;
   try {

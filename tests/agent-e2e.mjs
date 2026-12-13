@@ -350,6 +350,14 @@ async function runSuite(name) {
       `sky 8x8 block error ${bk0.in.block_err} > ${bk1.in.block_err} levels, lightness error ${bk0.in.light_err} > ${bk1.in.light_err}, chroma error ${bk0.in.chroma_err} > ${bk1.in.chroma_err}`);
     check('remove_banding keeps a thin wire and textured buildings', wr1.in.light_err < wr0.in.light_err + 0.5 && bl1.in.light_err < bl0.in.light_err + 0.15 && bl1.in.moved_pct < 5,
       `wire lightness error ${wr0.in.light_err} > ${wr1.in.light_err}; buildings ${bl0.in.light_err} > ${bl1.in.light_err}, ${bl1.in.moved_pct}% of pixels moved`);
+    // right up to the frame's edges too: a band along the top and the left edge of the sky
+    const TOP = [0, 0, 0.58, 0.03], LEFT = [0, 0.02, 0.03, 0.3];
+    x = await call('remove_banding', { strength: 0 }); const te0 = await q('banding', TOP), le0 = await q('banding', LEFT);
+    x = await call('remove_banding', { strength: 50 }); const te1 = await q('banding', TOP), le1 = await q('banding', LEFT);
+    // (the first rows of an edge the ramp runs into keep some steps: no pair there spans them; before the fix: 0.77x, 0.35x)
+    check('remove_banding smooths the sky up to the frame edges', te1.in.block_err < te0.in.block_err * 0.6 && le1.in.block_err < le0.in.block_err * 0.5,
+      `top edge block error ${te0.in.block_err} > ${te1.in.block_err}, left edge ${le0.in.block_err} > ${le1.in.block_err}`);
+    check('remove_banding reports the strength applied', !x.r.isError && JSON.parse(x.t).applied.strength === 50, x.t.slice(0, 120));
     x = await call('get_photo_state');
     check('debanding shows in the photo state', /"deband":50/.test(x.t), x.t.slice(0, 160));
     x = await call('remove_banding', { strength: 0 });
