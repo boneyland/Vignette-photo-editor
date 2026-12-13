@@ -92,6 +92,17 @@ globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3, t = Math.sin(x * 0.31) * Math.sin(y * 0.27), win = x > w * 0.55 && x < w * 0.95 && y > h * 0.1 && y < h * 0.7;
     const v = y > h * 0.85 ? 255 * x / (w - 1) : win ? 232 + 14 * t : 20 + 7 * t; b[i] = Math.round(v); b[i + 1] = Math.round(v * 0.94); b[i + 2] = Math.round(v * 0.86); }
   fs.writeFileSync(PHOTOS + '/hdr.png', png(w, h, b)); }
+// banding: a sky ramp posterised to steps of 3 levels (bands about 20 px wide), with a dark wire across it, and a
+// building with noisy texture below; the truth is the same frame with the ramp rounded to the nearest level
+{ const w = 1024, h = 768, clean = Buffer.alloc(w * h * 3), band = Buffer.alloc(w * h * 3); let sd = 5;
+  const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const u = x / w, v = y / h, i = (y * w + x) * 3; let c = [60 + 80 * v + 10 * u, 110 + 70 * v, 200 + 40 * v - 20 * u], sky = true;
+    if (y >= 245 && y <= 246) { c = [30, 32, 35]; sky = false; }                                     // a wire
+    if (v > 0.7 || (u > 0.6 && u < 0.8 && v > 0.45)) { const n = 12 * (rnd() - 0.5); c = [70 + n + 15 * Math.sin(x * 0.4), 60 + n, 55 + n]; sky = false; }   // buildings
+    for (let k = 0; k < 3; k++) { clean[i + k] = Math.round(c[k]); band[i + k] = sky ? Math.round(c[k] / 3) * 3 : Math.round(c[k]); }
+  }
+  fs.writeFileSync(PHOTOS + '/banding.png', png(w, h, band)); fs.writeFileSync(PHOTOS + '/truth/banding.png', png(w, h, clean)); }
 // a scanned magazine page, 2000x2600: white paper with scanner noise, a black headline and lines of type, a photo
 // printed as a CMYK halftone (rotated screens, 6 px pitch) and a flat red block. Auto must not grey the paper or lift the ink
 { const w = 2000, h = 2600, b = Buffer.alloc(w * h * 3); let sd = 11; const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -156,7 +167,7 @@ async function runSuite(name) {
 
     let names = [];
     for (let i = 0; i < 60; i++) { const t = await client.listTools(); names = t.tools.map(x => x.name); if (names.includes('open_photo')) break; await sleep(500); }
-    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise', 'remove_halftone', 'apply_hdr_look'].every(n => names.includes(n)), names.join(','));
+    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_banding', 'remove_stripe_noise', 'remove_halftone', 'apply_hdr_look'].every(n => names.includes(n)), names.join(','));
 
     const call = async (name, args) => { const r = await client.callTool({ name, arguments: args || {} }); const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' '); return { r, t }; };
 
@@ -278,7 +289,8 @@ async function runSuite(name) {
 
     // ---- moiré and stripes: measured against the clean versions of the synthetic photos ----
     // q(): renders the open photo at full size and compares it with truth/<name>.png and with the photo as it came in:
-    // OKLab chroma and lightness error (x100) inside and outside a box, and the row and column stripe energy
+    // OKLab chroma and lightness error (x100) inside and outside a box, and the row and column stripe energy; block_err:
+    // the error of 8x8 block means, in 8-bit levels, which sees banding and not the fine dither of the output
     const q = (name, box) => page.evaluate(async ([name, box]) => {
       const px = async b => { const bm = await createImageBitmap(b), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(0, 0, bm.width, bm.height).data, bm.width, bm.height]; };
       const [T, w, h] = await px(await (await fetch('photos/truth/' + name + '.png')).blob()), [I] = await px(await (await fetch('photos/' + name + '.png')).blob());
@@ -286,14 +298,14 @@ async function runSuite(name) {
       const lin = v => (v /= 255) <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
       const lab = (d, i) => { const r = lin(d[i]), g = lin(d[i + 1]), b = lin(d[i + 2]), l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
         return [0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s]; };
-      const acc = () => ({ c: 0, l: 0, n: 0, moved: 0 }), A = { in: acc(), out: acc() }, rowE = new Float64Array(h), colE = new Float64Array(w); let se = 0;
+      const acc = () => ({ c: 0, l: 0, n: 0, moved: 0, blk: new Map() }), A = { in: acc(), out: acc() }, rowE = new Float64Array(h), colE = new Float64Array(w); let se = 0;
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4, t = lab(T, i), r = lab(R, i), inb = box && x >= box[0] * w && x < box[2] * w && y >= box[1] * h && y < box[3] * h, a = A[inb ? 'in' : 'out'];
         a.c += Math.hypot(r[1] - t[1], r[2] - t[2]) * 100; a.l += Math.abs(r[0] - t[0]) * 100; a.n++;
         if (Math.abs(R[i] - I[i]) > 2 || Math.abs(R[i + 1] - I[i + 1]) > 2 || Math.abs(R[i + 2] - I[i + 2]) > 2) a.moved++;
-        const e = (R[i] + R[i + 1] + R[i + 2] - T[i] - T[i + 1] - T[i + 2]) / 3; rowE[y] += e / w; colE[x] += e / h; se += e * e;
+        const e = (R[i] + R[i + 1] + R[i + 2] - T[i] - T[i + 1] - T[i + 2]) / 3; { const k = (y >> 3) * 4096 + (x >> 3), v = a.blk.get(k) || [0, 0]; v[0] += e; v[1]++; a.blk.set(k, v); } rowE[y] += e / w; colE[x] += e / h; se += e * e;
       }
-      const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length), f = a => ({ chroma_err: +(a.c / a.n).toFixed(3), light_err: +(a.l / a.n).toFixed(3), moved_pct: +(a.moved / a.n * 100).toFixed(2) });
+      const rms = a => Math.sqrt(a.reduce((s, v) => s + v * v, 0) / a.length), f = a => { let bs = 0, bn = 0; for (const [s, n] of a.blk.values()) if (n === 64) { bs += Math.abs(s / n); bn++; } return { chroma_err: +(a.c / a.n).toFixed(3), light_err: +(a.l / a.n).toFixed(3), block_err: +(bn ? bs / bn : 0).toFixed(3), moved_pct: +(a.moved / a.n * 100).toFixed(2) }; };
       return { in: f(A.in), out: f(A.out), row_rms: +rms(rowE).toFixed(3), col_rms: +rms(colE).toFixed(3), psnr: +(10 * Math.log10(255 * 255 / (se / (w * h)))).toFixed(2) };
     }, [name, box]);
     const jp = t => { try { return JSON.parse(t); } catch (e) { return {}; } };
@@ -313,6 +325,9 @@ async function runSuite(name) {
     x = await call('remove_stripe_noise', { strength: 50 }); const cs = await cleanMoved(), jcs = jp(x.t);
     check('remove_stripe_noise leaves a clean photo almost untouched', !x.r.isError && cs.moved_pct < 1, JSON.stringify(cs) + ' ' + x.t.slice(0, 200));
     x = await call('remove_stripe_noise', { strength: 0 });
+    x = await call('remove_banding', { strength: 50 }); const cb = await cleanMoved();
+    check('remove_banding leaves a clean photo almost untouched', !x.r.isError && cb.moved_pct < 2, JSON.stringify(cb));
+    x = await call('remove_banding', { strength: 0 });
 
     // moiré, globally
     x = await call('open_photo', { path: 'moire.png' });
@@ -330,6 +345,28 @@ async function runSuite(name) {
     const m2 = await q('moire', MOIRE_BOX);
     check('a mask with moire removes it locally', !x.r.isError && m2.in.chroma_err < m0.in.chroma_err * 0.5 && m2.out.moved_pct < 3,
       `fabric chroma error ${m0.in.chroma_err} > ${m2.in.chroma_err}, outside ${m2.out.moved_pct}% of pixels moved`);
+
+    // gradient banding: the sky between the top and the wire becomes a smooth ramp; the wire and the buildings stay
+    x = await call('open_photo', { path: 'banding.png' });
+    const SKY = [0, 0.02, 0.58, 0.3], WIRE = [0, 0.315, 0.58, 0.326], BLD = [0, 0.72, 1, 1];
+    const bk0 = await q('banding', SKY), wr0 = await q('banding', WIRE), bl0 = await q('banding', BLD);
+    x = await call('remove_banding', { strength: 50 });
+    const bk1 = await q('banding', SKY), wr1 = await q('banding', WIRE), bl1 = await q('banding', BLD);
+    check('remove_banding smooths the steps of a posterised sky', !x.r.isError && bk1.in.block_err < bk0.in.block_err * 0.4 && bk1.in.chroma_err < bk0.in.chroma_err * 0.6,
+      `sky 8x8 block error ${bk0.in.block_err} > ${bk1.in.block_err} levels, lightness error ${bk0.in.light_err} > ${bk1.in.light_err}, chroma error ${bk0.in.chroma_err} > ${bk1.in.chroma_err}`);
+    check('remove_banding keeps a thin wire and textured buildings', wr1.in.light_err < wr0.in.light_err + 0.5 && bl1.in.light_err < bl0.in.light_err + 0.15 && bl1.in.moved_pct < 5,
+      `wire lightness error ${wr0.in.light_err} > ${wr1.in.light_err}; buildings ${bl0.in.light_err} > ${bl1.in.light_err}, ${bl1.in.moved_pct}% of pixels moved`);
+    // right up to the frame's edges too: a band along the top and the left edge of the sky
+    const TOP = [0, 0, 0.58, 0.03], LEFT = [0, 0.02, 0.03, 0.3];
+    x = await call('remove_banding', { strength: 0 }); const te0 = await q('banding', TOP), le0 = await q('banding', LEFT);
+    x = await call('remove_banding', { strength: 50 }); const te1 = await q('banding', TOP), le1 = await q('banding', LEFT);
+    // (the first rows of an edge the ramp runs into keep some steps: no pair there spans them; before the fix: 0.77x, 0.35x)
+    check('remove_banding smooths the sky up to the frame edges', te1.in.block_err < te0.in.block_err * 0.6 && le1.in.block_err < le0.in.block_err * 0.5,
+      `top edge block error ${te0.in.block_err} > ${te1.in.block_err}, left edge ${le0.in.block_err} > ${le1.in.block_err}`);
+    check('remove_banding reports the strength applied', !x.r.isError && JSON.parse(x.t).applied.strength === 50, x.t.slice(0, 120));
+    x = await call('get_photo_state');
+    check('debanding shows in the photo state', /"deband":50/.test(x.t), x.t.slice(0, 160));
+    x = await call('remove_banding', { strength: 0 });
 
     // stripes
     x = await call('open_photo', { path: 'stripes.png' });

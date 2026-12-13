@@ -49,7 +49,7 @@ npm run browsers   # once: Playwright's Chromium and Firefox
 npm test           # e2e in headless Chromium then Firefox; or test:chromium / test:firefox
 ```
 
-`npm test` drives every MCP tool through the relay (`stack_photos` is driven by `test:stack-e2e`) and checks preview images, pixel-exact unedited renders, moiré/stripe removal quality and that Before shows the original.
+`npm test` drives every MCP tool through the relay (`stack_photos` is driven by `test:stack-e2e`) and checks preview images, pixel-exact unedited renders, moiré/stripe/banding removal quality and that Before shows the original.
 
 Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser. `test:library` checks the Library picks up added and removed photos. `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
 
