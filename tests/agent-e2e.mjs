@@ -194,19 +194,39 @@ async function runSuite(name) {
     // the view as shown: with Before on or off (Space), and how far two such screenshots are apart (mean levels)
     const shot = async on => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); document.activeElement && document.activeElement.blur(); });
       if (await page.evaluate(() => document.querySelector('#b-before').classList.contains('on')) !== on) await page.keyboard.press(' '); await sleep(700);
-      await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b')) l.style.visibility = 'hidden'; });   // the Before / After labels are not the photo
+      await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap')) l.style.visibility = 'hidden'; });   // the Before / After labels and the agent's caption (its dot blinks) are not the photo
       return (await page.locator('#view').screenshot()).toString('base64'); };
     const diff = (a, b) => page.evaluate(async ([a, b]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
-      const p = await px(a), q = await px(b); let d = 0, n = 0; for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3) }; }, [a, b]);
-    // an unedited photo looks the same in Before and After, zoomed out and at 100% (Before was mipmapped in linear light, so specks looked different)
+      const p = await px(a), q = await px(b); let d = 0, n = 0, m = 0, k = 0; const at = [], W = await (async () => (await createImageBitmap(await (await fetch('data:image/png;base64,' + a)).blob())).width)(); for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; if (e && k++ < 4) at.push([(i / 4) % W, Math.floor(i / 4 / W)]); if (e > m) m = e; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3), differing: k, max: m, at }; }, [a, b]);
+    // an unedited photo is the same pixels in Before and After, zoomed out and at 100% (Before was mipmapped in linear light, so specks looked
+    // different; After lost saturation in strong colours and drifted a level here and there through the develop maths)
     const vb = await page.locator('#view').boundingBox();
     for (const z of ['fit', 'one', 'in', 'out']) {   // Fit, 100%, and two zooms in between (a full-size frame shown smaller, so mipmapped)
       await page.evaluate(z => document.querySelector(z === 'one' || z === 'in' ? '#b-one' : '#b-fit').click(), z); await sleep(400);
       if (z === 'in' || z === 'out') { await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2); await page.mouse.wheel(0, z === 'in' ? -300 : -120); await sleep(500); }
       const zl = await page.evaluate(() => document.querySelector('#zoomv').textContent);
       const a = await shot(false), b = await shot(true); await shot(false); const d = await diff(a, b);
-      check('unedited: Before and After look the same at ' + zl, d.mean < 0.6 && d.over2_pct < 0.5, JSON.stringify(d)); }
+      check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d)); }
     await page.evaluate(() => { document.querySelector('#b-fit').click(); window.__vignetteAgent.setInstant(false); });
+    // the rendered Before and After frames, pixel by pixel: every sample photo (strong reds, yellows and blues among them), unedited and
+    // straightened (framing is not an edit to the colours); then a tiny exposure change, which must not move a colour by more than a level or two
+    { const ba = () => page.evaluate(() => { const x = window.__vignetteAgent.beforeAfter(); if (!x) return null; const { before: B, after: A } = x; let n = 0, m = 0;
+        for (let i = 0; i < A.length; i += 4) { const e = Math.max(Math.abs(A[i] - B[i]), Math.abs(A[i + 1] - B[i + 1]), Math.abs(A[i + 2] - B[i + 2])); if (e) n++; if (e > m) m = e; }
+        return { size: x.w + 'x' + x.h, differing: n, max: m }; });
+      const settle = () => sleep(600);
+      for (const f of ['specks.png', 'trip/field.png', ...SAMPLES.map(f => 'samples/' + f)]) {
+        x = await call('open_photo', { path: f }); await settle();
+        let r = await ba(); check('unedited ' + f + ': Before and After frames are pixel-identical', !x.r.isError && r && r.differing === 0, JSON.stringify(r));
+        if (f !== 'samples/' + SAMPLES[0]) continue;
+        await call('set_geometry', { straighten: 3, aspect: '4:5' }); await settle(); r = await ba();
+        check('straightened and cropped, no other edits: Before and After frames are pixel-identical', r && r.differing === 0, JSON.stringify(r));
+        await call('set_geometry', { straighten: 0, aspect: 'orig' });
+        await call('set_adjustments', { values: { exposure: 0.01 } }); await settle(); r = await ba();
+        check('a tiny edit keeps the photo\'s colours (After within 2 levels of Before)', r && r.max <= 2 && r.differing > 0, JSON.stringify(r));
+        await call('set_adjustments', { values: { exposure: 0 } }); await settle(); r = await ba();
+        check('the edit undone: Before and After frames are pixel-identical again', r && r.differing === 0, JSON.stringify(r));
+      }
+      x = await call('open_photo', { path: 'specks.png' }); await settle(); }
     x = await call('remove_impulse_noise', { strength: 50, window: 3 });
     jr = {}; try { jr = JSON.parse(x.t); } catch (e) {}
     const want = globalThis.SPECKS * 100;

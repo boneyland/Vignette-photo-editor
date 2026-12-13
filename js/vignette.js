@@ -420,7 +420,7 @@ void main(){
   vec3 d=toLin(clamp(g,0.,1.));
   if(uLookMono.w>0.){ float ym=dot(d,uLookMono.rgb); d=mix(d,vec3(ym),uLookMono.w*smoothstep(0.,.06,uLookAmt)); }   // a mono look is mono at any strength; the strength blends its tone only
   // ---- colour, in OKLab
-  vec3 lab=oklab(d); float C=length(lab.yz); float h=atan(lab.z,lab.y);
+  vec3 lab=oklab(d); float C=length(lab.yz), C0=C; float h=atan(lab.z,lab.y); float mn0=max(min(d.r,min(d.g,d.b)),0.);
   float hd=degrees(h); if(hd<0.)hd+=360.;
   float hs=0.,ss=0.,ls=0.;
   for(int i=0;i<8;i++){
@@ -434,7 +434,7 @@ void main(){
   float skin=1.-.55*exp(-pow((hd-55.)/26.,2.));
   float satm=max(0.,1.+uSatVib.x+l2.z)*(1.+uSatVib.y*(1.-smoothstep(0.,.24,C))*skin*(uSatVib.y<0.?1.:1.))*(1.+uLookSat*uLookAmt)*max(0.,1.+ss*cg);
   C*=max(satm,0.);
-  if(C>.14){ float x=C-.14; C=.14+x/(1.+x/.10); }              // saturation rolls off instead of clipping a channel
+  float Ck=max(.14,C0); if(C>Ck){ float x=C-Ck; C=Ck+x/(1.+x/.10); }   // added saturation rolls off instead of clipping a channel; the photo's own colours are kept
   float cl=smoothstep(.015,.11,length(lab.yz));
   float lr=1.+ls*.26*cl, L=lab.x*lr;
   if(lr<1.) C*=mix(1.,lr,.9);                                  // darkening a band takes its chroma down with it, so the colour stays inside the gamut instead of clipping a channel
@@ -455,7 +455,7 @@ void main(){
   d=unoklab(vec3(L,ab));
   // soft gamut fit: pull out-of-range colours toward their own grey
   float yg=clamp(luma(d),0.,1.); float mn=min(d.r,min(d.g,d.b)), mx=max(d.r,max(d.g,d.b));
-  float k=1., lo=yg*.06; if(mn<lo&&yg>1e-4){ float mt=lo*exp((mn-lo)/max(lo,1e-5)); k=min(k,(yg-mt)/(yg-mn+1e-5)); } if(mx>1.)k=min(k,(1.-yg)/(mx-yg+1e-5));   // a soft knee: saturated colours approach the gamut edge without flattening a channel to zero
+  float k=1., lo=min(yg*.06,mn0); if(mn<lo&&yg>1e-4){ float mt=lo*exp((mn-lo)/max(lo,1e-5)); k=min(k,(yg-mt)/(yg-mn+1e-5)); } if(mx>1.)k=min(k,(1.-yg)/(mx-yg+1e-5));   // a soft knee: saturated colours approach the gamut edge without flattening a channel to zero
   d=yg+(d-yg)*clamp(k,0.,1.);
   o=vec4(ST(clamp(d,0.,1.)),selW);
 }`;
@@ -971,6 +971,9 @@ function Engine(canvas, force) {
         for (let i = p.B.length - 2; i >= 0; i--) { bind(p.Uc[i]); U.t('uT', 0, prev.tex); U.t('uAdd', 1, p.B[i].tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); U.f('uMix', 0.62); draw(); prev = p.Uc[i]; }
       }
     }
+    // nothing to develop (no edits beyond the framing): the finished frame is the Before frame, made by the same pass,
+    // so the two sides are the same pixels instead of a round trip through the develop maths, a level apart here and there
+    if (u.ident && !share && p.before === p.L0) { use(progs.copy); bind(p.fin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.mip = false; return; }
     const needG = (u.diffuse > 0 || u.glowFx > 0 || u.tilt[0] > 0 || u.motion[0] > 0) && Math.min(w, h) >= 32;
     if (needG && !p.Gok) ensureG(p);
     use(progs.fin); bind(p.fin);
@@ -988,6 +991,10 @@ function Engine(canvas, force) {
     p.mip = false;
   };
   E.setTrans = function (data, w, h, key) { gl.bindTexture(gl.TEXTURE_2D, E.transTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, data); E.transFor = key; };
+  // the Before frame, read back like readFinal (tests: an unedited photo must give the same pixels on both sides)
+  E.readBefore = function (p) {
+    if (!p.bfin) return null; bind(p.bfin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
+  };
   E.readFinal = function (p) {
     bind(p.fin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
   };
@@ -1010,7 +1017,7 @@ function Engine(canvas, force) {
     if (!p || !p.fin) return;
     use(progs.view);
     const filt = t => { gl.bindTexture(gl.TEXTURE_2D, t.fin.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, v.nearest ? gl.NEAREST : gl.LINEAR);
-      if (v.minify && !t.mip) { gl.generateMipmap(gl.TEXTURE_2D); t.mip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, t.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); };
+      if (v.minify && !t.mip) { gl.generateMipmap(gl.TEXTURE_2D); t.mip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, v.minify && t.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); };   // as the Before side below: mipmaps made for the scopes must not soften After alone
     gl.activeTexture(gl.TEXTURE0); filt(p); gl.uniform1i(cur.loc('uAfter'), 0);
     const b2 = v.mixB > 0 && v.pipeB && v.pipeB.fin && v.pipeB.w === p.w ? v.pipeB : null;
     gl.activeTexture(gl.TEXTURE2); if (b2) filt(b2); else gl.bindTexture(gl.TEXTURE_2D, p.fin.tex); gl.uniform1i(cur.loc('uAfter2'), 2);
@@ -2986,9 +2993,17 @@ function deblockSrc(img, p) {
   img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
 }
 function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
+// true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
+// at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
+const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire',
+  'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
+function devIdentity(p, e) {
+  return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && p.hsl.every(b => !b[0] && !b[1] && !b[2])
+    && ['sh', 'mid', 'hi'].every(k => !p.grade[k][1] && !p.grade[k][2]) && ['rgb', 'r', 'g', 'b'].every(k => JSON.stringify(p.curve[k]) === '[[0,0],[1,1]]');
+}
 function renderWith(pipe, img, p, w, h, stage, o) {
   if (GL && needsTrans(p)) ensureTrans(img);
-  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src;
+  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src; u.ident = !u.outSharp && devIdentity(p, u._e);
   E.render(pipe, deblockSrc(img, p), u, w, h, stage, o.share); return u;
 }
 let lastPipeKey = '';
@@ -8770,7 +8785,9 @@ const LIN8 = new Float32Array(256); for (let i = 0; i < 256; i++) LIN8[i] = toLi
 function cpuRender(img, p, w, h, full) {
   const before = geo2D(img, p.geo, w, h, full), after = document.createElement('canvas'); after.width = w; after.height = h;
   const x = before.getContext('2d', { willReadFrequently: true }), id = x.getImageData(0, 0, w, h), d = id.data;
-  const e = effective(p), L = e._look, a = e._a; lutKey = ''; const lut = buildLut(p, e);
+  const e = effective(p), L = e._look, a = e._a;
+  if (devIdentity(p, e)) { after.getContext('2d').drawImage(before, 0, 0); return { before: geo2D(img, p.geo, w, h, full), after }; }   // nothing to develop: the same pixels as Before
+  lutKey = ''; const lut = buildLut(p, e);
   const wb = wbGain(e.temp / 100, e.tint / 100), ev = Math.pow(2, e.exposure), ce = Math.pow(2, e.contrast / 100 * 0.72), hi = e.highlights / 100, sh = e.shadows / 100;
   const M = L.mtx || I3, mono = L.mono, sat = (1 + e.saturation / 100) * (1 + (L.sat || 0) * a), vib = e.vibrance / 100, vg = e.vignette / 100, vmid = 0.15 + e.vigMid / 100 * 0.7, vf = 0.04 + e.vigFeather / 100 * 0.5, gr = e.grain / 100 * 0.2;
   const lutAt = (v, row, c) => lut[(row * LUT_N + Math.round(clamp(v, 0, 1) * (LUT_N - 1))) * 4 + c];
@@ -8952,6 +8969,8 @@ window.__vignetteAgent = {
   preview: long => renditionBlob(long),
   render: o => renderExport(o),
   ready: () => LIB.ready,
-  setInstant(on) { reduceMotion = !!on || REDUCE_MOTION0; }
+  setInstant(on) { reduceMotion = !!on || REDUCE_MOTION0; },
+  // the Before and After frames of the view as rendered (RGBA, w x h), for tests
+  beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; }
 };
 })();
