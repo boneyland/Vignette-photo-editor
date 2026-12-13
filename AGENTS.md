@@ -35,8 +35,7 @@ Requirements: Node 18 or later, and Firefox, Chrome, Edge, Opera or another Chro
 
    Other MCP clients take the same command and arguments in their own config.
 
-4. Ask, for example: "List my photos, open the first one, give it a warm late-afternoon grade, show me a preview,
-   then export it."
+4. Ask, for example: "List my photos, open the first one, give it a warm late-afternoon grade, show me a preview, then export it."
 
 ## Tools
 
@@ -59,19 +58,14 @@ The relay also adds `webmcp_list_sources`, `webmcp_list_tools`, `webmcp_call_too
 
 ## Safety
 
-- The server and the relay listen on 127.0.0.1 only. The server rejects requests whose Host is not localhost,
-  which blocks DNS rebinding.
+- The server and the relay listen on 127.0.0.1 only. The server rejects requests whose Host is not localhost, which blocks DNS rebinding.
 - Agents can read only the photos folder and write only to the exports folder, and only through the editor page.
-- The relay accepts tools only from pages on `http://localhost:8080` (`--widget-origin`). If you change the port,
-  change it in both places.
-- The page loads its WebMCP scripts from `lib/webmcp/`, which are pinned copies of `@mcp-b/global@7.0.0` and
-  `@mcp-b/webmcp-local-relay@7.0.0` (MIT). If you upgrade the relay CLI, replace these at the same version.
+- The relay accepts tools only from pages on `http://localhost:8080` (`--widget-origin`). If you change the port, change it in both places.
+- The page loads its WebMCP scripts from `lib/webmcp/`, which are pinned copies of `@mcp-b/global@7.0.0` and `@mcp-b/webmcp-local-relay@7.0.0` (MIT). If you upgrade the relay CLI, replace these at the same version.
 
 ## Files
 
-There is no build step. `index.html` holds the markup, `css/vignette.css` the styles, `js/vignette.js` the editor,
-`agent/vignette-webmcp.js` the WebMCP tools, and `samples/` the five sample photos (loaded by URL, so the page needs
-to be served, not opened as a file).
+There is no build step. `index.html` holds the markup, `css/vignette.css` the styles, `js/vignette.js` the editor, `agent/vignette-webmcp.js` the WebMCP tools, and `samples/` the five sample photos (loaded by URL, so the page needs to be served, not opened as a file).
 
 ## Notes
 
@@ -88,19 +82,17 @@ npm run browsers   # once: Playwright's Chromium and Firefox
 npm test
 ```
 
-This runs the editor in headless Chromium and then headless Firefox (Playwright), connects an MCP client through the
-relay, and checks every tool in each, including that preview images come through and that an unedited full-size
-render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
-`npm run test:library` checks that the Library lists the shared photos folder and picks up added and removed photos.
-`npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser).
-`npm run test:descreen` checks descreen alone on synthetic scans (no browser): it finds one- and four-colour screens
-(also undersampled ones and a picture on a page of type), finds none on photo prints, type, tables and textures,
-removes the dots and leaves the type beside them as it was.
-The suite also measures moiré and stripe removal on synthetic photos with a known clean version (colour error on the
-fabric, row and column stripe energy, PSNR), checks that both leave a clean photo essentially untouched, and that
-Before shows the untouched original whatever clean-ups are on.
+This runs the editor in headless Chromium and then headless Firefox (Playwright), connects an MCP client through the relay, and checks every tool in each, including that preview images come through and that an unedited full-size render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
 
-- `CHROME=/path/to/chrome` or `FIREFOX=/path/to/firefox` uses an installed browser instead of Playwright's
-  (an installed Firefox is driven over WebDriver BiDi).
-- Headless Firefox needs a GPU for WebGL2. On a machine without one (CI, containers), run the browsers headed in a
-  virtual display: `HEADED=1 xvfb-run -a npm test`. `HEADED=1` on its own shows the browser windows.
+`npm run test:library` checks that the Library lists the shared photos folder and picks up added and removed photos.
+
+`npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser), and that in workers, also with one that fails, it gives the same result as in one piece.
+
+`npm run test:descreen` checks descreen alone on synthetic scans (no browser): it finds one- and four-colour screens (also undersampled ones and a picture on a page of type), finds none on photo prints, type, tables and textures, removes the dots and leaves the type beside them as it was, and gives the same result in workers as in one piece, also with a thin last strip or a worker that fails.
+
+`npm run test:auto` checks Auto's detectors, and that on a print Whites and Blacks put the paper on white and the ink on black, or Auto does not say so when the ink is too grey to reach it.
+
+The suite also measures moiré and stripe removal on synthetic photos with a known clean version (colour error on the fabric, row and column stripe energy, PSNR), checks that both leave a clean photo essentially untouched, and that Before shows the untouched original whatever clean-ups are on.
+
+- `CHROME=/path/to/chrome` or `FIREFOX=/path/to/firefox` uses an installed browser instead of Playwright's (an installed Firefox is driven over WebDriver BiDi).
+- Headless Firefox needs a GPU for WebGL2. On a machine without one (CI, containers), run the browsers headed in a virtual display: `HEADED=1 xvfb-run -a npm test`. `HEADED=1` on its own shows the browser windows.

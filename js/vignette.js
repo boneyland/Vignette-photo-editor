@@ -1893,6 +1893,19 @@ function printLevels(st) {
   // the peaks' centres, two levels in, so the paper's grain lands on white and the ink's on black
   return ok ? { white: Math.max(st.paperY - 2 / 255, 0.5), black: Math.min(st.inkY + 2 / 255, 0.3) } : null;
 }
+// Whites and Blacks for a print's levels (printLevels). They bend the display curve as y = x + a x^2 + b (1 - x)^2
+// (a = whites / 400, 0 to 0.25; b = blacks / 400, -0.25 to 0): the a and b that put the paper at 1 and the ink at 0,
+// with the other tone sliders at 0. Greyish ink needs more than Blacks has (with the paper near white, ink over about
+// 0.17 cannot reach 0): Blacks then stops at its end and Whites is solved again with it there, so the paper still lands
+// on white (and the same the other way, for a grey paper). black: whether the ink reaches black
+function printTone(pr) {
+  const W = pr.white, K = pr.black, det = W * W * (1 - K) * (1 - K) - K * K * (1 - W) * (1 - W);
+  let a = ((1 - W) * (1 - K) * (1 - K) + K * (1 - W) * (1 - W)) / det, b = (-K * W * W - K * K * (1 - W)) / det;
+  if (b < -0.25) { b = -0.25; a = (1 - W - b * (1 - W) * (1 - W)) / (W * W); }
+  if (a > 0.25) { a = 0.25; b = Math.max(-0.25, -(K + a * K * K) / ((1 - K) * (1 - K))); }
+  const whites = Math.round(clamp(a * 400, 0, 100)), blacks = Math.round(clamp(b * 400, -100, 0));
+  return { whites, blacks, black: K + whites / 400 * K * K + blacks / 400 * (1 - K) * (1 - K) <= 1.5 / 255 };
+}
 // Auto: a tone and colour starting point from the statistics alone
 function autoParams(st) {
   const o = {};
@@ -1920,11 +1933,8 @@ function autoParams(st) {
   o.highlights = Math.round(-clamp((p99 - 0.88) * 300 + st.fracHi * 160 + Math.max(0, ev) * 18, 0, 70));
   o.shadows = Math.round(clamp(st.fracLo * 80 + (0.2 - p10) * 110 + lowKeyLift * 40, 0, 65));
   o.contrast = Math.round(clamp((0.56 - (p90 - p10)) * 80, -5, 28));
-  // Whites and Blacks bend the display curve as y = x + a x^2 + b (1 - x)^2 (a = whites / 400, b = blacks / 400):
-  // solve for the a and b that put the paper at 1 and the ink at 0, with the other tone sliders at 0
-  if (print) { const W = pr.white, K = pr.black, det = W * W * (1 - K) * (1 - K) - K * K * (1 - W) * (1 - W);
-    const a = ((1 - W) * (1 - K) * (1 - K) + K * (1 - W) * (1 - W)) / det, b = (-K * W * W - K * K * (1 - W)) / det;
-    o.whites = Math.round(clamp(a * 400, 0, 100)); o.blacks = Math.round(clamp(b * 400, -100, 0)); o.highlights = 0; o.shadows = 0; o.contrast = 0; }
+  // Whites and Blacks put the paper on white and the ink on black (as far as they reach: printTone)
+  if (print) { const tn = printTone(pr); o.whites = tn.whites; o.blacks = tn.blacks; o.highlights = 0; o.shadows = 0; o.contrast = 0; }
   o.vibrance = Math.round(clamp((0.075 - st.chroma) * 400, 0, 24));
   // dehaze only for a frame that is really flat and veiled: a lifted dark channel and a narrow tonal range
   const flat = (st.p90 - st.p10) < 0.42 && st.darkLow > 0.24;
@@ -2643,8 +2653,12 @@ function dsLoad(px, w, H, oy, x0, y0, N, win, ar, ai, br, bi, demean) {
   return m;
 }
 function dsWin(N) { return Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); }   // periodic Hann
-// the rows a strip r0..r1 of the filter reads: its tiles start at -N/2 + k N/2
-function dsSpan(r0, r1, N, H) { const S = N / 2, k0 = Math.floor((r0 - S) / S) + 1, k1 = Math.ceil((r1 + S) / S) - 1; return [Math.max(0, -S + k0 * S), Math.min(H, -S + k1 * S + N), k0, k1]; }
+// the rows a strip r0..r1 of the filter reads: its tiles start at -N/2 + k N/2, and a tile that hangs past the top or
+// bottom edge reads the rows mirrored back in, as far in as it hangs over (a thin last strip's tiles reach well above it)
+function dsSpan(r0, r1, N, H) {
+  const S = N / 2, k0 = Math.floor((r0 - S) / S) + 1, k1 = Math.ceil((r1 + S) / S) - 1, lo = -S + k0 * S, hi = -S + k1 * S + N;
+  return [Math.max(0, Math.min(lo, 2 * H - hi)), Math.min(H, Math.max(hi, -lo)), k0, k1];
+}
 // the summed power of the three channels at bin i (and its mirror j = -i): the red-green pair is untangled from the packed spectrum
 function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
 // Detection, on up to 48 tiles of the full-size image. A peak in a tile stands 10 times above the spectrum around it;
@@ -2827,42 +2841,58 @@ function impulsePool() {
   } catch (e) { IMP.failed = true; IMP.pool = null; }
   return IMP.pool;
 }
-// cleans RGBA bytes in place; resolves the number of pixels restored
+// cleans RGBA bytes in place; resolves the number of pixels restored. In workers, one strip of rows each, with the
+// IMP_HALO rows around it that it reads. Every strip is worked on its own copy, and px is written only once all are
+// done: a strip reads the rows of the strips beside it as they were. If a worker fails, the pool is stopped, and the
+// strips not yet back are done here one at a time, so no strip is cleaned twice
 async function impulseRun(px, w, h, k, R) {
   const pool = h >= 256 ? impulsePool() : null;
   if (!pool) return impulseDenoise(px, w, h, k, R);
-  const parts = pool.length, rows = Math.ceil(h / parts), row = w * 4;
-  const jobs = pool.map((wk, j) => new Promise((res, rej) => {
-    const y0 = j * rows, y1 = Math.min(h, y0 + rows); if (y0 >= y1) return res(0);
-    const a = Math.max(0, y0 - IMP_HALO), b = Math.min(h, y1 + IMP_HALO), id = ++IMP.seq;
-    const buf = px.slice(a * row, b * row).buffer;
-    const on = e => { if (e.data.id !== id) return; wk.removeEventListener('message', on); wk.removeEventListener('error', err);
-      px.set(new Uint8Array(e.data.buf, (y0 - a) * row, (y1 - y0) * row), y0 * row); res(e.data.n); };
-    const err = e => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); rej(e); };
+  const rows = Math.ceil(h / pool.length), row = w * 4, strips = [];
+  for (let y0 = 0; y0 < h; y0 += rows) strips.push([y0, Math.min(h, y0 + rows)]);
+  const span = (y0, y1) => [Math.max(0, y0 - IMP_HALO), Math.min(h, y1 + IMP_HALO)];
+  const here = (y0, y1) => { const [a, b] = span(y0, y1), q = px.slice(a * row, b * row); return { buf: q.buffer, a, n: impulseDenoise(q, w, b - a, k, R, y0 - a, y1 - a) }; };
+  const stops = []; let dead = false;
+  const kill = () => { if (dead) return; dead = true; IMP.failed = true; if (IMP.pool) IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; stops.forEach(f => f()); };
+  const jobs = strips.map(([y0, y1], j) => new Promise(res => {   // null: the strip is to be done here
+    const wk = pool[j], [a, b] = span(y0, y1), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
+    const off = () => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); };
+    const on = e => { if (e.data.id !== id) return; off(); res({ buf: e.data.buf, a, n: e.data.n }); };
+    const err = () => { off(); res(null); kill(); };
+    stops.push(() => { off(); res(null); });
     wk.addEventListener('message', on); wk.addEventListener('error', err);
-    wk.postMessage({ id, buf, w, h: b - a, k, R, r0: y0 - a, r1: y1 - a }, [buf]);
+    try { wk.postMessage({ id, buf, w, h: b - a, k, R, r0: y0 - a, r1: y1 - a }, [buf]); } catch (e) { err(); }
   }));
-  try { return (await Promise.all(jobs)).reduce((s, n) => s + n, 0); }
-  catch (e) { IMP.failed = true; IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; return impulseDenoise(px, w, h, k, R); }
+  const out = await Promise.all(jobs);
+  for (let j = 0; j < strips.length; j++) if (!out[j]) out[j] = here(...strips[j]);
+  strips.forEach(([y0, y1], j) => px.set(new Uint8Array(out[j].buf, (y0 - out[j].a) * row, (y1 - y0) * row), y0 * row));
+  return out.reduce((n, r) => n + r.n, 0);
 }
-// descreen in workers, one strip of rows each (on multiples of half a tile, with the half tile around it that its tiles
-// read); resolves the number of tiles changed. o: the screen (screenEst) with s (strength 0..1) and f0 (roll-off, bins)
+// descreen in workers, one strip of rows each (on multiples of half a tile, with the rows around it that its tiles
+// read); resolves the number of tiles changed. o: the screen (screenEst) with s (strength 0..1) and f0 (roll-off, bins).
+// Every strip is worked on its own copy, and px is written only once all are done: a strip reads the rows of the strips
+// beside it as they were. If a worker fails, the pool is stopped, and the strips not yet back are done here one at a
+// time, so the main thread holds one strip's working memory, not the whole frame's
 async function descreenRun(px, w, h, o) {
   const pool = h >= 512 && w * h >= 1e6 ? impulsePool() : null, S = o.N / 2, row = w * 4;
-  const one = () => descreenRows(px, w, h, 0, 0, h, o.N, o.peaks, o.fund, o.s, o.f0);
-  if (!pool) return one();
-  const rows = Math.ceil(h / pool.length / S) * S;
-  const jobs = pool.map((wk, j) => new Promise((res, rej) => {
-    const r0 = j * rows, r1 = Math.min(h, r0 + rows); if (r0 >= r1) return res(0);
-    const [a, b] = dsSpan(r0, r1, o.N, h), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
-    const on = e => { if (e.data.id !== id) return; wk.removeEventListener('message', on); wk.removeEventListener('error', err);
-      px.set(new Uint8Array(e.data.buf, (r0 - a) * row, (r1 - r0) * row), r0 * row); res(e.data.n); };
-    const err = e => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); rej(e); };
+  if (!pool) return descreenRows(px, w, h, 0, 0, h, o.N, o.peaks, o.fund, o.s, o.f0);
+  const rows = Math.ceil(h / pool.length / S) * S, strips = []; for (let r0 = 0; r0 < h; r0 += rows) strips.push([r0, Math.min(h, r0 + rows)]);
+  const here = (r0, r1) => { const [a, b] = dsSpan(r0, r1, o.N, h), q = px.slice(a * row, b * row); return { buf: q.buffer, a, n: descreenRows(q, w, h, a, r0, r1, o.N, o.peaks, o.fund, o.s, o.f0) }; };
+  const stops = []; let dead = false;
+  const kill = () => { if (dead) return; dead = true; IMP.failed = true; if (IMP.pool) IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; stops.forEach(f => f()); };
+  const jobs = strips.map(([r0, r1], j) => new Promise(res => {   // null: the strip is to be done here
+    const wk = pool[j], [a, b] = dsSpan(r0, r1, o.N, h), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
+    const off = () => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); };
+    const on = e => { if (e.data.id !== id) return; off(); res({ buf: e.data.buf, a, n: e.data.n }); };
+    const err = () => { off(); res(null); kill(); };
+    stops.push(() => { off(); res(null); });
     wk.addEventListener('message', on); wk.addEventListener('error', err);
-    wk.postMessage({ op: 'ds', id, buf, w, H: h, oy: a, r0, r1, N: o.N, peaks: o.peaks, fund: o.fund, s: o.s, f0: o.f0 }, [buf]);
+    try { wk.postMessage({ op: 'ds', id, buf, w, H: h, oy: a, r0, r1, N: o.N, peaks: o.peaks, fund: o.fund, s: o.s, f0: o.f0 }, [buf]); } catch (e) { err(); }
   }));
-  try { return (await Promise.all(jobs)).reduce((s, n) => s + n, 0); }
-  catch (e) { IMP.failed = true; IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; return one(); }
+  const out = await Promise.all(jobs);
+  for (let j = 0; j < strips.length; j++) if (!out[j]) out[j] = here(...strips[j]);
+  strips.forEach(([r0, r1], j) => px.set(new Uint8Array(out[j].buf, (r0 - out[j].a) * row, (r1 - r0) * row), r0 * row));
+  return out.reduce((n, r) => n + r.n, 0);
 }
 // the halftone screen of a source, found once per source (Auto's statistics find it for the working copy). The 8-pixel
 // JPEG grid is only where the file was saved: at its own size, not after a resize
@@ -6994,7 +7024,7 @@ setTimeout(() => CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Add
 function runAuto() {
   if (!S.cur || !S.cur.stats) return; endIntro();
   const t = autoParams(S.cur.stats);
-  const I = S.cur, sc = sceneGuess(I.stats), print = !!printRange(I.stats); if (print) sc.backlit = false;
+  const I = S.cur, sc = sceneGuess(I.stats), pr = printRange(I.stats), print = !!pr; if (print) sc.backlit = false;
   // the source clean-ups (descreen, impulse noise, stripes) are worked out once per setting: set them at once, not tweened
   const got = {}; for (const k of AUTO_INSTANT) if (k in t) { P[k] = got[k] = t[k]; delete t[k]; }
   const lev = autoTilt(I, P.geo); if (lev != null) { P.geo.angle = lev; refitCrop(); }
@@ -7003,7 +7033,7 @@ function runAuto() {
     if (GL && sc.backlit && S.cur === I && !P.masks.some(m => m.type === 'subject') && P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; P.masks.push(m); syncAll(); invalidate(0); } }
     commit('Auto tone'); });
   const fx = [got.descreen > 0 && 'halftone screen', got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
-  toast((print ? 'Auto: a print or document, so the paper is set to white and the ink to black' : sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
+  toast((print ? 'Auto: a print or document, so the paper is set to white and the ink ' + (printTone(pr).black ? 'to black' : 'as dark as Blacks goes') : sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
 }
 const AUTO_INSTANT = ['impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen'];
 // Auto's straightening: only a clear, small tilt (0.3° to 5°: more is likely meant), on a frame not yet rotated,
@@ -7731,9 +7761,10 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
   p.vignette = -10; p.masks = [];
   // a print gets Auto's full range and its clean-up as they are: no highlight or shadow recovery, vignette, masks or
   // look, which would grey the paper, lift the ink or tint the page
-  if (printRange(st)) { Object.assign(p, { highlights: 0, shadows: 0, vignette: 0, look: 'none', temp: t.temp || 0, tint: t.tint || 0 }, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen', 'sharpen', 'sharpMask']));
+  const prt = printRange(st);
+  if (prt) { Object.assign(p, { highlights: 0, shadows: 0, vignette: 0, look: 'none', temp: t.temp || 0, tint: t.tint || 0 }, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen', 'sharpen', 'sharpMask']));
     const lev = autoTilt(I, p.geo); if (lev != null) { p.geo.angle = lev; p.geo.crop = fitCrop(I, p.geo, maxCrop(I, p.geo)); }
-    return { p, print: true, caption: 'A print: paper set to white, ink to black' + (p.descreen > 0 ? ', halftone screen removed' : '') + (lev != null ? ', levelled' : '') + '.', maskIx: -1 }; }
+    return { p, print: true, caption: 'A print: paper set to white, ink ' + (printTone(prt).black ? 'to black' : 'as dark as Blacks goes') + (p.descreen > 0 ? ', halftone screen removed' : '') + (lev != null ? ', levelled' : '') + '.', maskIx: -1 }; }
   let sky = null, subj = null;
   // what the masks would hold: a sky has to look like sky (not warmer than it is blue: a cream wall is not a sky)
   const meanIn = ras => { const pr = I.proxy; if (!pr || !ras) return null; let r = 0, g = 0, b = 0, n = 0; const R = Math.sqrt(ras.length) | 0;
@@ -8895,7 +8926,7 @@ boot();
 window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
-  openInfo, printRange, printPeaks, printLevels, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
+  openInfo, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
   S, get P() { return P; }, E, last: __last, DEF,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
   LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
