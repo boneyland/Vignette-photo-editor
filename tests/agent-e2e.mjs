@@ -74,6 +74,26 @@ globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
     for (let c = 0; c < 3; c++) { const t = base * [1, 0.95, 1.1][c] + n + gauss(); clean[i + c] = Math.max(0, Math.min(255, Math.round(t))); str[i + c] = Math.max(0, Math.min(255, Math.round(t + ro[y] + co[x]))); }
   }
   fs.writeFileSync(PHOTOS + '/stripes.png', png(w, h, str)); fs.writeFileSync(PHOTOS + '/truth/stripes.png', png(w, h, clean)); }
+// a scanned magazine page, 2000x2600: white paper with scanner noise, a black headline and lines of type, a photo
+// printed as a CMYK halftone (rotated screens, 6 px pitch) and a flat red block. Auto must not grey the paper or lift the ink
+{ const w = 2000, h = 2600, b = Buffer.alloc(w * h * 3); let sd = 11; const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
+  const gs = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd()), ss = (a, c, x) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
+  const ANG = [15, 75, 0, 45].map(a => a * Math.PI / 180), INK = [[0, 160, 235], [235, 0, 140], [255, 240, 0], [25, 22, 25]];
+  const dot = (x, y, u, v) => { let r = 120 + 100 * (1 - v), g = 160 + 70 * (1 - v), bl = 230 - 40 * v;   // sky, a face, hair, foliage
+    if (v > 0.65) { r = 50 + 40 * Math.sin(u * 20); g = 110 + 30 * Math.sin(u * 13 + v * 9); bl = 40; }
+    const f = Math.hypot((u - 0.5) / 0.22, (v - 0.45) / 0.3); if (f < 1) { r = 225 - 50 * f; g = 175 - 50 * f; bl = 145 - 40 * f; } if (f > 0.9 && f < 1.35 && v < 0.5) { r = 35; g = 25; bl = 20; }
+    r /= 255; g /= 255; bl /= 255; const k = 1 - Math.max(r, g, bl), cov = [(1 - r - k) / (1 - k), (1 - g - k) / (1 - k), (1 - bl - k) / (1 - k), k], o = [250, 249, 246];
+    for (let i = 0; i < 4; i++) { const ca = Math.cos(ANG[i]), sa = Math.sin(ANG[i]), px = (x * ca + y * sa) / 6, py = (-x * sa + y * ca) / 6;
+      const a = 1 - ss(Math.sqrt(cov[i] / Math.PI) * 6 - 0.7, Math.sqrt(cov[i] / Math.PI) * 6 + 0.7, Math.hypot(px - Math.round(px), py - Math.round(py)) * 6);
+      for (let c = 0; c < 3; c++) o[c] *= 1 - a * (1 - INK[i][c] / 255); }
+    return o; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const n = gs() * 1.6; let p;
+    const head = y > 90 && y < 430 && x > 90 && x < 1910 && Math.floor((x - 90) / 150) % 4 !== 3 && (y < 380 || Math.floor((x - 90) / 75) % 2);
+    const col = x > 90 && x < 1910 && y > 520 && y < 2500 && !(x > 960 && x < 1040), photo = x > 1060 && x < 1910 && y > 560 && y < 1600, block = x > 90 && x < 940 && y > 1700 && y < 2100;
+    const text = col && !photo && !block && (y - 520) % 34 < 18 && (Math.floor(x / 23) * 7 + Math.floor(y / 34) * 3) % 11 !== 0;
+    p = head || text ? [14 + n, 13 + n, 15 + n] : photo ? dot(x, y, (x - 1060) / 850, (y - 560) / 1040) : block ? [200 + n, 32 + n, 44 + n] : [250 + n, 249 + n, 246 + n];
+    const i = (y * w + x) * 3; for (let c = 0; c < 3; c++) b[i + c] = Math.max(0, Math.min(255, Math.round(p[c]))); }
+  fs.writeFileSync(PHOTOS + '/scan.png', png(w, h, b)); }
 const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -118,7 +138,7 @@ async function runSuite(name) {
 
     let names = [];
     for (let i = 0; i < 60; i++) { const t = await client.listTools(); names = t.tools.map(x => x.name); if (names.includes('open_photo')) break; await sleep(500); }
-    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise'].every(n => names.includes(n)), names.join(','));
+    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise', 'remove_halftone'].every(n => names.includes(n)), names.join(','));
 
     const call = async (name, args) => { const r = await client.callTool({ name, arguments: args || {} }); const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' '); return { r, t }; };
 
@@ -281,7 +301,7 @@ async function runSuite(name) {
     x = await call('remove_stripe_noise', { strength: 0 });
 
     // Auto finds the clean-up a photo needs: stripes, impulse noise; and leaves clean photos alone
-    const autoOf = () => page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { stripes: t.stripes || 0, stripeDir: t.stripeDir, impulse: t.impulse || 0, impulseWin: t.impulseWin, sharpen: t.sharpen || 0 }; });
+    const autoOf = () => page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { stripes: t.stripes || 0, stripeDir: t.stripeDir, impulse: t.impulse || 0, impulseWin: t.impulseWin, sharpen: t.sharpen || 0, descreen: t.descreen || 0 }; });
     let au = await autoOf();
     check('Auto finds stripes in both directions', au.stripes > 0 && au.stripeDir === 0, JSON.stringify(au));
     x = await call('open_photo', { path: 'specks.png' }); au = await autoOf();
@@ -297,8 +317,48 @@ async function runSuite(name) {
     for (const f of ['trip/field.png', ...SAMPLES.map(f => 'samples/' + f)]) {
       x = await call('open_photo', { path: f }); au = await autoOf();
       const lv = await page.evaluate(() => { const a = window.__app, info = {}, r = a.findHorizon(a.S.cur, info); return (r == null ? 'none' : r) + ' conf ' + (info.conf || 0).toFixed(2); });
-      check('Auto leaves ' + f + ' without impulse or stripe removal', !x.r.isError && !au.impulse && !au.stripes, JSON.stringify(au) + '; horizon ' + lv);
+      check('Auto leaves ' + f + ' without impulse, stripe or halftone removal', !x.r.isError && !au.impulse && !au.stripes && !au.descreen, JSON.stringify(au) + '; horizon ' + lv);
+      // not a print, as shot or pushed one and two stops over (a blown sky or skin piles up at 255 like paper)
+      const pf = await page.evaluate(async () => { const a = window.__app, I = a.S.cur, out = [a.printRange(I.stats) ? 'as shot' : null];
+        const src = a.readSource(I, I.src.w, I.src.h || Math.round(I.src.w * I.h / I.w)), n = src.length / 4;
+        for (const ev of [1, 2]) { const hs = new Uint32Array(256), k = 2 ** ev, f = v => { v /= 255; const l = Math.min(1, (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * k); return l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055; };
+          for (let i = 0; i < src.length; i += 4) hs[Math.round(255 * (0.2126 * f(src[i]) + 0.7152 * f(src[i + 1]) + 0.0722 * f(src[i + 2])))]++;
+          if (a.printLevels(a.printPeaks(hs, n))) out.push('+' + ev + ' EV'); }
+        return out.filter(Boolean); });
+      check('Auto does not take ' + f + ' for a print', !pf.length, pf.length ? 'taken for a print: ' + pf.join(', ') : 'as shot, +1 EV and +2 EV all photos');
     }
+    // a scanned print: Auto keeps the white paper white and the ink black, and finds no impulse noise in the halftone
+    x = await call('open_photo', { path: 'scan.png' });
+    { const lum = () => page.evaluate(async () => { const bl = await window.__vignetteAgent.preview(1024), bm = await createImageBitmap(bl), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+        const d = g.getImageData(0, 0, bm.width, bm.height).data, hs = new Uint32Array(256), n = d.length / 4; for (let i = 0; i < d.length; i += 4) hs[Math.round(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2])]++;
+        const pc = p => { let acc = 0; for (let i = 0; i < 256; i++) { acc += hs[i]; if (acc >= n * p) return i; } return 255; }; return { p02: pc(0.02), p10: pc(0.1), p90: pc(0.9) }; });
+      const t = await page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { exposure: t.exposure, whites: t.whites, blacks: t.blacks, highlights: t.highlights, shadows: t.shadows, contrast: t.contrast, impulse: t.impulse || 0, stripes: t.stripes || 0, descreen: t.descreen || 0 }; });
+      check('Auto finds the halftone screen of the picture on a scanned page', t.descreen > 0, JSON.stringify(t));
+      check('Auto on a scanned page does not flatten it', !x.r.isError && t.contrast >= 0 && t.blacks <= 0 && t.whites >= 0 && t.exposure >= 0 && t.highlights > -20 && !t.impulse && !t.stripes, JSON.stringify(t));
+      const l0 = await lum(); await page.evaluate(async () => { const a = window.__app; a.runAuto(); await new Promise(r => setTimeout(r, 900)); await a.idle(); }); const l1 = await lum();
+      check('Auto keeps a scanned page\'s paper white and its range', l1.p90 >= l0.p90 - 3 && l1.p90 - l1.p10 >= l0.p90 - l0.p10 - 3, `p10 to p90 of the preview ${l0.p10}-${l0.p90} before, ${l1.p10}-${l1.p90} after Auto`);
+      // the full range: the paper at white, the ink at black (the page's paper is 249 and its type 14 before)
+      check('Auto stretches a scanned page to the full range', l1.p90 >= 254 && l1.p02 <= 3, `paper (p90) ${l0.p90} to ${l1.p90}, ink (p2) ${l0.p02} to ${l1.p02}`);
+      await page.evaluate(() => window.__app.undo());
+      // Fix it does the same for a print: no highlight recovery, vignette, masks or look on top
+      await page.evaluate(async () => { const a = window.__app; await a.developShow(); await a.idle(); }); const l2 = await lum();
+      const fx = await page.evaluate(() => { const P = window.__app.P; return { hist: window.__app.S.cur.hist.at(-1).label, look: P.look, vignette: P.vignette, highlights: P.highlights, shadows: P.shadows, masks: P.masks.length, descreen: P.descreen }; });
+      check('Fix it stretches a scanned page to the full range too, and descreens it', /^Fix it: full range/.test(fx.hist) && fx.descreen > 0 && fx.look === 'none' && !fx.vignette && !fx.highlights && !fx.shadows && !fx.masks && l2.p90 >= 254 && l2.p02 <= 3, JSON.stringify(fx) + `; paper ${l2.p90}, ink ${l2.p02}`);
+      await page.evaluate(() => window.__app.undo());
+      // descreen by hand: the screen of the picture (6 px) is found and its dots removed; the type and paper stay as they were
+      x = await call('remove_halftone', { strength: 60 }); const jd = jp(x.t);
+      const dq = await page.evaluate(() => { const a = window.__app, I = a.S.cur, w = I.src.w, h = I.src.h, s0 = a.E.readSource(I.src, w, h), s1 = a.E.readSource(I.imp.out, w, h), k = w / 2000;
+        const box = b => b.map(v => Math.round(v * k));
+        const fine = (px, [x0, y0, x1, y1]) => { let s = 0, n = 0; for (let y = y0 + 4; y < y1 - 4; y += 2) for (let x = x0 + 4; x < x1 - 4; x += 2) { let m = 0; for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) m += px[((y + j) * w + x + i) * 4 + 1]; const d = px[(y * w + x) * 4 + 1] - m / 49; s += d * d; n++; } return Math.sqrt(s / n); };
+        const diff = ([x0, y0, x1, y1]) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let c = 0; c < 3; c++) { const i = (y * w + x) * 4 + c; s += Math.abs(s1[i] - s0[i]); n++; } return s / n; };
+        const ph = box([1100, 600, 1870, 1560]); return { before: +fine(s0, ph).toFixed(1), after: +fine(s1, ph).toFixed(1), type: +diff(box([100, 600, 900, 1650])).toFixed(3), headline: +diff(box([90, 90, 1910, 430])).toFixed(3) }; });
+      check('remove_halftone finds the screen of a scanned picture and removes its dots', !x.r.isError && jd.screen_found && Math.abs(jd.screen_pitch_px - 6) < 0.4 && dq.after < dq.before * 0.35, `pitch ${jd.screen_pitch_px} px, ${jd.screens} screen(s), ${jd.ms} ms at ${jd.size}; fine detail in the picture ${dq.before} to ${dq.after} levels rms`);
+      check('remove_halftone leaves the type beside it as it was', dq.type < 0.3 && dq.headline < 0.3, `mean change on the column of type ${dq.type}, on the headline ${dq.headline} levels`);
+      x = await call('remove_halftone', { strength: 0 });
+ }
+    x = await call('open_photo', { path: 'samples/' + SAMPLES[0] }); x = await call('remove_halftone', { strength: 60 });
+    check('remove_halftone finds no screen in a photo and changes nothing', !x.r.isError && jp(x.t).screen_found === false, x.t.slice(0, 200));
+    x = await call('remove_halftone', { strength: 0 });
     x = await call('open_photo', { path: 'specks.png' });
     // 100% must stay selectable when it is within a hair of Fit (it used to snap back to Fit and stick there)
     { const vp = page.viewportSize(); await page.setViewportSize({ width: 2200, height: 1400 }); await sleep(300);

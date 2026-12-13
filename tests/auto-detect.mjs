@@ -1,10 +1,10 @@
-// Auto's detectors (impulseEst, stripeEst, taken from js/vignette.js) on synthetic photos: they must find impulse noise
+// Auto's detectors (impulseEst, stripeEst, printPeaks and printLevels, taken from js/vignette.js) on synthetic photos: they must find impulse noise
 // and stripes when present, measure their direction and size, and stay quiet on clean, noisy and blocky photos.
 // usage: npm run test:auto   (node only, no browser)
 import fs from 'node:fs';
 const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
 const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js'); process.exit(1); } return js.slice(a, b); };
-const { impulseEst, stripeEst } = new Function(grab('impulseEst') + grab('stripeEst') + '\nreturn { impulseEst, stripeEst };')();
+const { impulseEst, stripeEst, printPeaks, printLevels } = new Function(grab('impulseEst') + grab('stripeEst') + grab('printPeaks') + grab('printLevels') + '\nreturn { impulseEst, stripeEst, printPeaks, printLevels };')();
 
 let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
 const gauss = () => Math.sqrt(-2 * Math.log(rnd() + 1e-12)) * Math.cos(2 * Math.PI * rnd());
@@ -40,6 +40,22 @@ for (const [name, ar, ac, base] of [['rows 1 level', 1, 0, noisy], ['columns 1 l
   const px = str(base, ar, ac), s = (stripeEst(px, W, H) || { r: 0, c: 0 }), a = impulseEst(px, W, H);
   check('stripes ' + name + ': measured', Math.abs(s.r - ar) < 0.25 + 0.15 * ar && Math.abs(s.c - ac) < 0.25 + 0.15 * ac && a.r < 0.0015, show(a, s));
 }
+// prints: a page (paper, a headline, lines of type, a photo from the scene above) must be taken for a print, with its
+// paper and ink levels; the scene, as shot and pushed one and two stops over, must not
+const hist = (px, ev = 0) => { const hs = new Uint32Array(256), k = 2 ** ev, f = v => { v = Math.max(0, Math.min(255, v)) / 255; const l = Math.min(1, (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4) * k); return l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055; };
+  for (let i = 0; i < px.length; i += 4) hs[Math.round(255 * (0.2126 * f(px[i]) + 0.7152 * f(px[i + 1]) + 0.0722 * f(px[i + 2])))]++; return hs; };
+function page(paper, ns) { const px = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; let v = [paper, paper - 1, paper - 4];
+    const head = y > 60 && y < 220 && x > 80 && x < W - 80 && Math.floor(x / 120) % 5 !== 4, text = y > 280 && y < H - 60 && x > 80 && x < W / 2 - 40 && (y - 280) % 30 < 14 && (Math.floor(x / 37) * 5 + Math.floor(y / 30) * 3) % 9 !== 0;
+    if (head || text) v = [15, 14, 16]; else if (x >= W / 2 && x < W - 80 && y > 280 && y < H - 60) { const j = ((y - 280) * 2 * W + (x - W / 2) * 2) * 4 % clean.length; v = [clean[j], clean[j + 1], clean[j + 2]]; }
+    const n = gauss() * ns; px[i] = v[0] + n; px[i + 1] = v[1] + n; px[i + 2] = v[2] + n; px[i + 3] = 255; }
+  return px; }
+for (const [name, px, ink] of [['page, white paper', page(250, 1.6)], ['page, grey paper (224)', page(224, 1.6)], ['page, clipped paper', page(262, 1.6)], ['page, noisy paper', page(244, 5)]]) {
+  const f = printPeaks(hist(px), W * H), r = printLevels(f);
+  check(name + ': a print', r && r.white > 0.85 && r.black < 0.1, `paper ${(f.paperY * 255).toFixed(0)} (${(f.paper * 100).toFixed(0)}%, narrow ${f.paperFlat.toFixed(2)}), ink ${(f.inkY * 255).toFixed(0)} (${(f.ink * 100).toFixed(0)}%, ${(f.inkFlat * 100).toFixed(0)}% of the darks), mid ${(f.mid * 100).toFixed(0)}%`);
+}
+for (const ev of [0, 1, 2]) { const f = printPeaks(hist(noisy, ev), W * H);
+  check('scene' + (ev ? ' +' + ev + ' EV' : '') + ': not a print', !printLevels(f), `paper ${(f.paperY * 255).toFixed(0)} (${(f.paper * 100).toFixed(0)}%, narrow ${f.paperFlat.toFixed(2)}), ink ${(f.inkY * 255).toFixed(0)} (${(f.inkFlat * 100).toFixed(0)}% of the darks), mid ${(f.mid * 100).toFixed(0)}%`); }
 const failed = results.filter(x => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
 process.exit(failed ? 1 : 0);

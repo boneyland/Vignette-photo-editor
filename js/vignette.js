@@ -1365,7 +1365,7 @@ const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'bl
 const DEF = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0,
+  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0, descreen: 0,
   lensDist: 0, lensVig: 0, defringeP: 0, defringeG: 0,
   pcHi: 0, pcLi: 0, pcDa: 0, pcSh: 0, pcS1: 25, pcS2: 50, pcS3: 75,
   vignette: 0, vigMid: 50, vigRound: 0, vigFeather: 50, grain: 0, grainSize: 25, grainRough: 50, ca: 0, halation: 0, bloom: 0,
@@ -1383,7 +1383,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -1395,7 +1395,7 @@ const NAMES = {
   exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
-  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction',
+  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -1857,14 +1857,41 @@ function fullTails(st) {
   const pct = p => { let acc = 0, t = n * p; for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc >= t) return i / 255; } return 1; };
   const fc = clip / n;
   const t = { p01: pct(0.01), p99: pct(0.99), fracClip: fc, pCap: fc < 0.02 ? pct(Math.max(0.9, 0.985 - fc)) : pct(0.99) };
+  Object.assign(t, printPeaks(hist, n));
   try { const ns = noiseEst(px, w, h); if (ns) { t.noiseY = ns.y; t.noiseC = ns.c; } } catch (e) {}
   try { const bl = blotchEst(px, w, h); if (bl != null) t.blotch = bl; } catch (e) {}
   try { if (!(img.src && img.src.hdr) && Math.abs((img.origW || img.w) - img.w) <= 1) { const bk = blockEst(px, w, h); if (bk != null) t.block = bk; } } catch (e) {}   // the grid is only where it was saved: not after a resize, not in a RAW
   try { const im = impulseEst(px, w, h); if (im) { t.imp = im.r; t.impX = im.x; } } catch (e) {}
+  if (GL && img.src && !img.src.hdr) { const sc = screenFor(img, img.src, px, w, h); if (sc) t.screen = { pitch: sc.pitch, screens: sc.fund.length / 2, share: sc.share }; }
   try { const sp = stripeEst(px, w, h); if (sp) { t.stripeR = sp.r; t.stripeC = sp.c; } } catch (e) {}
   if (img.exif && img.exif.iso) t.iso = img.exif.iso;
   if (img.exif && img.exif.raw) t.raw = true;
   tailCache.set(st, { k: key, t }); return t;
+}
+// A print (a scanned page, magazine page, poster, a product on white): white paper and black ink are its full range,
+// with no detail to recover in either, so Auto maps the paper to white and the ink to black instead of keeping the
+// photo's highlight headroom. Seen as two narrow peaks, white and black. On test pages the paper peak is 0.63 to 1
+// narrow and a dark ink peak (under 64) holds 63 to 89% of everything under 80. A photo as shot has a spread bright
+// end (0.4 to 0.75), and one pushed a stop or two over piles its clipped sky or skin at 255 just as narrowly, but its
+// darks spread: 11 to 47% of them sit at its darkest peak, so the ink decides. And the paper is the page: its peak outweighs the ink's (a dark frame or UI background with a clipped highlight is not a page). Returns the paper and ink levels to
+// stretch to, or null for a photo
+function printRange(st) { const ft = fullTails(st); return printLevels(ft ? Object.assign({}, st, ft) : st); }
+// a print's two peaks in a 256-bin luminance histogram of n pixels. paper: the brightest peak (from 200 up), its share
+// within 4 levels and how narrow it is (that share over the share within 12 levels). ink: the darkest peak (under 80),
+// its share within 6 levels, and how much of everything under 80 that is. mid: the share from 64 to just under the paper
+function printPeaks(hist, n) {
+  let m = 200; for (let i = 201; i < 256; i++) if (hist[i] > hist[m]) m = i; let a = 0, b = 0;
+  for (let i = m - 12; i <= Math.min(255, m + 12); i++) { b += hist[i]; if (i >= m - 4 && i <= m + 4) a += hist[i]; }
+  let k = 0; for (let i = 1; i < 80; i++) if (hist[i] > hist[k]) k = i;
+  let d = 0, kp = 0, mid = 0; for (let i = 0; i < 80; i++) { d += hist[i]; if (i >= k - 6 && i <= k + 6) kp += hist[i]; }
+  for (let i = 64; i < m - 24; i++) mid += hist[i];
+  return { paperY: m / 255, paper: a / n, paperFlat: b ? a / b : 0, inkY: k / 255, ink: kp / n, inkFlat: d ? kp / d : 0, mid: mid / n };
+}
+function printLevels(st) {
+  if (st.paper == null || st.inkY == null) return null;
+  const ok = st.paperY >= 0.82 && st.paper >= 0.15 && st.paperFlat >= 0.6 && st.inkY <= 0.25 && st.ink >= 0.03 && st.inkFlat >= 0.55 && st.mid <= 0.4 && st.paper >= st.ink;
+  // the peaks' centres, two levels in, so the paper's grain lands on white and the ink's on black
+  return ok ? { white: Math.max(st.paperY - 2 / 255, 0.5), black: Math.min(st.inkY + 2 / 255, 0.3) } : null;
 }
 // Auto: a tone and colour starting point from the statistics alone
 function autoParams(st) {
@@ -1881,6 +1908,10 @@ function autoParams(st) {
   // a bright frame whose highlights hold is high key by choice (a pale wall, snow, a white studio): pull it down only
   // as far as the brightest tones need, plus a touch, instead of dragging the middle to 47%
   if (ev < 0 && !hazy) { let need = 0; for (let k = 0; k < 30 && sh(cap, need) > 0.95; k++) need -= 0.05; ev = Math.max(ev, need - 0.15); }
+  // a print: the photo rules (keep the brightest tones under 95%, recover highlights and shadows, soften a wide range)
+  // would only grey the paper and lift the ink. Exposure stays at 0 so the tones reach Whites and Blacks unchanged
+  const pr = printRange(st), print = !!pr;
+  if (print) ev = 0;
   ev = Math.round(ev * 20) / 20; o.exposure = ev;
   const p99 = sh(st.p99, ev), p01 = sh(st.p01, ev), p10 = sh(st.p10, ev), p90 = sh(st.p90, ev);
   const lowKeyLift = Math.max(0, Math.log2(toLin(0.47) / Math.max(1e-3, toLin(st.p50))) * 0.6 - ev); // light the exposure could not give
@@ -1889,6 +1920,11 @@ function autoParams(st) {
   o.highlights = Math.round(-clamp((p99 - 0.88) * 300 + st.fracHi * 160 + Math.max(0, ev) * 18, 0, 70));
   o.shadows = Math.round(clamp(st.fracLo * 80 + (0.2 - p10) * 110 + lowKeyLift * 40, 0, 65));
   o.contrast = Math.round(clamp((0.56 - (p90 - p10)) * 80, -5, 28));
+  // Whites and Blacks bend the display curve as y = x + a x^2 + b (1 - x)^2 (a = whites / 400, b = blacks / 400):
+  // solve for the a and b that put the paper at 1 and the ink at 0, with the other tone sliders at 0
+  if (print) { const W = pr.white, K = pr.black, det = W * W * (1 - K) * (1 - K) - K * K * (1 - W) * (1 - W);
+    const a = ((1 - W) * (1 - K) * (1 - K) + K * (1 - W) * (1 - W)) / det, b = (-K * W * W - K * K * (1 - W)) / det;
+    o.whites = Math.round(clamp(a * 400, 0, 100)); o.blacks = Math.round(clamp(b * 400, -100, 0)); o.highlights = 0; o.shadows = 0; o.contrast = 0; }
   o.vibrance = Math.round(clamp((0.075 - st.chroma) * 400, 0, 24));
   // dehaze only for a frame that is really flat and veiled: a lifted dark channel and a narrow tonal range
   const flat = (st.p90 - st.p10) < 0.42 && st.darkLow > 0.24;
@@ -1919,7 +1955,11 @@ function autoParams(st) {
   if (st.block != null) o.deblock = Math.round(clamp((st.block - 1.1) * 100, 0, 60));
   // impulse (salt and pepper): only when the photo really has it, since a clean photo measures about 0.02% isolated
   // pixels; dense noise (a fifth of the pixels and more) needs the 5x5 window, whose median outvotes noisy neighbours
-  if (st.imp != null && st.imp >= 0.0015) { const D = Math.max(st.imp, st.imp > 0.01 ? st.impX : 0); o.impulse = D < 0.02 ? 45 : 55; o.impulseWin = D > 0.2 ? 5 : 3; }
+  // a print's halftone screen is full of lone dots, so impulse noise is not looked for there (the tool is there by hand)
+  // a halftone screen (a printed picture, scanned): descreen. Its dots also read as noise, specks and JPEG blocks, which
+  // are not looked for then (the tools are there by hand)
+  const screen = !!st.screen; if (screen) { o.descreen = 60; delete o.nr; delete o.nrColor; delete o.deblock; }
+  if (!print && !screen && st.imp != null && st.imp >= 0.0015) { const D = Math.max(st.imp, st.imp > 0.01 ? st.impX : 0); o.impulse = D < 0.02 ? 45 : 55; o.impulseWin = D > 0.2 ? 5 : 3; }
   // stripes and banding: line offsets as they will look after the brightening; a clean photo measures under about 0.1
   // levels, banding starts to show near 0.5. Both directions when the weaker is at least 60% of the stronger
   if (st.stripeR != null) { const r = st.stripeR * lift, c = st.stripeC * lift, A = Math.max(r, c);
@@ -2418,7 +2458,7 @@ function selectImage(img) {
 }
 
 // ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'moire', 'stripes', 'stripeDir', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
@@ -2558,6 +2598,219 @@ function impulseDenoise(px, w, h, k, R, r0, r1) {
   for (let f = 0; f < nf; f++) { const o = fixed[f] * 4; px[o] = out[f * 3]; px[o + 1] = out[f * 3 + 1]; px[o + 2] = out[f * 3 + 2]; }
   return nf;
 }
+// ---- descreen: a printed halftone screen (the dot grid of a magazine, book or newspaper picture) and the moiré it makes
+// when scanned or shown smaller, removed in the frequency domain. The screen is a lattice of sharp peaks in the spectrum
+// (its two base frequencies, their harmonics and sums, folded back when the scan undersamples it); the picture's own
+// content is spread out. In overlapping tiles, only those peaks are pulled down to the level of the spectrum around them,
+// so text, edges and detail at every other frequency stay as they are. Self-contained: these also run in workers.
+// a 2-D FFT of N x N complex values (N a power of two), in place on re and im, row-major; inv: the unscaled inverse.
+// Butterflies run on whole rows (a constant twiddle along each, which is fast), then the arrays are transposed and it is
+// done again. So the spectrum comes out transposed: bin (a, b) is at a * N + b, a across and b down. The inverse takes it
+// that way and gives the picture back the right way round
+function dsFFT(N) {
+  const L = Math.round(Math.log2(N)), rev = new Uint32Array(N), cs = new Float64Array(N / 2), sn = new Float64Array(N / 2);
+  for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < L; b++) r |= ((i >> b) & 1) << (L - 1 - b); rev[i] = r; }
+  for (let i = 0; i < N / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / N); sn[i] = -Math.sin(2 * Math.PI * i / N); }
+  const cols = (re, im, inv) => {   // a 1-D FFT down every column at once: radix-2 stages taken two at a time
+    for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) for (let x = 0, a = i * N, b = j * N; x < N; x++, a++, b++) { let t = re[a]; re[a] = re[b]; re[b] = t; t = im[a]; im[a] = im[b]; im[b] = t; } }
+    let s = 1;
+    if (L & 1) { for (let a = 0; a < N; a += 2) { const oa = a * N, ob = oa + N; for (let x = 0; x < N; x++) { const p = ob + x, q = oa + x, xr = re[p], xi = im[p]; re[p] = re[q] - xr; im[p] = im[q] - xi; re[q] += xr; im[q] += xi; } } s = 2; }
+    const sg = inv ? -1 : 1;
+    for (; s < N; s <<= 2) { const t1 = N / (2 * s), t2 = N / (4 * s);
+      for (let j = 0; j < s; j++) { const w1r = cs[j * t1], w1i = sg * sn[j * t1], w2r = cs[j * t2], w2i = sg * sn[j * t2], w3r = sg * w2i, w3i = -sg * w2r;   // w3 = w2 times -i (forward) or +i (inverse)
+        for (let k = j; k < N; k += 4 * s) { const o0 = k * N, o1 = (k + s) * N, o2 = (k + 2 * s) * N, o3 = (k + 3 * s) * N;
+          for (let x = 0; x < N; x++) {
+            const a0r = re[o0 + x], a0i = im[o0 + x], b1r = re[o1 + x], b1i = im[o1 + x], a2r = re[o2 + x], a2i = im[o2 + x], b3r = re[o3 + x], b3i = im[o3 + x];
+            const m1r = b1r * w1r - b1i * w1i, m1i = b1r * w1i + b1i * w1r, m3r = b3r * w1r - b3i * w1i, m3i = b3r * w1i + b3i * w1r;
+            const y0r = a0r + m1r, y0i = a0i + m1i, y1r = a0r - m1r, y1i = a0i - m1i, y2r = a2r + m3r, y2i = a2i + m3i, y3r = a2r - m3r, y3i = a2i - m3i;
+            const n2r = y2r * w2r - y2i * w2i, n2i = y2r * w2i + y2i * w2r, n3r = y3r * w3r - y3i * w3i, n3i = y3r * w3i + y3i * w3r;
+            re[o0 + x] = y0r + n2r; im[o0 + x] = y0i + n2i; re[o2 + x] = y0r - n2r; im[o2 + x] = y0i - n2i;
+            re[o1 + x] = y1r + n3r; im[o1 + x] = y1i + n3i; re[o3 + x] = y1r - n3r; im[o3 + x] = y1i - n3i; } } } }
+  };
+  const B = Math.min(16, N), tr = a => { for (let by = 0; by < N; by += B) for (let bx = by; bx < N; bx += B) for (let y = by; y < by + B; y++) for (let x = bx === by ? y + 1 : bx; x < bx + B; x++) { const p = y * N + x, q = x * N + y, t = a[p]; a[p] = a[q]; a[q] = t; } };
+  return (re, im, inv) => { cols(re, im, inv); tr(re); tr(im); cols(re, im, inv); };
+}
+// one tile's spectrum: red + i green in (ar, ai), blue in (br, bi), each channel less its mean when demean, times a
+// periodic Hann window (which sums to 1 over tiles half a tile apart). Rows and columns outside the image are mirrored.
+// px holds rows oy.. of a w x H image (RGBA bytes)
+function dsLoad(px, w, H, oy, x0, y0, N, win, ar, ai, br, bi, demean) {
+  const m = [0, 0, 0];
+  for (let y = 0; y < N; y++) { let yy = y0 + y; yy = yy < 0 ? -yy - 1 : yy >= H ? 2 * H - yy - 1 : yy; const ro = (yy - oy) * w;
+    for (let x = 0; x < N; x++) { let xx = x0 + x; xx = xx < 0 ? -xx - 1 : xx >= w ? 2 * w - xx - 1 : xx; const k = (ro + xx) * 4, i = y * N + x;
+      ar[i] = px[k]; ai[i] = px[k + 1]; br[i] = px[k + 2]; bi[i] = 0; } }
+  if (demean) { const n = N * N; for (let i = 0; i < n; i++) { m[0] += ar[i]; m[1] += ai[i]; m[2] += br[i]; } m[0] /= n; m[1] /= n; m[2] /= n; }
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, g = win[y] * win[x]; ar[i] = (ar[i] - m[0]) * g; ai[i] = (ai[i] - m[1]) * g; br[i] = (br[i] - m[2]) * g; }
+  return m;
+}
+function dsWin(N) { return Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); }   // periodic Hann
+// the rows a strip r0..r1 of the filter reads: its tiles start at -N/2 + k N/2
+function dsSpan(r0, r1, N, H) { const S = N / 2, k0 = Math.floor((r0 - S) / S) + 1, k1 = Math.ceil((r1 + S) / S) - 1; return [Math.max(0, -S + k0 * S), Math.min(H, -S + k1 * S + N), k0, k1]; }
+// the summed power of the three channels at bin i (and its mirror j = -i): the red-green pair is untangled from the packed spectrum
+function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
+// Detection, on up to 48 tiles of the full-size image. A peak in a tile stands 10 times above the spectrum around it;
+// the screen's peaks sit at the same place in most tiles with picture in them (flat paper has none), a picture's texture
+// only in some. And a screen is a 2-D lattice of dots, not sine waves: two peaks off the axes and not in line, and a
+// third off the axes at their sum, difference or double (folded back past the sampling rate when the scan undersamples
+// the screen), with no peak halfway (then the lattice is finer and lies on the axes: lines of type, a table, a tiled
+// floor). The 8-pixel JPEG grid's peaks are left out when grid is set. Returns { N, peaks: [[u, v], ...] in cycles per
+// tile, one of each mirrored pair, strongest first, share (of the tiles with picture that show the strongest), pitch
+// (of the screen, in pixels), tiles } or null
+function screenEst(px, w, h, grid) {
+  const N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 192 ? 128 : 0; if (!N) return null;
+  const nx = Math.floor(w / N), ny = Math.floor(h / N), all = nx * ny, want = Math.min(all, 64), fft = dsFFT(N), win = dsWin(N), n2 = N * N;
+  const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), lp = new Float64Array(n2), I = new Float64Array((N + 1) * (N + 1));
+  const votes = new Float32Array(n2), prom = new Float32Array(n2), mark = new Int32Array(n2).fill(-1), lo = new Uint32Array(n2), hi = new Uint32Array(n2), rmin = N / 32, R = 4, H0 = N / 2;
+  const at = (u, v) => ((v % N + N) % N) * N + (u % N + N) % N;
+  let tiles = 0;
+  for (let t = 0; t < want; t++) { const q = Math.floor((t + 0.5) * all / want), tx = q % nx, ty = (q / nx) | 0;
+    dsLoad(px, w, h, 0, tx * N, ty * N, N, win, ar, ai, br, bi, true);
+    let e = 0; for (let i = 0; i < n2; i++) e += ar[i] * ar[i] + ai[i] * ai[i] + br[i] * br[i];
+    if (e / n2 / 3 < 4 * 0.375) continue;   // flat (paper, sky): an sd under about 2 levels, once windowed
+    fft(ar, ai, false); fft(br, bi, false);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, j = ((N - y) % N) * N + (N - x) % N; lp[i] = Math.log(dsPow(ar, ai, br, bi, i, j) + 1e-6); }
+    // the spectrum around each bin: the mean log power over a 9 x 9 square (wrapped) less the 3 x 3 at its centre
+    for (let y = 0; y < N; y++) { let s = 0; for (let x = 0; x < N; x++) { s += lp[y * N + x]; I[(y + 1) * (N + 1) + x + 1] = I[y * (N + 1) + x + 1] + s; } }
+    const rect = (xa, ya, xb, yb) => I[(yb + 1) * (N + 1) + xb + 1] - I[ya * (N + 1) + xb + 1] - I[(yb + 1) * (N + 1) + xa] + I[ya * (N + 1) + xa];
+    const box = (x0, y0, x1, y1) => { let s = 0;   // inclusive, wrapped
+      for (const [ya, yb] of y0 < 0 ? [[y0 + N, N - 1], [0, y1]] : y1 >= N ? [[y0, N - 1], [0, y1 - N]] : [[y0, y1]])
+        for (const [xa, xb] of x0 < 0 ? [[x0 + N, N - 1], [0, x1]] : x1 >= N ? [[x0, N - 1], [0, x1 - N]] : [[x0, x1]]) s += rect(xa, ya, xb, yb);
+      return s; };
+    tiles++;
+    for (let v = 0; v <= H0; v++) for (let u = -H0 + 1; u <= H0; u++) { if ((v === 0 && u <= 0) || u * u + v * v < rmin * rmin) continue;
+      const x = (u + N) % N, i = v * N + x, c = lp[i]; let mx = true;
+      for (let dy = -1; dy <= 1 && mx; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && lp[at(u + dx, v + dy)] > c) { mx = false; break; }
+      if (!mx) continue;
+      const p = c - (box(x - R, v - R, x + R, v + R) - box(x - 1, v - 1, x + 1, v + 1)) / ((2 * R + 1) ** 2 - 9);
+      if (p > Math.log(10)) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const k = at(u + dx, v + dy); if (mark[k] !== t) { mark[k] = t; votes[k]++; if (tiles - 1 < 32) lo[k] |= 1 << (tiles - 1); else hi[k] |= 1 << (tiles - 33); } if (!dx && !dy) prom[k] += p; } } }
+  if (tiles < 3) return null;
+  // the peaks most tiles agree on (within a bin), centred on their prominence
+  const need = Math.max(3, Math.ceil(0.1 * tiles)), cand = [];
+  for (let v = 0; v <= H0; v++) for (let u = -H0 + 1; u <= H0; u++) { if ((v === 0 && u <= 0) || u * u + v * v < rmin * rmin) continue;
+    const s = votes[at(u, v)]; if (s < need) continue; let mx = true, cu = 0, cv = 0, cw = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const k = at(u + dx, v + dy), s2 = votes[k];
+      if ((dx || dy) && (s2 > s || (s2 === s && prom[k] > prom[at(u, v)]))) mx = false; cu += prom[k] * (u + dx); cv += prom[k] * (v + dy); cw += prom[k]; }
+    if (!mx || !cw) continue;
+    const g = grid && [u, v].every(a => { const m = Math.abs(a) % (N / 8); return m <= 1 || m >= N / 8 - 1; });
+    if (!g) cand.push({ u: cu / cw, v: cv / cw, s: s / tiles, p: cw, lo: lo[at(u, v)], hi: hi[at(u, v)] }); }
+  if (cand.length < 3) return null;
+  cand.sort((a, b) => b.p - a.p); cand.length = Math.min(cand.length, 1200);
+  // the lattice: a frequency folded into [-N/2, N/2) on both axes, as sampling does, and into the half plane
+  const fold = (u, v) => { u = ((u + H0) % N + N) % N - H0; v = ((v + H0) % N + N) % N - H0; return v < 0 || (v === 0 && u < 0) ? [-u, -v] : [u, v]; };
+  const near = (f, c, tol = 1.6) => Math.hypot(f[0] - c.u, f[1] - c.v) <= tol || (Math.abs(f[1]) < tol + 1 && Math.hypot(-f[0] - c.u, -f[1] - c.v) <= tol);
+  const has = (f, list, but) => list.some(c => !but.includes(c) && near(f, c));
+  const axis = c => Math.abs(c.u) <= 1.5 || Math.abs(c.v) <= 1.5, off = cand.filter(c => !axis(c)), top = [];
+  // the strongest overall, and the strongest where they show (so a small picture on a page of type counts too)
+  for (const list of [off, off.slice().sort((a, b) => b.p / b.s - a.p / a.s)]) { let n = 0;
+    for (const c of list) { if (n >= 16) break; if (!top.some(d => Math.hypot(d.u - c.u, d.v - c.v) < 2.5)) top.push(c); n++; } }
+  // a screen: a square lattice of dots, so two of the strongest peaks off the axes at the same distance and at right
+  // angles (its base), with two more at their sum, difference or doubles, and none stronger halfway (then the lattice is
+  // finer: lines of type, a table, a tiled floor). Each of the up to four screens of a colour print gives a base
+  const pc = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+  const with_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.8 * (pc(c.lo) + pc(c.hi));
+  const in_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.6 * (pc(b0.lo) + pc(b0.hi));
+  const fund = [];
+  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) { const a = top[i], b = top[j], ra = Math.hypot(a.u, a.v), rb = Math.hypot(b.u, b.v);
+    if (Math.abs(ra - rb) > 0.02 * Math.max(ra, rb) + 1 || Math.abs(a.u * b.u + a.v * b.v) / ra / rb > 0.06) continue;   // not the same pitch at right angles
+    // a point of a lattice that lies on the axes (type set in a grid, a table): its projections on the axes are peaks too
+    if ([a, b].some(c => [fold(c.u, 0), fold(0, c.v)].every(f => has(f, cand.filter(d => axis(d) && with_(c, d)), [])))) continue;
+    const strong = cand.filter(c => c.p / c.s >= 0.5 * Math.min(a.p / a.s, b.p / b.s) && in_(a, c));
+    if (has(fold((a.u + b.u) / 2, (a.v + b.v) / 2), strong, [a, b]) || has(fold((a.u - b.u) / 2, (a.v - b.v) / 2), strong, [a, b])) continue;
+    const mates = cand.filter(c => in_(a, c));
+    if ([fold(a.u + b.u, a.v + b.v), fold(a.u - b.u, a.v - b.v), fold(2 * a.u, 2 * a.v), fold(2 * b.u, 2 * b.v)].filter(f => has(f, mates, [a, b])).length < 2) continue;
+    for (const c of [a, b]) if (!fund.includes(c)) fund.push(c); }
+  if (!fund.length) return null;
+  // the peaks to remove: those that show in the same tiles as the screen's strongest (at least 80% of theirs do), so the
+  // screen's harmonics and sums, and not a texture elsewhere, nor lines of type beside the picture
+  const b0 = fund[0], with0 = c => with_(b0, c);
+  const keep = cand.filter(with0).sort((a, b) => b.p / b.s - a.p / a.s), pr = c => [+c.u.toFixed(2), +c.v.toFixed(2)];
+  return { N, peaks: keep.map(pr), fund: fund.map(pr), share: +b0.s.toFixed(3), pitch: +(N / Math.hypot(b0.u, b0.v)).toFixed(2), tiles };
+}
+// a (2r+1) square box mean of a, in place (t: scratch), edges clamped
+function dsBox(a, t, N, r) {
+  for (let y = 0; y < N; y++) { const o = y * N; let s = 0; for (let x = -r; x <= r; x++) s += a[o + Math.min(N - 1, Math.max(0, x))];
+    for (let x = 0; x < N; x++) { t[o + x] = s / (2 * r + 1); s += a[o + Math.min(N - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
+  for (let x = 0; x < N; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[Math.min(N - 1, Math.max(0, y)) * N + x];
+    for (let y = 0; y < N; y++) { a[y * N + x] = s / (2 * r + 1); s += t[Math.min(N - 1, y + r + 1) * N + x] - t[Math.max(0, y - r) * N + x]; } }
+}
+// the bins the filter may touch: within r of a peak or its mirror, away from the picture's own broad shapes
+function dsMask(N, peaks, r) {
+  const m = new Uint8Array(N * N), E = Math.ceil(r);
+  for (const [pu, pv] of peaks) for (let dv = -E; dv <= E; dv++) for (let du = -E; du <= E; du++) {
+    const u = Math.round(pu) + du, v = Math.round(pv) + dv; if (Math.hypot(u - pu, v - pv) > r || u * u + v * v < (N / 40) ** 2) continue;
+    const x = ((u % N) + N) % N, y = ((v % N) + N) % N; m[y * N + x] = 1; m[((N - y) % N) * N + (N - x) % N] = 1; }
+  return m;
+}
+// the filter, on rows r0..r1 of a w x H image whose rows oy.. are in px (RGBA bytes; those rows are changed in place),
+// px reaching the rows dsSpan gives. Tiles of N, half a tile apart, Hann windowed (so they sum to 1). The picture's own
+// spectrum near a bin is the mean power of the bins around it that are not near a screen peak. A tile in which the
+// screen's main peaks do not stand 20 times above that (paper, type, a picture that is not screened) is left as it is.
+// In the others, the bins near the strongest 48 peaks up to a little past the screen's frequency f0 (the moiré, the
+// screens' own frequencies) that stand more than twice above it are pulled down to that: all the way at strength s = 1,
+// half way (in log power) at 0.5; and above 0.8 f0, where a halftone holds no picture, only more of the screen, a
+// smooth roll-off (f0 = 0: none, for a screen the scan undersamples). Returns the number of tiles changed
+function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
+  const fft = dsFFT(N), win = dsWin(N), n2 = N * N, S = N / 2, [, , k0, k1] = dsSpan(r0, r1, N, H);
+  const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), P = new Float64Array(n2);
+  const cr = new Float64Array(n2), ci = new Float64Array(n2), e = new Float64Array(n2), e2 = new Float64Array(n2), w2 = new Float64Array(n2), sc2 = new Float64Array(n2), ar0 = new Float64Array(n2), ai0 = new Float64Array(n2), br0 = new Float64Array(n2), bi0 = new Float64Array(n2);
+  const acc = new Float32Array((r1 - r0) * w * 3);
+  const lpOn = f0 > 0, mask = dsMask(N, peaks.filter(([a, b]) => !lpOn || Math.hypot(a, b) < 1.25 * f0).slice(0, 48), 1.5 + 2 * s), bins = []; for (let i = 0; i < n2; i++) if (mask[i]) bins.push(i);
+  const R = 8, M = N + 2 * R + 1, IQ = new Float64Array(M * M), IM = new Float64Array(M * M), wrap = Int32Array.from({ length: M }, (_, x) => ((x - R) % N + N) % N);
+  const fr = a => a < N / 2 ? a : a - N, mir = Int32Array.from({ length: n2 }, (_, i) => ((N - ((i / N) | 0)) % N) * N + (N - i % N) % N);
+  // the ring the screen's own peaks lie in, searched in each tile too: peaks the page as a whole was too busy to show
+  const ring = [], hit = new Uint8Array(n2), D = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+  if (f0 > 0) for (let i = 0; i < n2; i++) { const y = (i / N) | 0, x = i % N, r = Math.hypot(fr(y), fr(x));
+    if (r >= 0.6 * f0 && r <= 1.25 * f0) ring.push(i, ...D.map(([dx, dy]) => ((y + dy + N) % N) * N + (x + dx + N) % N)); }
+  const lpI = [], lpG = []; if (f0 > 0) { const ra = 0.7 * f0, wd = 0.25 * f0;
+    for (let i = 0; i < n2; i++) { const r = Math.hypot(fr((i / N) | 0), fr(i % N)); if (r > ra) { lpI.push(i); lpG.push(1 - s * (1 - Math.exp(-(((r - ra) / wd) ** 2)))); } } }
+  const key = fund.concat(peaks.filter(([u, v]) => Math.abs(u) > 1.5 && Math.abs(v) > 1.5).slice(0, 16));   // the screens' own frequencies and their strongest kin
+  const main = key.map(([u, v]) => ((Math.round(v) % N + N) % N) * N + (Math.round(u) % N + N) % N);
+  const fm = dsMask(N, key, 2.5), fbins = []; for (let i = 0; i < n2; i++) if (fm[i]) fbins.push(i);
+  let changedTiles = 0;
+  for (let ky = k0; ky <= k1; ky++) { const ys = -S + ky * S;
+    for (let xs = -S; xs < w; xs += S) {
+      dsLoad(px, w, H, oy, xs, ys, N, win, ar, ai, br, bi, false);
+      let m0 = 0, m1 = 0; for (let i = 0; i < n2; i += 7) { const v = ar[i] + ai[i] + br[i]; m0 += v; m1 += v * v; }
+      const cnt = Math.ceil(n2 / 7), flat = m1 / cnt - (m0 / cnt) ** 2 < 9 * 2.5;   // a sd under about 1.5 levels per channel: paper
+      let changed = false;
+      if (!flat && bins.length) {
+        fft(ar, ai, false); fft(br, bi, false); ar0.set(ar); ai0.set(ai); br0.set(br); bi0.set(bi);
+        for (let i = 0; i < n2; i++) { const j = mir[i]; P[i] = (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
+        // the unmasked power near each bin: integral images over the spectrum wrapped R bins past each edge
+        for (let y = 0; y < M - 1; y++) { let q = 0, c = 0; const sy = wrap[y] * N;
+          for (let x = 0; x < M - 1; x++) { const i = sy + wrap[x]; if (!mask[i]) { q += P[i]; c++; } const o = (y + 1) * M + x + 1; IQ[o] = IQ[o - M] + q; IM[o] = IM[o - M] + c; } }
+        const box = (I, a, b, r) => { const y0 = a + R - r, y1 = a + R + r + 1, x0 = b + R - r, x1 = b + R + r + 1; return I[y1 * M + x1] - I[y0 * M + x1] - I[y1 * M + x0] + I[y0 * M + x0]; };
+        const near = i => { const a = (i / N) | 0, b = i % N; let c = box(IM, a, b, 4); if (c >= 16) return box(IQ, a, b, 4) / c; c = box(IM, a, b, R); return c >= 16 ? box(IQ, a, b, R) / c : -1; };
+        let on = false; for (const i of main) { const bg = near(i); if (bg > 0 && P[i] > 20 * bg) { on = true; break; } }
+        if (on) for (const i of bins) { const bg = 2 * near(i); if (bg <= 0 || P[i] <= bg) continue;
+          const g = Math.pow(bg / P[i], s / 2); ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; changed = true; }
+        if (on && ring.length) { const extra = [];
+          for (let q = 0; q < ring.length; q += 9) { const i = ring[q]; if (mask[i]) continue; const p = P[i]; let mx = true; for (let d = 1; d < 9; d++) if (P[ring[q + d]] > p) { mx = false; break; }
+            if (!mx) continue; const bg = near(i); if (bg > 0 && p > 20 * bg) for (let d = 0; d < 9; d++) { const k = ring[q + d]; if (!mask[k] && !hit[k]) { hit[k] = 1; extra.push(k); } } }
+          for (const i of extra) { hit[i] = 0; const bg = 2 * near(i); if (bg <= 0 || P[i] <= bg) continue;
+            const g = Math.pow(bg / P[i], s / 2); ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; changed = true; } }
+        // above the screen's own frequency a halftone carries no picture, only more of the screen: a smooth roll-off there
+        if (on && lpI.length) { for (let k = 0; k < lpI.length; k++) { const i = lpI[k], g = lpG[k]; ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; } changed = true; }
+        if (changed) {
+          // where the screen is: the local strength of its own frequencies (red + green + blue), so type or a picture
+          // beside it in the same tile is left as it was. cr, ci: those bins of the spectrum as it came, the rest 0
+          cr.fill(0); ci.fill(0);
+          for (const i of fbins) { const j = mir[i], rr = (ar0[i] + ar0[j]) / 2, ri = (ai0[i] - ai0[j]) / 2, gr = (ai0[i] + ai0[j]) / 2, gi = (ar0[j] - ar0[i]) / 2; cr[i] = rr + gr + br0[i]; ci[i] = ri + gi + bi0[i]; }
+          fft(ar, ai, true); fft(br, bi, true); fft(cr, ci, true); changedTiles++;
+          dsLoad(px, w, H, oy, xs, ys, N, win, P, e2, w2, e, false);   // P, e2, w2: the windowed tile as it was
+          for (let i = 0; i < n2; i++) { const g = win[(i / N) | 0] * win[i % N], v = cr[i] / n2; e[i] = v * v / Math.max(g * g, 0.02); }
+          dsBox(e, sc2, N, 8);
+          for (let i = 0; i < n2; i++) { const t = Math.min(1, Math.max(0, (Math.sqrt(e[i]) - 8) / 16)), m = t * t * (3 - 2 * t), k = 1 - m;
+            ar[i] = m * ar[i] / n2 + k * P[i]; ai[i] = m * ai[i] / n2 + k * e2[i]; br[i] = m * br[i] / n2 + k * w2[i]; }
+        }
+        else dsLoad(px, w, H, oy, xs, ys, N, win, ar, ai, br, bi, false);   // nothing to remove: the windowed tile as it was
+      }
+      const sc = 1;
+      for (let y = Math.max(0, r0 - ys); y < Math.min(N, r1 - ys); y++) { const o = (ys + y - r0) * w;
+        for (let x = Math.max(0, -xs); x < Math.min(N, w - xs); x++) { const i = y * N + x, k = (o + xs + x) * 3; acc[k] += ar[i] * sc; acc[k + 1] += ai[i] * sc; acc[k + 2] += br[i] * sc; } } } }
+  for (let y = r0; y < r1; y++) for (let x = 0; x < w; x++) { const k = ((y - r0) * w + x) * 3, o = ((y - oy) * w + x) * 4;
+    for (let c = 0; c < 3; c++) { const v = Math.round(acc[k + c]); px[o + c] = v < 0 ? 0 : v > 255 ? 255 : v; } }
+  return changedTiles;
+}
 // ---- impulse noise (salt and pepper, dead and hot pixels) ------------------------------
 // Made on the CPU, in workers (one strip each), once per setting, and kept on the photo as a cleaned source.
 // strength 1..100 sets the detector threshold (7 robust sigmas down to 2); window 3 or 5 is the detection window.
@@ -2567,7 +2820,7 @@ const IMP = { pool: null, failed: false };
 function impulsePool() {
   if (IMP.pool || IMP.failed) return IMP.pool;
   try {
-    const code = impulseDenoise.toString() + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
+    const code = [impulseDenoise, dsFFT, dsLoad, dsWin, dsSpan, dsBox, dsMask, descreenRows].map(f => f.toString()).join('\n') + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = d.op === "ds" ? descreenRows(px, d.w, d.H, d.oy, d.r0, d.r1, d.N, d.peaks, d.fund, d.s, d.f0) : impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
     IMP.pool = Array.from({ length: n }, () => new Worker(url)); IMP.seq = 0;
@@ -2592,6 +2845,38 @@ async function impulseRun(px, w, h, k, R) {
   try { return (await Promise.all(jobs)).reduce((s, n) => s + n, 0); }
   catch (e) { IMP.failed = true; IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; return impulseDenoise(px, w, h, k, R); }
 }
+// descreen in workers, one strip of rows each (on multiples of half a tile, with the half tile around it that its tiles
+// read); resolves the number of tiles changed. o: the screen (screenEst) with s (strength 0..1) and f0 (roll-off, bins)
+async function descreenRun(px, w, h, o) {
+  const pool = h >= 512 && w * h >= 1e6 ? impulsePool() : null, S = o.N / 2, row = w * 4;
+  const one = () => descreenRows(px, w, h, 0, 0, h, o.N, o.peaks, o.fund, o.s, o.f0);
+  if (!pool) return one();
+  const rows = Math.ceil(h / pool.length / S) * S;
+  const jobs = pool.map((wk, j) => new Promise((res, rej) => {
+    const r0 = j * rows, r1 = Math.min(h, r0 + rows); if (r0 >= r1) return res(0);
+    const [a, b] = dsSpan(r0, r1, o.N, h), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
+    const on = e => { if (e.data.id !== id) return; wk.removeEventListener('message', on); wk.removeEventListener('error', err);
+      px.set(new Uint8Array(e.data.buf, (r0 - a) * row, (r1 - r0) * row), r0 * row); res(e.data.n); };
+    const err = e => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); rej(e); };
+    wk.addEventListener('message', on); wk.addEventListener('error', err);
+    wk.postMessage({ op: 'ds', id, buf, w, H: h, oy: a, r0, r1, N: o.N, peaks: o.peaks, fund: o.fund, s: o.s, f0: o.f0 }, [buf]);
+  }));
+  try { return (await Promise.all(jobs)).reduce((s, n) => s + n, 0); }
+  catch (e) { IMP.failed = true; IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; return one(); }
+}
+// the halftone screen of a source, found once per source (Auto's statistics find it for the working copy). The 8-pixel
+// JPEG grid is only where the file was saved: at its own size, not after a resize
+function screenFor(img, src, px, w, h) {
+  const c = img.scr; if (c && c.src === src) return c.r;
+  let r = null; try { r = screenEst(px, w, h, !src.hdr && Math.abs((img.origW || img.w) - w) <= 1); } catch (e) { console.warn('halftone detection failed', e); }
+  img.scr = { src, r }; return r;
+}
+// the screen's own frequency, where the roll-off starts; none when the scan undersamples the screen (under 2.6 px: what
+// lies above it is folded back over the picture) or for a coarse one (over 12 px, a poster seen close)
+const screenF0 = r => r.pitch >= 2.6 && r.pitch <= 12 ? r.N / r.pitch : 0;
+const descreenOpts = p => !(p.descreen > 0) ? null : { s: +(Math.min(100, p.descreen) / 100).toFixed(2) };
+// the CPU clean-ups of the source, as one job: descreen, then impulse noise
+const cpuOpts = p => { const im = impulseOpts(p), ds = descreenOpts(p); return im || ds ? { key: (im ? impulseKey(im) : '-') + '|' + (ds ? ds.s : '-'), im, ds } : null; };
 const impulseKey = o => o.k + ':' + o.R;
 const impulseUsable = img => GL && img && img.id && img.src && !img.src.hdr && !E.lost;
 const impulseDone = (img, key) => img.imp && img.imp.src === img.src && img.imp.key === key;
@@ -2600,38 +2885,44 @@ async function impulsePump(img) {
   const q = img.impQ; if (q.busy) return; q.busy = true;
   try {
     while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
-      const { key, k, R } = q.want, src = img.src, w = src.w, h = src.h;
-      const show = S.cur === img && w * h > 2e6; if (show) busy(true, 'Removing impulse noise', 0.5);
+      const { key, im, ds } = q.want, src = img.src, w = src.w, h = src.h;
+      const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
       const px = E.readSource(src, w, h), t0 = performance.now();
-      let n = 0; try { n = await impulseRun(px, w, h, k, R); } finally { if (show) busy(false); }
+      let n = 0, dsr = null;
+      try {
+        if (ds) { const sc = screenFor(img, src, px, w, h), t1 = performance.now();
+          dsr = sc ? { tiles: await descreenRun(px, w, h, Object.assign({ s: ds.s, f0: screenF0(sc) }, sc)), pitch: sc.pitch, screens: sc.fund.length / 2, ms: 0 } : { none: true };
+          dsr.ms = Math.round(performance.now() - t1); }
+        if (im) n = await impulseRun(px, w, h, im.k, im.R);
+      } finally { if (show) busy(false); }
       const ms = Math.round(performance.now() - t0);
       if (img.src !== src || E.lost) continue;
       const out = E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
       if (img.imp) E.freeTex(img.imp.out.tex);
-      img.imp = { src, key, out, n, w, h, ms };
+      img.imp = { src, key, out, n, ds: dsr, w, h, ms };
       if (S.cur === img) invalidate(0);
       q.waiters.splice(0).forEach(r => r());
     }
-  } catch (e) { console.warn('impulse noise removal failed', e); q.want = null; }
+  } catch (e) { console.warn('source clean-up (descreen, impulse noise) failed', e); q.want = null; }
   finally { q.busy = false; q.waiters.splice(0).forEach(r => r()); }
 }
 const impQ = img => img.impQ || (img.impQ = { busy: false, want: null, waiters: [] });
 function impulseAsk(img, o) {
   const q = impQ(img);
-  q.want = Object.assign({ key: impulseKey(o) }, o); impulsePump(img);
+  q.want = o; impulsePump(img);
 }
 // the photo's source with impulse noise removed when the setting asks for it; until the worker is done, the last result
 // made from this source (or the photo itself), and the view renders again when it lands
 function impulseSrc(img, p) {
-  const o = impulseOpts(p); if (!o || !impulseUsable(img)) return img && img.src;
-  const key = impulseKey(o); if (impulseDone(img, key)) return img.imp.out;
+  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return img && img.src;
+  const key = o.key; if (impulseDone(img, key)) return img.imp.out;
   impulseAsk(img, o);
   return img.imp && img.imp.src === img.src ? img.imp.out : img.src;
 }
 // resolves once the source for p is ready (export, previews and agent tools wait for it); returns img.imp or null
 async function impulseReady(img, p) {
-  const o = impulseOpts(p); if (!o || !impulseUsable(img)) return null;
-  const key = impulseKey(o);
+  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return null;
+  const key = o.key;
   for (let tries = 0; tries < 4 && !impulseDone(img, key); tries++) {
     await new Promise(r => { impQ(img).waiters.push(r); impulseAsk(img, o); });
   }
@@ -3783,12 +4074,14 @@ function buildDevelop() {
 
   buildCurve(); buildHSL(); buildGrade();
 
-  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'moire', 'halo', 'impulse', 'impulseWin', 'stripes', 'stripeDir'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
+  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'moire', 'halo', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
   ['texture', 'clarity', 'dehaze'].forEach(k => b.appendChild(pslider(k)));
   b.appendChild(sub('Sharpening')); ['sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask'].forEach(k => b.appendChild(pslider(k, k === 'sharpen' ? { label: 'Amount', name: 'Sharpening' } : { name: 'Sharpening ' + NAMES[k].toLowerCase() })));
   { const r = el('div', 'frow sm'); const t = el('span', 'note', 'Judge sharpening and noise at 100%: at fit size they are scaled to the screen.'); const z = el('button', 'chip', 'View 100%'); z.type = 'button'; z.id = 'b-det100'; z.onclick = () => zoom100(); r.append(t, z); r.style.alignItems = 'center'; r.style.gap = '8px'; b.appendChild(r); }
   b.appendChild(sub('Noise reduction')); b.appendChild(pslider('nr', { label: 'Luminance', name: 'Noise reduction' })); b.appendChild(pslider('nrColor', { label: 'Colour', name: 'Colour noise reduction' })); b.appendChild(pslider('mottle', { label: 'Mottling', name: 'Brightness mottling' })); b.appendChild(pslider('moire', { label: 'Moiré', name: 'Moiré removal' }));
-  b.appendChild(sub('Clean-up')); b.appendChild(pslider('deblock', { label: 'JPEG artefacts', name: 'JPEG clean-up' })); b.appendChild(pslider('halo', { label: 'Halos', name: 'Halo reduction' }));
+  b.appendChild(sub('Clean-up'));
+  { const d = pslider('descreen', { label: 'Descreen', name: 'Descreen' }); d.title = 'Scans of printed pictures (magazines, books, newspapers): removes the halftone dot screen and the moiré it makes. Type and photo prints are left as they are'; b.appendChild(d); }
+  b.appendChild(pslider('deblock', { label: 'JPEG artefacts', name: 'JPEG clean-up' })); b.appendChild(pslider('halo', { label: 'Halos', name: 'Halo reduction' }));
   b.appendChild(pslider('impulse', { label: 'Salt & pepper', name: 'Impulse noise removal' }));
   { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => P.impulseWin, v => { if (P.impulseWin === v) return; P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
   b.appendChild(pslider('stripes', { label: 'Stripes', name: 'Stripe and banding removal' }));
@@ -6660,18 +6953,18 @@ setTimeout(() => CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Add
 function runAuto() {
   if (!S.cur || !S.cur.stats) return; endIntro();
   const t = autoParams(S.cur.stats);
-  const I = S.cur, sc = sceneGuess(I.stats);
-  // the source clean-ups (impulse noise, stripes) are worked out once per setting: set them at once, not tweened
+  const I = S.cur, sc = sceneGuess(I.stats), print = !!printRange(I.stats); if (print) sc.backlit = false;
+  // the source clean-ups (descreen, impulse noise, stripes) are worked out once per setting: set them at once, not tweened
   const got = {}; for (const k of AUTO_INSTANT) if (k in t) { P[k] = got[k] = t[k]; delete t[k]; }
   const lev = autoTilt(I, P.geo); if (lev != null) { P.geo.angle = lev; refitCrop(); }
   tweenTo(t, 650).then(() => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift
     if (GL && sc.backlit && S.cur === I && !P.masks.some(m => m.type === 'subject') && P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; P.masks.push(m); syncAll(); invalidate(0); } }
     commit('Auto tone'); });
-  const fx = [got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
-  toast((sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
+  const fx = [got.descreen > 0 && 'halftone screen', got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
+  toast((print ? 'Auto: a print or document, so the paper is set to white and the ink to black' : sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
 }
-const AUTO_INSTANT = ['impulse', 'impulseWin', 'stripes', 'stripeDir'];
+const AUTO_INSTANT = ['impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen'];
 // Auto's straightening: only a clear, small tilt (0.3° to 5°: more is likely meant), on a frame not yet rotated,
 // flipped or levelled by hand, and only when the winning line is plainly stronger than level. Null to leave it.
 function autoTilt(I, g) {
@@ -6848,7 +7141,7 @@ function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 function makeTools(log) {
   let chain = Promise.resolve();
@@ -6886,6 +7179,16 @@ function makeTools(log) {
         const st = S.cur.stp;
         if (!st || !st.out.stats) return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
         return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
+      }) },
+    { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found and its pitch in pixels. Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = Math.round(num(i.strength, 0, 100, 60)); P.descreen = s;
+        const r = await impulseReady(S.cur, P);
+        await done(s > 0 ? 'Descreen ' + s : 'Descreen off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        if (!r || !r.ds) return { applied: { strength: s }, note: GL ? 'set; this photo (camera RAW, float source) is not descreened by this tool' : 'needs WebGL2' };
+        if (r.ds.none) return { applied: { strength: s }, screen_found: false, note: 'no halftone screen found in this photo, so nothing was changed' };
+        return { applied: { strength: s }, screen_found: true, screen_pitch_px: r.ds.pitch, screens: r.ds.screens, tiles_changed: r.ds.tiles, size: [r.w, r.h], ms: r.ds.ms, note: 'check with get_preview, zoomed into a picture on the page (crop or a large long_edge)' };
       }) },
     { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
       execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: P.curve[ch] }; }) },
@@ -7385,6 +7688,11 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
   p.temp = clamp(t.temp || 0, -30, 30); p.tint = clamp(t.tint || 0, -12, 12);
   p.highlights = Math.min(t.highlights || 0, st.p99 > 0.92 ? -45 : -15); p.shadows = Math.max(t.shadows || 0, sc.backlit ? 45 : st.p10 < 0.08 ? 25 : 10);
   p.vignette = -10; p.masks = [];
+  // a print gets Auto's full range and its clean-up as they are: no highlight or shadow recovery, vignette, masks or
+  // look, which would grey the paper, lift the ink or tint the page
+  if (printRange(st)) { Object.assign(p, { highlights: 0, shadows: 0, vignette: 0, look: 'none', temp: t.temp || 0, tint: t.tint || 0 }, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen', 'sharpen', 'sharpMask']));
+    const lev = autoTilt(I, p.geo); if (lev != null) { p.geo.angle = lev; p.geo.crop = fitCrop(I, p.geo, maxCrop(I, p.geo)); }
+    return { p, print: true, caption: 'A print: paper set to white, ink to black' + (p.descreen > 0 ? ', halftone screen removed' : '') + (lev != null ? ', levelled' : '') + '.', maskIx: -1 }; }
   let sky = null, subj = null;
   // what the masks would hold: a sky has to look like sky (not warmer than it is blue: a cream wall is not a sky)
   const meanIn = ras => { const pr = I.proxy; if (!pr || !ras) return null; let r = 0, g = 0, b = 0, n = 0; const R = Math.sqrt(ras.length) | 0;
@@ -7400,8 +7708,8 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
   if (look === 'saturday') { p.blacks = Math.max(p.blacks, -12); p.whites = Math.min(p.whites, 20); if (sky) sky.adj.exposure = -0.15; }
   if (sky && p.temp > 0) p.temp = Math.round(p.temp / 2);
   p.look = look; p.lookAmt = 70;
-  // the same clean-up Auto finds (noise, JPEG blocks, impulse noise, stripes, RAW sharpening), and its straightening
-  Object.assign(p, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'sharpen', 'sharpMask']));
+  // the same clean-up Auto finds (noise, JPEG blocks, halftone screen, impulse noise, stripes, RAW sharpening), and its straightening
+  Object.assign(p, pick(t, ['nr', 'nrColor', 'deblock', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen', 'sharpen', 'sharpMask']));
   if (sc.night) { p.nr = Math.max(p.nr, 35); p.nrColor = Math.max(p.nrColor, 50); }
   const lev = autoTilt(I, p.geo); if (lev != null) { p.geo.angle = lev; p.geo.crop = fitCrop(I, p.geo, maxCrop(I, p.geo)); }
   const words = [];
@@ -7410,7 +7718,7 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
   if (sky) words.push('sky held back');
   if (p.temp > 4) words.push('warmer light'); else if (p.temp < -4) words.push('cooler light');
   if (!words.length) words.push('Balanced light and colour');
-  if (p.impulse > 0) words.push('specks removed'); if (p.stripes > 0) words.push('stripes removed'); if (lev != null) words.push('levelled');
+  if (p.descreen > 0) words.push('halftone screen removed'); if (p.impulse > 0) words.push('specks removed'); if (p.stripes > 0) words.push('stripes removed'); if (lev != null) words.push('levelled');
   const L = lookById(look); words[0] = words[0][0].toUpperCase() + words[0].slice(1);
   return { p, caption: words.join(', ') + '. ' + L.name + ' at 70%.', maskIx: subj ? p.masks.indexOf(subj) : sky ? 0 : -1 };
 }
@@ -7425,9 +7733,9 @@ async function developShow2() {
     let dv = 0;
     // a minimum visible difference: if the edit moves the picture by less than 8 levels on average, push it harder once
     // (measured on small renders of both recipes, so the photo itself is rendered once)
-    if (GL) { const y0 = smallLumaP(I, P); dv = meanDiff(y0, smallLumaP(I, f.p)); if (dv < 8) { const q = cloneP(f.p); q.lookAmt = 100; q.exposure = clamp(q.exposure + (I.stats.p50 < 0.5 ? 0.2 : 0), -5, 5); q.masks.forEach(m => { if (m.type === 'subject') m.adj.exposure = clamp(m.adj.exposure + 0.35, -4, 4); }); q.vibrance = clamp(q.vibrance + 10, -100, 100); f.p = q; dv = meanDiff(y0, smallLumaP(I, q)); f.caption = f.caption.replace(/ at 70%\./, ' at 100%.'); } }
+    if (GL) { const y0 = smallLumaP(I, P); dv = meanDiff(y0, smallLumaP(I, f.p)); if (dv < 8 && !f.print) { const q = cloneP(f.p); q.lookAmt = 100; q.exposure = clamp(q.exposure + (I.stats.p50 < 0.5 ? 0.2 : 0), -5, 5); q.masks.forEach(m => { if (m.type === 'subject') m.adj.exposure = clamp(m.adj.exposure + 0.35, -4, 4); }); q.vibrance = clamp(q.vibrance + 10, -100, 100); f.p = q; dv = meanDiff(y0, smallLumaP(I, q)); f.caption = f.caption.replace(/ at 70%\./, ' at 100%.'); } }
     setP(f.p);
-    commit('Fix it: ' + lookById(f.p.look).name);
+    commit('Fix it: ' + (f.print ? 'full range' : lookById(f.p.look).name));
     __last.fix = { caption: f.caption, look: f.p.look, masks: f.p.masks.map(m => m.type), subjEv: (f.p.masks.find(m => m.type === 'subject') || { adj: {} }).adj.exposure, diff: Math.round(dv * 10) / 10, ms: 0, compute: Math.round(performance.now() - t0) };
     cap(f.caption);
     await sweepSplit(reduceMotion ? 1 : 700);
@@ -8546,7 +8854,7 @@ boot();
 window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
-  openInfo, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
+  openInfo, printRange, printPeaks, printLevels, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
   S, get P() { return P; }, E, last: __last, DEF,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
   LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
