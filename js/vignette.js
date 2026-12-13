@@ -93,6 +93,37 @@ void main(){
   // keep a little fine structure so it does not go plastic
   o=vec4(ST(max(r,0.)),c0.a);
 }`;
+// Gradient debanding: the visible steps (posterisation) an 8-bit JPEG or a heavy edit leaves in a smooth sky, wall or
+// vignette. Four rings of radius uR/4 .. uR, four point pairs each, mirrored about the pixel at a random angle and
+// distance: on a smooth ramp a pair's midpoint is the ramp's true value at the pixel, whatever its slope, so a ring
+// whose midpoints all stay within uTh (8-bit levels, gamma-encoded) of the pixel is a smooth place and the pixel takes
+// their mean; the largest ring that passes wins. An edge, a wire, texture or noise puts some midpoint far from the
+// pixel and the ring is refused, and a pixel only ever takes values from around itself, so nothing thin is smeared.
+// The random taps leave a fraction of a level of fine noise, which dithers the result; an 8-bit pipeline adds a level.
+const FS_DEBAND = `
+uniform sampler2D uT; uniform vec2 uPx; uniform float uR,uTh,uAmt;
+vec3 enc(vec3 c){return pow(max(c,0.),vec3(1./2.2));}
+vec3 dec(vec3 c){return pow(max(c,0.),vec3(2.2));}
+void main(){
+  vec4 c0=rd(uT,vUv); vec3 c=enc(c0.rgb), r=c;
+  vec2 fc=gl_FragCoord.xy; float a0=hash12(fc)*3.14159;
+  for(int k=1;k<=4;k++){
+    float rad=uR*float(k)*.25; vec3 acc=vec3(0.); float ok=1.;
+    for(int i=0;i<4;i++){
+      float an=a0+float(i)*.785398+float(k)*1.1, rr=rad*(.4+.6*hash12(fc+float(k*4+i)*17.31));
+      vec2 d=vec2(cos(an),sin(an))*rr*uPx;
+      vec3 m=(enc(rd(uT,vUv+d).rgb)+enc(rd(uT,vUv-d).rgb))*.5, e=abs(m-c);
+      ok=min(ok,1.-smoothstep(.55*uTh,uTh,max(e.r,max(e.g,e.b))));
+      acc+=m;
+    }
+    r=mix(r,acc*.25,ok*uAmt);
+  }
+  vec3 s=ST(dec(r));
+#ifdef ENC8
+  s+=(hash12(fc+7.7)-.5)/255.;
+#endif
+  o=vec4(s,c0.a);
+}`;
 // wide colour noise: the blotches a camera leaves after its own noise reduction and JPEG compression are tens of pixels
 // across, far wider than FS_NR reaches. Chroma (OKLab a,b) is taken from two levels of the blur pyramid, 5x5 taps each,
 // weighted by how close each tap is in lightness and in colour, so real colour edges keep theirs; lightness is untouched.
@@ -696,7 +727,7 @@ function Engine(canvas, force) {
     hdrDefs = E.float ? '' : '#define ENC8\n';
     E.mode = E.float ? 'gl16' : 'gl8';
     cur = null;
-    progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
+    progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.deband = prog(FS_DEBAND); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
     progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
     progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
@@ -808,9 +839,9 @@ function Engine(canvas, force) {
   // ---- pipeline targets ---------------------------------------------------
   E.pipe = function () { return { w: 0, h: 0, D: [], B: [], Uc: [] }; };
   E.freePipe = function (p) {
-    if (!p.shared) [p.L0, p.L1, p.L2, p.LMo, p.LB, p.bfin].forEach(freeTarget); freeTarget(p.LMl);
+    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin].forEach(freeTarget); freeTarget(p.LMl);
     [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget); p.S1 = p.S2 = null; if (!p.shared) p.D.forEach(freeTarget); p.B.forEach(freeTarget); p.Uc.forEach(freeTarget); (p.G || []).forEach(freeTarget);
-    p.L0 = p.L1 = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
+    p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
   };
   function ensure(p, w, h) {
     if (p.w === w && p.h === h && !p.shared) return false;
@@ -934,6 +965,12 @@ function Engine(canvas, force) {
         use(progs.nr); bind(p.L1); U.t('uT', 0, p.L0.tex); U.v2('uPx', 1 / w, 1 / h); U.v2('uNR', u.nr[0], u.nr[1]); draw();
         p.base = p.L1;
       } else p.base = p.L0;
+      if (u.deband > 0) {   // gradient banding: the rings reach about 1% to 4% of the frame's long edge
+        if (!p.LDb) p.LDb = target(w, h, 'f');
+        const a = u.deband, R = Math.max(3, (u.longPx || long) * (0.01 + 0.03 * a));
+        use(progs.deband); bind(p.LDb); U.t('uT', 0, p.base.tex); U.v2('uPx', 1 / w, 1 / h); U.f('uR', R); U.f('uTh', (1.4 + 2.6 * a) / 255); U.f('uAmt', Math.min(1, a * 4)); draw();
+        p.base = p.LDb;
+      }
       use(progs.down); let prev = p.base;
       for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
       if ((u.nr[1] > 0 || u.mot > 0) && p.D.length > 2) {   // wide colour noise and brightness mottling, from the pyramid just built; then the pyramid again, from the cleaned frame
@@ -1388,7 +1425,7 @@ const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'bl
 const DEF = {
   exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
-  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0, descreen: 0,
+  texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0, descreen: 0, deband: 0,
   lensDist: 0, lensVig: 0, defringeP: 0, defringeG: 0,
   pcHi: 0, pcLi: 0, pcDa: 0, pcSh: 0, pcS1: 25, pcS2: 50, pcS3: 75,
   vignette: 0, vigMid: 50, vigRound: 0, vigFeather: 50, grain: 0, grainSize: 25, grainRough: 50, ca: 0, halation: 0, bloom: 0,
@@ -1406,7 +1443,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0], deband: [0, 100, 1, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -1418,7 +1455,7 @@ const NAMES = {
   exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
-  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction',
+  pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction', deband: 'Debanding',
   vignette: 'Vignette', vigMid: 'Midpoint', vigRound: 'Roundness', vigFeather: 'Feather', grain: 'Grain', grainSize: 'Size', grainRough: 'Roughness',
   ca: 'Fringing', halation: 'Halation', bloom: 'Bloom', lookAmt: 'Strength', lookMood: 'Mood', blur: 'Lens blur',
   dust: 'Dust', scratches: 'Scratches', leak: 'Light leak', leakType: 'Leak shape', leakRot: 'Leak angle', leakMode: 'Leak blend', diffuse: 'Diffusion', glow: 'Glow',
@@ -1670,7 +1707,7 @@ function buildUniforms(img, P, o) {
   const [ow, oh] = outSize(img, geo, o.full); u.fullW = ow; u.fullH = oh; u.scale = o.scale;
   u.srcAspect = img.w / img.h;
   u.ca = e.ca / 100 * 0.014;
-  u.nr = [e.nr / 100, e.nrColor / 100]; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
+  u.nr = [e.nr / 100, e.nrColor / 100]; u.deband = (e.deband || 0) / 100; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
   u.light = [e.exposure, e.contrast / 100, e.highlights / 100, e.shadows / 100];
   u.wb = wbGain(e.temp / 100, e.tint / 100);
@@ -2493,7 +2530,7 @@ function selectImage(img) {
 }
 
 // ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
@@ -3049,7 +3086,7 @@ function deblockSrc(img, p) {
 function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
 // true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
 // at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
-const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire',
+const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
   'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
 function devIdentity(p, e) {
   return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && p.hsl.every(b => !b[0] && !b[1] && !b[2])
@@ -4252,7 +4289,7 @@ function buildDevelop() {
 
   buildCurve(); buildHSL(); buildGrade();
 
-  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'moire', 'halo', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'descreen'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
+  b = section('detail', 'Detail', { home: 'r:develop', glOnly: true, shut: false, keys: ['texture', 'clarity', 'dehaze', 'sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask', 'nr', 'nrColor', 'deblock', 'mottle', 'moire', 'halo', 'impulse', 'impulseWin', 'stripes', 'stripeDir', 'deband', 'descreen'], reset: () => resetKeys(SEC.detail.keys, 'Detail') });
   ['texture', 'clarity', 'dehaze'].forEach(k => b.appendChild(pslider(k)));
   b.appendChild(sub('Sharpening')); ['sharpen', 'sharpRadius', 'sharpDetail', 'sharpMask'].forEach(k => b.appendChild(pslider(k, k === 'sharpen' ? { label: 'Amount', name: 'Sharpening' } : { name: 'Sharpening ' + NAMES[k].toLowerCase() })));
   { const r = el('div', 'frow sm'); const t = el('span', 'note', 'Judge sharpening and noise at 100%: at fit size they are scaled to the screen.'); const z = el('button', 'chip', 'View 100%'); z.type = 'button'; z.id = 'b-det100'; z.onclick = () => zoom100(); r.append(t, z); r.style.alignItems = 'center'; r.style.gap = '8px'; b.appendChild(r); }
@@ -4264,6 +4301,7 @@ function buildDevelop() {
   { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => P.impulseWin, v => { if (P.impulseWin === v) return; P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
   b.appendChild(pslider('stripes', { label: 'Stripes', name: 'Stripe and banding removal' }));
   { const r = el('div', 'frow sm'); r.id = 'stripe-dir'; r.append(el('span', null, 'Lines'), seg([[0, 'Both'], [1, 'Rows'], [2, 'Columns']], () => P.stripeDir, v => { if (P.stripeDir === v) return; P.stripeDir = v; invalidate(0); commit('Stripes: ' + ['rows and columns', 'rows', 'columns'][v]); })); r.title = 'Rows removes horizontal lines, Columns vertical ones'; b.appendChild(r); }
+  { const d = pslider('deband', { label: 'Gradient banding', name: 'Gradient debanding' }); d.title = 'Smooths the visible steps (posterisation) in skies, walls and other smooth gradients. Edges, texture and fine detail are left as they are'; b.appendChild(d); }
 
   b = section('lens', 'Lens corrections', { home: 'r:develop', short: 'Lens', glOnly: true, shut: true, keys: ['lensDist', 'lensVig', 'defringeP', 'defringeG'], reset: () => resetKeys(SEC.lens.keys, 'Lens corrections') });
   b.appendChild(sub('Profile, by hand')); b.appendChild(pslider('lensDist', { name: 'Lens distortion' })); b.appendChild(pslider('lensVig', { name: 'Lens vignetting' }));
@@ -7360,7 +7398,7 @@ function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 function makeTools(log) {
   let chain = Promise.resolve();
@@ -7388,6 +7426,8 @@ function makeTools(log) {
       }) },
     { name: 'remove_moire', description: 'Removes colour moiré: rainbow bands, waves and blotches of false colour where a fine pattern (fabric, a screen, a fence, feathers) beats against the sensor. Colour is refitted to follow lightness, so colour that swings without a matching change in lightness is replaced; lightness and detail are untouched. strength 0..100 (0 turns it off; 40 to 60 suits most moiré; high values also flatten fine colour texture). Moiré is usually local: for one area, add a mask (add_mask or select_region) with adjustments { moire: 80 } instead, which works at full strength inside the mask.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Moiré ' + s : 'Moiré off', { moire: s }); return { applied: { strength: s }, note: s > 0 ? 'check with get_preview, zoomed into the patterned area (crop or a large long_edge)' : undefined }; }) },
+    { name: 'remove_banding', description: 'Removes gradient banding (posterisation): the visible steps of colour or brightness in smooth gradients such as skies, walls, studio backdrops and vignettes, left by 8-bit JPEGs, heavy compression or strong edits. Each pixel in a smooth place takes the mean of point pairs mirrored around it, which follows a ramp exactly, so the steps become a smooth ramp; edges, wires, texture and noise are left alone. strength 0..100 (0 turns it off; 40 to 60 suits most skies; higher reaches wider and accepts steps of several levels). Not for fine horizontal or vertical sensor lines: that is remove_stripe_noise.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Gradient debanding ' + s : 'Gradient debanding off', { deband: s }); return { applied: s }; }) },
     { name: 'remove_stripe_noise', description: 'Removes stripe and banding noise: fine horizontal and/or vertical lines (fixed-pattern noise) that show in dark, high-ISO or long-exposure shots once they are brightened. Each row (or column) offset is estimated robustly from the pixels beside it, ignoring edges and texture, then subtracted; the estimate is shrunk by its own uncertainty, so a clean photo is left as it is. strength 0..100 (0 turns it off; 50 is a sound start; higher accepts stronger lines and more textured areas as evidence), direction both (default), rows (horizontal lines) or columns (vertical lines). Returns the offsets found, in 8-bit levels.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, direction: { type: 'string', enum: ['both', 'rows', 'columns'] } }, required: ['strength'] },
       execute: q(async i => {
         const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : P.stripeDir;
@@ -9014,7 +9054,7 @@ function wire() {
   if (GL) {
     E.onlost = () => { busy(true, 'The graphics context was lost. Restoring…', 0); };
     E.onrestored = () => {
-      drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
+      drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
       uploaded = []; lutKey = ''; lastPipeKey = '';
       for (const img of S.imgs) { img.dbk = img.stp = img.imp = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
       busy(false); invalidate(0); if (S.cur.kind === 'demo') upgradeDemo(S.cur);
