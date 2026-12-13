@@ -2695,16 +2695,17 @@ function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + a
 // tile, one of each mirrored pair, strongest first, share (of the tiles with picture that show the strongest), pitch
 // (of the screen, in pixels), tiles } or null
 function screenEst(px, w, h, grid) {
-  // tiles of 256, or of 128 when the picture holds fewer than 6 of those (a scan shrunk for the web)
-  let N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 192 ? 128 : 0; if (!N) return null;
+  // tiles of 256, or of 128 when the picture holds fewer than 6 of those (a scan shrunk for the web); in a small
+  // picture they overlap by half, so that enough of them can agree
+  let N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 128 ? 128 : 0; if (!N) return null;
   if (N === 256 && Math.floor(w / N) * Math.floor(h / N) < 6) N = 128;
-  const nx = Math.floor(w / N), ny = Math.floor(h / N), all = nx * ny, want = Math.min(all, 64), fft = dsFFT(N), win = dsWin(N), n2 = N * N;
+  const S = Math.floor(w / N) * Math.floor(h / N) < 6 ? N / 2 : N, nx = Math.floor((w - N) / S) + 1, ny = Math.floor((h - N) / S) + 1, all = nx * ny, want = Math.min(all, 64), fft = dsFFT(N), win = dsWin(N), n2 = N * N;
   const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), lp = new Float64Array(n2), I = new Float64Array((N + 1) * (N + 1));
   const votes = new Float32Array(n2), prom = new Float32Array(n2), mark = new Int32Array(n2).fill(-1), lo = new Uint32Array(n2), hi = new Uint32Array(n2), rmin = N / 32, R = 4, H0 = N / 2;
   const at = (u, v) => ((v % N + N) % N) * N + (u % N + N) % N;
   let tiles = 0;
   for (let t = 0; t < want; t++) { const q = Math.floor((t + 0.5) * all / want), tx = q % nx, ty = (q / nx) | 0;
-    dsLoad(px, w, h, 0, tx * N, ty * N, N, win, ar, ai, br, bi, true);
+    dsLoad(px, w, h, 0, tx * S, ty * S, N, win, ar, ai, br, bi, true);
     let e = 0; for (let i = 0; i < n2; i++) e += ar[i] * ar[i] + ai[i] * ai[i] + br[i] * br[i];
     if (e / n2 / 3 < 4 * 0.375) continue;   // flat (paper, sky): an sd under about 2 levels, once windowed
     fft(ar, ai, false); fft(br, bi, false);
