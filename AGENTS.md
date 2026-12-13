@@ -22,7 +22,7 @@ Requirements: Node 18 or later, and Firefox, Chrome, Edge, Opera or another Chro
    Without the flags it uses `./photos` and `./exports` in this folder.
 
    The editor's Library lists the photos folder too (in the Folders sidebar). Photos you add to it appear when you
-   come back to the tab, or press Rescan.
+   come back to the tab, or press Rescan, and photos you delete from it leave the Library.
 
 2. Open <http://localhost:8080/> and keep the tab open. It can sit in the background.
 

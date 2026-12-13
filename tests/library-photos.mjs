@@ -43,12 +43,12 @@ async function run(name) {
 
     fs.unlinkSync(PHOTOS + '/trip/field.png');
     await page.evaluate(() => document.querySelector('[id^="folder-rescan-"]').click());
-    t = await until(async () => (await tiles()).includes('(missing)') && (await tiles()));
-    check('Rescan marks a removed photo as missing', t === 'field (missing),new photo', t);
+    t = await until(async () => { const v = await tiles(); return v === 'new photo' && v; }) || await tiles();
+    check('Rescan takes a removed photo out of the library', t === 'new photo', t);
 
     await page.reload({ waitUntil: 'load' }); await page.evaluate(() => document.querySelector('#b-lib').click());
     await sleep(1500); t = await tiles();
-    check('a reload does not add the folder twice', t === 'field (missing),new photo', t);
+    check('a reload does not add the folder twice', t === 'new photo', t);
 
     await page.evaluate(() => [...document.querySelectorAll('.ltile')].find(t => t.getAttribute('aria-label') === 'new photo').click());
     const cur = await until(() => page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name === 'new photo' && c.name; })) || await page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name; });

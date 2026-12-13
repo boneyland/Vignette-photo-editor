@@ -6756,10 +6756,12 @@ async function syncRoot(root, list, o) {
     } else { if (img.lib.missing) { img.lib.missing = false; libTile(img); } if (!img.lib.thumb0) FOLD.q.push(img); }
     if (++k % 400 === 0) await yieldNow();
   }
-  let missing = 0; for (const [p, img] of byPath) if (!seen.has(p)) { img.lib.missing = true; missing++; }
+  // a photo gone from the server's photos folder leaves the library; elsewhere it is kept, marked missing, in case the folder comes back
+  let missing = 0; const gone = new Set(); for (const [p, img] of byPath) if (!seen.has(p)) { if (root.mode === 'server') gone.add(img); else { img.lib.missing = true; missing++; } }
+  if (gone.size) { await dropImages(gone); renderStrip(); syncLibButton(); }
   Object.assign(root, { count: imgs.length, raw: [], rawN: raw.length, twins, skipped, missing, tree: folderTree(imgs.map(e => e.path)), scanned: Date.now() });
   saveRoot(root); renderLibrary(); folderPump(); syncFolders();
-  __last.folderScan = { root: root.name, mode: root.mode, images: imgs.length, added, raw: raw.length, twins, skipped, missing, sidecars: side.size, ms: Math.round(performance.now() - T) };
+  __last.folderScan = { root: root.name, mode: root.mode, images: imgs.length, added, raw: raw.length, twins, skipped, missing, removed: gone.size, sidecars: side.size, ms: Math.round(performance.now() - T) };
   return __last.folderScan;
 }
 function saveRoot(root) {
@@ -6882,13 +6884,16 @@ function unlinkDialog(root) {
   go.onclick = async () => { go.disabled = true; await removeRoot(root); closeDialog(); };
   openDialog('Unlink ' + root.name + '?', b, ft);
 }
-async function removeRoot(root) {
-  // one pass and one transaction, so unlinking thousands of photos is quick
-  const gone = new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id));
+// take photos out of the library (not the files): their records, thumbnails and open tabs
+async function dropImages(gone) {
   for (const img of gone) { clearTimeout(LIB.saveT.get(img.dbid)); clearTimeout(FOLD.sideT.get(img.dbid)); LIB.memRecs.delete(img.dbid); if (img.lib.url) URL.revokeObjectURL(img.lib.url); if (img.lib.url0) URL.revokeObjectURL(img.lib.url0); }
   const keep = S.lib.filter(i => !gone.has(i)); S.lib.length = 0; for (const i of keep) S.lib.push(i); FOLD.q = FOLD.q.filter(i => !gone.has(i)); LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
   if (LIB.db) { try { await libTx('photos', 'readwrite', st => { for (const img of gone) st.delete(img.dbid); }); } catch (e) {} }
   for (const img of [...S.imgs]) if (gone.has(img)) { if (S.cur === img) { const o = S.imgs.find(q => !gone.has(q)); libUnload(img); if (o) selectImage(o); } else libUnload(img); }
+}
+async function removeRoot(root) {
+  // one pass and one transaction, so unlinking thousands of photos is quick
+  await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);
   if (root.mode === 'server') store.set('serverFolderOff', true);
@@ -6910,7 +6915,8 @@ async function loadFolders() {
 }
 // ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
 // Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
-// own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear.
+// own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear, and
+// photos removed from it leave the library on the next scan (other folders keep them, marked missing).
 // Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
 const SERVER_ROOT = 'fserver';
 const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
