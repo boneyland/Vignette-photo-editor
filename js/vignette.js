@@ -2798,7 +2798,13 @@ function dsMask(N, peaks, r) {
 // screens' own frequencies) that stand more than twice above it are pulled down to that: all the way at strength s = 1,
 // half way (in log power) at 0.5; and above 0.8 f0, where a halftone holds no picture, only more of the screen, a
 // smooth roll-off (f0 = 0: none, for a screen the scan undersamples). Returns the number of tiles changed
+// sRGB to linear light and back, on the scale 0..255, carried on past both ends (so that one undoes the other)
+// (tables over 0..256 in steps of 1/16, read with linear interpolation; the formula past them)
+function dsLinF(v) { const c = v / 255; return c <= 0.04045 ? v / 12.92 : 255 * ((c + 0.055) / 1.055) ** 2.4; }
+function dsEncF(l) { const c = l / 255; return c <= 0.0031308 ? l * 12.92 : 255 * (1.055 * c ** (1 / 2.4) - 0.055); }
+function dsTab(f) { const t = new Float64Array(4098); for (let i = 0; i < 4098; i++) t[i] = f(i / 16); return t; }
 function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
+  const Rb = f0 > 0 ? Math.ceil(N / f0) : 3, TL = dsTab(dsLinF), TE = dsTab(dsEncF);
   const fft = dsFFT(N), win = dsWin(N), n2 = N * N, S = N / 2, [, , k0, k1] = dsSpan(r0, r1, N, H);
   const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), P = new Float64Array(n2);
   const cr = new Float64Array(n2), ci = new Float64Array(n2), e = new Float64Array(n2), e2 = new Float64Array(n2), w2 = new Float64Array(n2), sc2 = new Float64Array(n2), ar0 = new Float64Array(n2), ai0 = new Float64Array(n2), br0 = new Float64Array(n2), bi0 = new Float64Array(n2);
@@ -2852,7 +2858,18 @@ function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
           for (let i = 0; i < n2; i++) { const g = win[(i / N) | 0] * win[i % N], v = cr[i] / n2; e[i] = v * v / Math.max(g * g, 0.02); }
           dsBox(e, sc2, N, 8);
           for (let i = 0; i < n2; i++) { const t = Math.min(1, Math.max(0, (Math.sqrt(e[i]) - 8) / 16)), m = t * t * (3 - 2 * t), k = 1 - m;
-            ar[i] = m * ar[i] / n2 + k * P[i]; ai[i] = m * ai[i] / n2 + k * e2[i]; br[i] = m * br[i] / n2 + k * w2[i]; }
+            ar[i] = m * ar[i] / n2 + k * P[i]; ai[i] = m * ai[i] / n2 + k * e2[i]; br[i] = m * br[i] / n2 + k * w2[i]; e[i] = m; }
+          // the light kept: smoothing a dot pattern in stored (gamma-encoded) values darkens it, as a pattern's tone is the
+          // light its dots and paper reflect together. So in linear light the local mean (over about a screen period) is
+          // brought back to the original's; where nothing was removed nothing changes
+          let mm = 0; for (let i = 0; i < n2; i++) if (e[i] > mm) mm = e[i];
+          if (mm > 0.01) for (const [o, f] of [[P, ar], [e2, ai], [w2, br]]) {
+            for (let i = 0; i < n2; i++) { if (!(e[i] > 0)) { ar0[i] = 0; continue; } const g = Math.max(1e-3, win[(i / N) | 0] * win[i % N]); let v = f[i] / g, l;
+              if (v >= 0 && v < 256) { const x = v * 16, j = x | 0; l = TL[j] + (x - j) * (TL[j + 1] - TL[j]); } else l = dsLinF(v); ai0[i] = l;
+              v = o[i] / g; if (v >= 0 && v < 256) { const x = v * 16, j = x | 0; ar0[i] = TL[j] + (x - j) * (TL[j + 1] - TL[j]) - l; } else ar0[i] = dsLinF(v) - l; }
+            dsBox(ar0, sc2, N, Rb);
+            for (let i = 0; i < n2; i++) { const m = e[i]; if (!(m > 0)) continue; const g = win[(i / N) | 0] * win[i % N], wt = m * Math.min(1, g / 0.1), gg = Math.max(1e-3, g); if (!(wt > 0)) continue;
+              const l = ai0[i] + wt * ar0[i]; let v; if (l >= 0 && l < 256) { const x = l * 16, j = x | 0; v = TE[j] + (x - j) * (TE[j + 1] - TE[j]); } else v = dsEncF(l); f[i] = v * gg; } }
         }
         else dsLoad(px, w, H, oy, xs, ys, N, win, ar, ai, br, bi, false);   // nothing to remove: the windowed tile as it was
       }
@@ -2872,7 +2889,7 @@ const IMP = { pool: null, failed: false };
 function impulsePool() {
   if (IMP.pool || IMP.failed) return IMP.pool;
   try {
-    const code = [impulseDenoise, dsFFT, dsLoad, dsWin, dsSpan, dsBox, dsMask, descreenRows].map(f => f.toString()).join('\n') + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = d.op === "ds" ? descreenRows(px, d.w, d.H, d.oy, d.r0, d.r1, d.N, d.peaks, d.fund, d.s, d.f0) : impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
+    const code = [impulseDenoise, dsFFT, dsLoad, dsWin, dsSpan, dsBox, dsMask, dsLinF, dsEncF, dsTab, descreenRows].map(f => f.toString()).join('\n') + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = d.op === "ds" ? descreenRows(px, d.w, d.H, d.oy, d.r0, d.r1, d.N, d.peaks, d.fund, d.s, d.f0) : impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
     const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
     const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
     IMP.pool = Array.from({ length: n }, () => new Worker(url)); IMP.seq = 0;

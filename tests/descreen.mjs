@@ -8,7 +8,7 @@ const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8'
 const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js'); process.exit(1); } return js.slice(a, b); };
 const one = name => { const a = js.indexOf('function ' + name + '('); if (a < 0) { console.error(name + ' not found'); process.exit(1); } return js.slice(a, js.indexOf('\n', a) + 1); };
 // descreenRun as the editor runs it, with a stand-in for the worker pool (setPool)
-const { screenEst, descreenRows, dsSpan, descreenRun, setPool } = new Function(grab('dsFFT') + grab('dsLoad') + one('dsWin') + grab('dsSpan') + one('dsPow') + grab('screenEst') + grab('dsBox') + grab('dsMask') + grab('descreenRows') +
+const { screenEst, descreenRows, dsSpan, descreenRun, setPool } = new Function(grab('dsFFT') + grab('dsLoad') + one('dsWin') + grab('dsSpan') + one('dsPow') + grab('screenEst') + grab('dsBox') + grab('dsMask') + one('dsLinF') + one('dsEncF') + one('dsTab') + grab('descreenRows') +
   'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\nasync ' + grab('descreenRun') +
   '\nreturn { screenEst, descreenRows, dsSpan, descreenRun, setPool: p => { IMP.pool = p; IMP.failed = false; } };')();
 // workers that run descreenRows on the message they are sent, a turn later, as real ones do; the one numbered bad fails
@@ -75,7 +75,12 @@ for (const [name, make, pitch] of cases) {
   const o = px.slice(), t1 = performance.now(); descreenRows(o, W, H, 0, 0, H, r.N, r.peaks, r.fund, 0.6, f0(r)); const ms = performance.now() - t1; px0 += W * H; ms0 += ms;
   if (name.startsWith('four-colour screens, 6')) {   // the screen itself, measured where it was found
     const a = screenPower(px, r), b = screenPower(o, r);
-    check(name + ': screen removed', b < a * 0.02, `power at the screen frequencies ${(b / a * 100).toFixed(2)}% of before; ${ms.toFixed(0)} ms for ${(W * H / 1e6).toFixed(1)} MP`); }
+    check(name + ': screen removed', b < a * 0.02, `power at the screen frequencies ${(b / a * 100).toFixed(2)}% of before; ${ms.toFixed(0)} ms for ${(W * H / 1e6).toFixed(1)} MP`);
+    // the light is kept: a dot screen's tone is the light its dots and paper reflect together (sRGB decoded, averaged, re-encoded)
+    const lin = v => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }, enc = l => 255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055);
+    const light = q => { let s = 0, m = 0, n = 0; for (let i = 0; i < W * H * 4; i += 4) for (let c = 0; c < 3; c++) { s += lin(q[i + c]); m += q[i + c]; n++; } return [enc(s / n), m / n]; };
+    const [l0, m0] = light(px), [l1, m1] = light(o);
+    check(name + ': brightness kept', Math.abs(l1 - l0) <= 1.5, `light ${l0.toFixed(1)} before, ${l1.toFixed(1)} after (mean stored value ${m0.toFixed(1)} -> ${m1.toFixed(1)})`); }
   if (name.startsWith('magazine')) {
     const st = (x0, y0, x1, y1) => { let s = 0, n = 0, mx = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let c = 0; c < 3; c++) { const i = (y * W + x) * 4 + c, d = o[i] - px[i]; s += d * d; n++; mx = Math.max(mx, Math.abs(d)); } return { psnr: 10 * Math.log10(65025 / Math.max(1e-9, s / n)), mx }; };
     const tc = st(70, 280, W * 0.5 - 140, H - 70), hd = st(60, 60, W - 60, 200);
