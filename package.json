@@ -10,7 +10,8 @@
     "test:chromium": "node tests/agent-e2e.mjs chromium",
     "test:firefox": "node tests/agent-e2e.mjs firefox",
     "test:impulse": "node tests/impulse.mjs",
-    "test:auto": "node tests/auto-detect.mjs"
+    "test:auto": "node tests/auto-detect.mjs",
+    "test:library": "node tests/library-photos.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",

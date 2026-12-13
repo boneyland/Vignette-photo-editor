@@ -6512,6 +6512,7 @@ async function linkDropped(entries) {
   return out;
 }
 async function rescanRoot(root) {
+  if (root.mode === 'server') return linkServer();
   if (root.mode !== 'live' || !root.handle) { pickFolderInput(root); return null; }
   if (!(await ensurePerm(root, 'read'))) return null; return linkHandle(root.handle, root);
 }
@@ -6522,13 +6523,14 @@ async function ensurePerm(root, mode, quiet) {   // quiet: only look (a backgrou
 // ---- originals, thumbnails, sidecars ------------------------------------------------------------------------------
 async function folderFile(fs, quiet) {
   const k = fkey(fs.root, fs.path); if (FOLD.files.has(k)) return FOLD.files.get(k);
-  const root = FOLD.roots.find(r => r.id === fs.root); if (!root || !root.handle) return null;
+  const root = FOLD.roots.find(r => r.id === fs.root); if (root && root.mode === 'server') return serverFile(fs.path);
+  if (!root || !root.handle) return null;
   if (root.perm !== 'granted' && !(await ensurePerm(root, 'read', quiet))) return null;
   try { let h = FOLD.handles.get(k); if (!h) { let d = root.handle; const parts = fs.path.split('/'), name = parts.pop(); for (const p of parts) d = await d.getDirectoryHandle(p); h = await d.getFileHandle(name); FOLD.handles.set(k, h); } return await h.getFile(); }
   catch (e) { return null; }
 }
 async function libOriginal(img) {
-  if (img.lib.fsrc) { const f = await folderFile(img.lib.fsrc); if (!f) { const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root); toast(r && r.mode === 'snapshot' ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.' : 'The original is not reachable: reconnect the folder in the library.', 3600); } return f; }
+  if (img.lib.fsrc) { const f = await folderFile(img.lib.fsrc); if (!f) { const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root); toast(r && r.mode === 'snapshot' ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.' : r && r.mode === 'server' ? 'The original is not reachable: is the local server (node serve.mjs) still running?' : 'The original is not reachable: reconnect the folder in the library.', 3600); } return f; }
   return dbGet('blobs', img.lib.blob);
 }
 function folderPump() {
@@ -6596,6 +6598,7 @@ async function removeRoot(root) {
   for (const img of [...S.imgs]) if (gone.has(img)) { if (S.cur === img) { const o = S.imgs.find(q => !gone.has(q)); libUnload(img); if (o) selectImage(o); } else libUnload(img); }
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);
+  if (root.mode === 'server') store.set('serverFolderOff', true);
   FOLD.roots.splice(FOLD.roots.indexOf(root), 1); dbDel('folders', root.id); dbDel('folders', root.id + ':h'); if (LV.folder && LV.folder.root === root.id) LV.folder = null;
   renderStrip(); syncLibButton(); renderLibrary(); syncFolders();
   toast('Unlinked ' + root.name + '. The files in the folder are untouched.');
@@ -6608,9 +6611,39 @@ async function loadFolders() {
   for (const r of recs || []) { if (!r || /:h$/.test(r.id)) continue; const root = Object.assign({ handle: hs.get(r.id) || null, tree: null }, r); root.kept = !!root.handle;
     if (root.mode === 'live' && root.handle) { try { root.perm = await root.handle.queryPermission({ mode: 'read' }); } catch (e) { root.perm = 'prompt'; } } else root.perm = 'none';
     root.tree = folderTree(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id).map(i => i.lib.fsrc.path)); FOLD.roots.push(root);
+    if (root.mode === 'server') { root.perm = 'offline'; continue; }   // linkServer() below rescans it
     if (root.perm === 'granted') rescanRoot(root); }
-  syncFolders();
+  syncFolders(); linkServer();
 }
+// ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
+// Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
+// own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear.
+// Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
+const SERVER_ROOT = 'fserver';
+const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
+const serverUrl = path => new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), location.href);
+async function serverFile(path) {
+  try { const r = await fetch(serverUrl(path), { cache: 'no-store' }); if (!r.ok) return null; const b = await r.blob(); return new File([b], path.split('/').pop(), { type: b.type || '' }); }
+  catch (e) { return null; }
+}
+async function linkServer() {
+  if (!onLocalServer() || store.get('serverFolderOff', false)) return null;
+  if (FOLD.serverScan) return FOLD.serverScan;   // one scan at a time, so a photo is never added twice
+  const run = (async () => {
+    let j = null; try { const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' }); if (r.ok) j = await r.json(); } catch (e) {}
+    let root = FOLD.roots.find(r => r.id === SERVER_ROOT);
+    if (!j || !Array.isArray(j.photos)) { if (root) { root.perm = 'offline'; syncFolders(); } return null; }   // opened from another server, or serve.mjs stopped
+    const name = String(j.folder || 'photos').split(/[\\/]/).filter(Boolean).pop() || 'photos';
+    if (!root) { root = { id: SERVER_ROOT, name, mode: 'server', handle: null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.unshift(root); }
+    Object.assign(root, { name: name.slice(0, 60), mode: 'server', perm: 'granted' });
+    const list = j.photos.filter(p => p && typeof p.path === 'string').map(p => ({ path: p.path, name: p.path.split('/').pop() }));
+    return syncRoot(root, list);
+  })();
+  FOLD.serverScan = run; try { return await run; } finally { FOLD.serverScan = null; }
+}
+function showServerFolder() { store.del('serverFolderOff'); return linkServer(); }
+{ let t = 0; const again = () => { if (document.hidden || !FOLD.roots.some(r => r.id === SERVER_ROOT) || Date.now() - t < 1500) return; t = Date.now(); linkServer(); };
+  window.addEventListener('focus', again); document.addEventListener('visibilitychange', again); }
 // ---- the sidebar ----------------------------------------------------------------------------------------------------
 function busyFolder(root, txt) { root.busy = txt; syncFolders(); }
 function buildFolderSide(L) {
@@ -6628,13 +6661,14 @@ function syncFolders() {
     const head = el('button', 'ls-i root' + (LV.folder && LV.folder.root === r.id && !LV.folder.path ? ' on' : '')); head.type = 'button'; head.append(icon('folder'), el('span', null, r.name), el('i', null, String(r.count || 0)));
     head.onclick = () => { LV.folder = { root: r.id, path: '' }; renderLibrary(); syncFolders(); }; box.appendChild(head);
     const st = el('div', 'ls-st');
-    st.textContent = (r.mode === 'live' ? (r.perm === 'granted' ? 'Live link' : 'Live link, needs your OK again') : 'Snapshot') + (r.rawN ? ' · ' + r.rawN + ' RAW' : '') + (r.twins ? ' (' + r.twins + ' JPEG twins hidden)' : '') + (r.skipped ? ' · ' + r.skipped + ' other files skipped' : '') + (r.missing ? ' · ' + r.missing + ' missing' : '') + (FOLD.q.length && FOLD.pumping ? ' · thumbnails ' + FOLD.q.length + ' to go' : '');
+    st.textContent = (r.mode === 'server' ? (r.perm === 'granted' ? 'Shared by the local server' : 'Local server not reachable') : r.mode === 'live' ? (r.perm === 'granted' ? 'Live link' : 'Live link, needs your OK again') : 'Snapshot') + (r.rawN ? ' · ' + r.rawN + ' RAW' : '') + (r.twins ? ' (' + r.twins + ' JPEG twins hidden)' : '') + (r.skipped ? ' · ' + r.skipped + ' other files skipped' : '') + (r.missing ? ' · ' + r.missing + ' missing' : '') + (FOLD.q.length && FOLD.pumping ? ' · thumbnails ' + FOLD.q.length + ' to go' : '');
     if (r.busy) st.textContent = r.busy; box.appendChild(st);
     if (r.mode === 'snapshot') box.appendChild(el('p', 'ls-note', 'This browser view cannot keep a live link; choose the folder again to refresh.'));
     if (r.mode === 'live' && r.kept === false) box.appendChild(el('p', 'ls-note', 'This browser could not keep the link: after a reload it will need choosing again.'));
     const acts = el('div', 'ls-acts');
     const btn = (label, fn, id) => { const b = el('button', 'chip', label); b.type = 'button'; if (id) b.id = id + '-' + r.id; b.onclick = fn; acts.appendChild(b); return b; };
-    if (r.mode === 'live' && r.perm !== 'granted') btn('Reconnect', () => rescanRoot(r), 'folder-reconnect');
+    if (r.mode === 'server') btn('Rescan', () => rescanRoot(r), 'folder-rescan');
+    else if (r.mode === 'live' && r.perm !== 'granted') btn('Reconnect', () => rescanRoot(r), 'folder-reconnect');
     else if (r.mode === 'live') btn('Rescan', () => rescanRoot(r), 'folder-rescan');
     else btn('Re-link', () => pickFolderInput(r), 'folder-relink');
     if (r.mode === 'live') { const sc = btn(r.sidecars ? 'Sidecars on' : 'Sidecars', () => sidecarDialog(r), 'folder-side'); sc.classList.toggle('on', !!r.sidecars); sc.title = 'Write edits next to the photos (photo.jpg' + SIDE_EXT + ')'; }
@@ -6647,6 +6681,7 @@ function syncFolders() {
       it.onclick = () => { LV.folder = { root: r.id, path: k.path }; renderLibrary(); syncFolders(); }; tree.appendChild(it); if (depth < 6) walk(k, depth + 1); } };
     if (r.tree) walk(r.tree, 0); box.appendChild(tree); s.appendChild(box);
   }
+  if (onLocalServer() && store.get('serverFolderOff', false)) { const b = el('button', 'chip', 'Show the photos folder'); b.type = 'button'; b.id = 'folder-server-show'; b.onclick = showServerFolder; s.appendChild(b); }
   const sup = folderSupport(); const ft = el('p', 'ls-sup'); ft.id = 'folder-support';
   ft.textContent = 'Folder access here: ' + (sup.live ? (sup.framed ? 'live link if this frame allows it, otherwise choose-again' : 'live link') : sup.fallback ? 'choose again to refresh (no live link in this view)' : 'not available') + '.';
   s.appendChild(ft);
