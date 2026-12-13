@@ -326,7 +326,7 @@ void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); float t=texelFetch
   o=vec4(upc(uD,uSc,pf).r+c,0.,0.,1.); }`;
 // full size: the finest coefficients from the pixel itself, then the S-curves and colour
 const FS_LLF_OUT = GLSL_LLF + `
-uniform sampler2D uSrc,uQ0,uQ1,uQ2,uD; uniform ivec2 uSc; uniform float uA,uBr,uCt,uSat;
+uniform sampler2D uSrc,uQ0,uQ1,uQ2,uD; uniform ivec2 uSc; uniform float uA,uBr,uCt,uSat,uTop;
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); vec4 c=texelFetch(uSrc,p,0); float Y=max(dot(c.rgb,LW),0.), n=nrm(c.rgb);
   float q[K]; vec4 a=upc(uQ0,uSc,pf), b=upc(uQ1,uSc,pf), e=upc(uQ2,uSc,pf);
   q[0]=a.x;q[1]=a.y;q[2]=a.z;q[3]=a.w;q[4]=b.x;q[5]=b.y;q[6]=b.z;q[7]=b.w;q[8]=e.x;q[9]=e.y;q[10]=e.z;q[11]=e.w;
@@ -338,7 +338,11 @@ void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); vec4 c=texelFetch(
   float x=uLo+n2*uRng-uA;
   x+=uBr*1.5*exp(-x*x/18.);
   x+=uCt*2.*tanh(x*.5);
-  float Yo=max(exp2(uA+x)-uEps,0.);
+  // a photo with no headroom (8-bit, 16-bit TIFF and HEIF: white is 1) would be clipped flat wherever the mapping and the
+  // curves push it past white, so the last half stop below white rolls off smoothly towards it instead (slope 1 where
+  // it starts, nothing below it changes)
+  float y=uA+x, s0=uTop-.5; if(y>s0) y=s0+.5*tanh((y-s0)*2.);
+  float Yo=max(exp2(y)-uEps,0.);
   // colour as ratios to luminance; the floor keeps near-black pixels, whose ratios are mostly noise (JPEG chroma
   // blotches), from coming out of the lifted shadows as saturated colour
   vec3 r=pow((max(c.rgb,0.)+.004)/(Y+.004),vec3(uSat)); r/=max(dot(r,LW),1e-6);
@@ -969,7 +973,7 @@ function Engine(canvas, force) {
     }
     const last = made.pop(); made.forEach(freeTarget);
     gl.bindTexture(gl.TEXTURE_2D, last.tex); srcParams(); gl.deleteFramebuffer(last.fbo);
-    return { tex: last.tex, w, h, hdr: src.hdr, stats };
+    return { tex: last.tex, w, h, hdr: src.hdr, fmt: src.fmt, stats };
   };
 
   // HDR look on a source texture (see GLSL_LLF); o: { a (strength 0..1), detail (-1..1), bright, contrast, color (-1..1) }.
@@ -985,7 +989,12 @@ function Engine(canvas, force) {
     const t0 = performance.now(), w = src.w, h = src.h, made = [], mk = T => { made.push(T); return T; };
     const eps = 1 / 1024, lo = Math.log2(eps), hi = Math.log2((src.hdr && !src.fmt ? 64 : 1) + eps), rng = hi - lo;
     const a = clamp(o.a, 0, 1), d = clamp(o.detail, -1, 1);
-    const set = () => { U.f('uLo', lo); U.f('uRng', rng); U.f('uEps', eps); U.f('uSig', 1.3 / rng); U.f('uLam', clamp(0.4 * a + 0.8 * d, -0.9, 1.5)); U.f('uBeta', 1 - 0.7 * a); };
+    // the remapping's slope, uBeta + (1 - uBeta + uLam) e^(-u/2) (1 - u) with u = (d/sigma)^2, dips to
+    // uBeta - 0.446 (1 - uBeta + uLam) at u = 3: near or past 0 it flattens or reverses edges about 2 stops tall (a
+    // halo), so the detail boost is capped where the edge compression is strong, keeping that dip at 0.2 uBeta or more
+    // (the one-click look is under the cap)
+    const beta = 1 - 0.7 * a, lam = Math.min(clamp(0.4 * a + 0.8 * d, -0.9, 1.5), 2.8 * beta - 1);
+    const set = () => { U.f('uLo', lo); U.f('uRng', rng); U.f('uEps', eps); U.f('uSig', 1.3 / rng); U.f('uLam', lam); U.f('uBeta', beta); };
     // the pyramid goes down to about 8 to 16 px on the short side, so its coarsest level covers the same share of the
     // photo at any size (the working copy and the full-size export agree)
     const nl = Math.max(1, Math.floor(Math.log2(Math.min(w, h) / 8)));
@@ -1023,6 +1032,7 @@ function Engine(canvas, force) {
       use(progs.llfo); set(); bind(T); gl.uniform2i(cur.loc('uSc'), sz[1][0], sz[1][1]);
       U.t('uSrc', 0, src.tex); for (let k = 0; k < 3; k++) U.t('uQ' + k, 1 + k, R[1][k].tex); U.t('uD', 4, D.tex);
       U.f('uA', lo + mean * rng); U.f('uBr', clamp(o.bright, -1, 1)); U.f('uCt', 0.6 * clamp(o.contrast, -1, 1)); U.f('uSat', clamp((1 - 0.15 * a) * (1 + 0.7 * clamp(o.color, -1, 1)), 0, 3));
+      U.f('uTop', src.hdr && !src.fmt ? 1e3 : Math.log2(1 + eps));
       draw();
       gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
       return { tex: T.tex, w, h, hdr: src.hdr, fmt: src.fmt, stats: { levels: nl + 1, mean_stops: +(lo + mean * rng).toFixed(2), ms: Math.round(performance.now() - t0) } };
@@ -3176,10 +3186,13 @@ function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.
 // the HDR look (fast local Laplacian tone mapping), last of the source passes: on the cleaned source, made once per setting
 const HDR_KEYS = ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor'];
 const HDR_ONE_CLICK = { hdr: 65, hdrDetail: 30, hdrBright: 0, hdrContrast: 10, hdrColor: 15 };
-const hdrOpts = p => HDR_KEYS.every(k => !p[k]) ? null : { a: (p.hdr || 0) / 100, detail: (p.hdrDetail || 0) / 100, bright: (p.hdrBright || 0) / 100, contrast: (p.hdrContrast || 0) / 100, color: (p.hdrColor || 0) / 100 };
+const hdrOpts = p => !p.hdr ? null : { a: (p.hdr || 0) / 100, detail: (p.hdrDetail || 0) / 100, bright: (p.hdrBright || 0) / 100, contrast: (p.hdrContrast || 0) / 100, color: (p.hdrColor || 0) / 100 };
+// A photo rendered through a stand-in with no id (Library thumbnails, compare and Sync previews of photos not open) gets
+// its own uncached result, which renderWith frees after the render.
 function toneSrc(img, p, base) {
   const o = hdrOpts(p);
-  if (!o || !GL || !E.float || !img || !img.id || !base || E.lost) return base;
+  if (!o || !GL || !E.float || !img || !base || E.lost) { if (img && img.tmo) freeTone(img); return base; }
+  if (!img.id) return E.toneMap(base, o);
   const key = HDR_KEYS.map(k => p[k] || 0).join(':'), d = img.tmo;
   if (d && d.src === base && d.key === key) return d.out;
   if (d) freeTone(img);
@@ -3200,7 +3213,8 @@ function devIdentity(p, e) {
 function renderWith(pipe, img, p, w, h, stage, o) {
   if (GL && needsTrans(p)) ensureTrans(img);
   const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src; u.ident = !u.outSharp && devIdentity(p, u._e);
-  E.render(pipe, sourceFor(img, p), u, w, h, stage, o.share); return u;
+  const base = deblockSrc(img, p), src = toneSrc(img, p, base);
+  E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
 }
 let lastPipeKey = '';
 function renderMain(stage) {
@@ -3300,7 +3314,8 @@ function tweenTo(target, ms) { // target: partial recipe of numeric leaves; reso
   cancelTweens(true);
   if (reduceMotion) ms = 0;
   const items = [];
-  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
+  // the HDR look is a full-size source pass, made once per setting: its keys jump to their value instead of tweening
+  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v && !(dst === P && HDR_KEYS.includes(k))) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
   walk(P, P, target);
   return new Promise(res => {
     if (!items.length || !ms) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(0); res(); return; }
@@ -7559,10 +7574,11 @@ function makeTools(log) {
       execute: q(async i => {
         const v = { hdr: Math.round(num(i.strength, 0, 100, 65)), hdrDetail: Math.round(num(i.detail, -100, 100, P.hdrDetail)), hdrBright: Math.round(num(i.brightness, -100, 100, P.hdrBright)), hdrContrast: Math.round(num(i.contrast, -100, 100, P.hdrContrast)), hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, P.hdrColor)) };
         Object.assign(P, v);   // a source pass, made once per setting: set at once, not tweened
-        const out = GL && E.float && S.cur ? sourceFor(S.cur, P) : null;
+        if (S.cur) await impulseReady(S.cur, P);   // map the cleaned source, not the one it replaces
+        const out = GL && E.float && S.cur && hdrOpts(P) ? sourceFor(S.cur, P) : null;
         await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
         const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
-        if (!out || !out.stats) return { applied, note: HDR_KEYS.some(k => P[k]) ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
+        if (!out || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats) return { applied, note: v.hdr > 0 ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
         return { applied, size: [out.w, out.h], pyramid_levels: out.stats.levels, ms: out.stats.ms, note: 'check with get_preview' };
       }) },
     { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A scan made smaller after scanning folds the screen back as a coarser moiré; that is found and reduced too, though less completely (most where a plain resize kept every dot edge). A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found, its pitch in pixels and whether the pixels undersample it (then the pitch is where it folds to). Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },

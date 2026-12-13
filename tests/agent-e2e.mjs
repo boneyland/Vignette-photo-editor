@@ -358,6 +358,14 @@ async function runSuite(name) {
       `room ${h0.dark.mean} > ${h1.dark.mean}, window ${h0.bright.mean} > ${h1.bright.mean}; ${jh.pyramid_levels} levels, ${jh.ms} ms`);
     check('apply_hdr_look keeps the texture in both', h1.dark.texture > h0.dark.texture * 1.2 && h1.bright.texture > h0.bright.texture * 0.8, `room texture ${h0.dark.texture} > ${h1.dark.texture}, window ${h0.bright.texture} > ${h1.bright.texture}`);
     check('apply_hdr_look keeps a smooth ramp smooth', !h1.reversals.length, `steps backwards along the ramp: ${h1.reversals.join(' ') || 'none'}`);
+    // pushed hard, an 8-bit photo must not be clipped flat at white, and the edges must not reverse into halos
+    x = await call('apply_hdr_look', { strength: 65, detail: 30, brightness: 60, contrast: 100, colour: 15 }); const h3 = await hq();
+    check('apply_hdr_look with strong S-curves keeps the window from clipping', !x.r.isError && h3.bright.mean < 252 && h3.bright.texture > h0.bright.texture * 0.6, `window ${h0.bright.mean} > ${h3.bright.mean}, texture ${h0.bright.texture} > ${h3.bright.texture}`);
+    x = await call('apply_hdr_look', { strength: 100, detail: 100, brightness: 0, contrast: 0, colour: 0 }); const h4 = await hq();
+    check('apply_hdr_look at full strength and detail keeps the ramp smooth', !x.r.isError && !h4.reversals.length, `steps backwards along the ramp: ${h4.reversals.join(' ') || 'none'}`);
+    // strength 0 turns the look off whatever its other settings
+    x = await call('apply_hdr_look', { strength: 0, detail: 30, brightness: 20, contrast: 10, colour: 15 }); const h5 = await hq();
+    check('apply_hdr_look at strength 0 turns it off', !x.r.isError && h5.px.every((v, i) => v === h0.px[i]), `${h5.px.filter((v, i) => v !== h0.px[i]).length} sampled values differ`);
     x = await call('apply_hdr_look', { strength: 0, detail: 0, brightness: 0, contrast: 0, colour: 0 }); const h2 = await hq();
     check('apply_hdr_look at 0 gives back the photo', !x.r.isError && h2.px.every((v, i) => v === h0.px[i]), `${h2.px.filter((v, i) => v !== h0.px[i]).length} sampled values differ`);
     x = await call('open_photo', { path: 'stripes.png' });   // back to the striped photo, for Auto below
