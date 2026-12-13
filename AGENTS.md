@@ -21,6 +21,9 @@ Requirements: Node 18 or later, and Firefox, Chrome, Edge, Opera or another Chro
 
    Without the flags it uses `./photos` and `./exports` in this folder.
 
+   The editor's Library lists the photos folder too (in the Folders sidebar). Photos you add to it appear when you
+   come back to the tab, or press Rescan.
+
 2. Open <http://localhost:8080/> and keep the tab open. It can sit in the background.
 
 3. Add the relay to your agent. For Claude Code, run this in this folder (`--scope project` writes `.mcp.json`
@@ -88,6 +91,7 @@ npm test
 This runs the editor in headless Chromium and then headless Firefox (Playwright), connects an MCP client through the
 relay, and checks every tool in each, including that preview images come through and that an unedited full-size
 render keeps every pixel. `npm run test:chromium` or `npm run test:firefox` runs one browser.
+`npm run test:library` checks that the Library lists the shared photos folder and picks up added and removed photos.
 `npm run test:impulse` checks the impulse noise filter alone (quality and speed, no browser).
 `npm run test:descreen` checks descreen alone on synthetic scans (no browser): it finds one- and four-colour screens
 (also undersampled ones and a picture on a page of type), finds none on photo prints, type, tables and textures,
