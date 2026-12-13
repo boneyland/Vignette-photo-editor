@@ -5,6 +5,7 @@ A photo editor that runs in the browser. No build step, no framework, no install
 ## Features
 
 - **Develop**: light, white balance, colour mixer (HSL), tone curve, colour grading, lens corrections and defringe, effects (vignette, grain, halation, bloom, film damage, light leaks, tilt-shift and motion blur).
+- **HDR look**: one-click HDR for a single photo with blown-looking highlights and blocked shadows. Local tone mapping with the fast local Laplacian filter (Paris et al. 2011, Aubry et al. 2014) on log luminance compresses the range between large bright and dark areas while keeping (or boosting) the detail in each, without halos; S-curves for brightness, contrast and colour follow. Agents call it as `apply_hdr_look`.
 - **Detail and clean-up**: sharpening, luminance and colour noise reduction, mottling, moiré removal, JPEG artefacts, halos, salt-and-pepper (impulse) noise with a 3×3 or 5×5 window, stripe and banding removal, and Descreen for scans of printed pages (removes the halftone dot screen, and the moiré it leaves in a scan made smaller).
 - **Auto and Fix it**: Auto works out tone from the photo and recognises prints (scanned pages, magazines, posters) by their paper and ink, mapping paper to white and ink to black. It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those. Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.

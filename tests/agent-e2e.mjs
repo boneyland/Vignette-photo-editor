@@ -86,6 +86,12 @@ globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
     for (let c = 0; c < 3; c++) { const t = base * [1, 0.95, 1.1][c] + n + gauss(); clean[i + c] = Math.max(0, Math.min(255, Math.round(t))); str[i + c] = Math.max(0, Math.min(255, Math.round(t + ro[y] + co[x]))); }
   }
   fs.writeFileSync(PHOTOS + '/stripes.png', png(w, h, str)); fs.writeFileSync(PHOTOS + '/truth/stripes.png', png(w, h, clean)); }
+// HDR look: a dark textured room (8-bit levels about 12 to 30) with a bright textured window (about 215 to 250), and a
+// smooth ramp along the bottom, as one exposure of a high-contrast scene comes out
+{ const w = 1200, h = 800, b = Buffer.alloc(w * h * 3);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 3, t = Math.sin(x * 0.31) * Math.sin(y * 0.27), win = x > w * 0.55 && x < w * 0.95 && y > h * 0.1 && y < h * 0.7;
+    const v = y > h * 0.85 ? 255 * x / (w - 1) : win ? 232 + 14 * t : 20 + 7 * t; b[i] = Math.round(v); b[i + 1] = Math.round(v * 0.94); b[i + 2] = Math.round(v * 0.86); }
+  fs.writeFileSync(PHOTOS + '/hdr.png', png(w, h, b)); }
 // a scanned magazine page, 2000x2600: white paper with scanner noise, a black headline and lines of type, a photo
 // printed as a CMYK halftone (rotated screens, 6 px pitch) and a flat red block. Auto must not grey the paper or lift the ink
 { const w = 2000, h = 2600, b = Buffer.alloc(w * h * 3); let sd = 11; const rnd = () => (sd = (sd * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -150,7 +156,7 @@ async function runSuite(name) {
 
     let names = [];
     for (let i = 0; i < 60; i++) { const t = await client.listTools(); names = t.tools.map(x => x.name); if (names.includes('open_photo')) break; await sleep(500); }
-    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise', 'remove_halftone'].every(n => names.includes(n)), names.join(','));
+    check('relay lists the page tools', ['open_photo', 'set_adjustments', 'get_preview', 'export_photo', 'add_mask', 'remove_impulse_noise', 'remove_moire', 'remove_stripe_noise', 'remove_halftone', 'apply_hdr_look'].every(n => names.includes(n)), names.join(','));
 
     const call = async (name, args) => { const r = await client.callTool({ name, arguments: args || {} }); const t = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' '); return { r, t }; };
 
@@ -336,6 +342,33 @@ async function runSuite(name) {
     x = await call('remove_stripe_noise', { strength: 50, direction: 'rows' }); const s2 = await q('stripes'); const jr2 = jp(x.t);
     check('remove_stripe_noise rows only', !x.r.isError && s2.row_rms < s0.row_rms * 0.45 && s2.col_rms > s0.col_rms * 0.7 && jr2.rows && !jr2.columns, `rows ${s2.row_rms}, columns ${s2.col_rms} (untouched ${s0.col_rms})`);
     x = await call('remove_stripe_noise', { strength: 0 });
+
+    // HDR look: shadows come up, the window comes down, texture survives in both, the ramp stays smooth, 0 undoes it
+    x = await call('open_photo', { path: 'hdr.png' });
+    const hq = () => page.evaluate(async () => {
+      const bm = await createImageBitmap((await window.__vignetteAgent.render({ fmt: 'png', sharp: 0, frame: false, exif: false })).blob), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+      const w = bm.width, h = bm.height, d = g.getImageData(0, 0, w, h).data, G = (x, y) => d[(y * w + x) * 4 + 1];
+      const box = (x0, x1, y0, y1) => { let s = 0, t = 0, n = 0; for (let y = Math.round(y0 * h); y < y1 * h; y++) for (let x = Math.round(x0 * w); x < x1 * w; x++) { const v = G(x, y); s += v; t += Math.abs(v - (G(x - 1, y) + G(x + 1, y) + G(x, y - 1) + G(x, y + 1)) / 4); n++; } return { mean: +(s / n).toFixed(2), texture: +(t / n).toFixed(3) }; };
+      const rev = []; const y = Math.round(h * 0.93); for (let x = 1; x < w; x++) if (G(x, y) < G(x - 1, y) - 1) rev.push(x + ':' + G(x - 1, y) + '>' + G(x, y));
+      return { dark: box(0.05, 0.45, 0.15, 0.65), bright: box(0.62, 0.88, 0.2, 0.6), reversals: rev, px: Array.from(d.filter((_, i) => i % 97 === 0)) };
+    });
+    const h0 = await hq();
+    x = await call('apply_hdr_look', { strength: 65, detail: 30, contrast: 10, colour: 15 }); const jh = jp(x.t); const h1 = await hq();
+    check('apply_hdr_look lifts the shadows and brings the window down', !x.r.isError && h1.dark.mean > h0.dark.mean + 8 && h1.bright.mean < h0.bright.mean - 8,
+      `room ${h0.dark.mean} > ${h1.dark.mean}, window ${h0.bright.mean} > ${h1.bright.mean}; ${jh.pyramid_levels} levels, ${jh.ms} ms`);
+    check('apply_hdr_look keeps the texture in both', h1.dark.texture > h0.dark.texture * 1.2 && h1.bright.texture > h0.bright.texture * 0.8, `room texture ${h0.dark.texture} > ${h1.dark.texture}, window ${h0.bright.texture} > ${h1.bright.texture}`);
+    check('apply_hdr_look keeps a smooth ramp smooth', !h1.reversals.length, `steps backwards along the ramp: ${h1.reversals.join(' ') || 'none'}`);
+    // pushed hard, an 8-bit photo must not be clipped flat at white, and the edges must not reverse into halos
+    x = await call('apply_hdr_look', { strength: 65, detail: 30, brightness: 60, contrast: 100, colour: 15 }); const h3 = await hq();
+    check('apply_hdr_look with strong S-curves keeps the window from clipping', !x.r.isError && h3.bright.mean < 252 && h3.bright.texture > h0.bright.texture * 0.6, `window ${h0.bright.mean} > ${h3.bright.mean}, texture ${h0.bright.texture} > ${h3.bright.texture}`);
+    x = await call('apply_hdr_look', { strength: 100, detail: 100, brightness: 0, contrast: 0, colour: 0 }); const h4 = await hq();
+    check('apply_hdr_look at full strength and detail keeps the ramp smooth', !x.r.isError && !h4.reversals.length, `steps backwards along the ramp: ${h4.reversals.join(' ') || 'none'}`);
+    // strength 0 turns the look off whatever its other settings
+    x = await call('apply_hdr_look', { strength: 0, detail: 30, brightness: 20, contrast: 10, colour: 15 }); const h5 = await hq();
+    check('apply_hdr_look at strength 0 turns it off', !x.r.isError && h5.px.every((v, i) => v === h0.px[i]), `${h5.px.filter((v, i) => v !== h0.px[i]).length} sampled values differ`);
+    x = await call('apply_hdr_look', { strength: 0, detail: 0, brightness: 0, contrast: 0, colour: 0 }); const h2 = await hq();
+    check('apply_hdr_look at 0 gives back the photo', !x.r.isError && h2.px.every((v, i) => v === h0.px[i]), `${h2.px.filter((v, i) => v !== h0.px[i]).length} sampled values differ`);
+    x = await call('open_photo', { path: 'stripes.png' });   // back to the striped photo, for Auto below
 
     // Auto finds the clean-up a photo needs: stripes, impulse noise; and leaves clean photos alone
     const autoOf = () => page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { stripes: t.stripes || 0, stripeDir: t.stripeDir, impulse: t.impulse || 0, impulseWin: t.impulseWin, sharpen: t.sharpen || 0, descreen: t.descreen || 0 }; });
