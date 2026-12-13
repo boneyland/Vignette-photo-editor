@@ -602,6 +602,12 @@ vec3 rawAt(vec2 uv){ if(uTaps<.5) return texture(uRaw,uv).rgb;
   return .25*(texture(uRaw,uv+uRPx*vec2(-.5,-.5)).rgb+texture(uRaw,uv+uRPx*vec2(.5,-.5)).rgb+texture(uRaw,uv+uRPx*vec2(-.5,.5)).rgb+texture(uRaw,uv+uRPx*vec2(.5,.5)).rgb); }
 float bc(float v){ float t=clamp((log2(max(v,1e-7))-uCR.x)/(uCR.y-uCR.x),0.,1.); return exp2(texture(uCurve,vec2(t*255./256.+.5/256.,.5)).r); }
 void main(){ vec3 c=max(rawAt(ori(vUv)),0.); o=vec4(ST(vec3(bc(c.r),bc(c.g),bc(c.b))),1.); }`;
+// a float source with a CPU clean-up made on its 8-bit sRGB readback: the source plus what the clean-up changed
+// (cleaned less as read, both decoded to linear light), so where it changed nothing the source keeps every bit of
+// its precision and the colours outside sRGB that the readback clipped
+const FS_SRCDELTA = `
+uniform sampler2D uSrc; uniform sampler2D uA; uniform sampler2D uB;
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy); o=vec4(ST(LD(texelFetch(uSrc,p,0).rgb)+texelFetch(uB,p,0).rgb-texelFetch(uA,p,0).rgb),1.); }`;
 const FS_COPY = `
 uniform sampler2D uT; uniform float uEnc;
 void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb)); o=vec4(c.rgb,1.); }`;
@@ -691,7 +697,7 @@ function Engine(canvas, force) {
     E.mode = E.float ? 'gl16' : 'gl8';
     cur = null;
     progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
-    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS);
+    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
     progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
     // LUT: row 0 user curves, row 1 look curves
@@ -752,6 +758,16 @@ function Engine(canvas, force) {
     return { tex: last.tex, w, h };
   };
   E.freeTex = t => { if (t) gl.deleteTexture(t); };
+  // a float source changed by what a CPU clean-up did to its readback: a, b are w x h sRGB RGBA bytes as read
+  // (E.readSource) and as cleaned. Returns a new float source; src is kept (Before shows it)
+  E.sourceDelta = function (src, a, b) {
+    const w = src.w, h = src.h; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    const ta = tex2d(w, h, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, a), tb = tex2d(w, h, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, b);
+    const T = target(w, h, 'f'); use(progs.srcdelta); bind(T); U.t('uSrc', 0, src.tex); U.t('uA', 1, ta); U.t('uB', 2, tb); draw();
+    gl.deleteTexture(ta); gl.deleteTexture(tb);
+    gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
+    return { tex: T.tex, w, h, hdr: src.hdr, fmt: src.fmt };
+  };
   // Render a procedural scene (a fragment shader that writes linear light) into an sRGB texture, in strips
   // so a slow GPU never blocks the page. Resolves {tex,w,h}.
   const demoProgs = {};
@@ -1869,7 +1885,7 @@ function fullTails(st) {
   try { const bl = blotchEst(px, w, h); if (bl != null) t.blotch = bl; } catch (e) {}
   try { if (!(img.src && img.src.hdr) && Math.abs((img.origW || img.w) - img.w) <= 1) { const bk = blockEst(px, w, h); if (bk != null) t.block = bk; } } catch (e) {}   // the grid is only where it was saved: not after a resize, not in a RAW
   try { const im = impulseEst(px, w, h); if (im) { t.imp = im.r; t.impX = im.x; } } catch (e) {}
-  if (GL && img.src && !img.src.hdr) { const sc = screenFor(img, img.src, px, w, h); if (sc) t.screen = { pitch: sc.pitch, screens: sc.fund.length / 2, share: sc.share }; }
+  if (GL && cpuReadable(img.src)) { const sc = screenFor(img, img.src, px, w, h); if (sc) t.screen = { pitch: sc.pitch, screens: sc.fund.length / 2, share: sc.share }; }
   try { const sp = stripeEst(px, w, h); if (sp) { t.stripeR = sp.r; t.stripeC = sp.c; } } catch (e) {}
   if (img.exif && img.exif.iso) t.iso = img.exif.iso;
   if (img.exif && img.exif.raw) t.raw = true;
@@ -2670,7 +2686,7 @@ function dsSpan(r0, r1, N, H) {
 }
 // the summed power of the three channels at bin i (and its mirror j = -i): the red-green pair is untangled from the packed spectrum
 function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
-// Detection, on up to 48 tiles of the full-size image. A peak in a tile stands 10 times above the spectrum around it;
+// Detection, on up to 64 tiles of the full-size image. A peak in a tile stands 10 times above the spectrum around it;
 // the screen's peaks sit at the same place in most tiles with picture in them (flat paper has none), a picture's texture
 // only in some. And a screen is a 2-D lattice of dots, not sine waves: two peaks off the axes and not in line, and a
 // third off the axes at their sum, difference or double (folded back past the sampling rate when the scan undersamples
@@ -2679,7 +2695,9 @@ function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + a
 // tile, one of each mirrored pair, strongest first, share (of the tiles with picture that show the strongest), pitch
 // (of the screen, in pixels), tiles } or null
 function screenEst(px, w, h, grid) {
-  const N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 192 ? 128 : 0; if (!N) return null;
+  // tiles of 256, or of 128 when the picture holds fewer than 6 of those (a scan shrunk for the web)
+  let N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 192 ? 128 : 0; if (!N) return null;
+  if (N === 256 && Math.floor(w / N) * Math.floor(h / N) < 6) N = 128;
   const nx = Math.floor(w / N), ny = Math.floor(h / N), all = nx * ny, want = Math.min(all, 64), fft = dsFFT(N), win = dsWin(N), n2 = N * N;
   const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), lp = new Float64Array(n2), I = new Float64Array((N + 1) * (N + 1));
   const votes = new Float32Array(n2), prom = new Float32Array(n2), mark = new Int32Array(n2).fill(-1), lo = new Uint32Array(n2), hi = new Uint32Array(n2), rmin = N / 32, R = 4, H0 = N / 2;
@@ -2731,16 +2749,25 @@ function screenEst(px, w, h, grid) {
   const pc = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
   const with_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.8 * (pc(c.lo) + pc(c.hi));
   const in_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.6 * (pc(b0.lo) + pc(b0.hi));
-  const fund = [];
+  const fund = [], lone = [], bare = c => c.s >= 0.7 && c.p / c.s / tiles >= Math.log(40);   // lone: pairs short only of their mates
   for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) { const a = top[i], b = top[j], ra = Math.hypot(a.u, a.v), rb = Math.hypot(b.u, b.v);
     if (Math.abs(ra - rb) > 0.02 * Math.max(ra, rb) + 1 || Math.abs(a.u * b.u + a.v * b.v) / ra / rb > 0.06) continue;   // not the same pitch at right angles
-    // a point of a lattice that lies on the axes (type set in a grid, a table): its projections on the axes are peaks too
-    if ([a, b].some(c => [fold(c.u, 0), fold(0, c.v)].every(f => has(f, cand.filter(d => axis(d) && with_(c, d)), [])))) continue;
+    // a point of a lattice that lies on the axes (type set in a grid, a table): its projections on the axes are peaks too,
+    // and about as strong (a screen folded back by a resize has weaker ones there, where its folded harmonics land)
+    if ([a, b].some(c => [fold(c.u, 0), fold(0, c.v)].every(f => has(f, cand.filter(d => axis(d) && with_(c, d) && d.p / d.s >= 0.5 * c.p / c.s), [])))) continue;
     const strong = cand.filter(c => c.p / c.s >= 0.5 * Math.min(a.p / a.s, b.p / b.s) && in_(a, c));
     if (has(fold((a.u + b.u) / 2, (a.v + b.v) / 2), strong, [a, b]) || has(fold((a.u - b.u) / 2, (a.v - b.v) / 2), strong, [a, b])) continue;
     const mates = cand.filter(c => in_(a, c));
-    if ([fold(a.u + b.u, a.v + b.v), fold(a.u - b.u, a.v - b.v), fold(2 * a.u, 2 * a.v), fold(2 * b.u, 2 * b.v)].filter(f => has(f, mates, [a, b])).length < 2) continue;
+    if ([fold(a.u + b.u, a.v + b.v), fold(a.u - b.u, a.v - b.v), fold(2 * a.u, 2 * a.v), fold(2 * b.u, 2 * b.v)].filter(f => has(f, mates, [a, b])).length < 2) { if (bare(a) && bare(b)) lone.push([a, b]); continue; }
     for (const c of [a, b]) if (!fund.includes(c)) fund.push(c); }
+  // a print in colour has up to four screens, each at its own angle. Making the scan smaller can wipe out the screens'
+  // harmonics, sums and doubles (the check above), but not their base frequencies. A texture rarely makes two such
+  // square lattices at different angles over most of the frame: so two or more pairs, at angles 5 degrees or more
+  // apart, with no peak in common, all four peaks in 70% of the tiles with picture and 40 times above the spectrum
+  // around them on average, are screens too
+  if (!fund.length) { const pick = [], ang = c => ((Math.atan2(c.v, c.u) * 180 / Math.PI) % 90 + 90) % 90, apart = (x, y) => { const d = Math.abs(x - y); return Math.min(d, 90 - d) >= 5; };
+    for (const [a, b] of lone) if (!pick.some(([c, d]) => c === a || c === b || d === a || d === b || !apart(ang(c), ang(a)))) pick.push([a, b]);
+    if (pick.length >= 2) for (const [a, b] of pick) fund.push(a, b); }
   if (!fund.length) return null;
   // the peaks to remove: those that show in the same tiles as the screen's strongest (at least 80% of theirs do), so the
   // screen's harmonics and sums, and not a texture elsewhere, nor lines of type beside the picture
@@ -2776,13 +2803,15 @@ function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
   const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), P = new Float64Array(n2);
   const cr = new Float64Array(n2), ci = new Float64Array(n2), e = new Float64Array(n2), e2 = new Float64Array(n2), w2 = new Float64Array(n2), sc2 = new Float64Array(n2), ar0 = new Float64Array(n2), ai0 = new Float64Array(n2), br0 = new Float64Array(n2), bi0 = new Float64Array(n2);
   const acc = new Float32Array((r1 - r0) * w * 3);
-  const lpOn = f0 > 0, mask = dsMask(N, peaks.filter(([a, b]) => !lpOn || Math.hypot(a, b) < 1.25 * f0).slice(0, 48), 1.5 + 2 * s), bins = []; for (let i = 0; i < n2; i++) if (mask[i]) bins.push(i);
+  const lpOn = f0 > 0, mask = dsMask(N, peaks.filter(([a, b]) => !lpOn || Math.hypot(a, b) < 1.25 * f0).slice(0, lpOn ? 48 : 96), 1.5 + 2 * s), bins = []; for (let i = 0; i < n2; i++) if (mask[i]) bins.push(i);
   const R = 8, M = N + 2 * R + 1, IQ = new Float64Array(M * M), IM = new Float64Array(M * M), wrap = Int32Array.from({ length: M }, (_, x) => ((x - R) % N + N) % N);
   const fr = a => a < N / 2 ? a : a - N, mir = Int32Array.from({ length: n2 }, (_, i) => ((N - ((i / N) | 0)) % N) * N + (N - i % N) % N);
-  // the ring the screen's own peaks lie in, searched in each tile too: peaks the page as a whole was too busy to show
-  const ring = [], hit = new Uint8Array(n2), D = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
-  if (f0 > 0) for (let i = 0; i < n2; i++) { const y = (i / N) | 0, x = i % N, r = Math.hypot(fr(y), fr(x));
-    if (r >= 0.6 * f0 && r <= 1.25 * f0) ring.push(i, ...D.map(([dx, dy]) => ((y + dy + N) % N) * N + (x + dx + N) % N)); }
+  // the ring the screen's own peaks lie in, searched in each tile too: peaks the page as a whole was too busy to show.
+  // A screen the scan or a resize undersampled (f0 = 0) is folded all over the spectrum: then all of it but the
+  // lowest frequencies (the picture's own broad shapes)
+  const ring = [], hit = new Uint8Array(n2), D = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], RA = f0 > 0 ? 0.6 * f0 : N / 16, RB = f0 > 0 ? 1.25 * f0 : N;
+  for (let i = 0; i < n2; i++) { const y = (i / N) | 0, x = i % N, r = Math.hypot(fr(y), fr(x));
+    if (r >= RA && r <= RB) ring.push(i, ...D.map(([dx, dy]) => ((y + dy + N) % N) * N + (x + dx + N) % N)); }
   const lpI = [], lpG = []; if (f0 > 0) { const ra = 0.7 * f0, wd = 0.25 * f0;
     for (let i = 0; i < n2; i++) { const r = Math.hypot(fr((i / N) | 0), fr(i % N)); if (r > ra) { lpI.push(i); lpG.push(1 - s * (1 - Math.exp(-(((r - ra) / wd) ** 2)))); } } }
   const key = fund.concat(peaks.filter(([u, v]) => Math.abs(u) > 1.5 && Math.abs(v) > 1.5).slice(0, 16));   // the screens' own frequencies and their strongest kin
@@ -2917,7 +2946,11 @@ const descreenOpts = p => !(p.descreen > 0) ? null : { s: +(Math.min(100, p.desc
 // the CPU clean-ups of the source, as one job: descreen, then impulse noise
 const cpuOpts = p => { const im = impulseOpts(p), ds = descreenOpts(p); return im || ds ? { key: (im ? impulseKey(im) : '-') + '|' + (ds ? ds.s : '-'), im, ds } : null; };
 const impulseKey = o => o.k + ':' + o.R;
-const impulseUsable = img => GL && img && img.id && img.src && !img.src.hdr && !E.lost;
+// a source the CPU clean-ups can read back as 8-bit sRGB and clean: an 8-bit one, or the float one of a 16-bit TIFF
+// (display-referred, so its readback is the picture as shown); not a camera RAW's, whose float source keeps highlights
+// above white for Highlights and Whites to bring back
+const cpuReadable = src => !!src && (!src.hdr || !!src.fmt);
+const impulseUsable = img => GL && img && img.id && cpuReadable(img.src) && !E.lost;
 const impulseDone = (img, key) => img.imp && img.imp.src === img.src && img.imp.key === key;
 // one job at a time per photo; a slider drag asks many times and only the latest setting is made next
 async function impulsePump(img) {
@@ -2926,7 +2959,7 @@ async function impulsePump(img) {
     while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
       const { key, im, ds } = q.want, src = img.src, w = src.w, h = src.h;
       const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
-      const px = E.readSource(src, w, h), t0 = performance.now();
+      const px = E.readSource(src, w, h), px0 = src.hdr ? px.slice() : null, t0 = performance.now();
       let n = 0, dsr = null;
       try {
         if (ds) { const sc = screenFor(img, src, px, w, h), t1 = performance.now();
@@ -2936,7 +2969,8 @@ async function impulsePump(img) {
       } finally { if (show) busy(false); }
       const ms = Math.round(performance.now() - t0);
       if (img.src !== src || E.lost) continue;
-      const out = E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
+      // a float source keeps its own pixels, and takes only what the clean-up changed
+      const out = px0 ? E.sourceDelta(src, px0, px) : E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
       if (img.imp) E.freeTex(img.imp.out.tex);
       img.imp = { src, key, out, n, ds: dsr, w, h, ms };
       if (S.cur === img) invalidate(0);
@@ -3982,7 +4016,7 @@ async function decodeRaw(file, long, o) {
 function sourceOfDecoded(dec, lim) {
   const H = dec.hdr;
   if (H && rawFloatOK()) { const k = Math.min(1, lim / Math.max(H.ow, H.oh)), w = Math.round(H.ow * k), h = Math.round(H.oh * k);
-    try { const src = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); if (src) { dec.hdr = null; return { src, w, h, scaled: k < 1 }; } } catch (e) { console.warn('float RAW source failed', e); } }
+    try { const src = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); if (src) { if (H.fmt) src.fmt = H.fmt; dec.hdr = null; return { src, w, h, scaled: k < 1 }; } } catch (e) { console.warn('float RAW source failed', e); } }
   return null;
 }
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
@@ -4065,7 +4099,7 @@ async function decodeFormat(kind, file, long, o) {
   const r = await fmtDecode(kind, file, { long: long || 0, maxTex: (GL && E.maxTex) || 4096, hdr: kind === 'tiff' && rawFloatOK() && !o.eightBit && !o.thumb });
   const bmp = await orientBitmap(await createImageBitmap(new ImageData(r.rgba, r.w8, r.h8)), r.orient);
   const sw = r.orient >= 5, size = sw ? [r.size[1], r.size[0]] : r.size;
-  const hdr = r.lin ? { data: r.lin, w: r.w, h: r.h, orient: r.orient, ow: sw ? r.h : r.w, oh: sw ? r.w : r.h, curve: IDENT_CURVE, range: RAW_CR } : null;
+  const hdr = r.lin ? { data: r.lin, w: r.w, h: r.h, orient: r.orient, ow: sw ? r.h : r.w, oh: sw ? r.w : r.h, curve: IDENT_CURVE, range: RAW_CR, fmt: kind } : null;
   const x = r.exif || {}; delete x.orientation; const exif = Object.keys(x).length ? x : null;
   FMT.last = { kind, w: r.w, h: r.h, size, bits: r.bits, binned: r.binned, float: !!hdr, profile: r.profile || null, how: FMT.how, ms: Math.round(performance.now() - t0) };
   return { bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null };
@@ -7347,7 +7381,7 @@ function makeTools(log) {
         if (!st || !st.out.stats) return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
         return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
       }) },
-    { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found and its pitch in pixels. Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+    { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A scan made smaller after scanning folds the screen back as a coarser moiré; that is found and reduced too, though less completely (most where a plain resize kept every dot edge). A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found, its pitch in pixels and whether the pixels undersample it (then the pitch is where it folds to). Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => {
         const s = Math.round(num(i.strength, 0, 100, 60)); P.descreen = s;
         const r = await impulseReady(S.cur, P);
@@ -7355,7 +7389,7 @@ function makeTools(log) {
         if (!(s > 0)) return { applied: { strength: 0 } };
         if (!r || !r.ds) return { applied: { strength: s }, note: GL ? 'set; this photo (camera RAW, float source) is not descreened by this tool' : 'needs WebGL2' };
         if (r.ds.none) return { applied: { strength: s }, screen_found: false, note: 'no halftone screen found in this photo, so nothing was changed' };
-        return { applied: { strength: s }, screen_found: true, screen_pitch_px: r.ds.pitch, screens: r.ds.screens, tiles_changed: r.ds.tiles, size: [r.w, r.h], ms: r.ds.ms, note: 'check with get_preview, zoomed into a picture on the page (crop or a large long_edge)' };
+        return { applied: { strength: s }, screen_found: true, screen_pitch_px: r.ds.pitch, undersampled: r.ds.pitch < 2.6, screens: r.ds.screens, tiles_changed: r.ds.tiles, size: [r.w, r.h], ms: r.ds.ms, note: 'check with get_preview, zoomed into a picture on the page (crop or a large long_edge)' };
       }) },
     { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
       execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: P.curve[ch] }; }) },

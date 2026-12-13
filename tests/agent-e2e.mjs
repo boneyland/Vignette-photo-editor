@@ -21,6 +21,16 @@ fs.mkdirSync(PHOTOS + '/formats'); for (const f of ['rgb16-zip-be.tif', 'rgb-los
 fs.mkdirSync(PHOTOS + '/samples'); const SAMPLES = fs.readdirSync(APP + '/samples').filter(f => /\.jpe?g$/i.test(f)); for (const f of SAMPLES) fs.copyFileSync(APP + '/samples/' + f, PHOTOS + '/samples/' + f);
 // a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
 import zlib from 'node:zlib';
+// an uncompressed 16-bit RGB TIFF, little-endian (rgb: 8-bit bytes, each scaled to 16 bits)
+function tiff16(w, h, rgb) {
+  const n = 12, ifd = 8, ext = ifd + 2 + n * 12 + 4, bps = ext, data = bps + 6, out = Buffer.alloc(data + w * h * 6);
+  out.write('II', 0); out.writeUInt16LE(42, 2); out.writeUInt32LE(ifd, 4); out.writeUInt16LE(n, ifd);
+  [[256, 4, 1, w], [257, 4, 1, h], [258, 3, 3, bps], [259, 3, 1, 1], [262, 3, 1, 2], [273, 4, 1, data], [277, 3, 1, 3], [278, 4, 1, h], [279, 4, 1, w * h * 6], [282, 3, 1, 72], [283, 3, 1, 72], [284, 3, 1, 1]].forEach(([t, ty, c, v], k) => {
+    const o = ifd + 2 + k * 12; out.writeUInt16LE(t, o); out.writeUInt16LE(ty, o + 2); out.writeUInt32LE(c, o + 4); if (ty === 3 && c === 1) out.writeUInt16LE(v, o + 8); else out.writeUInt32LE(v, o + 8); });
+  for (let c = 0; c < 3; c++) out.writeUInt16LE(16, bps + 2 * c);
+  for (let i = 0; i < w * h * 3; i++) out.writeUInt16LE(rgb[i] * 257, data + 2 * i);
+  return out;
+}
 function png(w, h, rgb) {
   const crcT = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
   const crc = b => { let c = ~0; for (const x of b) c = crcT[(c ^ x) & 255] ^ (c >>> 8); return (~c) >>> 0; };
@@ -95,7 +105,7 @@ globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
     const text = col && !photo && !block && (y - 520) % 34 < 18 && (Math.floor(x / 23) * 7 + Math.floor(y / 34) * 3) % 11 !== 0;
     p = head || text ? [14 + n, 13 + n, 15 + n] : photo ? dot(x, y, (x - 1060) / 850, (y - 560) / 1040) : block ? [200 + n, 32 + n, 44 + n] : [250 + n, 249 + n, 246 + n];
     const i = (y * w + x) * 3; for (let c = 0; c < 3; c++) b[i + c] = Math.max(0, Math.min(255, Math.round(p[c]))); }
-  fs.writeFileSync(PHOTOS + '/scan.png', png(w, h, b)); }
+  fs.writeFileSync(PHOTOS + '/scan.png', png(w, h, b)); fs.writeFileSync(PHOTOS + '/scan16.tif', tiff16(w, h, b)); }
 const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -355,22 +365,24 @@ async function runSuite(name) {
       check('Auto does not take ' + f + ' for a print', !pf.length, pf.length ? 'taken for a print: ' + pf.join(', ') : 'as shot, +1 EV and +2 EV all photos');
     }
     // a scanned print: Auto keeps the white paper white and the ink black, and finds no impulse noise in the halftone
-    x = await call('open_photo', { path: 'scan.png' });
+    for (const scan of ['scan.png', 'scan16.tif']) {
+    x = await call('open_photo', { path: scan }); const is16 = /tif$/.test(scan), sfx = is16 ? ' (a 16-bit TIFF, float source)' : '';
+    if (is16) check('a 16-bit TIFF scan opens as a float source', !x.r.isError && await page.evaluate(() => !!window.__app.S.cur.src.hdr), x.t.slice(0, 200));
     { const lum = () => page.evaluate(async () => { const bl = await window.__vignetteAgent.preview(1024), bm = await createImageBitmap(bl), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
         const d = g.getImageData(0, 0, bm.width, bm.height).data, hs = new Uint32Array(256), n = d.length / 4; for (let i = 0; i < d.length; i += 4) hs[Math.round(0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2])]++;
         const pc = p => { let acc = 0; for (let i = 0; i < 256; i++) { acc += hs[i]; if (acc >= n * p) return i; } return 255; }; return { p02: pc(0.02), p10: pc(0.1), p90: pc(0.9) }; });
       const t = await page.evaluate(() => { const a = window.__app, t = a.autoParams(a.S.cur.stats); return { exposure: t.exposure, whites: t.whites, blacks: t.blacks, highlights: t.highlights, shadows: t.shadows, contrast: t.contrast, impulse: t.impulse || 0, stripes: t.stripes || 0, descreen: t.descreen || 0 }; });
-      check('Auto finds the halftone screen of the picture on a scanned page', t.descreen > 0, JSON.stringify(t));
-      check('Auto on a scanned page does not flatten it', !x.r.isError && t.contrast >= 0 && t.blacks <= 0 && t.whites >= 0 && t.exposure >= 0 && t.highlights > -20 && !t.impulse && !t.stripes, JSON.stringify(t));
+      check('Auto finds the halftone screen of the picture on a scanned page' + sfx, t.descreen > 0, JSON.stringify(t));
+      check('Auto on a scanned page does not flatten it' + sfx, !x.r.isError && t.contrast >= 0 && t.blacks <= 0 && t.whites >= 0 && t.exposure >= 0 && t.highlights > -20 && !t.impulse && !t.stripes, JSON.stringify(t));
       const l0 = await lum(); await page.evaluate(async () => { const a = window.__app; a.runAuto(); await new Promise(r => setTimeout(r, 900)); await a.idle(); }); const l1 = await lum();
-      check('Auto keeps a scanned page\'s paper white and its range', l1.p90 >= l0.p90 - 3 && l1.p90 - l1.p10 >= l0.p90 - l0.p10 - 3, `p10 to p90 of the preview ${l0.p10}-${l0.p90} before, ${l1.p10}-${l1.p90} after Auto`);
+      check('Auto keeps a scanned page\'s paper white and its range' + sfx, l1.p90 >= l0.p90 - 3 && l1.p90 - l1.p10 >= l0.p90 - l0.p10 - 3, `p10 to p90 of the preview ${l0.p10}-${l0.p90} before, ${l1.p10}-${l1.p90} after Auto`);
       // the full range: the paper at white, the ink at black (the page's paper is 249 and its type 14 before)
-      check('Auto stretches a scanned page to the full range', l1.p90 >= 254 && l1.p02 <= 3, `paper (p90) ${l0.p90} to ${l1.p90}, ink (p2) ${l0.p02} to ${l1.p02}`);
+      check('Auto stretches a scanned page to the full range' + sfx, l1.p90 >= 254 && l1.p02 <= 3, `paper (p90) ${l0.p90} to ${l1.p90}, ink (p2) ${l0.p02} to ${l1.p02}`);
       await page.evaluate(() => window.__app.undo());
       // Fix it does the same for a print: no highlight recovery, vignette, masks or look on top
       await page.evaluate(async () => { const a = window.__app; await a.developShow(); await a.idle(); }); const l2 = await lum();
       const fx = await page.evaluate(() => { const P = window.__app.P; return { hist: window.__app.S.cur.hist.at(-1).label, look: P.look, vignette: P.vignette, highlights: P.highlights, shadows: P.shadows, masks: P.masks.length, descreen: P.descreen }; });
-      check('Fix it stretches a scanned page to the full range too, and descreens it', /^Fix it: full range/.test(fx.hist) && fx.descreen > 0 && fx.look === 'none' && !fx.vignette && !fx.highlights && !fx.shadows && !fx.masks && l2.p90 >= 254 && l2.p02 <= 3, JSON.stringify(fx) + `; paper ${l2.p90}, ink ${l2.p02}`);
+      check('Fix it stretches a scanned page to the full range too, and descreens it' + sfx, /^Fix it: full range/.test(fx.hist) && fx.descreen > 0 && fx.look === 'none' && !fx.vignette && !fx.highlights && !fx.shadows && !fx.masks && l2.p90 >= 254 && l2.p02 <= 3, JSON.stringify(fx) + `; paper ${l2.p90}, ink ${l2.p02}`);
       await page.evaluate(() => window.__app.undo());
       // descreen by hand: the screen of the picture (6 px) is found and its dots removed; the type and paper stay as they were
       x = await call('remove_halftone', { strength: 60 }); const jd = jp(x.t);
@@ -379,10 +391,10 @@ async function runSuite(name) {
         const fine = (px, [x0, y0, x1, y1]) => { let s = 0, n = 0; for (let y = y0 + 4; y < y1 - 4; y += 2) for (let x = x0 + 4; x < x1 - 4; x += 2) { let m = 0; for (let j = -3; j <= 3; j++) for (let i = -3; i <= 3; i++) m += px[((y + j) * w + x + i) * 4 + 1]; const d = px[(y * w + x) * 4 + 1] - m / 49; s += d * d; n++; } return Math.sqrt(s / n); };
         const diff = ([x0, y0, x1, y1]) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let c = 0; c < 3; c++) { const i = (y * w + x) * 4 + c; s += Math.abs(s1[i] - s0[i]); n++; } return s / n; };
         const ph = box([1100, 600, 1870, 1560]); return { before: +fine(s0, ph).toFixed(1), after: +fine(s1, ph).toFixed(1), type: +diff(box([100, 600, 900, 1650])).toFixed(3), headline: +diff(box([90, 90, 1910, 430])).toFixed(3) }; });
-      check('remove_halftone finds the screen of a scanned picture and removes its dots', !x.r.isError && jd.screen_found && Math.abs(jd.screen_pitch_px - 6) < 0.4 && dq.after < dq.before * 0.35, `pitch ${jd.screen_pitch_px} px, ${jd.screens} screen(s), ${jd.ms} ms at ${jd.size}; fine detail in the picture ${dq.before} to ${dq.after} levels rms`);
-      check('remove_halftone leaves the type beside it as it was', dq.type < 0.3 && dq.headline < 0.3, `mean change on the column of type ${dq.type}, on the headline ${dq.headline} levels`);
+      check('remove_halftone finds the screen of a scanned picture and removes its dots' + sfx, !x.r.isError && jd.screen_found && Math.abs(jd.screen_pitch_px - 6) < 0.4 && dq.after < dq.before * 0.35, `pitch ${jd.screen_pitch_px} px, ${jd.screens} screen(s), ${jd.ms} ms at ${jd.size}; fine detail in the picture ${dq.before} to ${dq.after} levels rms`);
+      check('remove_halftone leaves the type beside it as it was' + sfx, dq.type < 0.3 && dq.headline < 0.3, `mean change on the column of type ${dq.type}, on the headline ${dq.headline} levels`);
       x = await call('remove_halftone', { strength: 0 });
- }
+ } }
     x = await call('open_photo', { path: 'samples/' + SAMPLES[0] }); x = await call('remove_halftone', { strength: 60 });
     check('remove_halftone finds no screen in a photo and changes nothing', !x.r.isError && jp(x.t).screen_found === false, x.t.slice(0, 200));
     x = await call('remove_halftone', { strength: 0 });

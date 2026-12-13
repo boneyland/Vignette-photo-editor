@@ -104,6 +104,34 @@ for (const [name, make, pitch] of cases) {
     const { d, y0 } = cmp(q);
     check(`descreen in workers (${w} x ${h}), ${name}: the same as in one piece`, !err && d === 0, err ? String(err) : `largest difference ${d}` + (y0 >= 0 ? `, first off from row ${y0}` : '')); }
   setPool(null); }
+// a scan made smaller after scanning (for the web, an email, a phone): a 4 px screen at 1/2 down to 1/4 of the size, so
+// 2 px down to 1 px, at or past the sampling rate: the screen folds back over the picture as moiré. Made by an editor's
+// resize (Lanczos or bicubic, widened to the scale), a plain canvas draw (bilinear from the nearest 2 x 2) and nearest neighbour
+// (the worst: every dot edge kept, all folded back). The pattern: the difference from the picture resized without its
+// screen, less its own local mean (so a tone shift does not count)
+const kern = { lanczos: [3, x => { x = Math.abs(x); if (x < 1e-9) return 1; if (x >= 3) return 0; const p = Math.PI * x; return 3 * Math.sin(p) * Math.sin(p / 3) / (p * p); }],
+  bicubic: [2, x => { x = Math.abs(x); return x < 1 ? 1.5 * x ** 3 - 2.5 * x * x + 1 : x < 2 ? -0.5 * x ** 3 + 2.5 * x * x - 4 * x + 2 : 0; }],
+  bilinear: [1, x => Math.max(0, 1 - Math.abs(x))], nearest: [0.5, x => (x >= -0.5 && x < 0.5 ? 1 : 0)] };
+function resize(src, w, h, w2, h2, kind, wide) { const [sup, f] = kern[kind];
+  const pass = (s, n, m, lines, horiz) => { const sc = n / m, st = wide ? Math.max(1, sc) : 1, out = new Float32Array(m * lines * 3);
+    for (let o = 0; o < m; o++) { const c = (o + 0.5) * sc - 0.5, a = Math.ceil(c - sup * st), b = Math.floor(c + sup * st), ws = []; let t = 0;
+      for (let i = a; i <= b; i++) { const v = f((i - c) / st); ws.push(v); t += v; }
+      for (let l = 0; l < lines; l++) for (let ch = 0; ch < 3; ch++) { let v = 0; for (let i = a; i <= b; i++) { const ii = Math.min(n - 1, Math.max(0, i)); v += ws[i - a] * s[(horiz ? l * n + ii : ii * lines + l) * 3 + ch]; }
+        out[(horiz ? l * m + o : o * lines + l) * 3 + ch] = v / t; } }
+    return out; };
+  const s0 = new Float32Array(w * h * 3); for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) s0[i * 3 + c] = src[i * 4 + c];
+  const b = pass(pass(s0, w, w2, h, true), h, h2, w2, false), px = new Uint8ClampedArray(w2 * h2 * 4);
+  for (let i = 0; i < w2 * h2; i++) { for (let c = 0; c < 3; c++) px[i * 4 + c] = Math.round(b[i * 3 + c]); px[i * 4 + 3] = 255; } return px; }
+function pattern(px, tr, w, h) { const d = new Float32Array(w * h); for (let i = 0; i < w * h; i++) d[i] = px[i * 4 + 1] - tr[i * 4 + 1];
+  let s = 0, n = 0; for (let y = 10; y < h - 10; y += 2) for (let x = 10; x < w - 10; x += 2) { let m = 0; for (let j = -7; j <= 7; j++) for (let i = -7; i <= 7; i += 7) m += d[(y + j) * w + x + i]; const e = d[y * w + x] - m / 45; s += e * e; n++; } return Math.sqrt(s / n); }
+{ const BW = 2400, BH = 1800, big = scan(BW, BH, (x, y) => print(x, y, picture(x / BW, y / BH), 4, CMYK)), truth = scan(BW, BH, (x, y) => picture(x / BW, y / BH), 1, 0);
+  for (const [k, kind, wide, most] of [[0.5, 'lanczos', true, 0.3], [0.5, 'bicubic', true, 0.3], [0.5, 'nearest', false, 0.35], [0.4, 'bilinear', false, 0.45], [0.4, 'lanczos', true, 0.45], [0.3, 'nearest', false, 0.6], [0.25, 'bilinear', false, 0.6]]) {
+    const w = Math.round(BW * k), h = Math.round(BH * k), px = resize(big, BW, BH, w, h, kind, wide), tr = resize(truth, BW, BH, w, h, 'lanczos', true);
+    const name = `a 4 px screen resized to ${k} (${w} x ${h}, ${kind}${wide ? '' : ', no prefilter'})`, r = screenEst(px, w, h, false);
+    check(name + ': screen found', !!r, r ? `as ${r.pitch} px (folded), ${r.fund.length / 2} screen(s), tiles of ${r.N}` : 'none found');
+    if (!r) continue;
+    const o = px.slice(); descreenRows(o, w, h, 0, 0, h, r.N, r.peaks, r.fund, 0.6, f0(r)); const a = pattern(px, tr, w, h), b = pattern(o, tr, w, h);
+    check(name + ': moiré reduced', b < a * most, `pattern ${a.toFixed(1)} levels before, ${b.toFixed(1)} after (at most ${most * 100}% asked)`); } }
 const quiet = [
   ['a photo print (continuous tone, grain)', () => scan(W, H, (x, y) => picture(x / W, y / H), 1, 2.5)],
   ['a page of type', () => { lines.clear(); return scan(W, H, (x, y) => ink(x, y, 60, W - 60, 100, H - 60) ? TYPE : PAPER); }],
@@ -114,6 +142,10 @@ const quiet = [
 ];
 for (const [name, make, grid] of quiet) { const px = make(), t1 = performance.now(), r = screenEst(px, W, H, !!grid);
   check(name + ': no screen', !r, (r ? `taken for a screen of ${r.pitch} px` : 'none') + `, ${(performance.now() - t1).toFixed(0)} ms`); }
+// and the same, made smaller: a resize folds a fine texture back too, and a small copy is read in tiles of 128
+for (const [name, make] of quiet.slice(0, 5)) for (const [k, kind, wide] of [[0.5, 'nearest', false], [0.35, 'lanczos', true]]) {
+  const w = Math.round(W * k), h = Math.round(H * k), px = resize(make(), W, H, w, h, kind, wide), r = screenEst(px, w, h, false);
+  check(`${name}, resized to ${k} (${kind}): no screen`, !r, r ? `taken for a screen of ${r.pitch} px` : 'none'); }
 console.log(`\nspeed: ${(ms0 / (px0 / 1e6)).toFixed(0)} ms per megapixel on one core (the editor runs it in up to 4 workers)`);
 const failed = results.filter(x => !x).length;
 console.log(`${results.length - failed}/${results.length} passed`);
