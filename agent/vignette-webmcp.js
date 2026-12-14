@@ -77,6 +77,21 @@
       })
     });
     tools.push({
+      name: 'add_layer',
+      description: 'Adds a photo from the photos folder as an image layer over the current photo (a Photoshop-style layer: blend mode, opacity, placement and a mask), covering the frame. preset sets it up in one step: ' + A.layerPresets().map(p => p.id + ' (' + p.name + ': ' + p.tip + ')').join('; ') + '. Or give blend (' + A.layerBlends().join(', ') + '), opacity 0..100 and mask (none, subject, sky, linear, radial, luminance, color). Change it afterwards with update_layer, using the index this returns.',
+      inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Path relative to the photos folder, as list_photos gives it' }, preset: { type: 'string', enum: A.layerPresets().map(p => p.id) }, blend: { type: 'string', enum: A.layerBlends() }, opacity: { type: 'number' }, mask: { type: 'string', enum: ['none', 'subject', 'sky', 'linear', 'radial', 'luminance', 'color'] } }, required: ['path'] },
+      execute: serial(async ({ path, preset, blend, opacity, mask }) => {
+        try {
+          needPhoto();
+          if (typeof path !== 'string' || !path) throw new Error('path is required');
+          const r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root)); if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
+          const blob = await r.blob(), layer = await A.addLayer(new File([blob], path.split('/').pop(), { type: blob.type || '' }), { preset, blend, opacity, mask });
+          if (!layer) throw new Error('the editor could not add ' + path + ' as a layer');
+          return text({ added: path, layer });
+        } catch (e) { return fail(e); }
+      })
+    });
+    tools.push({
       name: 'stack_photos',
       description: 'Reduces noise by stacking several shots of the same scene: they are lined up on one of them (shift, rotation and scale, so handheld bursts work) and merged pixel by pixel, so random noise falls by about the square root of the number of shots (4 shots: half). The result is added as a new 16-bit photo and opened, ready to edit; the originals are not changed. paths: 2 to 16 photos from the photos folder, as list_photos gives them, all the same shape. method: robust (default: averages where the shots agree and keeps the reference where something moved, so no ghosts), median (removes things that pass through fewer than half of the shots, such as people; best with 5 or more) or mean (plain average, for a tripod and a still scene). reference: one of the paths to line up on and to take moving things from; omit to use the sharpest. Returns how each shot was lined up, which were left out and why, and the noise before and after.',
       inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 16 }, method: { type: 'string', enum: ['robust', 'median', 'mean'] }, reference: { type: 'string' } }, required: ['paths'] },

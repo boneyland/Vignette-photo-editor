@@ -982,3 +982,11 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #invite .ilab{margin:14px 0 6px}
   #invite .itile canvas{aspect-ratio:3/2}
 }
+
+/* Layers panel (js/layers.js): text on top, image layers, the photo at the bottom */
+.li.lay .lay-bl{font-style:normal;font-size:11px;color:var(--t4);white-space:nowrap}
+.li.lay .ib:disabled{opacity:.25!important;cursor:default}
+.li.lay.text .nm{font-style:italic}
+.li.lay.base{cursor:default;color:var(--t4)}
+.li.lay.base:hover{background:none;color:var(--t4)}
+#layer-edit select.lsel-s{min-width:0;flex:1}

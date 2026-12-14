@@ -916,7 +916,7 @@ function Engine(canvas, force) {
   // ---- pipeline targets ---------------------------------------------------
   E.pipe = function () { return { w: 0, h: 0, D: [], B: [], Uc: [] }; };
   E.freePipe = function (p) {
-    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin].forEach(freeTarget); freeTarget(p.LMl);
+    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LY0, p.LY1].forEach(freeTarget); freeTarget(p.LMl); p.LY0 = p.LY1 = null;
     [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget); p.S1 = p.S2 = null; if (!p.shared) p.D.forEach(freeTarget); p.B.forEach(freeTarget); p.Uc.forEach(freeTarget); (p.G || []).forEach(freeTarget);
     p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
   };
@@ -1099,12 +1099,14 @@ function Engine(canvas, force) {
       } else p.before = p.L0;
       // and encoded for display exactly as the finished frame is, so both sides are filtered (zoomed in or out) alike
       if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
+      // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
+      const g0 = u.layers && u.layers.length && !share ? window.VignetteLayers.passes(E, p, u, p.L0, MAXM) : p.L0;
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
         if (!p.L1) p.L1 = target(w, h, 'f');
-        use(progs.nr); bind(p.L1); U.t('uT', 0, p.L0.tex); U.v2('uPx', 1 / w, 1 / h); U.v2('uNR', u.nr[0], u.nr[1]); draw();
+        use(progs.nr); bind(p.L1); U.t('uT', 0, g0.tex); U.v2('uPx', 1 / w, 1 / h); U.v2('uNR', u.nr[0], u.nr[1]); draw();
         p.base = p.L1;
-      } else p.base = p.L0;
+      } else p.base = g0;
       if (u.deband > 0) {   // gradient banding: the rings reach about 1% to 4% of the frame's long edge
         if (!p.LDb) p.LDb = target(w, h, 'f');
         const a = u.deband, R = Math.max(3, (u.longPx || long) * (0.01 + 0.03 * a));
@@ -1583,7 +1585,8 @@ const DEF = {
   masks: [],
   spots: [],     // heal spots: {x, y, r, dx, dy, g} in source coordinates
   frame: { style: 'none', size: 5, color: '#f3efe6', aspect: 'fit', date: false, dateText: '' },
-  text: []       // text layers: {t, font, size, x, y, color, align}
+  text: [],      // text layers: {t, font, size, x, y, color, align, hide}
+  layers: []     // image layers, bottom to top (js/layers.js): {id, src, name, w, h, on, blend, opacity, x, y, scale, rot, flipH, exposure, contrast, saturation}
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
@@ -1891,7 +1894,7 @@ function buildUniforms(img, P, o) {
     else if (ty === 3) { u.MB.set([m.c[0], m.c[1], m.r[0], m.r[1]], k); u.MC.set([m.rot * Math.PI / 180, m.feather / 100, 0, 0], k); }
     else if (ty === 4) u.MB.set([m.lo / 100, m.hi / 100, 0.01 + m.smooth / 100 * 0.3, 0], k);
     else if (ty === 5) { u.MB.set([m.lab[0], m.lab[1], m.lab[2], 0], k); u.MC.set([0.03 + m.tol / 100 * 0.3, 0, 0, 0], k); }
-    const A = m.adj;
+    const A = m.layer != null ? ZERO_ADJ : m.adj;   // a layer's mask shapes the layer (js/layers.js), not the develop
     u.M1.set([A.exposure, A.contrast / 100, A.highlights / 100, A.shadows / 100], k);
     u.M2.set([A.temp / 100, A.tint / 100, A.saturation / 100, A.clarity / 100 * 0.8], k);
     u.M3.set([A.dehaze / 100, A.sharpen / 100 * 1.5, Math.max(0, A.blur || 0) / 100, (A.texture || 0) / 100], k);
@@ -1901,6 +1904,7 @@ function buildUniforms(img, P, o) {
   }
   const sp = P.spots || []; u.ns = Math.min(MAX_SPOTS, sp.length); u.SP = new Float32Array(MAX_SPOTS * 4); u.SS = new Float32Array(MAX_SPOTS * 4);
   for (let i = 0; i < u.ns; i++) { u.SP.set([sp[i].x, sp[i].y, sp[i].r, sp[i].c ? 1 : sp[i].g], i * 4); u.SS.set([sp[i].dx, sp[i].dy, sp[i].c ? 1 : 0, 0], i * 4); }
+  u.layers = GL && P.layers && P.layers.length ? window.VignetteLayers.uniforms(P.layers, P.masks, u.srcAspect, layerTex, m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
   u._e = e;
   return u;
 }
@@ -2253,6 +2257,7 @@ function subjectMask(img, o) {
   let cover = 0, ys = 0; for (let i = 0; i < n; i++) { cover += g[i]; ys += g[i] * Y[i]; }
   return { raster: upsampleMask(g, w, h), cover: cover / n, ym: cover > 0 ? ys / cover : 0.5 };
 }
+const ZERO_ADJ = { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 };
 const newAdj = () => ({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 });
 const MASK_TYPES = { brush: 'Brush', linear: 'Linear gradient', radial: 'Radial gradient', sky: 'Sky', subject: 'Subject', lum: 'Luminance range', color: 'Colour range' };
 let maskSeq = 1;
@@ -2282,13 +2287,13 @@ function b62dec(str) {
   } return new Uint8Array(out);
 }
 const rnd = v => Math.round(v * 1000) / 1000;
-function recipeDiff(P) { // only what differs from the defaults; painted masks are left out
-  const d = {};
+function recipeDiff(P) { // only what differs from the defaults; painted masks, image layers and their masks are left out (a link cannot carry the pictures)
+  const d = {}, lm = window.VignetteLayers.maskIndices(P.masks);
   for (const k in DEF) {
-    if (k === 'masks') continue;
+    if (k === 'masks' || k === 'layers') continue;
     if (JSON.stringify(P[k]) !== JSON.stringify(DEF[k])) d[k] = P[k];
   }
-  const ms = P.masks.filter(m => m.type !== 'brush').map(m => { const c = JSON.parse(JSON.stringify(m, (k, v) => k === 'raster' ? undefined : typeof v === 'number' ? rnd(v) : v)); delete c.id; return c; });
+  const ms = P.masks.filter((m, i) => m.type !== 'brush' && !lm.has(i)).map(m => { const c = JSON.parse(JSON.stringify(m, (k, v) => k === 'raster' ? undefined : typeof v === 'number' ? rnd(v) : v)); delete c.id; return c; });
   if (ms.length) d.masks = ms;
   return JSON.parse(JSON.stringify(d, (k, v) => typeof v === 'number' ? rnd(v) : v));
 }
@@ -2318,7 +2323,8 @@ function sanitizeRecipe(d, base) {
     if (FRAME_STYLES.some(x => x[0] === f.style)) F.style = f.style; F.size = num(f.size, 0, 30, F.size);
     if (typeof f.color === 'string' && /^#[0-9a-f]{6}$/i.test(f.color)) F.color = f.color.toLowerCase();
     if (FRAME_ASPECTS.some(x => x[0] === f.aspect)) F.aspect = f.aspect; F.date = !!f.date; if (typeof f.dateText === 'string') F.dateText = f.dateText.replace(/[^0-9 '.\/-]/g, '').slice(0, 12); }
-  if (Array.isArray(d.text)) P.text = d.text.slice(0, 4).filter(t => t && typeof t === 'object' && typeof t.t === 'string').map(t => ({ t: t.t.slice(0, 80), font: TEXT_FONTS.some(f => f[0] === t.font) ? t.font : 'sans', size: num(t.size, 2, 30, 7), x: num(t.x, 0, 1, 0.5), y: num(t.y, 0, 1, 0.85), color: typeof t.color === 'string' && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color.toLowerCase() : '#ffffff', align: ['left', 'center', 'right'].includes(t.align) ? t.align : 'center', ls: num(t.ls, 0, 0.6, 0), up: !!t.up }));
+  if (Array.isArray(d.text)) P.text = d.text.slice(0, 4).filter(t => t && typeof t === 'object' && typeof t.t === 'string').map(t => ({ t: t.t.slice(0, 80), font: TEXT_FONTS.some(f => f[0] === t.font) ? t.font : 'sans', size: num(t.size, 2, 30, 7), x: num(t.x, 0, 1, 0.5), y: num(t.y, 0, 1, 0.85), color: typeof t.color === 'string' && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color.toLowerCase() : '#ffffff', align: ['left', 'center', 'right'].includes(t.align) ? t.align : 'center', ls: num(t.ls, 0, 0.6, 0), up: !!t.up, ...(t.hide ? { hide: true } : {}) }));
+  if (Array.isArray(d.layers)) P.layers = window.VignetteLayers.sanitize(d.layers);
   if (Array.isArray(d.masks)) { P.masks = []; for (const s of d.masks.slice(0, MAXM)) { const m = sanitizeMask(s); if (m) P.masks.push(m); } }
   return P;
 }
@@ -2328,6 +2334,7 @@ function sanitizeMask(s) {
   const pt = (p, def) => Array.isArray(p) ? [num(p[0], -1, 2, def[0]), num(p[1], -1, 2, def[1])] : def;
   const m = newMask(s.type);
   if (typeof s.name === 'string') m.name = s.name.slice(0, 40);
+  if (Number.isInteger(s.layer) && s.layer > 0) m.layer = s.layer;   // this mask shapes an image layer, not adjustments
   m.on = s.on !== false; m.invert = !!s.invert; m.opacity = num(s.opacity, 0, 100, 100); if (s.touch) m.touch = true; if (['add', 'sub', 'int'].includes(s.op)) m.op = s.op;
   if (m.type === 'linear') { m.p0 = pt(s.p0, m.p0); m.p1 = pt(s.p1, m.p1); }
   if (m.type === 'radial') { m.c = pt(s.c, m.c); m.r = Array.isArray(s.r) ? [num(s.r[0], 0.01, 3, 0.3), num(s.r[1], 0.01, 3, 0.3)] : m.r; m.rot = num(s.rot, -180, 180, 0); m.feather = num(s.feather, 0, 100, 55); }
@@ -2339,7 +2346,7 @@ function sanitizeMask(s) {
 }
 function decodeRecipe(str) { try { return JSON.parse(new TextDecoder().decode(b62dec(str))); } catch (e) { return null; } }
 // what "copy settings" carries: the look of the picture, not its framing or painted masks
-const DEVELOP_KEYS = Object.keys(DEF).filter(k => k !== 'geo' && k !== 'masks' && k !== 'spots' && k !== 'frame' && k !== 'text');
+const DEVELOP_KEYS = Object.keys(DEF).filter(k => k !== 'geo' && k !== 'masks' && k !== 'spots' && k !== 'frame' && k !== 'text' && k !== 'layers');
 const FRAME_STYLES = [['none', 'None'], ['white', 'White'], ['black', 'Black'], ['color', 'Colour'], ['film', 'Strip'], ['instant', 'Instant'], ['rounded', 'Rounded'], ['ticket', 'Ticket'], ['scrap', 'Scrapbook'], ['gallery', 'Gallery']];
 const FRAME_ASPECTS = [['fit', 'Fit'], ['1:1', '1:1'], ['4:5', '4:5'], ['9:16', '9:16'], ['3:2', '3:2']];
 const TEXT_FONTS = [['sans', 'Grotesk', '600 {s}px "Inter", "Helvetica Neue", Arial, sans-serif'], ['serif', 'Didone', 'italic 400 {s}px "Playfair Display", "Didot", "Bodoni 72", Georgia, serif'],
@@ -2672,7 +2679,7 @@ function selectImage(img) {
   syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
   if (img.fresh) { img.fresh = false; lightUp(); }
-  S.scrub = null; S.textSel = -1; store.set('lastPhoto', img.dbid || null); if (S.cull) syncCullBadge();
+  S.scrub = null; S.textSel = -1; S.layerSel = null; store.set('lastPhoto', img.dbid || null); if (S.cull) syncCullBadge();
   ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) showAsk(true);
 }
 
@@ -3255,7 +3262,7 @@ const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
 const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
   'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
 function devIdentity(p, e) {
-  return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && p.hsl.every(b => !b[0] && !b[1] && !b[2])
+  return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && !(p.layers || []).some(l => l.on) && p.hsl.every(b => !b[0] && !b[1] && !b[2])
     && ['sh', 'mid', 'hi'].every(k => !p.grade[k][1] && !p.grade[k][2]) && ['rgb', 'r', 'g', 'b'].every(k => JSON.stringify(p.curve[k]) === '[[0,0],[1,1]]');
 }
 function renderWith(pipe, img, p, w, h, stage, o) {
@@ -3265,6 +3272,13 @@ function renderWith(pipe, img, p, w, h, stage, o) {
   E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
 }
 let lastPipeKey = '', snapKey = '', snapSeq = 0;
+// what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
+const rasterIds = new WeakMap(); let rasterSeq = 0, stampGen = 0, layerMaskKey = '';
+const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
+function layerMaskState(p) {
+  if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = window.VignetteLayers.maskIndices(p.masks); if (!ix.size) return '';
+  return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), stampGen]);
+}
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
 function cmpSnapP() {
   const c = S.cmpSnap, I = S.cur;
@@ -3288,6 +3302,7 @@ function renderMain(stage) {
   if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, P.geo]);
     if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); lutKey = ''; snapKey = sk; stage = 0; } }
   syncMasks(img, P);
+  { const lk = layerMaskState(P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
   const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub, pa = sc ? Object.assign({}, P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : P;
   renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
@@ -4886,8 +4901,8 @@ function renderStrip() {
 
 // ---- tabs and layout -------------------------------------------------------------------------------------------
 const LTABS = [['looks', 'Looks'], ['presets', 'Presets'], ['history', 'History'], ['snaps', 'Snapshots']];
-const RTABS = [['develop', 'Develop'], ['masks', 'Masks'], ['geo', 'Crop'], ['frame', 'Frame']];
-const MTABS = ['strip', 'looks', 'light', 'hdr', 'color', 'curve', 'hsl', 'grade', 'detail', 'lens', 'fx', 'masks', 'geo', 'frame', 'presets', 'history', 'snaps'];
+const RTABS = [['develop', 'Develop'], ['masks', 'Masks'], ['layers', 'Layers'], ['geo', 'Crop'], ['frame', 'Frame']];
+const MTABS = ['strip', 'looks', 'light', 'hdr', 'color', 'curve', 'hsl', 'grade', 'detail', 'lens', 'fx', 'masks', 'layers', 'geo', 'frame', 'presets', 'history', 'snaps'];
 let ltab = store.get('ltab', 'looks'), rtab = 'develop', mtab = 'looks';
 function buildTabs() {
   const mk = (host, tabs, get, set) => { tabs.forEach(([id, name]) => { const b = el('button', 'tab', name); b.type = 'button'; b.dataset.tab = id; b.onclick = () => set(id); host.appendChild(b); }); };
@@ -4917,7 +4932,8 @@ function buildDrawerHandle(mt) {
 }
 function tabTool(id) {
   if (id === 'geo' && S.tool !== 'crop') setTool('crop'); else if (id === 'frame' && S.tool !== 'frame') setTool('frame', true);
-  else if ((id !== 'geo' && S.tool === 'crop') || (id !== 'frame' && S.tool === 'frame')) setTool('view');
+  else if (id === 'layers' && S.tool !== 'layer' && GL) setTool('layer', true);
+  else if ((id !== 'geo' && S.tool === 'crop') || (id !== 'frame' && S.tool === 'frame') || (id !== 'layers' && S.tool === 'layer')) setTool('view');
 }
 function setRightTab(id) { rtab = id; layout(); tabTool(id); }
 function setMobileTab(id) {
@@ -5465,6 +5481,7 @@ const fontFor = (t, px) => (TEXT_FONTS.find(f => f[0] === t.font) || TEXT_FONTS[
 function paintText(x, o, P, hitOut) {
   const sh = Math.min(o[2], o[3]);
   P.text.forEach((t, i) => {
+    if (t.hide) return;   // hidden in the Layers panel
     const px = t.size / 100 * sh; x.save(); x.font = fontFor(t, px); x.textAlign = t.align; x.textBaseline = 'middle'; if (t.ls && 'letterSpacing' in x) x.letterSpacing = (t.ls * px).toFixed(1) + 'px';
     const X = o[0] + t.x * o[2], Y = o[1] + t.y * o[3]; const lines = (t.up ? String(t.t).toUpperCase() : String(t.t)).split('\n'); let wmax = 0; for (const l of lines) wmax = Math.max(wmax, x.measureText(l).width);
     if (wmax > o[2] * 0.92) { const k = o[2] * 0.92 / wmax; wmax *= k; x.font = fontFor(t, px * k); if (t.ls && 'letterSpacing' in x) x.letterSpacing = (t.ls * px * k).toFixed(1) + 'px'; }
@@ -5636,7 +5653,7 @@ const isRaster = m => m && (m.type === 'brush' || m.type === 'sky' || m.type ===
 const TOOL_HINT = {
   crop: 'Drag the corners to crop. Use the sliders to straighten.', wb: 'Click something that should be neutral grey', pick: 'Click the colour you want to select',
   brush: coarse ? 'Paint with one finger, pinch to zoom' : 'Paint the area to adjust. [ and ] change the size, Alt erases.', linear: 'Drag to place the gradient', radial: 'Drag to draw the ellipse', heal: coarse ? 'Tap a spot to heal it. Drag a spot or its dashed source to move it; tap a spot to remove it.' : 'Click a spot to heal it. Drag a spot or its dashed source to move it; click a spot to remove it. Clone copies without blending.',
-  target: 'Drag on the photo. Tone: up and down for light, sideways for warmth. Colour: sideways for hue, up and down for saturation.', paint: 'Paint light or shadow onto the photo. A pen’s pressure sets the strength.', frame: 'Drag text to move it', object: 'Tap an object to select it: the selection grows out to its edges'
+  target: 'Drag on the photo. Tone: up and down for light, sideways for warmth. Colour: sideways for hue, up and down for saturation.', paint: 'Paint light or shadow onto the photo. A pen’s pressure sets the strength.', frame: 'Drag text to move it', layer: 'Drag the layer to move it, a corner to scale it, the round handle to turn it (Shift snaps)', object: 'Tap an object to select it: the selection grows out to its edges'
 };
 function setTool(t, quiet) {
   if (S.tool === t) return; const prev = S.tool;
@@ -5745,10 +5762,202 @@ function buildMasks() {
     if (!m) return;
     for (const t in optWrap) optWrap[t].hidden = m.type !== t;
     const si = P.masks.indexOf(m), comp = si > 0 && !!m.op; opRow.hidden = si <= 0; adjWrap.hidden = comp; compNote.hidden = !comp; if (comp) { let h = si; while (h > 0 && P.masks[h].op) h--; compNote.textContent = 'This shape ' + ({ add: 'adds to', sub: 'is cut out of', int: 'intersects' })[m.op] + ' “' + P.masks[h].name + '”. Its adjustments are set there.'; }
+    if (m.layer != null) { const L = P.layers.find(l => l.id === m.layer); adjWrap.hidden = true; compNote.hidden = false; compNote.textContent = 'This mask shapes the image layer “' + (L ? L.name : 'gone') + '”: the layer shows where the mask is. Set the layer itself in Layers.'; }
     bw.hidden = m.type !== 'brush'; cPaint.hidden = cErase.hidden = m.type !== 'brush'; cPick.hidden = m.type !== 'color'; cRe.hidden = !(m.type === 'sky' || m.type === 'subject'); cEdit.hidden = !(m.type === 'linear' || m.type === 'radial');
   }
   syncers.unshift(sync);
   buildMaskEdge(ed);
+}
+
+// ============================================================================
+// Image layers: pictures over the photo with blend modes, opacity, placement and a mask (see js/layers.js). The
+// originals are kept in the library's blob store; the recipe holds only their keys, so undo, snapshots and the library
+// carry layers like any other setting.
+// ============================================================================
+const VL = window.VignetteLayers;
+const LAYER_MAX = Math.min(SRC_MAX, 3072);   // a layer's working size (long edge); kept smaller than a photo to spare GPU memory
+const layerTexes = new Map();   // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
+function layerTex(L) { const e = layerTexes.get(L.src); if (e && e.src) { e.t = performance.now(); return e.src; } if (!e) loadLayer(L.src); return null; }
+function loadLayer(key) {
+  const had = layerTexes.get(key); if (had) return had.loading || Promise.resolve();
+  const ent = {}; layerTexes.set(key, ent);
+  ent.loading = (async () => {
+    try { const blob = await dbGet('blobs', key); if (!blob) ent.missing = true; else ent.src = await layerSource(blob); }
+    catch (e) { console.warn('layer', e); ent.missing = true; }
+    ent.loading = null;
+    if (ent.src) { ent.t = performance.now(); trimLayerTex(); invalidate(0); if (S.cur) queueThumb(S.cur); syncAll(); }
+  })();
+  return ent.loading;
+}
+async function layerSource(blob) {
+  if (!GL) throw new Error('needs WebGL2');
+  const dec = await decodeOriginal(blob, LAYER_MAX), fsrc = sourceOfDecoded(dec, LAYER_MAX);
+  if (fsrc) { if (dec.bmp && dec.bmp.close) dec.bmp.close(); return fsrc.src; }
+  const bmp = dec.bmp; let w = bmp.width, h = bmp.height, src = bmp;
+  if (Math.max(w, h) > LAYER_MAX) { src = smallCanvas(bmp, w, h, LAYER_MAX); w = src.width; h = src.height; }
+  const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close(); return t;
+}
+// at most eight decoded layers stay on the GPU; the least recently drawn that the open photo does not use go first
+function trimLayerTex() {
+  const used = new Set(S.cur ? S.cur.P.layers.map(l => l.src) : []), ready = [...layerTexes].filter(([k, e]) => e.src && !used.has(k)).sort((a, b) => a[1].t - b[1].t);
+  let n = [...layerTexes.values()].filter(e => e.src).length;
+  for (const [k, e] of ready) { if (n <= 8) break; E.freeTex(e.src.tex); layerTexes.delete(k); n--; }
+}
+async function layersReady(p) { await Promise.all((p.layers || []).filter(l => l.on).map(l => { layerTex(l); const e = layerTexes.get(l.src); return e && e.loading; })); }
+const selLayer = () => P.layers.find(l => l.id === S.layerSel) || P.layers[P.layers.length - 1] || null;
+const layerName = n => String(n || 'Layer').replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Layer';
+// a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
+async function addLayer(file, o) {
+  o = o || {};
+  if (!GL) { toast('Layers need WebGL2, which this browser does not have'); return null; }
+  if (!S.cur) return null;
+  if (P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' image layers'); return null; }
+  const name = layerName(o.name || file.name);
+  busy(true, 'Adding ' + name, 0.4);
+  let src;
+  try { src = await layerSource(file); } catch (e) { console.warn(e); busy(false); toast('Could not read ' + (file.name || 'that picture')); return null; }
+  const key = 'layer:' + uid(); await dbPut('blobs', file, key); layerTexes.set(key, { src, t: performance.now() }); busy(false);
+  const L = VL.make({ id: Math.max(0, ...P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
+  P.layers.push(L); S.layerSel = L.id;
+  if (o.preset) applyLayerPreset(L, o.preset);
+  if (o.blend && VL.BLENDS.some(b => b[0] === o.blend)) L.blend = o.blend;
+  if (o.opacity != null && Number.isFinite(+o.opacity)) L.opacity = clamp(+o.opacity, 0, 100);
+  if (o.mask) setLayerMask(L, o.mask);
+  trimLayerTex(); syncAll(); invalidate(0); commit('Add layer: ' + L.name + (o.preset ? ' (' + (VL.PRESETS.find(p => p.id === o.preset) || {}).name + ')' : ''));
+  if (rtab !== 'layers' && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
+  return L;
+}
+function layerMaskHead(L) { return P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op)); }
+function layerMaskEnd(h) { let e = h + 1; while (e < P.masks.length && P.masks[e].op) e++; return e; }
+function dropLayerMask(L) { const h = layerMaskHead(L); if (h < 0) return; P.masks.splice(h, layerMaskEnd(h) - h); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); }
+const LAYER_MASKS = [['none', 'No mask'], ['subject', 'Subject'], ['sky', 'Sky'], ['brush', 'Brush'], ['linear', 'Linear gradient'], ['radial', 'Radial gradient'], ['lum', 'Luminance range'], ['color', 'Colour range']];
+// give a layer a new mask of one of the mask types (its old one goes); returns the mask, true for none, or null
+function setLayerMask(L, type) {
+  type = ({ luminance: 'lum', colour: 'color' })[type] || type;
+  if (type === 'none') { dropLayerMask(L); return true; }
+  if (!MASK_TYPES[type]) return null;
+  const h = layerMaskHead(L), room = MAXM - P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
+  if (room < 1) { toast('A photo can carry ' + MAXM + ' masks. Delete one to give this layer a mask.'); return null; }
+  let m;
+  if (type === 'sky' || type === 'subject') {
+    const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
+    if (r.cover < 0.01) { toast(type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo'); return null; }
+    m = newMask(type, { raster: r.raster });
+  } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
+  else m = newMask(type);
+  if (type === 'radial') m.c = [clamp(L.x, 0.05, 0.95), clamp(L.y, 0.05, 0.95)];
+  dropLayerMask(L);
+  m.layer = L.id; m.name = ('Layer mask: ' + L.name).slice(0, 40);
+  P.masks.push(m); S.sel = P.masks.length - 1;
+  return m;
+}
+function applyLayerPreset(L, id) {
+  const pr = VL.PRESETS.find(p => p.id === id); if (!pr) return false;
+  L.blend = pr.blend; L.opacity = pr.opacity; L.exposure = pr.exposure || 0; L.contrast = pr.contrast || 0; L.saturation = pr.saturation || 0; L.on = true;
+  if (pr.mask) setLayerMask(L, pr.mask);
+  return true;
+}
+function moveLayer(L, to) { const i = P.layers.indexOf(L), j = clamp(to, 0, P.layers.length - 1); if (i < 0 || i === j) return false; P.layers.splice(i, 1); P.layers.splice(j, 0, L); return true; }
+function removeLayer(L) { const i = P.layers.indexOf(L); if (i < 0) return; dropLayerMask(L); P.layers.splice(i, 1); if (S.layerSel === L.id) S.layerSel = null; }
+const layerAspect = () => S.cur.w / S.cur.h;
+function buildLayers() {
+  const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
+  const ch = (id, label, ic, fn) => { const c = el('button', 'chip'); c.type = 'button'; c.id = id; if (ic) c.appendChild(icon(ic)); c.appendChild(el('span', null, label)); c.onclick = fn; return c; };
+  const top = el('div', 'row'); top.style.cssText = 'flex-wrap:wrap;gap:6px';
+  top.append(ch('layer-add', 'Add image…', 'plus', () => pickFile(f => addLayer(f))),
+    ch('layer-double', 'Double exposure…', 'layers', () => { const L = selLayer(); if (L) { if (applyLayerPreset(L, 'double')) { syncAll(); invalidate(0); commit('Layer preset: Double exposure'); } } else pickFile(f => addLayer(f, { preset: 'double' })); }));
+  b.appendChild(top);
+  const list = el('div', 'list'); list.id = 'layer-list'; list.style.marginTop = '10px'; b.appendChild(list);
+  const ed = el('div'); ed.id = 'layer-edit'; b.appendChild(ed);
+  b.appendChild(el('p', 'note', 'Layers sit over the photo, under the text. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. Develop settings, looks and masks apply to the whole picture; Before shows the photo alone.'));
+  const set = (k, inv) => v => { const L = selLayer(); if (!L) return; L[k] = v; invalidate(inv == null ? 0 : inv); };
+  const lsl = (k, label, min, max, def, step, dec) => slider({ id: 'layer-' + k, label, name: 'Layer ' + label.toLowerCase(), min, max, def, step, dec, get: () => selLayer() ? selLayer()[k] : def, set: set(k) });
+  const row = (label, c) => { const r = el('div', 'frow sm'); r.append(el('span', null, label), c); ed.appendChild(r); return r; };
+  const bl = el('select', 'lsel-s'); bl.id = 'layer-blend'; bl.setAttribute('aria-label', 'Blend mode'); VL.BLENDS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; bl.appendChild(o); });
+  bl.onchange = () => { const L = selLayer(); if (!L) return; L.blend = bl.value; invalidate(0); commit('Layer blend: ' + bl.selectedOptions[0].textContent); };
+  row('Blend', bl);
+  ed.appendChild(lsl('opacity', 'Opacity', 0, 100, 100));
+  ed.appendChild(sub('Placement'));
+  ed.appendChild(slider({ id: 'layer-scale', label: 'Scale', name: 'Layer scale', min: 5, max: 400, def: 100, get: () => selLayer() ? Math.round(selLayer().scale * 100) : 100, set: v => { const L = selLayer(); if (L) { L.scale = v / 100; invalidate(0); } } }));
+  ed.appendChild(lsl('rot', 'Rotation', -180, 180, 0, 0.5, 1));
+  const pr = el('div', 'row'); pr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
+  const place = (label, f) => { const L = selLayer(); if (!L) return; f(L); syncAll(); invalidate(0); commit('Layer: ' + label); };
+  pr.append(ch('layer-fill', 'Fill', 'fit', () => place('fill', L => { L.scale = 1; L.x = 0.5; L.y = 0.5; L.rot = 0; })),
+    ch('layer-fit', 'Fit inside', 'one', () => place('fit inside', L => { L.scale = VL.fitScale(L, layerAspect()); L.x = 0.5; L.y = 0.5; L.rot = 0; })),
+    ch('layer-flip', 'Flip', 'fliph', () => place('flip', L => { L.flipH = !L.flipH; })));
+  ed.appendChild(pr);
+  ed.appendChild(sub('Tone of the layer'));
+  ed.appendChild(lsl('exposure', 'Exposure', -3, 3, 0, 0.01, 2)); ed.appendChild(lsl('contrast', 'Contrast', -100, 100, 0)); ed.appendChild(lsl('saturation', 'Saturation', -100, 100, 0));
+  ed.appendChild(sub('Mask'));
+  const mk = el('select', 'lsel-s'); mk.id = 'layer-mask'; mk.setAttribute('aria-label', 'Layer mask'); LAYER_MASKS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; mk.appendChild(o); });
+  mk.onchange = () => { const L = selLayer(); if (!L) return; const m = setLayerMask(L, mk.value); if (!m) { syncAll(); return; } S.overlay = mk.value !== 'none'; syncAll(); invalidate(0); commit(mk.value === 'none' ? 'Layer mask removed' : 'Layer mask: ' + mk.selectedOptions[0].textContent);
+    if (mk.value === 'brush') { setTool('brush'); hint('Paint where the layer should show. Alt erases.', 4200); } };
+  row('Shape', mk);
+  const mr = el('div', 'row'); mr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
+  const lmask = () => { const L = selLayer(), h = L ? layerMaskHead(L) : -1; return h >= 0 ? P.masks[h] : null; };
+  const cInv = ch('layer-mask-invert', 'Invert', 'invert', () => { const m = lmask(); if (!m) return; m.invert = !m.invert; syncAll(); invalidate(0); commit('Layer mask ' + (m.invert ? 'inverted' : 'not inverted')); });
+  const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => { const m = lmask(); if (!m) return; S.sel = P.masks.indexOf(m); setTool(S.tool === 'brush' ? 'layer' : 'brush'); });
+  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = P.masks.indexOf(m); S.overlay = true; if (isPhone()) setMobileTab('masks'); else setRightTab('masks'); syncAll(); invalidate(1); });
+  mr.append(cInv, cPaint, cEdit); ed.appendChild(mr);
+  ed.appendChild(sub('Presets'));
+  const ps = el('div', 'row'); ps.style.cssText = 'flex-wrap:wrap;gap:6px';
+  for (const p of VL.PRESETS) { const c = ch('layer-preset-' + p.id, p.name, null, () => { const L = selLayer(); if (L && applyLayerPreset(L, p.id)) { syncAll(); invalidate(0); commit('Layer preset: ' + p.name); } }); c.title = p.tip; ps.appendChild(c); }
+  ed.appendChild(ps);
+  const rowOf = (cls, ic, name, on) => { const li = el('div', 'li ' + cls + (on ? ' on' : '')), sw = el('span', 'sw'); sw.appendChild(icon(ic)); li.append(sw, el('span', 'nm', name)); return li; };
+  function sync() {
+    list.textContent = '';
+    P.text.map((t, i) => [t, i]).reverse().forEach(([t, i]) => {
+      const li = rowOf('lay text', 'text', String(t.t).split('\n')[0].slice(0, 40) || 'Text', false); li.title = 'Text layer: edit it in Frame';
+      li.appendChild(ibtn(t.hide ? 'eyeoff' : 'eye', t.hide ? 'Show text' : 'Hide text', () => { if (t.hide) delete t.hide; else t.hide = true; syncAll(); schedule(); commit('Text ' + (t.hide ? 'hidden' : 'shown')); }));
+      li.onclick = () => { S.textSel = i; S.fsub = 'text'; if (isPhone()) setMobileTab('frame'); else setRightTab('frame'); syncAll(); schedule(); };
+      list.appendChild(li);
+    });
+    const sl = selLayer();
+    P.layers.map((L, i) => [L, i]).reverse().forEach(([L, i]) => {
+      const e = layerTexes.get(L.src), li = rowOf('lay img', 'layers', L.name + (e && e.missing ? ' (missing)' : ''), L === sl);
+      li.dataset.layer = L.id;
+      const bn = el('em', 'lay-bl', (VL.BLENDS.find(b => b[0] === L.blend) || [0, ''])[1] + (L.opacity < 100 ? ' ' + Math.round(L.opacity) + '%' : '')); li.appendChild(bn);
+      const mv = (d, tip) => { const bt = el('button', 'ib', d > 0 ? '↑' : '↓'); bt.type = 'button'; bt.title = tip; bt.setAttribute('aria-label', tip); bt.disabled = d > 0 ? i === P.layers.length - 1 : i === 0; bt.onclick = ev => { ev.stopPropagation(); if (moveLayer(L, i + d)) { syncAll(); invalidate(0); commit('Layer ' + (d > 0 ? 'up' : 'down') + ': ' + L.name); } }; return bt; };
+      li.append(mv(1, 'Move layer up'), mv(-1, 'Move layer down'));
+      li.appendChild(ibtn(L.on ? 'eye' : 'eyeoff', L.on ? 'Hide layer' : 'Show layer', () => { L.on = !L.on; syncAll(); invalidate(0); commit('Layer ' + (L.on ? 'shown' : 'hidden') + ': ' + L.name); }));
+      li.appendChild(ibtn('trash', 'Delete layer', () => { removeLayer(L); syncAll(); invalidate(0); commit('Delete layer: ' + L.name); }));
+      li.onclick = () => { if (S.layerSel !== L.id) { S.layerSel = L.id; syncAll(); schedule(); } if (S.tool !== 'layer' && S.tool !== 'brush') setTool('layer', true); };
+      list.appendChild(li);
+    });
+    list.appendChild(rowOf('lay base', 'open', S.cur ? S.cur.name + ' (photo)' : 'Photo', false));
+    ed.hidden = !sl; if (!sl) return;
+    bl.value = sl.blend; const m = lmask(); mk.value = m ? m.type : 'none';
+    cInv.hidden = cEdit.hidden = !m; cPaint.hidden = !m || m.type !== 'brush'; cInv.classList.toggle('on', !!(m && m.invert)); cPaint.classList.toggle('on', S.tool === 'brush');
+  }
+  syncers.unshift(sync);
+}
+// ---- on the photo: the selected layer's box, dragged to move, scaled from a corner, turned from the round handle ----
+function layerBox(L) {
+  const A = layerAspect(), c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => src2scr(VL.toSrc(L, A, L.flipH ? 1 - u : u, v)));
+  const ctr = src2scr([L.x, L.y]), tm = src2scr(VL.toSrc(L, A, 0.5, 0)), d = [tm[0] - ctr[0], tm[1] - ctr[1]], n = Math.hypot(d[0], d[1]) || 1;
+  return { c, ctr, tm, rh: [tm[0] + d[0] / n * 26, tm[1] + d[1] / n * 26] };
+}
+function layerDown(x, y) {
+  const L = selLayer(); if (!L || !L.on) return null; const bx = layerBox(L), R = coarse ? 22 : 11, near = p => Math.hypot(p[0] - x, p[1] - y) < R;
+  const l0 = { x: L.x, y: L.y, scale: L.scale, rot: L.rot }, s0 = scr2src(x, y), A = layerAspect();
+  if (near(bx.rh)) return { kind: 'layer', h: 'rot', L, l0, a0: Math.atan2(y - bx.ctr[1], x - bx.ctr[0]), ctr: bx.ctr };
+  if (bx.c.some(near)) return { kind: 'layer', h: 'scale', L, l0, d0: Math.hypot((s0[0] - L.x) * A, s0[1] - L.y) };
+  let inside = false; for (let i = 0, j = 3; i < 4; j = i++) { const a = bx.c[i], b = bx.c[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside; }
+  return inside ? { kind: 'layer', h: 'move', L, l0, s0 } : null;
+}
+function layerMove(g, x, y, e) {
+  const L = g.L, s = scr2src(x, y), A = layerAspect(); g.moved = true;
+  if (g.h === 'move') { L.x = clamp(g.l0.x + s[0] - g.s0[0], -1, 2); L.y = clamp(g.l0.y + s[1] - g.s0[1], -1, 2); }
+  else if (g.h === 'scale') L.scale = clamp(g.l0.scale * Math.hypot((s[0] - L.x) * A, s[1] - L.y) / Math.max(1e-4, g.d0), 0.05, 8);
+  else { let r = g.l0.rot + (Math.atan2(y - g.ctr[1], x - g.ctr[0]) - g.a0) * 180 / Math.PI; r = ((r + 540) % 360) - 180; if (e && e.shiftKey) r = Math.round(r / 15) * 15; L.rot = Math.round(r * 10) / 10; }
+  syncAll(); invalidate(0);
+}
+function drawLayerBox(x) {
+  const L = selLayer(); if (!L || !L.on || !S.cur) return; const bx = layerBox(L);
+  for (const [col, lw] of [['rgba(0,0,0,.55)', 3], ['#fff', 1]]) { x.strokeStyle = col; x.lineWidth = lw; x.beginPath(); bx.c.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.moveTo(bx.tm[0], bx.tm[1]); x.lineTo(bx.rh[0], bx.rh[1]); x.stroke(); }
+  x.fillStyle = '#fff'; x.strokeStyle = 'rgba(0,0,0,.7)'; x.lineWidth = 1.5;
+  for (const p of bx.c) { x.beginPath(); x.rect(p[0] - 4.5, p[1] - 4.5, 9, 9); x.fill(); x.stroke(); }
+  x.beginPath(); x.arc(bx.rh[0], bx.rh[1], 5.5, 0, 7); x.fill(); x.stroke(); x.lineWidth = 1;
 }
 
 // ---- geometry panel ---------------------------------------------------------------------------
@@ -5808,6 +6017,7 @@ const zoom100 = (cx, cy) => setZoom(1 / DPR(), cx, cy, true);
 // ---- brush ---------------------------------------------------------------------------------------------
 function brushRadiusSrc() { return S.brush.size / 100 * Math.max(S.cur.w, S.cur.h) * 0.25; }
 function stamp(m, layer, s) {
+  stampGen++;
   const img = S.cur, rp = brushRadiusSrc(), rx = rp / img.w * MASK_RES, ry = rp / img.h * MASK_RES, cx = s[0] * MASK_RES, cy = s[1] * MASK_RES;
   const x0 = clamp(Math.floor(cx - rx - 1), 0, MASK_RES - 1), x1 = clamp(Math.ceil(cx + rx + 1), 0, MASK_RES - 1), y0 = clamp(Math.floor(cy - ry - 1), 0, MASK_RES - 1), y1 = clamp(Math.ceil(cy + ry + 1), 0, MASK_RES - 1);
   if (x1 < x0 || y1 < y0 || cx < -rx || cy < -ry || cx > MASK_RES + rx || cy > MASK_RES + ry) return;
@@ -6011,6 +6221,7 @@ function drawOverlay() {
       dot(h.c, true); dot(h.x0); dot(h.x1); dot(h.y0); dot(h.y1);
     }
   }
+  if (S.tool === 'layer') drawLayerBox(x);
   if (S.tool === 'brush' && hover && !coarse) {
     const rr = brushRadiusSrc() * curZoom() * (r[2] / (fullOut()[0] * curZoom()));
     x.strokeStyle = 'rgba(0,0,0,.6)'; x.lineWidth = 3; x.beginPath(); x.arc(hover[0], hover[1], rr, 0, 7); x.stroke();
@@ -6306,6 +6517,7 @@ function drawTiltGuide(x) {
 // ---- gesture dispatch, called from the photo's pointer handlers --------------------------------------
 function directDown(e, x, y) {
   const simple = appEl.dataset.mode === 'simple';
+  if (S.tool === 'layer') return layerDown(x, y);
   if (S.tool === 'target') { if (!GL) return { kind: 'none' }; return targetStart(x, y) || { kind: 'none' }; }
   if (S.tool === 'paint') return paintStart(x, y, e) || { kind: 'none' };
   if (S.tool === 'object') { const r = viewRect(), u = (x - r[0]) / r[2], v = (y - r[1]) / r[3]; if (u >= 0 && u <= 1 && v >= 0 && v <= 1) objectAt(u, v); return { kind: 'none' }; }
@@ -6323,6 +6535,7 @@ function directDown(e, x, y) {
 }
 function directMove(g, x, y, e) {
   if (!g) return false;
+  if (g.kind === 'layer') { layerMove(g, x, y, e); return true; }
   switch (g.kind) {
     case 'wipe': wipeMove(x, y); return true;
     case 'wipewait': g.x = x; g.y = y; if (Math.hypot(x - g.x0, y - g.y0) > 10) { clearTimeout(g.t); g.kind = 'none'; } return true;
@@ -6341,6 +6554,7 @@ function directMove(g, x, y, e) {
 }
 function directUp(g) {
   if (!g) return false;
+  if (g.kind === 'layer') { if (g.moved) commit('Layer ' + ({ move: 'moved', scale: 'scaled', rot: 'turned' })[g.h] + ': ' + g.L.name); return true; }
   switch (g.kind) {
     case 'wipe': case 'wipe2': wipeEnd(); return true;
     case 'wipewait': clearTimeout(g.t); return true;
@@ -7700,7 +7914,7 @@ function placeFix() {
 async function renditionBlob(long) {
   if (!GL) { const r = cpuRender(S.cur, P, ...fitWH(long), false); return canvasBlob(r.after, 'image/jpeg', 0.86); }
   const img = S.cur, [ow, oh] = outSize(img, P.geo), s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
-  await impulseReady(img, P);
+  await impulseReady(img, P); await layersReady(P);
   const pipe = E.pipe(); syncMasks(img, P); renderWith(pipe, img, P, w, h, 0, { scale: s, sel: -1 });
   const px = E.readFinal(pipe); E.freePipe(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
@@ -7715,7 +7929,9 @@ function renderedStats() { // tonal facts about the current result, for Claude t
 }
 function stateForClaude() {
   const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
-  return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) })), rendered_result: renderedStats() };
+  return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, ...(m.layer != null ? { shapes_layer: P.layers.findIndex(l => l.id === m.layer) } : { adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) }) })),
+    layers: P.layers.map((L, i) => { const h = layerMaskHead(L); return { index: i, name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: P.masks[h].type, index: h, invert: P.masks[h].invert } : null }; }),
+    rendered_result: renderedStats() };
 }
 const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
@@ -7817,6 +8033,26 @@ function makeTools(log) {
       }) },
     { name: 'update_mask', description: 'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true.', inputSchema: { type: 'object', properties: { index: { type: 'number' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } }, amount: { type: 'number' }, invert: { type: 'boolean' }, remove: { type: 'boolean' } }, required: ['index'] },
       execute: q(async i => { const ix = Math.round(Number(i.index)), m = P.masks[ix]; if (!m) throw new Error('no mask at that index'); if (i.remove) { P.masks.splice(ix, 1); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); await done('Remove mask ' + m.name); return { removed: true }; } if (typeof i.invert === 'boolean') m.invert = i.invert; if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity); S.sel = ix; const a = adjIn(i.adjustments || {}, madj); log('Mask ' + m.name + ': ' + (short(a) || 'updated')); await tweenMask(m, a, 480); syncAll(); commit('Claude: mask ' + m.name); return { applied: a }; }) },
+    { name: 'update_layer', description: 'Changes an image layer (a picture over the photo; get_photo_state lists them, bottom first) by index. blend: ' + VL.BLENDS.map(b => b[0]).join(', ') + '. opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' + VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') + '. order: up, down, top, bottom. remove: true deletes it.',
+      inputSchema: { type: 'object', properties: { index: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' }, visible: { type: 'boolean' }, center: { type: 'array', items: { type: 'number' } }, scale: {}, rotation: { type: 'number' }, flip: { type: 'boolean' }, exposure: { type: 'number' }, contrast: { type: 'number' }, saturation: { type: 'number' }, mask: { type: 'string', enum: ['none', 'subject', 'sky', 'linear', 'radial', 'luminance', 'color'] }, mask_invert: { type: 'boolean' }, preset: { type: 'string', enum: VL.PRESETS.map(p => p.id) }, order: { type: 'string', enum: ['up', 'down', 'top', 'bottom'] }, remove: { type: 'boolean' } }, required: ['index'] },
+      execute: q(async i => {
+        const ix = Math.round(Number(i.index)), L = P.layers[ix]; if (!L) throw new Error('no image layer at that index (' + P.layers.length + ' layers)');
+        if (i.remove) { removeLayer(L); await done('Remove layer ' + L.name); return { removed: true }; }
+        S.layerSel = L.id; const notes = [];
+        if (i.preset != null && !applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+        if (i.blend != null) { if (!VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend'); L.blend = i.blend; }
+        if (i.opacity != null) L.opacity = num(i.opacity, 0, 100, L.opacity); if (typeof i.visible === 'boolean') L.on = i.visible; if (typeof i.flip === 'boolean') L.flipH = i.flip;
+        if (Array.isArray(i.center)) { L.x = num(i.center[0], -1, 2, L.x); L.y = num(i.center[1], -1, 2, L.y); }
+        if (i.scale === 'fit') L.scale = VL.fitScale(L, S.cur.w / S.cur.h); else if (i.scale != null) L.scale = num(i.scale, 0.05, 8, L.scale);
+        if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);
+        for (const k of ['exposure', 'contrast', 'saturation']) if (i[k] != null) L[k] = k === 'exposure' ? num(i[k], -3, 3, L[k]) : num(i[k], -100, 100, L[k]);
+        if (i.mask != null && !setLayerMask(L, i.mask)) notes.push('the ' + i.mask + ' mask could not be made (none found, or no room for another mask); the layer keeps no mask');
+        if (typeof i.mask_invert === 'boolean') { const h = layerMaskHead(L); if (h >= 0) P.masks[h].invert = i.mask_invert; else notes.push('mask_invert ignored: the layer has no mask'); }
+        if (i.order) moveLayer(L, ({ up: ix + 1, down: ix - 1, top: P.layers.length - 1, bottom: 0 })[i.order]);
+        await done('Layer ' + L.name);
+        const st = stateForClaude().layers.find(l => l.index === P.layers.indexOf(L));
+        return Object.assign({ applied: st }, notes.length ? { note: notes.join('; ') } : {});
+      }) },
     { name: 'set_geometry', description: 'Straightens or reframes. straighten: degrees -45..45 (positive rotates the picture clockwise). aspect: one of orig, free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16 (centred crop).', inputSchema: { type: 'object', properties: { straighten: { type: 'number' }, aspect: { type: 'string' } } },
       execute: q(async i => { const g = P.geo; if (i.aspect != null) { if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect'); g.aspect = i.aspect; S.cropManual = false; } if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle); g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); await done('Geometry'); renderStrip(); return { applied: { straighten: g.angle, aspect: g.aspect } }; }) }
   ];
@@ -7968,7 +8204,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
   // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
   const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
-  await impulseReady(srcImg, p);
+  await impulseReady(srcImg, p); await layersReady(p);
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
@@ -8337,7 +8573,7 @@ async function developShow2() {
   } finally { S.flash = false; showBusy = false; S.show = false; if (S.splitOn && !S.intro) { S.splitOn = false; schedule(); } invalidate(1); syncCta(); }
 }
 // Claude's tools, slowed to the pace of an eye and narrated on the photo
-const TOOL_SAY = { set_adjustments: 'Moving the sliders', set_tone_curve: 'Shaping the tone curve', set_color_mixer: 'Adjusting one colour', set_color_grading: 'Tinting shadows and highlights', apply_look: 'Applying a look', add_mask: 'Drawing a mask', update_mask: 'Refining a mask', set_geometry: 'Reframing' };
+const TOOL_SAY = { set_adjustments: 'Moving the sliders', update_layer: 'Setting an image layer', set_tone_curve: 'Shaping the tone curve', set_color_mixer: 'Adjusting one colour', set_color_grading: 'Tinting shadows and highlights', apply_look: 'Applying a look', add_mask: 'Drawing a mask', update_mask: 'Refining a mask', set_geometry: 'Reframing' };
 function showTools(tools) {
   return tools.map(t => { if (t.name === 'get_photo_state') return t;
     const schema = Object.assign({}, t.inputSchema, { properties: Object.assign({}, t.inputSchema.properties, { why: { type: 'string', description: 'One short sentence shown to the viewer while this step runs: what you are doing and why.' } }) });
@@ -9452,7 +9688,7 @@ function openMenu() {
 function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }
 function boot() {
   setTheme(store.get('theme', 'dark'));
-  buildLeft(); buildDevelop(); buildMasks(); buildGeo(); buildFrameSection(); buildTabs(); buildSimple(); wire();
+  buildLeft(); buildDevelop(); buildMasks(); buildLayers(); buildGeo(); buildFrameSection(); buildTabs(); buildSimple(); wire();
   setMode(store.get('mode', isPhone() ? 'simple' : 'pro'), true);
   if (!GL) { document.querySelectorAll('[data-gl]').forEach(e => { e.hidden = true; }); appEl.querySelectorAll('#g-tools [data-tool="brush"],#g-tools [data-tool="linear"],#g-tools [data-tool="radial"],#b-clip,#b-one').forEach(b => { b.hidden = true; }); }
   const tb = performance.now();
@@ -9507,6 +9743,9 @@ window.__vignetteAgent = {
   open: files => openFiles(files).then(() => {}),
   // files: File or Blob objects, or { name, get: async () => blob } to read each original only when it is decoded
   stack: (files, o) => stackPhotos([...files].map(f => typeof f.get === 'function' ? { name: String(f.name || 'Photo').replace(/\.[a-z0-9]+$/i, ''), get: f.get } : { name: String(f.name || 'Photo').replace(/\.[a-z0-9]+$/i, ''), blob: f }), o),   // the stacked photo opens; resolves { report, skipped, photo }
+  // a picture as a new image layer over the current photo; o: { preset, blend, opacity, mask, name }. Resolves the layer's state
+  layerPresets: () => VL.PRESETS.map(p => ({ id: p.id, name: p.name, tip: p.tip })), layerBlends: () => VL.BLENDS.map(b => b[0]),
+  addLayer: (file, o) => addLayer(file, o).then(L => L ? stateForClaude().layers.find(l => l.index === P.layers.indexOf(L)) : null),
   preview: long => renditionBlob(long),
   render: o => renderExport(o),
   ready: () => LIB.ready,
