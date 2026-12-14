@@ -1,10 +1,16 @@
-// Offers Vignette's editing tools to any AI agent through WebMCP (document.modelContext).
-// Loads only when the page is served from this machine (localhost), so the claude.ai copy is unaffected.
-// Agents outside the browser (Claude Code, Claude Desktop, Cursor...) reach the tools through the local relay:
-// see AGENTS.md. Files come from and go to the folders that serve.mjs was given, never arbitrary paths.
+// Offers Vignette's editing tools to AI agents, three ways:
+//  - served from this machine (localhost): over WebMCP (document.modelContext) and the local relay, for agents on this
+//    machine (Claude Code, Claude Desktop, Cursor...). Files come from and go to the folders that serve.mjs was given.
+//  - anywhere, once a hosted relay is set under More > Agent relay: over a WebSocket to relay/server.mjs, which remote
+//    agents (Claude on the web...) reach as an MCP server. The token pairs this tab with the relay.
+//  - anywhere, in a browser with WebMCP built in: registered with document.modelContext for the browser's own agent.
+// See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
 (() => {
   'use strict';
-  if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return;
+  const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
+  const RELAY_KEY = 'lumens.agentRelay';   // { url, token }, written by the Agent relay dialog in js/vignette.js
+  const readRelay = () => { try { const v = JSON.parse(localStorage.getItem(RELAY_KEY) || 'null'); return v && typeof v.url === 'string' && typeof v.token === 'string' && v.url.trim() && v.token.trim() ? { url: v.url.trim(), token: v.token.trim() } : null; } catch (e) { return null; } };
+  const NATIVE = !!document.modelContext;
   const here = document.currentScript && document.currentScript.src ? document.currentScript.src : location.href;
   const root = new URL('../', here);
   const params = new URLSearchParams(location.search);
@@ -25,14 +31,18 @@
     if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
     return body;
   };
+  // the photos and exports folders exist only where serve.mjs serves the page (not on a static host such as Render)
+  const hasFolders = async () => {
+    try { const r = await fetch(new URL('api/photos', root), { method: 'GET', cache: 'no-store' }); return r.ok && /json/.test(r.headers.get('content-type') || ''); } catch (e) { return false; }
+  };
 
-  async function start() {
+  let toolsP = null;
+  const getTools = () => toolsP || (toolsP = buildTools());
+  async function buildTools() {
     const A = window.__vignetteAgent;
-    if (!A) { console.warn('[vignette-agent] editor hooks missing; tools not offered'); return; }
-    if (!document.modelContext) await load(new URL('lib/webmcp/global/index.iife.js', root).href);
-    const mc = document.modelContext;
-    if (!mc || typeof mc.registerTool !== 'function') { console.warn('[vignette-agent] WebMCP unavailable'); return; }
+    if (!A) throw new Error('editor hooks missing; tools not offered');
     try { await A.ready(); } catch (e) {}
+    const folders = await hasFolders();
 
     // one call at a time; a hidden tab gets no animation frames, so animations are skipped while it is hidden
     let chain = Promise.resolve();
@@ -40,7 +50,7 @@
       const hidden = document.hidden; if (hidden) A.setInstant(true);
       try { return await fn(args || {}); } finally { if (hidden) A.setInstant(false); }
     }); chain = run.catch(() => {}); return run; };
-    const needPhoto = () => { if (!A.current()) throw new Error('no photo is open; call open_photo first'); };
+    const needPhoto = () => { if (!A.current()) throw new Error(folders ? 'no photo is open; call open_photo first' : 'no photo is open in the editor; ask the user to open one'); };
     const steps = [];
     const log = s => { steps.push(s); if (steps.length > 50) steps.shift(); };
 
@@ -129,7 +139,9 @@
     });
     tools.push({
       name: 'export_photo',
-      description: 'Renders the current edit at full quality and saves it in the exports folder. format: jpg (default), png or webp. quality 1..100 (default 92, not used by png). long_edge limits the longer side in pixels; omit for full size. name is the file name without folder; the extension follows the format. An existing file is never overwritten.',
+      description: folders
+        ? 'Renders the current edit at full quality and saves it in the exports folder. format: jpg (default), png or webp. quality 1..100 (default 92, not used by png). long_edge limits the longer side in pixels; omit for full size. name is the file name without folder; the extension follows the format. An existing file is never overwritten.'
+        : 'Renders the current edit at full quality and downloads it in the browser of the user who has the editor open (to their Downloads folder; the browser may ask them to allow it). format: jpg (default), png or webp. quality 1..100 (default 92, not used by png). long_edge limits the longer side in pixels; omit for full size. name is the file name; the extension follows the format.',
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, format: { type: 'string', enum: ['jpg', 'png', 'webp'] }, quality: { type: 'number' }, long_edge: { type: 'number' } } },
       execute: serial(async ({ name, format, quality, long_edge }) => {
         try {
@@ -138,20 +150,107 @@
           const o = { fmt, q: clampInt(quality, 1, 100, 92) }; if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
           const base = String(name || A.current().name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
+          if (!folders) {
+            const file = base.replace(/[^\w .()-]+/g, '_').slice(0, 120) + '.' + r.fmt, a = document.createElement('a'), u = URL.createObjectURL(r.blob);
+            a.href = u; a.download = file; a.hidden = true; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+            return text({ downloaded: file, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size });
+          }
           const saved = await api('api/exports?name=' + encodeURIComponent(base + '.' + r.fmt), { method: 'POST', body: r.blob, headers: { 'content-type': r.blob.type || 'application/octet-stream' } });
           return text({ saved: saved.path, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size });
         } catch (e) { return fail(e); }
       })
     });
+    // without serve.mjs there is no photos folder: the agent edits the photo that is open in the tab
+    return folders ? tools : tools.filter(t => !['list_photos', 'open_photo', 'add_layer', 'stack_photos'].includes(t.name));
+  }
 
+  // ---- WebMCP: the local relay (localhost) and browsers with WebMCP built in ----
+  async function startWebMCP(tools) {
+    if (!document.modelContext) await load(new URL('lib/webmcp/global/index.iife.js', root).href);
+    const mc = document.modelContext;
+    if (!mc || typeof mc.registerTool !== 'function') { console.warn('[vignette-agent] WebMCP unavailable'); return; }
     for (const t of tools) {
       try { await mc.registerTool(t); } catch (e) { console.warn('[vignette-agent] could not register ' + t.name, e); }
     }
+    if (!LOCAL) return;
     // the page side of @mcp-b/webmcp-local-relay: forwards the tools to agents on this machine
     const s = document.createElement('script');
     s.src = new URL('lib/webmcp/relay/embed.js', root).href; s.dataset.relayPort = relayPort;
     document.body.appendChild(s);
+  }
+
+  // ---- the hosted relay (relay/server.mjs): one WebSocket, paired by token ----
+  // page -> relay: hello { token, tabId, title, url, tools }, tools/changed, result { callId, result }, ping
+  // relay -> page: hello/accepted, hello/rejected { message }, replaced, invoke { callId, toolName, args }, cancel, pong
+  const R = { ws: null, state: 'off', message: '', url: '', tries: 0, timer: 0, ping: 0, gen: 0 };
+  const RETRY = [1000, 2000, 5000, 10000, 20000, 30000];
+  const tabId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  const setState = (state, message) => {
+    R.state = state; R.message = message || '';
+    window.dispatchEvent(new CustomEvent('vignette-relay', { detail: relayStatus() }));
+  };
+  const relayStatus = () => ({ state: R.state, message: R.message, url: R.url });
+  function socketUrl(u) {
+    const x = new URL(/^[a-z]+:\/\//i.test(u) ? u : 'https://' + u);
+    if (x.protocol === 'https:') x.protocol = 'wss:'; else if (x.protocol === 'http:') x.protocol = 'ws:';
+    if (!/^wss?:$/.test(x.protocol)) throw new Error('the relay address must start with https:// or wss://');
+    if (x.protocol === 'ws:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(x.hostname)) throw new Error('use https:// or wss:// for a relay on another machine');
+    if (x.pathname === '/' || x.pathname === '') x.pathname = '/page';
+    x.search = ''; x.hash = ''; return x.href;
+  }
+  function disconnect(state, message) {
+    R.gen++; clearTimeout(R.timer); clearInterval(R.ping);
+    if (R.ws) { const w = R.ws; R.ws = null; try { w.close(1000, 'closed by the page'); } catch (e) {} }
+    setState(state || 'off', message);
+  }
+  async function connect() {
+    disconnect('connecting');
+    const cfg = readRelay(), gen = R.gen;
+    if (!cfg) return setState('off');
+    let url; try { url = socketUrl(cfg.url); } catch (e) { return setState('error', e.message); }
+    R.url = url;
+    let tools; try { tools = await getTools(); } catch (e) { return setState('error', e.message); }
+    if (gen !== R.gen) return;
+    const desc = tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations }));
+    let ws; try { ws = new WebSocket(url); } catch (e) { return setState('error', e.message); }
+    R.ws = ws;
+    let stop = false;   // rejected or replaced: do not keep retrying
+    const send = m => { try { if (ws.readyState === 1) ws.send(JSON.stringify(m)); } catch (e) {} };
+    ws.onopen = () => send({ type: 'hello', token: cfg.token, tabId, title: document.title, url: location.origin + location.pathname, tools: desc });
+    ws.onmessage = ev => {
+      let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m || typeof m.type !== 'string' || R.ws !== ws) return;
+      if (m.type === 'hello/accepted') { R.tries = 0; setState('connected'); clearInterval(R.ping); R.ping = setInterval(() => send({ type: 'ping' }), 60000); return; }
+      if (m.type === 'hello/rejected') { stop = true; setState('error', m.message || 'The relay refused the token.'); return; }
+      if (m.type === 'replaced') { stop = true; setState('off', 'Another tab connected to the relay and took over.'); return; }
+      if (m.type === 'invoke' && typeof m.callId === 'string') {
+        const t = tools.find(x => x.name === m.toolName);
+        (t ? Promise.resolve(t.execute(m.args && typeof m.args === 'object' ? m.args : {})) : Promise.resolve(fail(new Error('no tool named ' + m.toolName))))
+          .catch(fail).then(result => send({ type: 'result', callId: m.callId, result }));
+      }
+    };
+    ws.onclose = ev => {
+      if (R.ws !== ws) return;
+      R.ws = null; clearInterval(R.ping);
+      if (stop || ev.code === 4401) { if (R.state !== 'error' && R.state !== 'off') setState('error', 'The relay refused the token.'); return; }
+      const wait = RETRY[Math.min(R.tries++, RETRY.length - 1)];
+      // a sleeping free Render service takes about a minute to wake: keep trying, quickly at first
+      setState('waiting', R.tries > 2 ? 'The relay is not answering yet (it may be waking up). Trying again.' : 'Connecting.');
+      R.timer = setTimeout(() => { if (gen === R.gen) connect(); }, document.hidden ? Math.max(wait, 10000) : wait);
+    };
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && R.state === 'waiting') connect(); });
+  window.addEventListener('online', () => { if (R.state === 'waiting') connect(); });
+  // for the Agent relay dialog: apply() after saving or clearing the settings
+  window.__vignetteRelay = { status: relayStatus, apply: () => connect(), disconnect: () => disconnect('off'), saved: readRelay };
+
+  async function start() {
+    const relay = readRelay();
+    if (!LOCAL && !NATIVE && !relay) return;   // nothing to offer the tools to
+    const tools = await getTools();
     window.__vignetteAgentTools = tools.map(t => t.name);
+    if (LOCAL || NATIVE) await startWebMCP(tools).catch(e => console.warn('[vignette-agent]', e));
+    if (relay) connect();
   }
   const go = () => start().catch(e => console.warn('[vignette-agent]', e));
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go();

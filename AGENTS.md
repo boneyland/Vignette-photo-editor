@@ -6,13 +6,19 @@ A browser photo editor with no build step. Its editing tools are also exposed to
 MCP client ── stdio ── webmcp-local-relay ── WebSocket (127.0.0.1:9333) ── editor tab (WebMCP tools)
 ```
 
-The agent tools switch on only when the page is served from localhost.
+The agent tools switch on when the page is served from localhost. Anywhere else (for example on Render) they switch on once a hosted relay is set under More > Agent relay, or in a browser with WebMCP built in:
+
+```
+remote MCP client (Claude on the web...) ── HTTPS /mcp ── relay/server.mjs ── wss /page (token) ── editor tab
+```
 
 ## Files
 
 - `index.html` markup, `css/vignette.css` styles, `js/vignette.js` the editor. The editing tools (shared by the in-app Claude panel and agents) are in `makeTools()` there.
 - `agent/vignette-webmcp.js` registers those tools over WebMCP, plus the file tools `list_photos`, `open_photo`, `add_layer`, `stack_photos`, `get_preview`, `export_photo`.
 - `serve.mjs` local server (no dependencies, `--help` for flags).
+- `relay/server.mjs` the hosted relay (own `package.json`: `@modelcontextprotocol/sdk` and `ws`). The page side is in `agent/vignette-webmcp.js` (its protocol is described there); the Agent relay dialog is `openRelay()` in `js/vignette.js` and keeps `{ url, token }` in localStorage (`lumens.agentRelay`).
+- `render.yaml` Render Blueprint: the editor as a static site and the relay as a web service.
 - `js/stack.js` multi-shot stacking (align, merge, write a 16-bit TIFF), run in `js/stack-worker.js`; `stackPhotos()` in `js/vignette.js` decodes the originals and opens the result.
 - `js/layers.js` image layers (blend modes, placement, presets, the GPU pass). A layer's mask is one of the photo's masks marked `layer: id`; the layer pass runs right after the geometry pass, so develop applies to the composite and Before stays the photo. Originals live in the library blob store under `layer:` keys.
 - `js/superres.js` multi-frame super-resolution (Wronski et al. 2019 via the IPOL 2023 code, MIT): `Job.superres()` on top of `js/stack.js`'s alignment, with per-tile refinement, robustness and kernel accumulation in WebGL2 (`srGPU`) or JavaScript (`accumulateCPU`, `robustBand`); keep the two paths' arithmetic the same (`test:superres-e2e` compares them). Run by the same worker when `scale` is 1.5 or 2. `stackPhotos()` keeps the base shot (PNG in the `blobs` store under `<dbid>.base`, described by `img.lib.base`); `compareBase()` shows it, enlarged by `bicubicUp()`, left of the split.
@@ -43,6 +49,25 @@ Gotchas:
 - Use one editor tab. With two, the relay suffixes the tool names.
 - Agent edits land in History labelled "Claude: ...".
 
+## Host on Render
+
+`render.yaml` describes two services; nothing is deployed until you create them.
+
+1. In Render: New > Blueprint, pick this repository. It creates `vignette` (static site: the files the page needs, with the same COOP/COEP headers as `serve.mjs`) and `vignette-relay` (Node web service, `relay/`).
+2. When asked for `ALLOWED_ORIGINS`, give the static site's address, such as `https://vignette.onrender.com` (comma separated; add `http://localhost:8080` to pair a local editor too). Leave it empty to accept any page that has the token.
+3. Copy `RELAY_TOKEN` from the relay's Environment page (Render generates it). Anyone with it can drive your tab, so treat it as a password; to revoke, change it and pair again.
+4. Open the static site, More > Agent relay, paste the relay address (`https://vignette-relay.onrender.com`) and the token, Connect. The setting is kept in this browser and reconnects by itself.
+5. Add the relay to the agent as a remote MCP server: `https://vignette-relay.onrender.com/mcp` with the header `Authorization: Bearer <token>`, or, for clients that cannot set headers (such as a claude.ai custom connector without the Request headers option), `https://vignette-relay.onrender.com/mcp/<token>`. Claude Code: `claude mcp add --transport http vignette-remote https://vignette-relay.onrender.com/mcp --header "Authorization: Bearer <token>"`.
+
+How it behaves:
+
+- One tab at a time: a newer tab that pairs takes over and the older one is told so. Keep the tab open (it can be in the background) while the agent works. `relay_status` tells the agent whether a tab is connected.
+- On a static host there are no photos or exports folders: the agent edits the photo open in the tab, `list_photos`, `open_photo`, `add_layer` and `stack_photos` are not offered, and `export_photo` downloads the file in your browser. Through `serve.mjs` with a hosted relay set, the folder tools are offered too.
+- The relay keeps nothing on disk. Photos stay in the tab; only what a tool returns (a preview, state) passes through it.
+- Up time: the static site is always up. A free web service sleeps after 15 minutes without traffic and takes about a minute to wake on the next request or connection. An open, paired tab pings it every minute, which counts as traffic, so it stays awake while the tab is open; the first agent call after it has slept waits for it to wake, and the tab keeps retrying meanwhile. Free services share 750 instance hours a month per workspace, enough for one service running all month. For always-on use, change the relay to a paid instance type (Starter) in its settings.
+- Run the relay locally: `RELAY_TOKEN=<secret of 16+ characters> npm run relay:hosted -- --port 10000`, then pair the page with `http://localhost:10000` (plain `ws://` is accepted only for localhost).
+- The local relay (`npm run relay`, `@mcp-b/webmcp-local-relay`) is unchanged and still works on localhost, alongside a hosted one.
+
 ## Test
 
 ```
@@ -53,7 +78,7 @@ npm test           # e2e in headless Chromium then Firefox; or test:chromium / t
 
 `npm test` drives every MCP tool through the relay (`stack_photos` is driven by `test:stack-e2e`) and checks preview images, pixel-exact unedited renders, moiré/stripe/banding removal quality and that Before shows the original.
 
-Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript. `test:layers` checks image layers (blend maths, placement, masks, undo, reload). `test:library` checks the Library picks up added and removed photos. `test:library-select` checks the Library's selection menu, keys and drag-to-select. `test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory). `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
+Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript. `test:layers` checks image layers (blend maths, placement, masks, undo, reload). `test:library` checks the Library picks up added and removed photos. `test:library-select` checks the Library's selection menu, keys and drag-to-select. `test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory). `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`. `test:relay` checks the hosted relay without a browser (tokens, origins, forwarding, one tab at a time, timeouts). `test:relay-e2e` serves the page as a static site on a host that is not localhost, pairs it through the Agent relay dialog and drives it over MCP.
 
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.

@@ -8079,6 +8079,31 @@ function openAbout() {
   openDialog('About ' + APP_NAME, b);
 }
 
+// ---- agent relay: pairs this tab with a hosted relay (relay/server.mjs) so remote agents can use the editor's tools ----
+function openRelay() {
+  const b = el('div'), saved = store.get('agentRelay', null) || {};
+  b.appendChild(el('p', 'note', 'Lets an AI agent that is not on this computer, such as Claude on the web, use this editor through your own relay (see AGENTS.md). Paste the relay’s address and its token. Keep this tab open while the agent works; the photo stays in this tab and only what the agent asks for (a preview, an export) is sent to it.'));
+  const f1 = el('div', 'field'), u = el('input', 'tin'); u.type = 'url'; u.id = 'relay-url'; u.placeholder = 'https://your-relay.onrender.com'; u.value = saved.url || ''; u.spellcheck = false; u.autocomplete = 'off'; f1.appendChild(u);
+  const f2 = el('div', 'field'), t = el('input', 'tin'); t.type = 'password'; t.id = 'relay-token'; t.placeholder = 'Relay token'; t.value = saved.token || ''; t.autocomplete = 'off'; f2.appendChild(t);
+  for (const i of [u, t]) i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+  const st = el('p', 'note'); st.id = 'relay-status'; st.setAttribute('aria-live', 'polite');
+  const R = () => window.__vignetteRelay;
+  const words = { off: 'Not connected.', connecting: 'Connecting…', waiting: 'Waiting for the relay…', connected: 'Connected. Agents paired with this relay can use the editor.', error: 'Not connected.' };
+  const show = () => { const s = R() ? R().status() : { state: 'off' }; st.textContent = (words[s.state] || '') + (s.message && s.state !== 'connecting' ? ' ' + s.message : ''); st.dataset.state = s.state; };
+  const go = () => {
+    const url = u.value.trim(), token = t.value.trim();
+    if (!url || !token) { toast('Enter the relay address and its token'); return; }
+    store.set('agentRelay', { url, token }); if (R()) R().apply(); show();
+  };
+  const row = el('div', 'field'), cb = el('button', 'btn ln', 'Connect'), db = el('button', 'btn ln', 'Disconnect and forget');
+  cb.type = db.type = 'button'; cb.id = 'relay-connect'; db.id = 'relay-forget';
+  cb.onclick = go; db.onclick = () => { store.del('agentRelay'); u.value = ''; t.value = ''; if (R()) R().disconnect(); show(); };
+  row.append(cb, db); b.append(f1, f2, row, st);
+  const d = openDialog('Agent relay', b); show();
+  const on = () => { if (!d.isConnected) { window.removeEventListener('vignette-relay', on); return; } show(); };
+  window.addEventListener('vignette-relay', on);
+}
+
 // ---- share link ----------------------------------------------------------------------------------
 function recipeCode() { const I = S.cur; const idx = I.kind === 'demo' ? DEMO_ORDER.indexOf(I.key) : I.kind === 'sample' ? 5 + SAMPLE_ORDER.indexOf(I.key) : 'u'; return 'r' + idx + '-' + encodeRecipe(P); }
 function applyCode(code, quiet) {
@@ -10077,7 +10102,7 @@ function openMenu() {
   }
   it('sound', SFX.on ? 'Sound off' : 'Sound on', () => setSound(!SFX.on));
   it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
-  it('link', 'Share the recipe', openShare); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); it('info', 'About', openAbout);
+  it('link', 'Share the recipe', openShare); it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); it('info', 'About', openAbout);
   appEl.appendChild(m);
 }
 function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }

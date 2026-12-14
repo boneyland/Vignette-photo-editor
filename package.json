@@ -21,11 +21,15 @@
     "test:superres-e2e": "node tests/superres-e2e.mjs",
     "test:palette": "node tests/palette-e2e.mjs",
     "test:library-select": "node tests/library-select-e2e.mjs",
-    "test:photo-info": "node tests/photo-info-e2e.mjs"
+    "test:photo-info": "node tests/photo-info-e2e.mjs",
+    "test:relay": "node tests/relay.mjs",
+    "test:relay-e2e": "node tests/relay-e2e.mjs",
+    "relay:hosted": "node relay/server.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "ws": "8.23.2",
     "playwright": "1.66.0"
   }
 }
