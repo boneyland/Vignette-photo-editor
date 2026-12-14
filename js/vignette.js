@@ -2251,11 +2251,50 @@ function subjectMask(img, o) {
   for (let i = 0; i < n; i++) bin[i] = s[i] > thr ? 1 : 0;
   const sm = boxBlur(boxBlur(bin, w, h, 2), w, h, 2); for (let i = 0; i < n; i++) sm[i] = sm[i] > 0.45 ? 1 : 0;
   keepLargest(sm, w, h);
+  if (!(o && o.raw)) subjectRefine(sm, { Y, L, A, B, w, h }, img);
   let g = guided(Y, boxBlur(sm, w, h, 1), w, h, Math.max(3, Math.round(w / 56)), 0.0006);
   for (let i = 0; i < n; i++) g[i] = clamp((g[i] - 0.3) / 0.4, 0, 1);
   g = finishMask(Y, g, w, h, o);
   let cover = 0, ys = 0; for (let i = 0; i < n; i++) { cover += g[i]; ys += g[i] * Y[i]; }
   return { raster: upsampleMask(g, w, h), cover: cover / n, ym: cover > 0 ? ys / cover : 0.5 };
+}
+// The first guess above (colour against the border) misses whatever is coloured like the background: a pale face
+// against a pale wall, a grey jacket that also runs off the frame's sides. A GrabCut-style pass mends it: colour models
+// of the subject (the guess) and of the background (the top and the upper sides, which a subject seldom fills), and each
+// pixel joins the model it is closer to, smoothed; then skin (faces, hands) joins the subject, the largest blob is kept
+// and holes inside it (eyes, a mouth, a neck between hair and collar) are filled. sm: 0/1 on the proxy grid, changed in place.
+function subjectRefine(sm, pl, img) {
+  const { L, A, B, w, h } = pl, n = w * h, d2 = (i, c) => (L[i] - c[0]) ** 2 * 0.6 + (A[i] - c[1]) ** 2 * 4 + (B[i] - c[2]) ** 2 * 4;
+  const kmeans = (idx, k) => { if (idx.length < k * 4) return null; let cen = Array.from({ length: k }, (_, j) => { const i = idx[Math.floor((j + 0.5) / k * idx.length)]; return [L[i], A[i], B[i]]; });
+    for (let it = 0; it < 8; it++) { const acc = cen.map(() => [0, 0, 0, 0]); for (const i of idx) { let bk = 0, bd = 1e9; for (let j = 0; j < k; j++) { const d = d2(i, cen[j]); if (d < bd) { bd = d; bk = j; } } const a = acc[bk]; a[0] += L[i]; a[1] += A[i]; a[2] += B[i]; a[3]++; }
+      cen = acc.map((a, j) => a[3] ? [a[0] / a[3], a[1] / a[3], a[2] / a[3]] : cen[j]); }
+    return cen; };
+  const near = (i, cen) => { let bd = 1e9; for (const c of cen) bd = Math.min(bd, d2(i, c)); return Math.sqrt(bd); };
+  const bw = Math.max(2, Math.round(Math.min(w, h) * 0.06)), bgIdx = [];
+  for (let y = 0; y < h * 0.6; y++) for (let x = 0; x < w; x++) if ((y < bw || x < bw || x >= w - bw) && !sm[y * w + x]) bgIdx.push(y * w + x);
+  // the subject may only grow to about a tenth of the frame beyond the first guess
+  const reach = boxBlur(boxBlur(sm, w, h, Math.max(2, Math.round(Math.max(w, h) / 20))), w, h, Math.max(2, Math.round(Math.max(w, h) / 20)));
+  for (let i = 0; i < n; i += 3) if (reach[i] < 0.005) bgIdx.push(i);   // and whatever lies well away from it
+  const bgC = kmeans(bgIdx, 6); if (!bgC) return;
+  const before = sm.slice(); let cover0 = 0; for (let i = 0; i < n; i++) cover0 += sm[i];
+  for (let pass = 0; pass < 2; pass++) {
+    const fgIdx = []; for (let i = 0; i < n; i += 2) if (sm[i]) fgIdx.push(i);
+    const fgC = kmeans(fgIdx, 6); if (!fgC) return;
+    const p = new Float32Array(n); for (let i = 0; i < n; i++) { const f = near(i, fgC), b = near(i, bgC); p[i] = b / (f + b + 1e-6); }
+    const ps = boxBlur(p, w, h, 2); for (let i = 0; i < n; i++) sm[i] = ps[i] > 0.5 && reach[i] > 0.02 ? 1 : 0;
+  }
+  // skin: the face and hands of a person, whatever the background
+  const sk = skinMask(img).raster; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (reach[y * w + x] > 0.02 && sk[Math.floor((y + 0.5) / h * MASK_RES) * MASK_RES + Math.floor((x + 0.5) / w * MASK_RES)] > 127) sm[y * w + x] = 1;
+  const cl = boxBlur(boxBlur(sm, w, h, 1), w, h, 1); for (let i = 0; i < n; i++) sm[i] = cl[i] > 0.5 ? 1 : 0;
+  keepLargest(sm, w, h);
+  // fill holes: background that cannot be reached from the frame's edges
+  const seen = new Uint8Array(n), q = new Int32Array(n); let qt = 0;
+  for (let x = 0; x < w; x++) for (const i of [x, (h - 1) * w + x]) if (!sm[i] && !seen[i]) { seen[i] = 1; q[qt++] = i; }
+  for (let y = 0; y < h; y++) for (const i of [y * w, y * w + w - 1]) if (!sm[i] && !seen[i]) { seen[i] = 1; q[qt++] = i; }
+  for (let qh = 0; qh < qt; qh++) { const i = q[qh], x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && !sm[j] && !seen[j]) { seen[j] = 1; q[qt++] = j; } }
+  let cover = 0; for (let i = 0; i < n; i++) { if (!sm[i] && !seen[i]) sm[i] = 1; cover += sm[i]; }
+  // a refinement that swallows most of the frame has lost the subject: keep the first guess
+  if (cover > n * 0.85 || cover < cover0 * 0.4) sm.set(before);
 }
 const ZERO_ADJ = { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 };
 const newAdj = () => ({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 });
@@ -2328,8 +2367,8 @@ function sanitizeRecipe(d, base) {
   if (Array.isArray(d.masks)) { P.masks = []; for (const s of d.masks.slice(0, MAXM)) { const m = sanitizeMask(s); if (m) P.masks.push(m); } }
   return P;
 }
-function sanitizeMask(s) {
-  if (!s || typeof s !== 'object' || !MASK_TYPES[s.type] || s.type === 'brush') return null;
+function sanitizeMask(s, brush) {   // brush: keep brush masks (their pixels are restored by the caller)
+  if (!s || typeof s !== 'object' || !MASK_TYPES[s.type] || (s.type === 'brush' && !brush)) return null;
   const num = (v, lo, hi, def) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : def; };
   const pt = (p, def) => Array.isArray(p) ? [num(p[0], -1, 2, def[0]), num(p[1], -1, 2, def[1])] : def;
   const m = newMask(s.type);
@@ -3577,7 +3616,18 @@ function recOf(img) {
     rating: m.rating, flag: m.flag, label: m.label, albums: m.albums.slice(0, 20), added: m.added, blob: m.blob, vcOf: m.vcOf, thumb: m.thumb, thumb0: m.thumb0,
     fsrc: m.fsrc || null, missing: !!m.missing, P: cloneP(img.P), snaps: img.snaps.map(s => ({ name: s.name, P: cloneP(s.P) })), v: 3 };
 }
-function restoreP(raw) { const p = sanitizeRecipe(raw); if (raw && Array.isArray(raw.masks) && raw.masks.length === p.masks.length) raw.masks.forEach((m, i) => { if (m && m.raster instanceof Uint8Array && m.raster.length === MASK_RES * MASK_RES) p.masks[i].raster = m.raster; }); return p; }
+// a recipe kept in this browser's library: the masks come back with their painted and detected pixels, brush masks included
+// (a link or a sidecar cannot carry those, so sanitizeRecipe leaves brush masks out)
+function restoreP(raw) {
+  const p = sanitizeRecipe(raw); if (!raw || !Array.isArray(raw.masks)) return p;
+  const px = r => r instanceof Uint8Array && r.length === MASK_RES * MASK_RES;
+  p.masks = [];
+  for (const s of raw.masks.slice(0, MAXM)) { const m = sanitizeMask(s, true); if (!m) continue;
+    if (px(s.raster)) m.raster = s.raster; else if (m.type === 'brush') m.raster = new Uint8Array(MASK_RES * MASK_RES);
+    if (px(s.base)) m.base = s.base; if (s.refined) m.refined = true; for (const k of ['edgeShift', 'edgeFeather']) if (Number.isFinite(s[k])) m[k] = s[k];
+    p.masks.push(m); }
+  return p;
+}
 function imgFromRec(r) {
   const img = makeImage({ name: String(r.name || 'Photo').slice(0, 80), kind: 'user', w: r.w, h: r.h, origW: r.origW, origH: r.origH, exif: r.exif, stats: r.stats });
   img.dbid = r.id; img.P = restoreP(r.P); img.snaps = Array.isArray(r.snaps) ? r.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: restoreP(s.P) })) : [];
@@ -5842,7 +5892,8 @@ function setLayerMask(L, type) {
   if (type === 'sky' || type === 'subject') {
     const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
     if (r.cover < 0.01) { toast(type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo'); return null; }
-    m = newMask(type, { raster: r.raster });
+    let ras = r.raster; try { ras = refineRaster(S.cur, r.raster, { wide: 0.01 }); } catch (e) { console.warn('refine', e); }   // edges snapped to the picture, as the Masks panel does
+    m = newMask(type, { raster: ras, base: ras });
   } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
   else m = newMask(type);
   if (type === 'radial') m.c = [clamp(L.x, 0.05, 0.95), clamp(L.y, 0.05, 0.95)];
@@ -9719,7 +9770,7 @@ window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
   openInfo, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
-  S, get P() { return P; }, E, last: __last, DEF,
+  S, get P() { return P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
   LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
   mock(spec) { S.sample = mockSample(spec || {}); showAsk(true); if (!(spec && spec.closed)) { S.claudeOpen = true; syncAskPanel(); } askNoImg = askNoTools = false; askCool = 0; askRepairs = 0; return S.sample.rec; },

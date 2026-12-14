@@ -149,6 +149,14 @@ async function run(name) {
     check('a second layer goes on top', j && j.layer && j.layer.index === 1 && j.layer.blend === 'overlay', x.t.slice(0, 200));
     x = await call('update_layer', { index: 1, order: 'bottom' }); j = jp(x.t);
     check('update_layer reorders', j && j.applied && j.applied.index === 0 && j.applied.blend === 'overlay', x.t.slice(0, 200));
+    // a brush mask painted on the top layer (the double exposure, which has the subject mask: replace it)
+    await page.evaluate(() => { const r = document.querySelector('#layer-list .li.img'); r.click(); const s = document.querySelector('#layer-mask'); s.value = 'brush'; s.dispatchEvent(new Event('change')); });
+    const vr = await page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    await page.mouse.move(vr[0] - 60, vr[1]); await page.mouse.down(); await page.mouse.move(vr[0] + 60, vr[1], { steps: 12 }); await page.mouse.up();
+    await page.evaluate(() => window.__app.setTool && window.__app.setTool('layer'));
+    const painted = () => page.evaluate(() => { const m = window.__app.P.masks.find(m => m.type === 'brush' && m.layer != null); if (!m) return -1; let s = 0; for (const v of m.raster) s += v; return s; });
+    const sum0 = await painted();
+    check('a brush layer mask can be painted from the Layers tab', sum0 > 0, 'raster sum ' + sum0);
     const before = await exported();
 
     // ---- kept: the library reopens the photo with its layers ----
@@ -158,6 +166,8 @@ async function run(name) {
     await until(async () => { const c = await page.evaluate(() => window.__vignetteAgent && window.__vignetteAgent.current()); return c && c.name === 'portrait'; }, 30000);
     x = await call('get_photo_state'); j = jp(x.t);
     check('after a reload the photo has both layers', j && j.layers && j.layers.length === 2, x.t.slice(0, 300));
+    const sum1 = await painted();
+    check('the painted brush mask survives the reload', sum1 === sum0, sum0 + ' -> ' + sum1);
     out = await exported();
     const dd = Math.max(...POINTS.map(([px, py]) => off(at(out, px, py), at(before, px, py))));
     check('and renders as before', dd <= 3, 'worst ' + dd);
