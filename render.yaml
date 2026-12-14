@@ -1,0 +1,49 @@
+# Render Blueprint: the editor as a static site and the hosted agent relay as a web service. See AGENTS.md.
+# In Render: New > Blueprint, pick this repository, then fill in ALLOWED_ORIGINS when asked.
+services:
+  # the editor: plain files, no build step beyond copying the ones the page needs
+  - type: web
+    runtime: static
+    name: vignette
+    buildCommand: rm -rf public && mkdir public && cp -R index.html thumb.png css js agent lib samples public/
+    staticPublishPath: ./public
+    # the same headers serve.mjs sends: cross-origin isolation lets the RAW decoder use threads
+    headers:
+      - path: /*
+        name: Cross-Origin-Opener-Policy
+        value: same-origin
+      - path: /*
+        name: Cross-Origin-Embedder-Policy
+        value: require-corp
+      - path: /*
+        name: Cross-Origin-Resource-Policy
+        value: same-origin
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Cache-Control
+        value: no-cache
+      - path: /*
+        name: Content-Security-Policy
+        value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
+      - path: /*
+        name: Referrer-Policy
+        value: no-referrer
+
+  # the relay: editor tab over wss://<host>/page, agents over https://<host>/mcp
+  - type: web
+    runtime: node
+    name: vignette-relay
+    plan: free        # sleeps after 15 minutes without traffic; starter (paid) stays up
+    rootDir: relay
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.mjs
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: RELAY_TOKEN       # the pairing secret: copy it from the service's Environment page
+        generateValue: true
+      - key: ALLOWED_ORIGINS   # the static site's address, e.g. https://vignette.onrender.com (comma separated)
+        sync: false

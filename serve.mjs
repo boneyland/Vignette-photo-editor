@@ -24,7 +24,7 @@ fs.mkdirSync(PHOTOS, { recursive: true }); fs.mkdirSync(EXPORTS, { recursive: tr
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.heic': 'image/heic', '.heif': 'image/heif', '.hif': 'image/heif', '.tif': 'image/tiff', '.tiff': 'image/tiff', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 const PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif|bmp|tiff?|heic|heif|hif|dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|raf|orf|rw2|rwl|pef|srw|x3f|3fr|iiq|erf|mef|mos|kdc|dcr)$/i;
-const HIDDEN = /(^|\/)\.|^\/(serve\.mjs|package(-lock)?\.json|node_modules|photos|exports)(\/|$)/;
+const HIDDEN = /(^|\/)\.|^\/(serve\.mjs|package(-lock)?\.json|node_modules|photos|exports|relay|render\.yaml)(\/|$)/;
 
 // inside(base, rel): the absolute path, or null when rel climbs out of base or goes through a link
 async function inside(base, rel) {
