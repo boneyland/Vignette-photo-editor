@@ -3268,7 +3268,9 @@ let lastPipeKey = '', snapKey = '', snapSeq = 0;
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
 function cmpSnapP() {
   const c = S.cmpSnap, I = S.cur;
-  if (!c || !I || !S.splitOn || I.snaps.indexOf(c.snap) < 0) return null;
+  if (!c || !I || !S.splitOn) return null;
+  if (c.base) return S.baseCmp && S.baseCmp.for === I && S.baseCmp.b ? P : null;
+  if (I.snaps.indexOf(c.snap) < 0) return null;
   return Object.assign({}, c.snap.P, { geo: P.geo });
 }
 function compareSnap(snap) {
@@ -3284,8 +3286,12 @@ function renderMain(stage) {
   if (key !== lastPipeKey) { stage = 0; lastPipeKey = key; }
   // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
   // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
+  if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
   const sp = cmpSnapP();
-  if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, P.geo]);
+  // the base shot of a super-resolution: the current edit, so it renders whenever After does
+  if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === snapKey ? stage : 0;
+    syncMasks(img, P); renderWith(snapPipe, S.baseCmp.b, P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); snapKey = sk; stage = Math.min(stage, st); }
+  else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, P.geo]);
     if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); lutKey = ''; snapKey = sk; stage = 0; } }
   syncMasks(img, P);
   const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
@@ -3324,7 +3330,8 @@ function drawView() {
   const r = viewRect(), [vw, vh] = viewSize();
   const split = S.before && !S.wipe && (reduceMotion || !S.cur) ? 2 : S.splitOn && !S.before ? S.split : -1;
   $('#lab-b').hidden = !(S.splitOn || S.before); $('#lab-a').hidden = !S.splitOn || S.before;
-  const cs = S.splitOn && !S.before && GL && cmpSnapP() ? S.cmpSnap.snap : null, lb = cs ? cs.name : 'Before', la = cs ? 'Current' : 'After';
+  const cs = S.splitOn && !S.before && GL && cmpSnapP() ? S.cmpSnap : null, bs = cs && cs.base && S.cur.lib.base;
+  const lb = bs ? 'Base photo, bicubic ' + bs.scale + '×' : cs ? cs.snap.name : 'Before', la = bs ? 'Super-resolution' : cs ? 'Current' : 'After';
   if ($('#lab-b').textContent !== lb) $('#lab-b').textContent = lb; if ($('#lab-a').textContent !== la) $('#lab-a').textContent = la;
   $('#lab-b').style.top = $('#lab-a').style.top = Math.max(12, r[1] + 10) + 'px';
   if (S.splitOn && !S.before) { const sx = r[0] + r[2] * S.split; $('#lab-b').style.left = Math.max(12, r[0] + 10) + 'px'; $('#lab-a').style.right = Math.max(12, vw - r[0] - r[2] + 10) + 'px'; $('#lab-a').style.left = 'auto'; $('#lab-a').style.transform = 'none'; $('#lab-b').style.opacity = sx - r[0] < 70 ? 0 : 1; $('#lab-a').style.opacity = r[0] + r[2] - sx < 60 ? 0 : 1; }
@@ -3560,14 +3567,15 @@ function recOf(img) {
   const m = img.lib;
   return { id: img.dbid, name: img.name, w: img.w, h: img.h, origW: img.origW || img.w, origH: img.origH || img.h, exif: img.exif || null, stats: img.stats || null,
     rating: m.rating, flag: m.flag, label: m.label, albums: m.albums.slice(0, 20), added: m.added, blob: m.blob, vcOf: m.vcOf, thumb: m.thumb, thumb0: m.thumb0,
-    fsrc: m.fsrc || null, missing: !!m.missing, P: cloneP(img.P), snaps: img.snaps.map(s => ({ name: s.name, P: cloneP(s.P) })), v: 3 };
+    fsrc: m.fsrc || null, missing: !!m.missing, base: m.base || null, P: cloneP(img.P), snaps: img.snaps.map(s => ({ name: s.name, P: cloneP(s.P) })), v: 3 };
 }
 function restoreP(raw) { const p = sanitizeRecipe(raw); if (raw && Array.isArray(raw.masks) && raw.masks.length === p.masks.length) raw.masks.forEach((m, i) => { if (m && m.raster instanceof Uint8Array && m.raster.length === MASK_RES * MASK_RES) p.masks[i].raster = m.raster; }); return p; }
 function imgFromRec(r) {
   const img = makeImage({ name: String(r.name || 'Photo').slice(0, 80), kind: 'user', w: r.w, h: r.h, origW: r.origW, origH: r.origH, exif: r.exif, stats: r.stats });
   img.dbid = r.id; img.P = restoreP(r.P); img.snaps = Array.isArray(r.snaps) ? r.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: restoreP(s.P) })) : [];
   img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
-  img.lib = libMeta({ rating: clamp(r.rating | 0, 0, 5), flag: clamp(r.flag | 0, -1, 1), label: LABELS.some(l => l[0] === r.label) ? r.label : '', albums: Array.isArray(r.albums) ? r.albums.map(String) : [], added: r.added || Date.now(), blob: r.fsrc ? null : (r.blob || r.id), fsrc: r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string' ? { root: r.fsrc.root, path: r.fsrc.path } : null, missing: !!r.missing, pending: !!r.fsrc && !r.thumb0, vcOf: r.vcOf || null, thumb: r.thumb || null, thumb0: r.thumb0 || null, stale: !r.thumb });
+  img.lib = libMeta({ rating: clamp(r.rating | 0, 0, 5), flag: clamp(r.flag | 0, -1, 1), label: LABELS.some(l => l[0] === r.label) ? r.label : '', albums: Array.isArray(r.albums) ? r.albums.map(String) : [], added: r.added || Date.now(), blob: r.fsrc ? null : (r.blob || r.id), fsrc: r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string' ? { root: r.fsrc.root, path: r.fsrc.path } : null, missing: !!r.missing, pending: !!r.fsrc && !r.thumb0, vcOf: r.vcOf || null, thumb: r.thumb || null, thumb0: r.thumb0 || null, stale: !r.thumb,
+    base: r.base && r.base.w > 0 && r.base.h > 0 && r.base.scale > 1 ? { w: r.base.w, h: r.base.h, scale: r.base.scale, name: String(r.base.name || '').slice(0, 80) } : null });
   return img;
 }
 function libSave(img, now) {
@@ -4061,13 +4069,71 @@ async function stackPhotos(srcs, o) {
         : p.stage === 'align' ? 0.4 + 0.2 * p.done / p.of : p.stage === 'merge' ? 0.6 + 0.35 * p.done / p.of : 0.97));
     const ref = used[r.report.reference], name = ref.name + (SR ? ' (' + SR + '× from ' + r.report.used + ')' : ' (stack of ' + r.report.used + ')');
     busy(true, SR ? 'Opening the ' + SR + '× picture' : 'Opening the stack', 0.99);
+    // the reference shot as the merge saw it (W x H), kept with a super-resolution so it can be compared with it
+    let base = null; if (SR) { try { base = await stackBase(ref, W, H); } catch (e) { console.warn('base photo', e); } }
     const img = await openFiles([new File([r.tif], name + '.tif', { type: 'image/tiff' })]);
     if (!img) throw new Error('the stacked photo was made but could not be opened');
+    if (base && img.dbid) { await dbPut('blobs', base, img.dbid + '.base'); img.lib.base = { w: W, h: H, scale: SR, name: ref.name }; renderSnaps(); }
     // the reference's camera, lens, exposure and date; not its orientation (already applied) or RAW format (this is a TIFF)
     if (ref.exif) { const e = Object.assign({}, ref.exif); delete e.orientation; delete e.raw; img.exif = Object.assign({}, img.exif, e); }
     img.hist[0].label = (SR ? 'Super-resolution ' + SR + '× from ' : 'Stacked from ') + r.report.used + ' photos'; libSave(img); renderHistory();
     return { report: r.report, skipped, photo: { name: img.name, width: img.w, height: img.h } };
   } finally { STACK.busy = false; busy(false); if (job) job.free(); }
+}
+async function stackBase(s, W, H) {
+  const blob = s.blob || await s.get(), dec = await decodeOriginal(blob, SRC_MAX, { eightBit: true }), bmp = dec.bmp;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, W, H); if (bmp.close) bmp.close();
+  return await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('PNG')), 'image/png'));   // lossless: the comparison is with the shot itself
+}
+// Catmull-Rom bicubic from w x h to OW x OH, pixel centres lined up as the super-resolution grid is ((X + 0.5) / s - 0.5);
+// a source row is interpolated across once and kept while four output rows need it
+function bicubicUp(src, w, h, OW, OH) {
+  const out = new Uint8ClampedArray(OW * OH * 4), sx = w / OW, sy = h / OH;
+  const cub = t => { const a = Math.abs(t); return a < 1 ? (1.5 * a - 2.5) * a * a + 1 : a < 2 ? ((-0.5 * a + 2.5) * a - 4) * a + 2 : 0; };
+  const XI = new Int32Array(OW * 4), XW = new Float32Array(OW * 4);
+  for (let X = 0; X < OW; X++) { const u = (X + 0.5) * sx - 0.5, x0 = Math.floor(u); for (let k = 0; k < 4; k++) { const xi = x0 - 1 + k; XI[X * 4 + k] = Math.min(w - 1, Math.max(0, xi)) * 4; XW[X * 4 + k] = cub(u - xi); } }
+  const rows = new Map(), row = y => { let r = rows.get(y); if (r) return r; r = new Float32Array(OW * 3); const o = y * w * 4;
+    for (let X = 0; X < OW; X++) { let a = 0, b = 0, c = 0; for (let k = 0; k < 4; k++) { const q = o + XI[X * 4 + k], t = XW[X * 4 + k]; a += src[q] * t; b += src[q + 1] * t; c += src[q + 2] * t; } r[X * 3] = a; r[X * 3 + 1] = b; r[X * 3 + 2] = c; }
+    rows.set(y, r); return r; };
+  for (let Y = 0; Y < OH; Y++) {
+    const v = (Y + 0.5) * sy - 0.5, y0 = Math.floor(v), R = [], T = [];
+    for (let k = 0; k < 4; k++) { const yi = y0 - 1 + k; R.push(row(Math.min(h - 1, Math.max(0, yi)))); T.push(cub(v - yi)); }
+    for (const y of rows.keys()) if (y < Math.max(0, y0 - 1)) rows.delete(y);
+    const o = Y * OW * 4;
+    for (let X = 0; X < OW; X++) { const i = X * 3; for (let ch = 0; ch < 3; ch++) out[o + X * 4 + ch] = R[0][i + ch] * T[0] + R[1][i + ch] * T[1] + R[2][i + ch] * T[2] + R[3][i + ch] * T[3]; out[o + X * 4 + 3] = 255; }
+  }
+  return out;
+}
+// the base shot of a super-resolution, enlarged by bicubic to the picture's working size: a stand-in photo the split view
+// renders with the current edit, made when a comparison asks for it and freed when it ends
+function baseFor(img) {
+  const B = S.baseCmp;
+  if (B && B.for === img) return B.b;
+  if (B) freeBase();
+  if (!GL || !img || !img.lib || !img.lib.base) return null;
+  const me = S.baseCmp = { for: img, b: null };
+  (async () => {
+    const blob = await dbGet('blobs', img.dbid + '.base'); if (!blob) throw new Error('the base photo is missing');
+    const bmp = await createImageBitmap(blob), w = bmp.width, h = bmp.height, c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0); if (bmp.close) bmp.close();
+    const up = bicubicUp(x.getImageData(0, 0, w, h).data, w, h, img.w, img.h); c.width = img.w; c.height = img.h;
+    c.getContext('2d').putImageData(new ImageData(up, img.w, img.h), 0, 0);
+    if (S.baseCmp !== me) return;
+    me.b = makeImage({ name: img.lib.base.name, kind: 'base', w: img.w, h: img.h, origW: img.origW, origH: img.origH, stats: img.stats, exif: img.exif, bitmap: c, src: E.sourceFrom(c, img.w, img.h) });
+    snapKey = ''; invalidate(0);
+  })().catch(e => { console.warn(e); if (S.baseCmp === me) { toast('Could not show the base photo: ' + e.message, 4000); compareBase(false); } });
+  return null;
+}
+function freeBase() {
+  const B = S.baseCmp; S.baseCmp = null; if (!B || !B.b) return;
+  const b = B.b; freeDeblock(b); freeStripes(b); freeImpulse(b); freeTone(b); if (b.src) E.freeTex(b.src.tex); b.src = null; b.bitmap = null;
+}
+// compare a super-resolution with its base shot (enlarged by bicubic) in the split view, the current edit on both
+function compareBase(on) {
+  const now = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn); if (on == null) on = !now;
+  if (!on) { if (S.cmpSnap && S.cmpSnap.base) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); } }
+  else if (S.cur && S.cur.lib && S.cur.lib.base && GL) { S.cmpSnap = { base: true, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  renderSnaps(); invalidate(0);
 }
 function stackSummary(r) {
   const R = r.report, out = R.frames.filter(f => !f.used);
@@ -4102,7 +4168,7 @@ function libStackDialog(list, st) {
   b.append(auto, refs, el('p', 'note', 'Anything that moved is taken from this shot.'));
   go.onclick = async () => {
     store.set('stackMethod', st.method); store.set('stackScale', st.scale); closeDialog(); setLibSelecting(false);
-    try { const r = await stackPhotos(list.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })), { method: st.method, scale: st.scale, ref: st.ref ? list.indexOf(st.ref) : undefined }); S.lastStack = r; toast(stackSummary(r), 6000); }
+    try { const r = await stackPhotos(list.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })), { method: st.method, scale: st.scale, ref: st.ref ? list.indexOf(st.ref) : undefined }); S.lastStack = r; toast(stackSummary(r) + (st.scale > 1 && GL ? '. Compare it with the base photo under Snapshots.' : ''), 7000); }
     catch (e) { console.warn(e); toast('Could not stack: ' + e.message, 5000); }
   };
   ft.appendChild(go); openDialog('Stack ' + list.length + ' photos', b, ft);
@@ -4118,6 +4184,7 @@ async function libDelete(list) {
     const i = S.lib.indexOf(img); if (i >= 0) S.lib.splice(i, 1);
     clearTimeout(LIB.saveT.get(img.dbid)); await dbDel('photos', img.dbid);
     if (img.lib.blob && !S.lib.some(o => o.lib.blob === img.lib.blob)) await dbDel('blobs', img.lib.blob);
+    if (img.lib.base) { if (S.baseCmp && S.baseCmp.for === img) freeBase(); await dbDel('blobs', img.dbid + '.base'); }
     if (img.lib.url) URL.revokeObjectURL(img.lib.url); if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
     if (S.imgs.indexOf(img) >= 0) { if (S.cur === img) { const o = S.imgs.find(q => q !== img); libUnload(img); if (o) selectImage(o); } else libUnload(img); }
   }
@@ -4873,7 +4940,11 @@ function renderHistory() {
 }
 function renderSnaps() {
   const sl = $('#snap-list'); if (!sl || !S.cur) return; sl.textContent = ''; const I = S.cur;
-  if (!I.snaps.length) sl.appendChild(el('p', 'note', 'No snapshots of this photo yet.'));
+  const bs = GL && I.lib && I.lib.base;
+  if (bs) { const on = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn), li = el('div', 'li snap-base' + (on ? ' cmp' : '')); li.append(el('span', 'nm', 'Base photo, bicubic ' + bs.scale + '×'));
+    const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the base photo, enlarged by bicubic, in a split view', () => compareBase()); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb);
+    li.onclick = e => { if (e.target === li || e.target.classList.contains('nm')) compareBase(); }; sl.appendChild(li); }
+  if (!I.snaps.length && !bs) sl.appendChild(el('p', 'note', 'No snapshots of this photo yet.'));
   I.snaps.forEach((s, i) => { const on = !!(S.cmpSnap && S.cmpSnap.snap === s && S.splitOn), li = el('div', 'li' + (on ? ' cmp' : '')); li.append(el('span', 'nm', s.name));
     if (GL) { const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the current edit in a split view', () => compareSnap(s)); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb); }
     li.appendChild(ibtn('trash', 'Delete snapshot', () => { I.snaps.splice(i, 1); if (S.cmpSnap && S.cmpSnap.snap === s) compareSnap(null); renderSnaps(); persist(); })); li.onclick = () => { cancelTweens(); setP(cloneP(s.P)); commit('Snapshot: ' + s.name); }; sl.appendChild(li); });
@@ -8573,6 +8644,7 @@ function commands() {
     T('view', 'Move and zoom'), T('crop', 'Crop and straighten'), T('wb', 'White balance picker'), T('heal', 'Heal dust spots'), T('brush', 'Brush mask'), T('linear', 'Linear gradient'), T('radial', 'Radial gradient'), T('target', 'Touch to adjust'), T('paint', 'Paint light and shadow'),
     { g: 'View', name: 'Before / after', keys: 'Space', run: () => setBefore(!S.before), when: () => has() && !lib() },
     { g: 'View', name: 'Before / after split', keys: 'Y', run: () => setSplit(!S.splitOn), when: () => has() && !lib() },
+    { g: 'View', name: 'Compare with the base photo', run: () => compareBase(), when: () => has() && !lib() && GL && !!(S.cur.lib && S.cur.lib.base) },
     { g: 'View', name: 'Clipping warnings', keys: 'J', run: () => setClip(S.clip ? 0 : 3), when: () => has() && !lib() },
     { g: 'View', name: 'Fit or 100%', keys: 'Z', run: () => S.zoom == null ? zoom100() : zoomFit(), when: () => has() && !lib() },
     { g: 'View', name: 'Histogram or waveform', keys: 'H', run: () => setScope(S.scope === 'hist' ? 'wave' : 'hist'), when: () => has() && !lib() && pro() },
@@ -9520,6 +9592,7 @@ window.__app = {
   intro() { startIntro(); },
   force(m) { if (m) store.set('force', m); else store.del('force'); },
   exportTile(n) { EXPORT_TILE = n; },
+  compareBase, splitFrames: () => snapPipe && snapPipe.fin && mainPipe.fin ? { w: mainPipe.w, h: mainPipe.h, left: E.readFinal(snapPipe), right: E.readFinal(mainPipe), lw: snapPipe.w, lh: snapPipe.h } : null,
   openExport, applyTemplate, TPL, claudeLooks,
   addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
 };

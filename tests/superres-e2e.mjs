@@ -144,6 +144,23 @@ async function run(name) {
     await until(() => page.evaluate(() => /Super-resolution|Could not/.test(document.querySelector('#toast').textContent)), 240000);
     const toastT = await page.evaluate(() => document.querySelector('#toast').textContent), cur = await page.evaluate(() => window.__vignetteAgent.current());
     check('it makes the 1.5× picture and says so', /Super-resolution 1\.5× from 8 photos: 480 × 336/.test(toastT) && cur && / \(1\.5× from 8\)$/.test(cur.name), toastT + '  ' + JSON.stringify(cur) + '  ' + (Date.now() - t0) + ' ms');
+    // ---- compared with its base shot, enlarged by bicubic, in the split view ----
+    const bs = await page.evaluate(() => window.__app.S.cur.lib.base);
+    check('the base shot is kept with it', bs && bs.w === 320 && bs.h === 224 && bs.scale === 1.5, JSON.stringify(bs));
+    await page.evaluate(() => document.querySelector('.snap-base .snap-cmp').click());
+    await until(() => page.evaluate(() => document.querySelector('#lab-b').textContent === 'Base photo, bicubic 1.5×' && !document.querySelector('#lab-b').hidden), 20000);
+    await page.evaluate(() => window.__app.idle());
+    const sp = await page.evaluate(() => {
+      const f = window.__app.splitFrames(); if (!f || f.lw !== f.w || f.lh !== f.h) return f && { w: f.w, h: f.h, lw: f.lw, lh: f.lh };
+      // the two halves line up: the difference is least with no shift, and small (the merge adds detail, it does not move it)
+      const rms = (dx, dy) => { let e = 0, n = 0; for (let y = 8; y < f.h - 8; y++) for (let x = 8; x < f.w - 8; x++) { const i = (y * f.w + x) * 4, j = ((y + dy) * f.w + x + dx) * 4; for (let c = 0; c < 3; c++) { const d = f.left[i + c] - f.right[j + c]; e += d * d; n++; } } return Math.sqrt(e / n); };
+      return { w: f.w, h: f.h, r0: rms(0, 0), rs: Math.min(rms(1, 0), rms(-1, 0), rms(0, 1), rms(0, -1)), labA: document.querySelector('#lab-a').textContent };
+    });
+    check('Snapshots compares it with the base shot, lined up, in the split view', sp && sp.r0 > 0.3 && sp.r0 < 20 && sp.r0 < 0.8 * sp.rs && sp.labA === 'Super-resolution', JSON.stringify(sp));
+    if (process.env.SHOT) { await page.evaluate(() => document.querySelector('#b-one') && document.querySelector('#b-one').click()); await page.evaluate(() => window.__app.idle()); await page.screenshot({ path: process.env.SHOT.replace(/(\.png)?$/, '-' + name + '.png') }); }
+    await page.evaluate(() => document.querySelector('.snap-base .snap-cmp').click());
+    const off = await page.evaluate(() => ({ split: window.__app.S.splitOn, base: !!window.__app.S.baseCmp }));
+    check('the comparison ends and frees the base shot', !off.split, JSON.stringify(off));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally { if (browser) await browser.close(); await client.close().catch(() => {}); srv.kill(); }
 }
