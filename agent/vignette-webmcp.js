@@ -31,9 +31,10 @@
     if (!r.ok) throw new Error(body.error || ('HTTP ' + r.status));
     return body;
   };
-  // the photos and exports folders exist only where serve.mjs serves the page (not on a static host such as Render)
+  // the photos and exports folders exist only where serve.mjs serves the page (not on a static host such as Render).
+  // serve.mjs answers api/photos in JSON even when listing fails; a static host answers 404 in HTML.
   const hasFolders = async () => {
-    try { const r = await fetch(new URL('api/photos', root), { method: 'GET', cache: 'no-store' }); return r.ok && /json/.test(r.headers.get('content-type') || ''); } catch (e) { return false; }
+    try { const r = await fetch(new URL('api/photos', root), { method: 'GET', cache: 'no-store' }); return /json/.test(r.headers.get('content-type') || ''); } catch (e) { return false; }
   };
 
   let toolsP = null;
@@ -46,7 +47,9 @@
 
     // one call at a time; a hidden tab gets no animation frames, so animations are skipped while it is hidden
     let chain = Promise.resolve();
-    const serial = fn => args => { const run = chain.then(async () => {
+    // ctx.cancelled(): the hosted relay gave up on the call (timeout or the agent cancelled), so skip it if not yet started
+    const serial = fn => (args, ctx) => { const run = chain.then(async () => {
+      if (ctx && ctx.cancelled && ctx.cancelled()) return fail(new Error('cancelled'));
       const hidden = document.hidden; if (hidden) A.setInstant(true);
       try { return await fn(args || {}); } finally { if (hidden) A.setInstant(false); }
     }); chain = run.catch(() => {}); return run; };
@@ -195,7 +198,8 @@
     if (x.protocol === 'https:') x.protocol = 'wss:'; else if (x.protocol === 'http:') x.protocol = 'ws:';
     if (!/^wss?:$/.test(x.protocol)) throw new Error('the relay address must start with https:// or wss://');
     if (x.protocol === 'ws:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(x.hostname)) throw new Error('use https:// or wss:// for a relay on another machine');
-    if (x.pathname === '/' || x.pathname === '') x.pathname = '/page';
+    // the page always pairs on /page: also when the agent's address (/mcp or /mcp/<token>) was pasted
+    x.pathname = '/page';
     x.search = ''; x.hash = ''; return x.href;
   }
   function disconnect(state, message) {
@@ -215,6 +219,7 @@
     let ws; try { ws = new WebSocket(url); } catch (e) { return setState('error', e.message); }
     R.ws = ws;
     let stop = false;   // rejected or replaced: do not keep retrying
+    const inflight = new Set(), cancelled = new Set();   // callIds running here, and those the relay has given up on
     const send = m => { try { if (ws.readyState === 1) ws.send(JSON.stringify(m)); } catch (e) {} };
     ws.onopen = () => send({ type: 'hello', token: cfg.token, tabId, title: document.title, url: location.origin + location.pathname, tools: desc });
     ws.onmessage = ev => {
@@ -223,10 +228,11 @@
       if (m.type === 'hello/accepted') { R.tries = 0; setState('connected'); clearInterval(R.ping); R.ping = setInterval(() => send({ type: 'ping' }), 60000); return; }
       if (m.type === 'hello/rejected') { stop = true; setState('error', m.message || 'The relay refused the token.'); return; }
       if (m.type === 'replaced') { stop = true; setState('off', 'Another tab connected to the relay and took over.'); return; }
+      if (m.type === 'cancel' && typeof m.callId === 'string') { if (inflight.has(m.callId)) cancelled.add(m.callId); return; }
       if (m.type === 'invoke' && typeof m.callId === 'string') {
-        const t = tools.find(x => x.name === m.toolName);
-        (t ? Promise.resolve(t.execute(m.args && typeof m.args === 'object' ? m.args : {})) : Promise.resolve(fail(new Error('no tool named ' + m.toolName))))
-          .catch(fail).then(result => send({ type: 'result', callId: m.callId, result }));
+        const t = tools.find(x => x.name === m.toolName), id = m.callId; inflight.add(id);
+        (t ? Promise.resolve(t.execute(m.args && typeof m.args === 'object' ? m.args : {}, { cancelled: () => cancelled.has(id) })) : Promise.resolve(fail(new Error('no tool named ' + m.toolName))))
+          .catch(fail).then(result => { inflight.delete(id); if (!cancelled.delete(id)) send({ type: 'result', callId: id, result }); });
       }
     };
     ws.onclose = ev => {

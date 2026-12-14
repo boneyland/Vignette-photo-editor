@@ -8,7 +8,7 @@
 // "Authorization: Bearer <token>" or in the path, https://<relay>/mcp/<token>, for clients that cannot set headers.
 // One editor tab at a time: a newer tab replaces the older one. The relay keeps no photos and no state on disk.
 //
-// node relay/server.mjs [--port 10000] [--host 0.0.0.0]    env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT
+// node relay/server.mjs [--port 10000] [--host 127.0.0.1, or 0.0.0.0 on Render]    env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -21,23 +21,38 @@ const VERSION = '1.0.0';
 const MAX_MESSAGE = 64 * 1024 * 1024;   // a 2048 px preview or a full-size export comes back as base64
 const MAX_BODY = 4 * 1024 * 1024;       // MCP requests from agents are small
 const HELLO_MS = 5000, CALL_MS = 10 * 60 * 1000, PING_MS = 30000;
+const MAX_PENDING = 16;                 // sockets that have not sent a valid hello yet
+const MAX_FAILS = 10000;                // addresses remembered by the failed-token limit
+const WAIT_TAB_MS = 15000;              // tools/list with no tab yet (cold start): how long to wait for one to pair
 
-export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_MS, log = () => {} } = {}) {
+export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, log = () => {} } = {}) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('RELAY_TOKEN must be set to a secret of at least 16 characters');
   const digest = s => crypto.createHash('sha256').update(String(s)).digest();
   const want = digest(token);
   const tokenOk = s => typeof s === 'string' && s.length > 0 && crypto.timingSafeEqual(digest(s), want);
   const origins = new Set(allowedOrigins.map(o => o.trim().replace(/\/+$/, '')).filter(Boolean));
 
-  // failed pairing attempts, per client address: 10 a minute, then refused until the minute is up
+  // failed pairing attempts, per client address: 10 a minute, then wrong tokens are refused with 429 until the minute
+  // is up. The right token is always accepted, so a spoofed address can never lock out the real agent or tab.
+  // The address is the last X-Forwarded-For entry, the one the host's proxy added (earlier ones are client-supplied).
   const fails = new Map();
-  const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket.remoteAddress || '?';
+  const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean).pop() || req.socket.remoteAddress || '?';
   const blocked = ip => { const f = fails.get(ip); if (!f) return false; if (Date.now() - f.t > 60000) { fails.delete(ip); return false; } return f.n >= 10; };
-  const failed = ip => { const f = fails.get(ip); if (!f || Date.now() - f.t > 60000) fails.set(ip, { n: 1, t: Date.now() }); else f.n++; };
+  const failed = ip => {
+    const f = fails.get(ip);
+    if (f && Date.now() - f.t <= 60000) { f.n++; return; }
+    fails.delete(ip);
+    if (fails.size >= MAX_FAILS) fails.delete(fails.keys().next().value);   // oldest first: the Map keeps insertion order
+    fails.set(ip, { n: 1, t: Date.now() });
+  };
+  const sweep = setInterval(() => { const now = Date.now(); for (const [k, f] of fails) if (now - f.t > 60000) fails.delete(k); }, 60000);
+  sweep.unref();
 
   let page = null;            // { ws, tools, title, url, since }
   let lastTools = [];         // the tools of the last tab, offered while it is away so agents keep their list
   const calls = new Map();    // callId -> { resolve, timer, ws }
+  const tabWaiters = new Set();   // resolved when a tab pairs
+  let pending = 0;            // page sockets still waiting for their hello
 
   const send = (ws, m) => { try { if (ws.readyState === 1) ws.send(JSON.stringify(m)); } catch (e) {} };
   const cleanTools = list => (Array.isArray(list) ? list : []).filter(t => t && typeof t.name === 'string' && /^[\w.-]{1,64}$/.test(t.name)).slice(0, 200)
@@ -54,10 +69,12 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
     if (!page) return Promise.resolve(errResult('No Vignette tab is connected to this relay. Open Vignette, choose More > Agent relay, enter this relay\'s address and token, and keep the tab open.'));
     const ws = page.ws, callId = crypto.randomUUID();
     return new Promise(resolve => {
-      const done = r => { if (!calls.has(callId)) return; calls.delete(callId); clearTimeout(c.timer); resolve(r); };
+      if (signal && signal.aborted) return resolve(errResult('Cancelled.'));
+      const onAbort = () => { send(ws, { type: 'cancel', callId }); done(errResult('Cancelled.')); };
+      const done = r => { if (!calls.has(callId)) return; calls.delete(callId); clearTimeout(c.timer); if (signal) signal.removeEventListener('abort', onAbort); resolve(r); };
       const c = { ws, resolve: done, timer: setTimeout(() => { send(ws, { type: 'cancel', callId }); done(errResult('The tool timed out in the Vignette tab.')); }, callTimeoutMs) };
       calls.set(callId, c);
-      if (signal) signal.addEventListener('abort', () => { send(ws, { type: 'cancel', callId }); done(errResult('Cancelled.')); }, { once: true });
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
       send(ws, { type: 'invoke', callId, toolName: name, args: args && typeof args === 'object' ? args : {} });
     });
   }
@@ -67,7 +84,16 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
 
   function mcpServer() {
     const s = new Server({ name: 'vignette-relay', version: VERSION }, { capabilities: { tools: {} }, instructions: 'Tools of the Vignette photo editor tab that is paired with this relay. Edits land in its History labelled "Claude: ...". If no tab is connected, ask the user to open Vignette and connect it under More > Agent relay.' });
-    s.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [STATUS_TOOL, ...(page ? page.tools : lastTools)] }));
+    s.setRequestHandler(ListToolsRequestSchema, async (req, extra) => {
+      // just started (a redeploy, or woken from sleep) and no tab yet: the tab is reconnecting, so give it a moment;
+      // this relay is stateless and cannot tell the agent later that the list changed
+      if (!page && !lastTools.length && waitTabMs > 0) await new Promise(r => {
+        const done = () => { clearTimeout(t); tabWaiters.delete(done); r(); };
+        const t = setTimeout(done, waitTabMs); tabWaiters.add(done);
+        if (extra && extra.signal) extra.signal.addEventListener('abort', done, { once: true });
+      });
+      return { tools: [STATUS_TOOL, ...(page ? page.tools : lastTools)] };
+    });
     s.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
       const { name, arguments: args } = req.params;
       if (name === STATUS_TOOL.name) return { content: [{ type: 'text', text: JSON.stringify(status()) }] };
@@ -95,11 +121,12 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
       const m = /^\/mcp(?:\/(.+))?$/.exec(p);   // the token may hold '/' (Render's generated values are base64)
       if (!m) return json(res, 404, { error: 'not found' });
       const ip = clientIp(req);
-      if (blocked(ip)) return json(res, 429, { error: 'too many attempts; wait a minute' });
       const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
       let given = m[1] ? (() => { try { return decodeURIComponent(m[1]); } catch { return ''; } })() : bearer ? bearer[1].trim() : '';
       if (m[1] && !tokenOk(given) && given.endsWith('/')) given = given.slice(0, -1);
-      if (!tokenOk(given)) { failed(ip); return json(res, 401, { error: 'missing or wrong relay token' }, { 'www-authenticate': 'Bearer realm="vignette-relay"' }); }
+      if (!tokenOk(given)) {
+        if (blocked(ip)) return json(res, 429, { error: 'too many attempts; wait a minute' });
+        failed(ip); return json(res, 401, { error: 'missing or wrong relay token' }, { 'www-authenticate': 'Bearer realm="vignette-relay"' }); }
       if (req.method !== 'POST') return json(res, 405, { jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed: this relay is stateless, use POST' }, id: null }, { allow: 'POST' });
       const body = await readBody(req);
       // stateless: a fresh server and transport per request, so a restart (Render sleep, redeploy) never strands a session
@@ -120,14 +147,17 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
     const reject = (code, msg) => { socket.write('HTTP/1.1 ' + code + ' ' + msg + '\r\nconnection: close\r\ncontent-length: 0\r\n\r\n'); socket.destroy(); };
     if (url.pathname !== '/page') return reject(404, 'Not Found');
     if (origins.size && !origins.has(origin)) return reject(403, 'Forbidden');
-    if (blocked(clientIp(req))) return reject(429, 'Too Many Requests');
+    // the token comes in the hello, after the upgrade; until then a socket counts as pending, and few may be
+    if (pending >= MAX_PENDING) return reject(503, 'Service Unavailable');
     wss.handleUpgrade(req, socket, head, ws => onPage(ws, req));
   });
 
   function onPage(ws, req) {
     const ip = clientIp(req);
-    let accepted = false, alive = true;
-    const helloTimer = setTimeout(() => { if (!accepted) ws.close(4401, 'no hello'); }, HELLO_MS);
+    let accepted = false, alive = true, isPending = true;
+    pending++;
+    const unpend = () => { if (isPending) { isPending = false; pending--; } };
+    const helloTimer = setTimeout(() => { if (!accepted) { unpend(); ws.close(4401, 'no hello'); } }, HELLO_MS);
     const pinger = setInterval(() => { if (!alive) return ws.terminate(); alive = false; try { ws.ping(); } catch (e) {} }, PING_MS);
     ws.on('pong', () => { alive = true; });
     ws.on('message', (data, isBinary) => {
@@ -137,12 +167,16 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
       if (!m || typeof m !== 'object' || typeof m.type !== 'string') return;
       if (!accepted) {
         if (m.type !== 'hello') return;
-        clearTimeout(helloTimer);
-        if (!tokenOk(m.token)) { failed(ip); send(ws, { type: 'hello/rejected', reason: 'token', message: 'Wrong relay token.' }); return ws.close(4401, 'wrong token'); }
+        clearTimeout(helloTimer); unpend();
+        if (!tokenOk(m.token)) {
+          if (blocked(ip)) { send(ws, { type: 'hello/rejected', reason: 'rate', message: 'Too many wrong tokens from this address; wait a minute.' }); return ws.close(4429, 'too many attempts'); }
+          failed(ip); send(ws, { type: 'hello/rejected', reason: 'token', message: 'Wrong relay token.' }); return ws.close(4401, 'wrong token');
+        }
         accepted = true;
         if (page) { const old = page.ws; dropPage(old, 'replaced by a newer tab'); send(old, { type: 'replaced', message: 'Another Vignette tab connected to this relay.' }); old.close(4000, 'replaced'); }
         page = { ws, tools: cleanTools(m.tools), title: String(m.title || '').slice(0, 200), url: String(m.url || '').slice(0, 500), since: new Date().toISOString() };
         lastTools = page.tools;
+        for (const w of [...tabWaiters]) w();
         send(ws, { type: 'hello/accepted', version: VERSION, tools: page.tools.length });
         log('page connected: ' + page.title + ' (' + page.tools.length + ' tools)');
         return;
@@ -156,24 +190,25 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
         c.resolve(r && typeof r === 'object' && Array.isArray(r.content) ? r : errResult('The Vignette tab sent a malformed result.'));
       }
     });
-    ws.on('close', () => { clearTimeout(helloTimer); clearInterval(pinger); dropPage(ws, 'closed'); });
+    ws.on('close', () => { unpend(); clearTimeout(helloTimer); clearInterval(pinger); dropPage(ws, 'closed'); });
     ws.on('error', () => {});
   }
 
-  return { server, status, close: () => new Promise(r => { for (const c of wss.clients) c.terminate(); wss.close(); server.close(() => r()); }) };
+  return { server, status, close: () => new Promise(r => { clearInterval(sweep); for (const w of [...tabWaiters]) w(); for (const c of wss.clients) c.terminate(); wss.close(); server.close(() => r()); }) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const argv = process.argv.slice(2);
   const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 0.0.0.0]\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated). See AGENTS.md.');
+    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 127.0.0.1 (0.0.0.0 on Render)]\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated). See AGENTS.md.');
     process.exit(0);
   }
   let relay;
   try { relay = createRelay({ token: process.env.RELAY_TOKEN, allowedOrigins: String(process.env.ALLOWED_ORIGINS || '').split(','), log: s => console.log(new Date().toISOString() + ' ' + s) }); }
   catch (e) { console.error(e.message); process.exit(1); }
-  const port = Number(opt('port', process.env.PORT || 10000)), host = opt('host', process.env.HOST || '0.0.0.0');
+  // on Render (which sets RENDER) listen on every interface; elsewhere only on this machine unless --host says otherwise
+  const port = Number(opt('port', process.env.PORT || 10000)), host = opt('host', process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1'));
   relay.server.listen(port, host, () => console.log(`Vignette relay ${VERSION} on ${host}:${port}: page wss://…/page, agents https://…/mcp`));
   const stop = () => relay.close().then(() => process.exit(0));
   process.on('SIGTERM', stop); process.on('SIGINT', stop);

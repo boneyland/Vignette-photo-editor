@@ -11,7 +11,7 @@ let failures = 0;
 const check = (name, ok, info) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok || info == null ? '' : '  ' + info)); if (!ok) failures++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], callTimeoutMs: 1500 });
+const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], callTimeoutMs: 1500, waitTabMs: 300 });
 await new Promise(r => relay.server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + relay.server.address().port;
 
@@ -111,9 +111,45 @@ try {
   let last = 0;
   for (let i = 0; i < 12; i++) last = (await fetch(base + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status;
   check('repeated wrong tokens are rate limited', last === 429, last);
+  r = await fetch(base + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + TOKEN }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  check('the right token still works from a rate-limited address', r.status === 200, r.status);
+  const ok3 = await tab({ title: 'after-limit' });
+  check('and a tab with the right token still pairs', ok3.msgs.some(m => m.type === 'hello/accepted'), JSON.stringify(ok3.msgs));
+  ok3.ws.close();
+  // a spoofed X-Forwarded-For entry does not get round the limit: the address is the last entry (the proxy's)
+  last = 0;
+  for (let i = 0; i < 12; i++) last = (await fetch(base + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.0.' + i + ', 203.0.113.9' }, body: '{}' })).status;
+  check('a spoofed X-Forwarded-For does not get round the limit', last === 429, last);
+
+  // sockets that never say hello are few at a time
+  const idle = [];
+  for (let i = 0; i < 16; i++) { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } }); w.on('error', () => {}); idle.push(new Promise(res => { w.on('open', () => res(w)); w.on('unexpected-response', () => res(null)); })); }
+  const opened = (await Promise.all(idle)).filter(Boolean);
+  const extra = await tab();
+  check('pending sockets past the limit are refused', extra.closed === 503, extra.closed);
+  for (const w of opened) w.terminate();
+  await wait(100);
+  const again = await tab({ title: 'after-pending' });
+  check('and accepted again once they go', again.msgs.some(m => m.type === 'hello/accepted'));
+  again.ws.close();
 
   await a.close(); await b.close();
 } catch (e) { console.error(e); failures++; }
 await relay.close();
+
+// a relay that has just started (redeploy, woken from sleep): tools/list waits for the tab to pair
+try {
+  const cold = createRelay({ token: TOKEN, waitTabMs: 5000 });
+  await new Promise(r => cold.server.listen(0, '127.0.0.1', r));
+  const cbase = 'http://127.0.0.1:' + cold.server.address().port;
+  const c = await agent(cbase + '/mcp/' + encodeURIComponent(TOKEN));
+  const listing = c.listTools();
+  await wait(300);
+  const ws = new WebSocket(cbase.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } });
+  ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', token: TOKEN, tabId: 'x', title: 'late', url: ORIGIN, tools: TOOLS })));
+  const t0 = Date.now(), names = (await listing).tools.map(t => t.name);
+  check('after a cold start tools/list waits for the tab and lists its tools', names.includes('set_adjustments') && Date.now() - t0 < 3000, names.join());
+  ws.close(); await c.close(); await cold.close();
+} catch (e) { console.error(e); failures++; }
 console.log(failures ? failures + ' failed' : 'all passed');
 process.exit(failures ? 1 : 0);
