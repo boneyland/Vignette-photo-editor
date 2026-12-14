@@ -8489,7 +8489,7 @@ function renderTiledSync(img, p, w, h) {
 // ---- EXIF: a fresh little-endian APP1 with the camera fields we read, orientation reset, and your credit ----
 function exifSegment(x, o) {
   x = x || {}; o = o || {};
-  const asc = s => { const b = []; for (const ch of String(s).slice(0, 120)) { const c = ch.charCodeAt(0); b.push(c < 32 || c > 126 ? 63 : c); } b.push(0); return b; };
+  const asc = s => { const b = [...new TextEncoder().encode(String(s).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120))]; b.push(0); return b; };   // UTF-8, as most writers do, so © survives
   const rat = (v, den) => { den = den || 10000; return [Math.round(v * den), den]; };
   const ifd0 = [], exif = [];
   const add = (list, tag, type, val) => list.push({ tag, type, val });
@@ -8527,11 +8527,40 @@ function exifSegment(x, o) {
   const seg = new Uint8Array(4 + 6 + total); seg[0] = 0xFF; seg[1] = 0xE1; const L = 2 + 6 + total; seg[2] = L >> 8; seg[3] = L & 255;
   seg.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4); seg.set(u8, 10); return seg;
 }
+// metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus tEXt for the copyright and author) and WebP
+// (an EXIF chunk in a VP8X container). o: {camera, artist, copyright, w, h}; without camera, only the copyright, author
+// and software are written, never the camera, lens, exposure or date.
 async function withExif(blob, img, o) {
-  if (!blob || blob.type !== 'image/jpeg') return blob;
-  const a = new Uint8Array(await blob.arrayBuffer()); if (a[0] !== 0xFF || a[1] !== 0xD8) return blob;
-  const seg = exifSegment(img.exif, o);
-  return new Blob([a.subarray(0, 2), seg, a.subarray(2)], { type: 'image/jpeg' });
+  if (!blob) return blob; o = o || {};
+  const a = new Uint8Array(await blob.arrayBuffer()), seg = exifSegment(o.camera === false ? null : img.exif, o), tiff = seg.subarray(10);
+  try {
+    if (blob.type === 'image/jpeg' && a[0] === 0xFF && a[1] === 0xD8) {   // after the JFIF APP0 where there is one: Firefox's createImageBitmap refuses an APP1 before it
+      const at = a[2] === 0xFF && a[3] === 0xE0 ? 4 + (a[4] << 8 | a[5]) : 2; return new Blob([a.subarray(0, at), seg, a.subarray(at)], { type: 'image/jpeg' }); }
+    if (blob.type === 'image/png' && a[1] === 0x50 && a[12] === 0x49 && a[15] === 0x52) {   // after IHDR, which is always first
+      const latin = s => Uint8Array.from(String(s).slice(0, 200), c => { const n = c.charCodeAt(0); return n >= 32 && n < 256 && n !== 127 ? n : 63; });
+      const chunk = (type, data) => { const out = new Uint8Array(12 + data.length), v = new DataView(out.buffer); v.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i); out.set(data, 8); v.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out; };
+      const text = (k, val) => { const kk = latin(k), vv = latin(val), d = new Uint8Array(kk.length + 1 + vv.length); d.set(kk); d.set(vv, kk.length + 1); return chunk('tEXt', d); };
+      const parts = [a.subarray(0, 33), chunk('eXIf', tiff)]; if (o.copyright) parts.push(text('Copyright', o.copyright)); if (o.artist) parts.push(text('Author', o.artist)); parts.push(text('Software', APP_NAME));
+      return new Blob([...parts, a.subarray(33)], { type: 'image/png' });
+    }
+    if (blob.type === 'image/webp' && String.fromCharCode(...a.subarray(8, 12)) === 'WEBP') {
+      const v = new DataView(a.buffer), id = String.fromCharCode(...a.subarray(12, 16)), body = a.subarray(12), pad = tiff.length & 1;
+      const ex = new Uint8Array(8 + tiff.length + pad); ex.set([0x45, 0x58, 0x49, 0x46]); new DataView(ex.buffer).setUint32(4, tiff.length, true); ex.set(tiff, 8);
+      let head;
+      if (id === 'VP8X') { head = new Uint8Array(0); a[20] |= 0x08; }   // a container already: flag the EXIF chunk
+      else {   // a simple file: wrap it in VP8X, with the canvas size from the bitstream
+        let w, h, alpha = 0; const d = 20;
+        if (id === 'VP8 ') { w = v.getUint16(d + 6, true) & 0x3FFF; h = v.getUint16(d + 8, true) & 0x3FFF; }
+        else if (id === 'VP8L') { const bits = v.getUint32(d + 1, true); w = (bits & 0x3FFF) + 1; h = ((bits >>> 14) & 0x3FFF) + 1; alpha = (bits >>> 28) & 1; }
+        else return blob;
+        head = new Uint8Array(18); const hv = new DataView(head.buffer); head.set([0x56, 0x50, 0x38, 0x58]); hv.setUint32(4, 10, true); head[8] = 0x08 | (alpha ? 0x10 : 0);
+        head[12] = (w - 1) & 255; head[13] = (w - 1) >> 8 & 255; head[14] = (w - 1) >> 16; head[15] = (h - 1) & 255; head[16] = (h - 1) >> 8 & 255; head[17] = (h - 1) >> 16;
+      }
+      const size = 4 + head.length + body.length + ex.length, riff = new Uint8Array(12); riff.set(a.subarray(0, 12)); new DataView(riff.buffer).setUint32(4, size, true);
+      return new Blob([riff, head, body, ex], { type: 'image/webp' });
+    }
+  } catch (e) { console.warn('export metadata', e); }
+  return blob;
 }
 
 // ---- sizing ------------------------------------------------------------------------------------------
@@ -8587,7 +8616,7 @@ async function renderExport(o) {
   let fmt = o.fmt || 'jpg', blob = await encodeTo(cv, fmt, o.q, o.maxBytes);
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
   if (!blob || (blob.type && blob.type !== type)) { blob = await canvasBlob(cv, 'image/png'); fmt = 'png'; }
-  if (fmt === 'jpg' && o.exif !== false) blob = await withExif(blob, img, { artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
+  blob = await withExif(blob, img, { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
   return { blob, w: cv.width, h: cv.height, fmt, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
@@ -8630,7 +8659,7 @@ function openExport() {
   row('Output sharpening', seg([[0, 'Off'], [1, 'Low'], [2, 'Standard'], [3, 'High']], () => EXP.sharp, v => { EXP.sharp = v; upd(); }));
   row('Layout', seg([['edit', 'Edited'], ['pair', 'Before + after'], ['split', 'Split']], () => EXP.layout || 'edit', v => { EXP.layout = v; upd(); }));
   const mk = row('Corner mark', seg([[false, 'Off'], [true, 'On']], () => EXP.mark === true, v => { EXP.mark = v; upd(); }));
-  const metaRow = row('Camera data', seg([[true, 'Keep'], [false, 'Strip']], () => EXP.exif !== false, v => { EXP.exif = v; upd(); }));
+  const metaRow = row('Camera details', seg([[true, 'Keep'], [false, 'Strip']], () => EXP.exif !== false, v => { EXP.exif = v; upd(); }));
   const cr = el('input', 'tin'); cr.id = 'exp-copy'; cr.placeholder = '© Your name'; cr.value = EXP.copyright || ''; cr.maxLength = 80; cr.onkeydown = e => e.stopPropagation(); cr.oninput = () => { EXP.copyright = cr.value; EXP.artist = cr.value.replace(/^\s*(©|\(c\))\s*\d*\s*/i, ''); save(); }; row('Copyright', cr);
   const fn = el('input', 'tin'); fn.id = 'exp-name'; fn.value = EXP.tpl; fn.maxLength = 80; fn.onkeydown = e => e.stopPropagation(); fn.oninput = () => { EXP.tpl = fn.value; save(); updName(); }; const fnr = row('File name', fn);
   const fnHelp = el('p', 'note'); fnHelp.id = 'exp-name-ex'; more.appendChild(fnHelp);
@@ -8649,7 +8678,7 @@ function openExport() {
     for (const id in tiles) tiles[id].classList.toggle('on', EXP.target === id);
     const file = EXP.target === 'file'; szRow.style.display = file ? '' : 'none'; mk.style.display = file && (EXP.layout === 'pair' || EXP.layout === 'split') ? '' : 'none';
     more.querySelectorAll('.frow').forEach(r => { if (r.firstChild && r.firstChild.textContent === 'Layout') r.style.display = file ? '' : 'none'; });
-    qrow.style.display = EXP.fmt === 'png' ? 'none' : ''; metaRow.style.display = EXP.fmt === 'jpg' ? '' : 'none';
+    qrow.style.display = EXP.fmt === 'png' ? 'none' : '';
     const m = EXP.size.mode; szIn.style.display = m === 'full' ? 'none' : ''; szIn.value = m === 'long' ? EXP.size.long : m === 'mp' ? EXP.size.mp : EXP.size.mb; szIn.step = m === 'long' ? 1 : 0.1; szIn.setAttribute('aria-label', m === 'long' ? 'Long edge in pixels' : m === 'mp' ? 'Megapixels' : 'Largest file size in MB');
     go.textContent = EXP.target === 'post' ? 'Save post' : EXP.target === 'story' ? 'Save story' : 'Save photo';
     updDims(); updName(); save();
@@ -9065,7 +9094,7 @@ async function openInfo() {
   if (I.kind === 'demo') { row('Source', 'Procedural scene, rendered by a shader in this page'); row('Data', GL && E.float ? 'Scene-linear, half-float: highlights are kept above white' : '8-bit'); }
   else if (Object.keys(x).length) { row('Camera', [x.make, x.model].filter(Boolean).join(' ')); row('Lens', x.lens); row('Exposure', x.exposureTime ? (x.exposureTime >= 0.4 ? +x.exposureTime.toFixed(1) : '1/' + Math.round(1 / x.exposureTime)) + ' s' : ''); row('Aperture', x.fNumber ? 'f/' + +x.fNumber.toFixed(1) : ''); row('ISO', x.iso); row('Focal length', x.focalLength ? Math.round(x.focalLength) + ' mm' + (x.focal35 ? ' (' + x.focal35 + ' mm equiv.)' : '') : ''); row('Compensation', x.bias ? (x.bias > 0 ? '+' : '') + x.bias.toFixed(1) + ' EV' : ''); row('Taken', x.taken); row('Orientation tag', x.orientation ? x.orientation + (x.orientation > 1 ? ' (applied on open)' : '') : ''); row('Software', x.software); }
   else row('EXIF', 'None in this file');
-  b.appendChild(el('p', 'note', I.kind === 'demo' ? '' : 'Read from the file here in the page. A JPEG export keeps the camera settings when Camera data is set to Keep; other formats carry none.'));
+  b.appendChild(el('p', 'note', I.kind === 'demo' ? '' : 'Read from the file here in the page. Exports keep the camera, lens, exposure and date when Camera details is set to Keep; your copyright is written either way.'));
   openDialog('Photo info', b);
 }
 // ---- picker readout: swatch, hue/saturation/lightness and a marker on the histogram -----------
@@ -10042,7 +10071,7 @@ boot();
 window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
-  openInfo, fileFacts, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
+  openInfo, fileFacts, exifSegment, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
   S, get P() { return P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
   LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
