@@ -53,7 +53,7 @@ npm test           # e2e in headless Chromium then Firefox; or test:chromium / t
 
 `npm test` drives every MCP tool through the relay (`stack_photos` is driven by `test:stack-e2e`) and checks preview images, pixel-exact unedited renders, moiré/stripe/banding removal quality and that Before shows the original.
 
-Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript. `test:layers` checks image layers (blend maths, placement, masks, undo, reload). `test:library` checks the Library picks up added and removed photos. `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
+Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript. `test:layers` checks image layers (blend maths, placement, masks, undo, reload). `test:library` checks the Library picks up added and removed photos. `test:library-select` checks the Library's selection menu, keys and drag-to-select. `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
 
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.

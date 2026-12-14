@@ -3754,9 +3754,12 @@ function buildLibrary() {
   const ttl = el('div', 'lttl'); ttl.append(el('h3', null, 'Library'), LIB.countEl = el('span', 'num'));
   const imp = el('button', 'btn pri'); imp.type = 'button'; imp.id = 'lib-import'; imp.append(icon('open'), el('span', null, 'Import')); imp.onclick = () => $('#file').click();
   const selB = el('button', 'btn ln'); selB.type = 'button'; selB.id = 'lib-select'; selB.append(icon('select'), el('span', null, 'Select')); selB.onclick = () => setLibSelecting(!LV.selecting); LIB.selB = selB;
+  const selM = el('button', 'btn ln'); selM.type = 'button'; selM.id = 'lib-selmenu'; selM.appendChild(icon('chev')); selM.title = 'Select all, none, invert, or by flag, rating, label'; selM.setAttribute('aria-label', 'Selection options'); selM.setAttribute('aria-haspopup', 'menu');
+  selM.onclick = e => { e.stopPropagation(); libSelMenu(selM); };
+  const selG = el('div', 'lselg'); selG.append(selB, selM);
   const ba = el('button', 'btn ln'); ba.type = 'button'; ba.id = 'lib-before'; ba.append(icon('before'), el('span', null, 'Before')); ba.title = 'Show the originals (hold, or click to toggle)';
   ba.onclick = () => { LV.before = !LV.before; ba.classList.toggle('on', LV.before); renderLibrary(); };
-  hd.append(back, ttl, el('span', 'sp'), ba, selB, imp);
+  hd.append(back, ttl, el('span', 'sp'), ba, selG, imp);
   const bar = el('div', 'lbar');
   const fil = el('div', 'lfil'); LIB.filEl = fil;
   const sortSel = el('select', 'lsel-s'); sortSel.id = 'lib-sort'; sortSel.setAttribute('aria-label', 'Sort');
@@ -3777,6 +3780,7 @@ function buildLibrary() {
   grid.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2 && pd > 0) { const [a, b] = [...pts.values()]; libZoomTo(ps * Math.hypot(a[0] - b[0], a[1] - b[1]) / pd); } });
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pd = 0; }; grid.addEventListener('pointerup', up); grid.addEventListener('pointercancel', up);
   grid.style.touchAction = 'pan-y';
+  libMarquee(grid);
   appEl.appendChild(L); LIB.el = L; buildFolderSide(L); libZoomTo(LV.size, true);
 }
 function libZoomTo(v, instant) {
@@ -3869,6 +3873,102 @@ function libToggleSel(img, range) {
   else if (LV.sel.has(img)) LV.sel.delete(img); else LV.sel.add(img);
   LV.last = img; libTile(img); if (range) for (const i of LV.tiles.keys()) libTile(i); renderLibFoot();
 }
+// ---- choosing what is selected: all, none, invert, by flag, rating or label, and dragging a box ---------------------
+// all of these work on the photos the filters show, and leave the library in select mode
+function libSelSync() { for (const i of LV.tiles.keys()) libTile(i); renderLibFoot(); }
+function libSelAll() { setLibSelecting(true); libFiltered().forEach(i => LV.sel.add(i)); libSelSync(); }
+function libSelNone() { if (!LV.selecting) return; LV.sel.clear(); LV.last = null; libSelSync(); }
+function libSelInvert() { setLibSelecting(true); for (const i of libFiltered()) { if (LV.sel.has(i)) LV.sel.delete(i); else LV.sel.add(i); } libSelSync(); }
+// add: keep what is already selected (Shift-click in the menu)
+function libSelBy(fn, add) { setLibSelecting(true); if (!add) LV.sel.clear(); let n = 0; for (const i of libFiltered()) if (fn(i)) { LV.sel.add(i); n++; } libSelSync(); toast(n ? (add ? 'Added ' : 'Selected ') + n + (n === 1 ? ' photo' : ' photos') : 'No photos here match', 1400); return n; }
+const LIB_SEL_BY = [
+  ['Picks', i => i.lib.flag === 1], ['Rejected', i => i.lib.flag === -1], ['Unflagged', i => !i.lib.flag],
+  ['5 stars', i => i.lib.rating >= 5], ['4 stars or more', i => i.lib.rating >= 4], ['3 stars or more', i => i.lib.rating >= 3], ['Unrated', i => !i.lib.rating],
+  ['Edited', i => Object.keys(recipeDiff(i.P)).length > 0], ['Not edited', i => !Object.keys(recipeDiff(i.P)).length],
+  ...LABELS.slice(1).map(([id]) => [id[0].toUpperCase() + id.slice(1) + ' label', i => i.lib.label === id])
+];
+function libSelMenu(anchor) {
+  const old = $('#menu'); const again = old && old._for === 'libsel'; if (old) old.remove(); if (again) return;
+  const m = el('div'); m.id = 'menu'; m.classList.add('pmenu', 'lselmenu'); m._for = 'libsel'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Selection options');
+  const shown = libFiltered().length;
+  const it = (ic, label, fn, id, kb, off) => { const b = el('button'); b.type = 'button'; if (id) b.id = id; b.setAttribute('role', 'menuitem'); if (ic) b.appendChild(icon(ic)); b.appendChild(el('span', null, label)); if (kb) b.appendChild(el('kbd', null, kb)); if (off) b.disabled = true; b.onclick = e => { e.stopPropagation(); m.remove(); fn(e); }; m.appendChild(b); return b; };
+  it('select', 'Select all', libSelAll, 'ls-all', MODK + ' A', !shown);
+  it('x', 'Select none', libSelNone, 'ls-none', MODK + ' D', !LV.sel.size);
+  it('invert', 'Invert selection', libSelInvert, 'ls-inv', MODK + ' I', !shown);
+  m.appendChild(el('div', 'msep')); m.appendChild(el('div', 'mhead', 'Select by · Shift-click adds'));
+  const ic = { Picks: 'flag', Rejected: 'reject', Edited: 'wand' };
+  LIB_SEL_BY.forEach(([name, fn], k) => {
+    if (k === 3 || k === 7 || k === 9) m.appendChild(el('div', 'msep'));
+    const b = it(ic[name] || (/star/.test(name) ? 'star' : null), name, e => libSelBy(fn, e.shiftKey), 'ls-by-' + k, '', !shown);
+    if (!b.querySelector('svg')) { const lab = LABELS.find(([id]) => name.toLowerCase().startsWith(id) && id); const d = el('i', 'mdot'); if (lab) d.style.background = lab[1]; b.prepend(d); }
+  });
+  m.style.position = 'fixed'; m.style.visibility = 'hidden'; appEl.appendChild(m);
+  const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight, W = innerWidth, H = innerHeight;
+  const x = Math.min(Math.max(8, a.right - w), W - w - 8); let y = a.bottom + 6; if (y + h > H - 8) y = Math.max(8, H - h - 8);
+  m.style.left = x + 'px'; m.style.top = y + 'px'; m.style.right = 'auto'; m.style.visibility = '';
+  m.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); m.remove(); anchor.focus(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const bs = [...m.querySelectorAll('button:not(:disabled)')], i = bs.indexOf(document.activeElement); const nx = bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]; if (nx) nx.focus(); }
+  });
+  const f = m.querySelector('button:not(:disabled)'); if (f) f.focus({ preventScroll: true });
+}
+// drag a box over the grid with the mouse to select the photos it touches: Shift or Ctrl/Cmd adds to the selection,
+// Alt takes away. A drag can start on a tile (tiles are not draggable: dropping files from the desktop goes through the
+// window's drop handler, which this never touches). Touch keeps scrolling and long-press.
+function libMarquee(grid) {
+  let D = null;
+  const box = el('div', 'lmarq'); box.hidden = true;
+  const pt = e => { const r = grid.getBoundingClientRect(); return [e.clientX - r.left + grid.scrollLeft, e.clientY - r.top + grid.scrollTop]; };
+  const rects = () => { const r = grid.getBoundingClientRect(), out = []; for (const [img, t] of LV.tiles) { if (!t.isConnected) continue; const b = t.getBoundingClientRect(); out.push([img, b.left - r.left + grid.scrollLeft, b.top - r.top + grid.scrollTop, b.right - r.left + grid.scrollLeft, b.bottom - r.top + grid.scrollTop]); } return out; };
+  const update = () => {
+    if (!D || !D.on) return;
+    const [x0, y0] = D.a, [x1, y1] = D.b, l = Math.min(x0, x1), t = Math.min(y0, y1), r = Math.max(x0, x1), b = Math.max(y0, y1);
+    Object.assign(box.style, { left: l + 'px', top: t + 'px', width: (r - l) + 'px', height: (b - t) + 'px' });
+    if (D.rs.length !== LV.tiles.size) D.rs = rects();   // more tiles rendered in, or a re-render
+    const next = new Set(D.base);
+    for (const [img, a, c, d, e] of D.rs) if (a < r && d > l && c < b && e > t) { if (D.mode === 'sub') next.delete(img); else next.add(img); }
+    const changed = []; for (const i of LV.tiles.keys()) if (next.has(i) !== LV.sel.has(i)) changed.push(i);
+    if (changed.length) { LV.sel.clear(); next.forEach(i => LV.sel.add(i)); changed.forEach(libTile); renderLibFoot(); }
+  };
+  // scroll the grid when the pointer sits near its top or bottom edge
+  const auto = () => {
+    if (!D || !D.on) return; const r = grid.getBoundingClientRect(), y = D.cy, edge = 40; let v = 0;
+    if (y < r.top + edge) v = -Math.ceil((r.top + edge - y) / 3); else if (y > r.bottom - edge) v = Math.ceil((y - r.bottom + edge) / 3);
+    if (v) { const s0 = grid.scrollTop; grid.scrollTop += Math.max(-30, Math.min(30, v)); if (grid.scrollTop !== s0) { D.b = [D.cx - r.left + grid.scrollLeft, D.cy - r.top + grid.scrollTop]; update(); } }
+    D.raf = requestAnimationFrame(auto);
+  };
+  grid.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'mouse' || e.button !== 0 || D) return;
+    if (e.target.closest('button, input, select, a, .lmore')) return;
+    // past the content on the right edge is the scrollbar
+    if (e.offsetX > grid.clientWidth && e.target === grid) return;
+    D = { id: e.pointerId, a: pt(e), b: pt(e), x: e.clientX, y: e.clientY, cx: e.clientX, cy: e.clientY, on: false, mode: e.altKey ? 'sub' : (e.shiftKey || e.ctrlKey || e.metaKey) ? 'add' : 'new', tile: e.target.closest('.ltile') };
+  });
+  grid.addEventListener('pointermove', e => {
+    if (!D || e.pointerId !== D.id) return; D.cx = e.clientX; D.cy = e.clientY;
+    if (!D.on) {
+      if (Math.hypot(e.clientX - D.x, e.clientY - D.y) < 6) return;
+      D.on = true; try { grid.setPointerCapture(e.pointerId); } catch (_) {}
+      if (!LV.selecting) setLibSelecting(true);
+      D.base = D.mode === 'new' ? new Set() : new Set(LV.sel); D.rs = rects();
+      grid.classList.add('marq'); box.hidden = false; if (box.parentNode !== grid) grid.appendChild(box);
+      D.raf = requestAnimationFrame(auto);
+    }
+    e.preventDefault(); D.b = pt(e);
+    if (!D.q) D.q = requestAnimationFrame(() => { if (D) { D.q = 0; update(); } });
+  });
+  const end = e => {
+    if (!D || e.pointerId !== D.id) return; const was = D;
+    if (was.on) {
+      cancelAnimationFrame(was.raf); cancelAnimationFrame(was.q); was.b = pt(e); update(); box.hidden = true; grid.classList.remove('marq');
+      // the click that follows the drag must not open or toggle the tile under the pointer
+      const eat = ev => { ev.stopImmediatePropagation(); ev.preventDefault(); }; window.addEventListener('click', eat, { capture: true, once: true }); setTimeout(() => window.removeEventListener('click', eat, true), 0);
+      if (LV.sel.size) LV.last = null;
+    } else if (e.type === 'pointerup' && !was.tile && e.target === grid && LV.selecting && was.mode === 'new') libSelNone();   // a plain click on the empty grid clears the selection
+    D = null;
+  };
+  grid.addEventListener('pointerup', end); grid.addEventListener('pointercancel', end); grid.addEventListener('lostpointercapture', e => { if (D && D.on) end(e); });
+}
 const libTargets = () => LV.sel.size ? [...LV.sel] : LV.hover ? [LV.hover] : [];
 function libSetMeta(list, fn, label) { for (const img of list) { fn(img.lib); libSave(img); libTile(img); } if (label) toast(label, 1200); if (LV.filter !== 'all' || LV.label) renderLibrary(); }
 function libKey(e) {
@@ -3876,7 +3976,9 @@ function libKey(e) {
   const list = libTargets(); const k = e.key;
   if (k === 'Escape') { e.stopPropagation(); if (LV.selecting) setLibSelecting(false); else closeLibrary(); return; }
   if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); if (!batchUndo()) toast('Nothing to undo here. Each photo keeps its own history.'); return; }
-  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'a') { e.preventDefault(); setLibSelecting(true); libFiltered().forEach(i => LV.sel.add(i)); for (const i of LV.tiles.keys()) libTile(i); renderLibFoot(); return; }
+  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'a') { e.preventDefault(); if (e.shiftKey) libSelNone(); else libSelAll(); return; }
+  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'd') { e.preventDefault(); libSelNone(); return; }
+  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && k.toLowerCase() === 'i') { e.preventDefault(); libSelInvert(); return; }
   if (!list.length) return;
   if (/^[0-5]$/.test(k)) { e.preventDefault(); libSetMeta(list, m => { m.rating = +k; }, k === '0' ? 'Rating cleared' : k + (k === '1' ? ' star' : ' stars')); }
   else if (k === 'p' || k === 'P') { libSetMeta(list, m => { m.flag = 1; }, 'Picked'); }
@@ -3892,6 +3994,9 @@ function renderLibFoot() {
   const f = LIB.foot; if (!f) return; const n = LV.sel.size; f.hidden = !LV.selecting; f.textContent = ''; if (!LV.selecting) return;
   const list = [...LV.sel];
   f.appendChild(el('span', 'lcount', n ? n + ' selected' : 'Tap photos to select'));
+  const shown = libFiltered().length, qs = el('div', 'lqsel'); qs.setAttribute('role', 'group'); qs.setAttribute('aria-label', 'Selection');
+  [['select', 'All', libSelAll, 'lib-sel-all', n >= shown], ['x', 'None', libSelNone, 'lib-sel-none', !n], ['invert', 'Invert', libSelInvert, 'lib-sel-inv', !shown]].forEach(([ic, label, fn, id, off]) => { const b = el('button', 'lact'); b.type = 'button'; b.id = id; b.append(icon(ic), el('span', null, label)); b.disabled = off; b.onclick = fn; qs.appendChild(b); });
+  f.appendChild(qs);
   const act = (ic, label, fn, id, need) => { const b = el('button', 'lact'); b.type = 'button'; if (id) b.id = id; b.append(icon(ic), el('span', null, label)); b.disabled = n < (need || 1); b.onclick = fn; f.appendChild(b); return b; };
   const stars = el('div', 'lstars'); for (let r = 1; r <= 5; r++) { const s = el('button', 'lstar', '★'); s.type = 'button'; s.setAttribute('aria-label', r + ' stars'); s.disabled = !n; s.onclick = () => libSetMeta(list, m => { m.rating = m.rating === r ? 0 : r; }); stars.appendChild(s); } f.appendChild(stars);
   act('flag', 'Pick', () => libSetMeta(list, m => { m.flag = m.flag === 1 ? 0 : 1; }), 'lib-pick');
@@ -8942,7 +9047,10 @@ function commands() {
     { g: 'View', name: 'Light or dark theme', keys: '', run: () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light') },
     { g: 'Claude', name: 'Open or close Claude', keys: '/', run: () => toggleClaude(), when: () => !!S.sample && !lib() },
     { g: 'Looks', name: 'Match a vibe from a picture…', keys: '', run: () => openVibe(), when: () => has() && !lib() },
-    { g: 'Library', name: 'Select all', keys: MODK + ' A', run: () => { setLibSelecting(true); libFiltered().forEach(i => LV.sel.add(i)); for (const i of LV.tiles.keys()) libTile(i); renderLibFoot(); }, when: lib },
+    { g: 'Library', name: 'Select all', keys: MODK + ' A', run: libSelAll, when: lib },
+    { g: 'Library', name: 'Select none', keys: MODK + ' D', run: libSelNone, when: () => lib() && LV.sel.size > 0 },
+    { g: 'Library', name: 'Invert selection', keys: MODK + ' I', run: libSelInvert, when: lib },
+    ...LIB_SEL_BY.map(([name, fn]) => ({ g: 'Library', name: 'Select ' + name.toLowerCase(), keys: '', run: () => libSelBy(fn), when: lib })),
     { g: 'Library', name: 'Edit as a set…', keys: '', run: () => openSet([...LV.sel]), when: () => sel() && LV.sel.size >= 2 },
     { g: 'Library', name: 'Sync settings…', keys: '', run: () => libSyncDialog([...LV.sel]), when: sel },
     { g: 'Library', name: 'Match look…', keys: '', run: () => libMatchDialog([...LV.sel]), when: () => sel() && LV.sel.size >= 2 },
@@ -9149,7 +9257,8 @@ function openKeys() {
     ['Tools (Pro)', [['V', 'Move and zoom'], ['R', 'Crop and straighten'], ['W', 'White balance picker'], ['K', 'Brush mask (K is Claude in Simple)'], ['M  Shift M', 'Linear, radial gradient'], ['T', 'Touch to adjust'], ['B', 'Paint light and shadow'], ['[  ]', 'Brush size'], ['X', 'Brush erase'], ['O', 'Mask overlay']]],
     ['Edit', [['A', 'Auto tone'], [MODK + ' Z', 'Undo'], [MODK + ' Shift Z', 'Redo'], [MODK + ' Shift C', 'Copy edits, by group'], [MODK + ' Shift V', 'Paste edits, by group'], ['E', 'Export']]],
     ['Sliders', [['Tab', 'Move between sliders'], ['← →', 'Step'], ['Shift ← →', 'Five steps'], ['Alt ← →', 'Finest step'], ['Page Up  Page Down', 'Ten steps'], ['Home', 'Back to the default'], ['Enter or a digit', 'Type a value'], ['Double-click', 'Reset']]],
-    ['Rate and cull', [['C', 'Cull: one photo at a time'], ['0 – 5', 'Stars'], ['P  X  U', 'Pick, reject, clear'], ['6 – 9', 'Colour label'], ['N', 'Auto-advance'], ['← →', 'Previous, next photo']]]
+    ['Rate and cull', [['C', 'Cull: one photo at a time'], ['0 – 5', 'Stars'], ['P  X  U', 'Pick, reject, clear'], ['6 – 9', 'Colour label'], ['N', 'Auto-advance'], ['← →', 'Previous, next photo']]],
+    ['Library selection', [[MODK + ' A', 'Select all'], [MODK + ' D', 'Select none'], [MODK + ' I', 'Invert selection'], [MODK + ' click  Shift click', 'Add one, add a range'], ['Drag', 'Select with a box'], [MODK + ' drag  Shift drag', 'Add with a box'], ['Alt drag', 'Take away with a box']]]
   ];
   for (const [title, rows] of G) {
     const sec = el('section', 'ks'); sec.appendChild(el('h3', null, title)); const g = el('div', 'keys');
