@@ -1,0 +1,412 @@
+// Multi-frame super-resolution for Vignette: a handheld burst merged onto a finer grid than any one frame has.
+// A port, to RGB photos and the browser, of "Handheld Multi-Frame Super-Resolution" (Wronski et al., SIGGRAPH 2019,
+// arXiv:1905.03277) as reimplemented by Lafenetre, Nguyen, Facciolo and Eboli (IPOL 2023, ipol.im/pub/art/2023/460;
+// github.com/Jamy-L/Handheld-Multi-Frame-Super-Resolution, MIT licence). The structure-tensor kernels, the robustness
+// test and the reference fallback follow that code's shaders; the alignment is js/stack.js's, refined per tile.
+//
+// Needs js/stack.js loaded first. Adds to VignetteStack.Job:
+//   const r = await job.superres({ scale, ref, gpu }, progress)
+//   r.tif, r.w, r.h        the result as a 16-bit RGB TIFF, written a band at a time (r.px too with { keepPx: true })
+//   r.report               the stack's per-frame report plus the scale, the local alignment and how much of each frame was kept
+//
+// How it works. A hand never holds still, so each frame of a burst samples the scene at slightly different sub-pixel
+// positions. Every frame is lined up on the reference twice: globally (an affine, from js/stack.js) and then per 32 px
+// tile at full resolution (block matching and three inverse-compositional Lucas-Kanade steps), which follows lens
+// distortion, rolling shutter and parallax to a tenth of a pixel or so. Then each pixel of the bigger output looks up
+// where it falls in every frame and takes the 3 x 3 frame pixels around that point, each weighed by
+//   - an anisotropic Gaussian kernel shaped by the local structure tensor of that frame: narrow across an edge and long
+//     along it, so edges stay sharp; wide where the picture is flat, so noise averages out; and
+//   - the frame's robustness there: how well its 3 x 3 local colour agrees with the reference's, against the measured
+//     noise and the local texture, so whatever moved is left to the reference (no ghosts). Where few frames agree, the
+//     reference's own kernel is widened so that it is not left noisy.
+// The sum of weighted samples over the sum of weights is the output pixel. Nothing is demosaicked: an RGB photo gives
+// every channel at every pixel, so the kernels are built and applied on the full-colour pixel grid.
+//
+// The accumulation is the heavy part (every output pixel, every frame, nine taps). It runs in WebGL2 where the
+// worker or page can get a float-blending context, else in plain JavaScript (the same arithmetic, slower).
+(function (G) {
+  'use strict';
+  const K = G.VignetteStack; if (!K) throw new Error('js/stack.js must be loaded before js/superres.js');
+  const P = {
+    tile: 32,        // local alignment tile, px
+    search: 2,       // block-matching radius around the affine's prediction, px
+    ica: 3,          // Lucas-Kanade iterations per tile
+    sigma: 0.22,     // the kernel's base standard deviation, in input pixels (sigma_detail), for 8 frames; wider for fewer
+    kDenoise: 3.5,   // how much wider the kernel is where the picture is flat
+    kStretch: 1.5,   // along an edge
+    kShrink: 1.5,    // across an edge
+    Dth: 0.004,      // gradient strength (luma 0..1 per pixel) where a kernel starts to narrow ...
+    Dtr: 0.03,       // ... and over how much more it gets to its narrowest
+    rMult: 0.1,      // robustness: how fast a frame is turned away as its local colour departs from the reference's
+    rNoise: 3,       // ... once the difference is past this many times its noise variance
+    refBoost: 2,     // the reference kernel's precision is divided by this where fewer than frameT frames agree
+    band: 64         // output rows a band
+  };
+  K.SR_PARAMS = P;
+  K._sr = {};   // internals, for tests
+  const LN2H = 0.5 * Math.LN2;   // exp2(-q/2) = exp(-LN2H q)
+
+  // ---- local alignment -------------------------------------------------------------------------------------------
+  function lumaPlane(rgb, n, g) {   // 0..1, with the frame's gain
+    const L = new Float32Array(n), a = 0.299 * g[0] / 255, b = 0.587 * g[1] / 255, c = 0.114 * g[2] / 255;
+    for (let i = 0, j = 0; i < n; i++, j += 3) L[i] = a * rgb[j] + b * rgb[j + 1] + c * rgb[j + 2];
+    return L;
+  }
+  function blur5(L, w, h) {   // [1 4 6 4 1] / 16 both ways (sigma about 1 px), clamped at the edges, in place
+    const t = new Float32Array(Math.max(w, h));
+    for (let y = 0; y < h; y++) { const o = y * w; for (let x = 0; x < w; x++) { const a = L[o + Math.max(0, x - 2)], b = L[o + Math.max(0, x - 1)], c = L[o + x], d = L[o + Math.min(w - 1, x + 1)], e = L[o + Math.min(w - 1, x + 2)]; t[x] = (a + e + 4 * (b + d) + 6 * c) * 0.0625; } L.set(t.subarray(0, w), o); }
+    for (let x = 0; x < w; x++) { for (let y = 0; y < h; y++) { const a = L[Math.max(0, y - 2) * w + x], b = L[Math.max(0, y - 1) * w + x], c = L[y * w + x], d = L[Math.min(h - 1, y + 1) * w + x], e = L[Math.min(h - 1, y + 2) * w + x]; t[y] = (a + e + 4 * (b + d) + 6 * c) * 0.0625; } for (let y = 0; y < h; y++) L[y * w + x] = t[y]; }
+    return L;
+  }
+  function bilc(I, w, h, u, v) {   // bilinear, clamped to the picture
+    if (u < 0) u = 0; else if (u > w - 1.001) u = w - 1.001; if (v < 0) v = 0; else if (v > h - 1.001) v = h - 1.001;
+    const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i = y0 * w + x0;
+    const a = I[i] + (I[i + 1] - I[i]) * fx, b = I[i + w] + (I[i + w + 1] - I[i + w]) * fx;
+    return a + (b - a) * fy;
+  }
+  // Per tile of the reference: the residual shift, in frame pixels, on top of the affine t. Returns the tile grid
+  // { nx, ny, f: Float32Array(2 nx ny), max, med }.
+  function localFlow(Lr, Lf, w, h, t, cx, cy) {
+    const TS = P.tile, nx = Math.ceil(w / TS), ny = Math.ceil(h / TS), f = new Float32Array(nx * ny * 2), weak = new Uint8Array(nx * ny), wt = new Float32Array(nx * ny), R = P.search;
+    const xs = [], ys = [], jx = [], jy = [], lr = [], au = [], av = [];
+    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+      const x0 = tx * TS, y0 = ty * TS, x1 = Math.min(w - 1, x0 + TS), y1 = Math.min(h - 1, y0 + TS);
+      let n = 0, hxx = 0, hxy = 0, hyy = 0;
+      xs.length = ys.length = jx.length = jy.length = lr.length = au.length = av.length = 0;
+      for (let y = Math.max(1, y0); y < y1; y += 2) for (let x = Math.max(1, x0) + ((y >> 1) & 1); x < x1; x += 2) {
+        const i = y * w + x, gx = (Lr[i + 1] - Lr[i - 1]) * 0.5, gy = (Lr[i + w] - Lr[i - w]) * 0.5, X = x - cx, Y = y - cy;
+        const u = t.a00 * X + t.a01 * Y + t.tx + cx, v = t.a10 * X + t.a11 * Y + t.ty + cy;
+        if (u < R + 1 || v < R + 1 || u > w - R - 2 || v > h - R - 2) continue;
+        xs.push(x); ys.push(y); jx.push(gx); jy.push(gy); lr.push(Lr[i]); au.push(u); av.push(v); n++;
+        hxx += gx * gx; hxy += gx * gy; hyy += gy * gy;
+      }
+      const k = ty * nx + tx, tr = hxx + hyy, det = hxx * hyy - hxy * hxy;
+      // too few pixels, or too flat to say where it is: the affine stands here
+      if (n < 24 || !(tr > n * 2e-5) || det < tr * tr * 0.02) { weak[k] = 1; continue; }
+      // block matching: the integer shift with the least mean absolute difference
+      let best = Infinity, bx = 0, by = 0;
+      for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+        let s = 0; for (let q = 0; q < n; q++) s += Math.abs(bilc(Lf, w, h, au[q] + dx, av[q] + dy) - lr[q]);
+        s *= 1 + 0.02 * (dx * dx + dy * dy);   // a slight pull toward the affine on repetitive texture
+        if (s < best) { best = s; bx = dx; by = dy; }
+      }
+      // inverse-compositional Lucas-Kanade: the Hessian is the reference's, so it is built once
+      let ux = bx, uy = by; const id = 1 / det;
+      for (let it = 0; it < P.ica; it++) {
+        let bxs = 0, bys = 0;
+        for (let q = 0; q < n; q++) { const e = bilc(Lf, w, h, au[q] + ux, av[q] + uy) - lr[q]; bxs += jx[q] * e; bys += jy[q] * e; }
+        const dx = (hyy * bxs - hxy * bys) * id, dy = (hxx * bys - hxy * bxs) * id;
+        ux -= dx; uy -= dy;
+        if (Math.abs(dx) < 0.005 && Math.abs(dy) < 0.005) break;
+      }
+      if (!(Math.abs(ux - bx) <= 1 && Math.abs(uy - by) <= 1)) { ux = bx; uy = by; }   // diverged: keep the block match
+      let e2 = 0; for (let q = 0; q < n; q++) { const e = bilc(Lf, w, h, au[q] + ux, av[q] + uy) - lr[q]; e2 += e * e; }
+      // confidence: how well the tile pins a shift down (the Hessian's smaller eigenvalue) over how badly it still matches
+      const lmin = 0.5 * (tr - Math.sqrt(Math.max(0, (hxx - hyy) * (hxx - hyy) + 4 * hxy * hxy)));
+      f[k * 2] = ux; f[k * 2 + 1] = uy; wt[k] = lmin / n / (e2 / n + 1e-6);
+    }
+    // The tiles measure the motion; a robust affine through them (iteratively reweighted least squares, Cauchy weights)
+    // is far more precise than any one tile, as most of a handheld burst's motion is global. What a tile departs from
+    // it by is kept only where its neighbours agree (a 3 x 3 weighted median) and by more than the tiles' own scatter, so
+    // that parallax and rolling shutter are followed but noise is not.
+    const TSh = TS / 2 - 0.5, X = [], Y = [], U = [], V = [], Wt = [];
+    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) { const k = ty * nx + tx; if (weak[k]) continue;
+      const x = Math.min(w - 1, tx * TS + TSh) - cx, y = Math.min(h - 1, ty * TS + TSh) - cy; X.push(x); Y.push(y); U.push(f[k * 2]); V.push(f[k * 2 + 1]); Wt.push(wt[k]); }
+    const m = X.length; let A = [0, 0, 0, 0, 0, 0], scat = 0.1;   // the residual affine (on top of t): du = A0 x + A1 y + A2, dv = A3 x + A4 y + A5
+    if (m >= 6) {
+      const rw = new Float64Array(m).fill(1);
+      for (let it = 0; it < 8; it++) {
+        const M = new Float64Array(9), bu = new Float64Array(3), bv = new Float64Array(3);
+        for (let q = 0; q < m; q++) { const c = Wt[q] * rw[q], r = [X[q], Y[q], 1]; for (let i = 0; i < 3; i++) { bu[i] += c * r[i] * U[q]; bv[i] += c * r[i] * V[q]; for (let j = 0; j < 3; j++) M[i * 3 + j] += c * r[i] * r[j]; } }
+        for (let i = 0; i < 3; i++) M[i * 4] += 1e-9;
+        const su = K.solve(M, bu, 3), sv = K.solve(M, bv, 3); if (!su || !sv) break;
+        A = [su[0], su[1], su[2], sv[0], sv[1], sv[2]];
+        const res = []; for (let q = 0; q < m; q++) res.push(Math.hypot(U[q] - (A[0] * X[q] + A[1] * Y[q] + A[2]), V[q] - (A[3] * X[q] + A[4] * Y[q] + A[5])));
+        scat = Math.max(0.02, 1.4826 * K.median(Float64Array.from(res), m));
+        for (let q = 0; q < m; q++) { const z = res[q] / (2.4 * scat); rw[q] = 1 / (1 + z * z); }
+      }
+    }
+    const g = new Float32Array(f.length), rs = new Float32Array(f.length);
+    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) { const k = ty * nx + tx, x = Math.min(w - 1, tx * TS + TSh) - cx, y = Math.min(h - 1, ty * TS + TSh) - cy;
+      g[k * 2] = A[0] * x + A[1] * y + A[2]; g[k * 2 + 1] = A[3] * x + A[4] * y + A[5]; if (!weak[k]) { rs[k * 2] = f[k * 2] - g[k * 2]; rs[k * 2 + 1] = f[k * 2 + 1] - g[k * 2 + 1]; } }
+    const tau = 2.5 * scat, cand = [];
+    let local = 0;
+    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+      cand.length = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const x = tx + dx, y = ty + dy; if (x < 0 || y < 0 || x >= nx || y >= ny || weak[y * nx + x]) continue; const q = y * nx + x; cand.push([rs[q * 2], rs[q * 2 + 1], wt[q]]); }
+      if (cand.length < 3) continue;
+      const k = ty * nx + tx, wmed = c => { const o = cand.map(z => [z[c], z[2]]).sort((p, q) => p[0] - q[0]); let tot = 0; for (const z of o) tot += z[1]; let acc = 0; for (const z of o) { acc += z[1]; if (acc >= tot / 2) return z[0]; } return 0; };
+      let ru = wmed(0), rv = wmed(1); const mg = Math.hypot(ru, rv);
+      if (P.noMedian) { ru = rs[k * 2]; rv = rs[k * 2 + 1]; }
+      else if (mg <= tau) { ru = rv = 0; } else { const sh = (mg - tau) / mg; ru *= sh; rv *= sh; local++; }
+      g[k * 2] += ru; g[k * 2 + 1] += rv;
+    }
+    let max = 0; const mags = []; for (let k = 0; k < nx * ny; k++) { const mm = Math.hypot(g[k * 2], g[k * 2 + 1]); mags.push(mm); if (mm > max) max = mm; }
+    mags.sort((p, q) => p - q);
+    return { nx, ny, f: g, max, med: mags[mags.length >> 1] || 0, weak: weak.reduce((s, v) => s + v, 0) / (nx * ny), scatter: scat, local: local / (nx * ny) };
+  }
+  // where reference pixel (x, y) is in the frame: the affine plus the tile shift (bilinear between tile centres)
+  function makeMap(t, fl, cx, cy) {
+    const TS = P.tile, nx = fl ? fl.nx : 1, ny = fl ? fl.ny : 1, F = fl ? fl.f : new Float32Array(2);
+    return function (x, y, out) {
+      const X = x - cx, Y = y - cy; let u = t.a00 * X + t.a01 * Y + t.tx + cx, v = t.a10 * X + t.a11 * Y + t.ty + cy;
+      let gx = (x + 0.5) / TS - 0.5, gy = (y + 0.5) / TS - 0.5;
+      if (gx < 0) gx = 0; else if (gx > nx - 1) gx = nx - 1; if (gy < 0) gy = 0; else if (gy > ny - 1) gy = ny - 1;
+      let x0 = gx | 0, y0 = gy | 0; if (x0 > nx - 2) x0 = Math.max(0, nx - 2); if (y0 > ny - 2) y0 = Math.max(0, ny - 2);
+      const fx = nx > 1 ? gx - x0 : 0, fy = ny > 1 ? gy - y0 : 0, x1 = Math.min(nx - 1, x0 + 1), y1 = Math.min(ny - 1, y0 + 1);
+      const i00 = (y0 * nx + x0) * 2, i01 = (y0 * nx + x1) * 2, i10 = (y1 * nx + x0) * 2, i11 = (y1 * nx + x1) * 2;
+      u += (F[i00] * (1 - fx) + F[i01] * fx) * (1 - fy) + (F[i10] * (1 - fx) + F[i11] * fx) * fy;
+      v += (F[i00 + 1] * (1 - fx) + F[i01 + 1] * fx) * (1 - fy) + (F[i10 + 1] * (1 - fx) + F[i11 + 1] * fx) * fy;
+      out[0] = u; out[1] = v;
+    };
+  }
+
+  // ---- kernels ---------------------------------------------------------------------------------------------------
+  // The precision matrix (inverse covariance) of the kernel at frame pixel (x, y), packed (xx, yy, xy), from the
+  // structure tensor of the 3 x 3 luma around it (four diagonal gradient pairs, as the reference's gray mode), with a
+  // Wiener shrinkage of its strength against the luma noise nv (variance, 0..1 units).
+  function kernelRow(L, w, h, y, nv, out) {
+    const ra = Math.max(0, y - 1) * w, rb = y * w, rc = Math.min(h - 1, y + 1) * w;
+    const invShrink = P.kShrink / P.sigma, invStretch = 1 / (P.kStretch * P.sigma), invBase = 1 / P.sigma, invBlur = 1 / (P.sigma * P.kDenoise), Dth = P.Dth, iDtr = 1 / P.Dtr;
+    const tnv = 2 * nv;   // a difference of two pixels
+    for (let x = 0; x < w; x++) {
+      const xa = x > 0 ? x - 1 : 0, xc = x < w - 1 ? x + 1 : w - 1;
+      const l00 = L[ra + xa], l01 = L[ra + x], l02 = L[ra + xc], l10 = L[rb + xa], l11 = L[rb + x], l12 = L[rb + xc], l20 = L[rc + xa], l21 = L[rc + x], l22 = L[rc + xc];
+      let a = l01 - l10, b = l11 - l00, nn = a * a, ss = b * b, ns = a * b;
+      a = l02 - l11; b = l12 - l01; nn += a * a; ss += b * b; ns += a * b;
+      a = l11 - l20; b = l21 - l10; nn += a * a; ss += b * b; ns += a * b;
+      a = l12 - l21; b = l22 - l11; nn += a * a; ss += b * b; ns += a * b;
+      nn *= 0.25; ss *= 0.25; ns *= 0.25;
+      const tr = nn + ss, txx = 0.5 * tr + ns, tyy = 0.5 * tr - ns, txy = 0.5 * (ss - nn);
+      const del = txx - tyy, gap = Math.sqrt(del * del + 4 * txy * txy);
+      let l1 = Math.max(0, 0.5 * (tr + gap)); const l2 = Math.max(0, 0.5 * (tr - gap));
+      let e1x = 1, e1y = 0;
+      if (gap > 0) { let dx, dy; if (del >= 0) { dx = gap + del; dy = 2 * txy; } else { dx = 2 * txy; dy = gap - del; } const m = Math.sqrt(dx * dx + dy * dy); e1x = dx / m; e1y = dy / m; }
+      const s1 = Math.sqrt(l1), s2 = Math.sqrt(l2), coh = (s1 - s2) / (s1 + s2 + 1e-6);
+      if (l1 > 0) l1 *= l1 / (l1 + tnv);
+      const str = Math.sqrt(l1);
+      // the floor on strength: the local standard deviation, shrunk against the noise
+      const m9 = (l00 + l01 + l02 + l10 + l11 + l12 + l20 + l21 + l22) / 9;
+      const v9 = Math.max(0, (l00 * l00 + l01 * l01 + l02 * l02 + l10 * l10 + l11 * l11 + l12 * l12 + l20 * l20 + l21 * l21 + l22 * l22) / 9 - m9 * m9);
+      const sig = v9 > 0 ? Math.sqrt(v9 * v9 / (v9 + nv)) : 0, bs = Math.max(str, sig);
+      let tb = 1 - iDtr * (bs - Dth); tb = tb < 0 ? 0 : tb > 1 ? 1 : tb;
+      const tsh = Math.min(coh, 5 * str), k1a = invBase + (invShrink - invBase) * tsh, k2a = invBase + (invStretch - invBase) * coh;
+      const k1 = k1a + (invBlur - k1a) * tb, k2 = k2a + (invBlur - k2a) * tb, q1 = k1 * k1, q2 = k2 * k2, e2x = -e1y, e2y = e1x;
+      const o = x * 3; out[o] = q1 * e1x * e1x + q2 * e2x * e2x; out[o + 1] = q1 * e1y * e1y + q2 * e2y * e2y; out[o + 2] = q1 * e1x * e1y + q2 * e2x * e2y;
+    }
+  }
+  // the kernel rows of one frame, computed as the bands come to them and dropped once passed
+  function KernelCache(fr, w, h, nv) { this.fr = fr; this.w = w; this.h = h; this.nv = nv; this.rows = new Map(); this.L = new Map(); }
+  KernelCache.prototype.luma = function (y) {
+    let r = this.L.get(y); if (r) return r;
+    const w = this.w, rgb = this.fr.rgb, o = y * w * 3; r = new Float32Array(w);
+    for (let x = 0, j = o; x < w; x++, j += 3) r[x] = (0.299 * rgb[j] + 0.587 * rgb[j + 1] + 0.114 * rgb[j + 2]) / 255;
+    this.L.set(y, r); return r;
+  };
+  KernelCache.prototype.span = function (y0, y1) {   // make rows y0 .. y1 - 1 ready; drop those above y0
+    for (const k of this.rows.keys()) if (k < y0) this.rows.delete(k);
+    for (const k of this.L.keys()) if (k < y0 - 1) this.L.delete(k);
+    const w = this.w, h = this.h, tmp = new Float32Array(w * 3);
+    for (let y = y0; y < y1; y++) {
+      if (this.rows.has(y)) continue;
+      const a = this.luma(Math.max(0, y - 1)), b = this.luma(y), c = this.luma(Math.min(h - 1, y + 1));
+      tmp.set(a, 0); tmp.set(b, w); tmp.set(c, 2 * w);
+      const out = new Float32Array(w * 3); kernelRow(tmp, w, 3, 1, this.nv, out); this.rows.set(y, out);
+    }
+  };
+
+  // ---- robustness ------------------------------------------------------------------------------------------------
+  // 3 x 3 local statistics of a frame on its own grid, a row at a time: per pixel the mean of each channel (with the
+  // frame's gain) and the mean of the three channel variances. As in the reference code, a frame's statistics are
+  // computed where it was sampled and then interpolated to where the reference needs them: warping the pixels first
+  // would average away fine (aliased) texture and make the frame look flat where it is not.
+  function StatCache(rgb, w, h, g) { this.rgb = rgb; this.w = w; this.h = h; this.g = g || [1, 1, 1]; this.rows = new Map(); }
+  StatCache.prototype.row = function (y) {
+    let o = this.rows.get(y); if (o) return o;
+    const w = this.w, h = this.h, rgb = this.rgb, g = this.g, gm = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]) / 3, ys = [Math.max(0, y - 1) * w, y * w, Math.min(h - 1, y + 1) * w];
+    o = new Float32Array(w * 4);
+    for (let x = 0; x < w; x++) {
+      const xs = [x > 0 ? x - 1 : 0, x, x < w - 1 ? x + 1 : w - 1]; let m0 = 0, m1 = 0, m2 = 0, q = 0;
+      for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const k = (ys[j] + xs[i]) * 3, r = rgb[k], gg = rgb[k + 1], b = rgb[k + 2]; m0 += r; m1 += gg; m2 += b; q += r * r + gg * gg + b * b; }
+      m0 /= 9; m1 /= 9; m2 /= 9;
+      o[x * 4] = m0 * g[0]; o[x * 4 + 1] = m1 * g[1]; o[x * 4 + 2] = m2 * g[2]; o[x * 4 + 3] = Math.max(0, q / 27 - (m0 * m0 + m1 * m1 + m2 * m2) / 3) * gm;
+    }
+    this.rows.set(y, o); return o;
+  };
+  StatCache.prototype.drop = function (y0) { for (const k of this.rows.keys()) if (k < y0) this.rows.delete(k); };
+  // the statistics at frame position (u, v), bilinear; false outside the frame
+  StatCache.prototype.at = function (u, v, out) {
+    const w = this.w, h = this.h; if (u < 0 || v < 0 || u > w - 1 || v > h - 1) return false;
+    let x0 = u | 0, y0 = v | 0; if (x0 > w - 2) x0 = w - 2; if (y0 > h - 2) y0 = h - 2; if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0;
+    const fx = u - x0, fy = v - y0, A = this.row(y0), B = h > 1 ? this.row(y0 + 1) : A, i = x0 * 4, j = w > 1 ? i + 4 : i;
+    for (let c = 0; c < 4; c++) { const p = A[i + c] + (A[j + c] - A[i + c]) * fx, q = B[i + c] + (B[j + c] - B[i + c]) * fx; out[c] = p + (q - p) * fy; }
+    return true;
+  };
+  // the noise of the 3 x 3-mean difference between this frame and the reference, per channel and brightness bin of
+  // the reference, as a variance (8-bit units squared): from the median absolute difference over a sample of rows, so
+  // that moving things and edges barely count
+  // Also corrects the frame's gain (fs.g) first: js/stack.js takes it from mean colours, which a bright subject in one
+  // frame pulls; here it is the median ratio of local means over pixels that are flat in both.
+  function diffNoise(rs, fs, map, w, h) {
+    const NB = K.NB, st = new Float32Array(4), pt = [0, 0], bins = Array.from({ length: NB * 3 }, () => []), all = [[], [], []];
+    const step = Math.max(2, Math.round(h * w / 60000 / Math.max(1, w / 2))), rat = [[], [], []];
+    for (let y = 1; y < h - 1; y += step) {
+      const R = rs.row(y);
+      for (let x = 1 + (y % 2); x < w - 1; x += 2) {
+        map(x, y, pt); if (!fs.at(pt[0], pt[1], st) || R[x * 4 + 3] > 400 || st[3] > 400) continue;
+        for (let c = 0; c < 3; c++) if (R[x * 4 + c] > 12 && st[c] > 12 && R[x * 4 + c] < 245 && st[c] < 245) rat[c].push(R[x * 4 + c] / st[c]);
+      }
+      rs.drop(y - 2); fs.drop(pt[1] - 40);
+    }
+    rs.rows.clear(); fs.rows.clear();
+    const g = fs.g.slice();
+    for (let c = 0; c < 3; c++) if (rat[c].length > 500) { const z = Float64Array.from(rat[c]).sort(), k = z[z.length >> 1]; if (k > 0.8 && k < 1.25) g[c] *= k; }
+    fs.g = g;
+    for (let y = 1; y < h - 1; y += step) {
+      const R = rs.row(y);
+      for (let x = 1 + (y % 2); x < w - 1; x += 2) {
+        map(x, y, pt); if (!fs.at(pt[0], pt[1], st)) continue;
+        const b = Math.min(NB - 1, (0.299 * R[x * 4] + 0.587 * R[x * 4 + 1] + 0.114 * R[x * 4 + 2]) * NB / 256 | 0);
+        for (let c = 0; c < 3; c++) { const d = Math.abs(R[x * 4 + c] - st[c]); bins[b * 3 + c].push(d); all[c].push(d); }
+      }
+      rs.drop(y - 2); fs.drop(pt[1] - 40);
+    }
+    rs.rows.clear(); fs.rows.clear();
+    const med = a => { if (!a.length) return 0; const z = Float64Array.from(a).sort(); return z[z.length >> 1]; };
+    const gl = all.map(a => Math.max(0.25, 1.4826 * med(a))), out = new Float32Array(NB * 3);
+    for (let b = 0; b < NB; b++) for (let c = 0; c < 3; c++) { const a = bins[b * 3 + c], s = a.length >= 150 ? Math.max(0.25, 1.4826 * med(a)) : gl[c]; out[b * 3 + c] = s * s; }
+    return out;
+  }
+  // r for reference rows a .. b - 1 (w x (b - a), 0..1): how far the frame may be trusted there. nvb: diffNoise's.
+  function robustBand(rs, fs, map, w, h, a, b, nvb, out) {
+    const NB = K.NB, st = new Float32Array(4), pt = [0, 0];
+    // raw r over rows a - 2 .. b + 1 (what the 5 x 5 dilation needs)
+    const ra = Math.max(0, a - 2), rb = Math.min(h, b + 2), raw = new Float32Array((rb - ra) * w), T = P.rNoise, M = P.rMult * Math.LN2 / 3;
+    for (let y = ra; y < rb; y++) {
+      const R = rs.row(y);
+      for (let x = 0; x < w; x++) {
+        map(x, y, pt); if (!fs.at(pt[0], pt[1], st)) continue;   // 0: not covered
+        const q = x * 4, bo = Math.min(NB - 1, (0.299 * R[q] + 0.587 * R[q + 1] + 0.114 * R[q + 2]) * NB / 256 | 0) * 3, lt = (2 / 9) * Math.min(R[q + 3], st[3]);
+        let d = 0; for (let c = 0; c < 3; c++) { const nv = nvb[bo + c], e = R[q + c] - st[c]; d += Math.max(0, e * e - T * nv) / Math.max(nv, lt); }
+        raw[(y - ra) * w + x] = Math.exp(-M * d);
+      }
+    }
+    // soft 5 x 5 dilation of the rejection (as the reference's soft_dilation)
+    for (let y = a; y < b; y++) for (let x = 0; x < w; x++) {
+      let rej = 0;
+      for (let dy = -2; dy <= 2; dy++) { const yy = Math.min(rb - 1, Math.max(ra, y + dy)) - ra; for (let dx = -2; dx <= 2; dx++) rej += 1 - raw[yy * w + Math.min(w - 1, Math.max(0, x + dx))]; }
+      const v = 1 - (rej - 0.2) * 0.5; out[(y - a) * w + x] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+  }
+
+  // ---- accumulation, in JavaScript ---------------------------------------------------------------------------------
+  // band: { Y0, Y1, a, b } output rows Y0 .. Y1 - 1, reference rows a .. b - 1; F: per frame { fr, map, kc, r (rows a .. b - 1), boost }
+  function accumulateCPU(F, w, h, s, OW, band, num, den) {
+    const { Y0, Y1, a, b } = band, pt = [0, 0];
+    for (let k = 0; k < F.length; k++) {
+      const { fr, map, kc, r, pm } = F[k], rgb = fr.rgb, g = fr._g, g0 = g[0], g1 = g[1], g2 = g[2], rows = kc.rows;
+      for (let Y = Y0; Y < Y1; Y++) {
+        const v = (Y + 0.5) / s - 0.5, vy = Math.min(h - 1, Math.max(0, v)); let ry = Math.min(b - 2, Math.max(a, vy | 0)); const fy = Math.min(1, Math.max(0, vy - ry));
+        if (b - a < 2) ry = a;
+        for (let X = 0; X < OW; X++) {
+          const u = (X + 0.5) / s - 0.5, ux = Math.min(w - 1, Math.max(0, u)); let rx = Math.min(w - 2, ux | 0); const fx = ux - rx;
+          let rob = 1, pmul = 1;
+          if (r) {   // bilinear robustness (reference rows a .. b - 1)
+            const i = (ry - a) * w + rx, j = b - a > 1 ? i + w : i;
+            rob = (r[i] * (1 - fx) + r[i + 1] * fx) * (1 - fy) + (r[j] * (1 - fx) + r[j + 1] * fx) * fy;
+            if (rob < 0.02) continue;
+          } else if (pm) pmul = pm[(Math.min(b - 1, Math.max(a, Math.round(vy))) - a) * w + Math.min(w - 1, Math.round(ux))];
+          map(u, v, pt); const pu = pt[0], pv = pt[1];
+          if (pu < -0.5 || pv < -0.5 || pu > w - 0.5 || pv > h - 0.5) continue;
+          const cx = Math.round(pu), cy = Math.round(pv), kr = rows.get(Math.min(h - 1, Math.max(0, cy)));
+          if (!kr) continue;
+          const ko = Math.min(w - 1, Math.max(0, cx)) * 3, pxx = kr[ko] * pmul, pyy = kr[ko + 1] * pmul, pxy = kr[ko + 2] * pmul;
+          let n0 = 0, n1 = 0, n2 = 0, dn = 0;
+          for (let dy = -1; dy <= 1; dy++) {
+            const jy = cy + dy; if (jy < 0 || jy >= h) continue; const ey = jy - pv, ro = jy * w;
+            for (let dx = -1; dx <= 1; dx++) {
+              const jx = cx + dx; if (jx < 0 || jx >= w) continue; const ex = jx - pu;
+              const q = pxx * ex * ex + 2 * pxy * ex * ey + pyy * ey * ey; if (q > 40) continue;
+              const wt = rob * Math.exp(-LN2H * q), i = (ro + jx) * 3;
+              n0 += wt * rgb[i]; n1 += wt * rgb[i + 1]; n2 += wt * rgb[i + 2]; dn += wt;
+            }
+          }
+          const o = (Y - Y0) * OW + X;
+          num[o * 3] += n0 * g0; num[o * 3 + 1] += n1 * g1; num[o * 3 + 2] += n2 * g2; den[o] += dn;
+        }
+      }
+    }
+  }
+
+  Object.assign(K._sr, { blur5, localFlow, makeMap, lumaPlane, kernelRow, robustBand, diffNoise, StatCache });
+  // ---- the job -----------------------------------------------------------------------------------------------------
+  K.Job.prototype.superres = async function (o, prog) {
+    o = o || {}; prog = prog || (() => {});
+    const s = Math.min(3, Math.max(1, +o.scale || 2)), w = this.w, h = this.h, Fr = this.frames;
+    const { ri, ref, T, use, cx, cy, report, t0 } = this.prepare(o, prog, 'superres');
+    const OW = Math.max(1, Math.floor(w * s)), OH = Math.max(1, Math.floor(h * s)), N = use.length;
+    report.scale = s; report.out_width = OW; report.out_height = OH;
+    const tm = { align: Date.now() - t0 };
+    // the noise: per pixel (for the kernels) and of the 3 x 3-mean difference against each frame (for robustness)
+    const n8 = K.noiseOf((x, y) => { const i = (y * w + x) * 3, r = ref.rgb; return 0.299 * r[i] + 0.587 * r[i + 1] + 0.114 * r[i + 2]; }, w, h), nv = (n8 / 255) * (n8 / 255);
+    report.noise_before = +n8.toFixed(3);
+    // local alignment, one frame at a time against the reference's luma
+    let t1 = Date.now(); const refS = new StatCache(ref.rgb, w, h), Lr = blur5(lumaPlane(ref.rgb, w * h, [1, 1, 1]), w, h), F = [];
+    for (let k = 0; k < N; k++) {
+      const i = use[k], fr = Fr[i], t = T[i]; fr._g = t.g;
+      if (i === ri) { F.push({ i, fr, map: makeMap(t, null, cx, cy), fl: null }); continue; }
+      const Lf = blur5(lumaPlane(fr.rgb, w * h, t.g), w, h), fl = localFlow(Lr, Lf, w, h, t, cx, cy);
+      F.push({ i, fr, map: makeMap(t, P.noFlow ? null : fl, cx, cy), fl, keep: 0, n: 0, sc: new StatCache(fr.rgb, w, h, t.g) }); const f = F[F.length - 1]; f.nvb = diffNoise(refS, f.sc, f.map, w, h); fr._g = f.sc.g; report.frames[i].gain = f.sc.g.map(v => +v.toFixed(4));
+      Object.assign(report.frames[i], { local_shift_px_median: +fl.med.toFixed(3), local_shift_px_max: +fl.max.toFixed(3), flat_tiles: +fl.weak.toFixed(3) });
+      prog({ stage: 'refine', done: k, of: N - 1 });
+    }
+    tm.refine = Date.now() - t1;
+    const frameT = Math.min(4, 0.5 * (N - 1)), sigma0 = P.sigma; P.sigma = sigma0 * Math.min(1.4, Math.max(1, Math.pow(8 / N, 0.25))); report.kernel_sigma = +P.sigma.toFixed(3);
+    for (const f of F) f.kc = new KernelCache(f.fr, w, h, nv);
+    const backend = o.gpu === false ? null : K.srGPU ? K.srGPU(w, h, OW, P) : null;
+    report.backend = backend ? 'webgl2' : 'js';
+    const tif = new K.TiffWriter(OW, OH, { software: 'Vignette (super-resolution ' + s + 'x)' }), keep = o.keepPx ? new Uint16Array(OW * OH * 3) : null;
+    const BH = P.band, num = new Float32Array(BH * OW * 3), den = new Float32Array(BH * OW), o16 = new Uint16Array(BH * OW * 3), pt = [0, 0];
+    let tAcc = 0, tPrep = 0, low = 0;
+    try {
+      for (let Y0 = 0; Y0 < OH; Y0 += BH) {
+        const Y1 = Math.min(OH, Y0 + BH), v0 = (Y0 + 0.5) / s - 0.5, v1 = (Y1 - 0.5) / s - 0.5;
+        const a = Math.max(0, Math.floor(v0)), b = Math.min(h, Math.max(a + 1, Math.ceil(v1) + 1)), band = { Y0, Y1, a, b };
+        t1 = Date.now();
+        const acc = new Float32Array((b - a) * w); refS.drop(a - 4);
+        for (const f of F) {
+          // the frame rows the band reaches: map its corners, allow for the local shifts
+          let lo = Infinity, hi = -Infinity;
+          for (const yy of [Math.max(0, v0), Math.min(h - 1, v1)]) for (const xx of [0, (w - 1) / 2, w - 1]) { f.map(xx, yy, pt); lo = Math.min(lo, pt[1]); hi = Math.max(hi, pt[1]); }
+          const m = (f.fl ? f.fl.max : 0) + 2; f.kc.span(Math.max(0, Math.floor(lo - m)), Math.min(h, Math.ceil(hi + m) + 1));
+          if (f.i !== ri) { f.sc.drop(Math.floor(lo - m - 4)); f.r = new Float32Array((b - a) * w); robustBand(refS, f.sc, f.map, w, h, a, b, f.nvb, f.r); for (let j = 0; j < acc.length; j++) { acc[j] += f.r[j]; f.keep += f.r[j]; } f.n += acc.length; }
+        }
+        // the reference's kernel is widened where fewer than frameT other frames agree
+        const pm = new Float32Array(acc.length); for (let j = 0; j < acc.length; j++) { const lo = acc[j] < frameT; pm[j] = lo ? 1 / P.refBoost : 1; if (lo) low++; }
+        F[0].pm = pm;
+        tPrep += Date.now() - t1; t1 = Date.now();
+        num.fill(0); den.fill(0);
+        if (backend) backend.accumulate(F, s, band, num, den); else accumulateCPU(F, w, h, s, OW, band, num, den);
+        tAcc += Date.now() - t1;
+        const n = (Y1 - Y0) * OW;
+        for (let i = 0; i < n; i++) {
+          let r0, g0, b0;
+          if (den[i] > 1e-8) { const k = 257 / den[i]; r0 = num[i * 3] * k; g0 = num[i * 3 + 1] * k; b0 = num[i * 3 + 2] * k; }
+          else { const X = i % OW, Y = Y0 + (i / OW | 0), u = Math.min(w - 1.001, Math.max(0, (X + 0.5) / s - 0.5)), v = Math.min(h - 1.001, Math.max(0, (Y + 0.5) / s - 0.5)), x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, q = (y0 * w + x0) * 3, R = ref.rgb;
+            const c3 = c => { const p = R[q + c] + (R[q + 3 + c] - R[q + c]) * fx, z = R[q + w * 3 + c] + (R[q + w * 3 + 3 + c] - R[q + w * 3 + c]) * fx; return (p + (z - p) * fy) * 257; }; r0 = c3(0); g0 = c3(1); b0 = c3(2); }
+          o16[i * 3] = r0 < 0 ? 0 : r0 > 65535 ? 65535 : r0 + 0.5 | 0; o16[i * 3 + 1] = g0 < 0 ? 0 : g0 > 65535 ? 65535 : g0 + 0.5 | 0; o16[i * 3 + 2] = b0 < 0 ? 0 : b0 > 65535 ? 65535 : b0 + 0.5 | 0;
+        }
+        if (keep) keep.set(o16.subarray(0, n * 3), Y0 * OW * 3);
+        await tif.add(o16, Y1 - Y0);
+        prog({ stage: 'merge', done: Y1, of: OH });
+      }
+    } finally { if (backend) backend.free(); P.sigma = sigma0; }
+    for (const f of F) if (f.i !== ri) report.frames[f.i].kept = +(f.keep / Math.max(1, f.n)).toFixed(3);
+    report.reference_only = +(low / (w * h)).toFixed(3);
+    prog({ stage: 'save' });
+    const out = tif.finish();
+    tm.prepare = tPrep; tm.accumulate = tAcc; report.timing_ms = tm; report.ms = Date.now() - t0;
+    for (const fr of Fr) fr._g = null;
+    return { tif: out, w: OW, h: OH, report, px: keep, maps: o.keepPx ? F.map(f => ({ i: f.i, map: f.map })) : undefined };
+  };
+})(typeof self !== 'undefined' ? self : globalThis);
