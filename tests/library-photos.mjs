@@ -47,7 +47,7 @@ async function run(name) {
     check('Rescan takes a removed photo out of the library', t === 'new photo', t);
 
     await page.reload({ waitUntil: 'load' }); await page.evaluate(() => document.querySelector('#b-lib').click());
-    await sleep(1500); t = await tiles();
+    await until(async () => (await tiles()).length > 0); await sleep(1500); t = await tiles();   // a slow machine (CI) may take more than 1.5 s to list the folder again
     check('a reload does not add the folder twice', t === 'new photo', t);
 
     await page.evaluate(() => [...document.querySelectorAll('.ltile')].find(t => t.getAttribute('aria-label') === 'new photo').click());

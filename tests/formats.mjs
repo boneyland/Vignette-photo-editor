@@ -70,7 +70,7 @@ async function run(name) {
   await sleep(800);
   const browser = await launch(name);
   try {
-    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
+    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await page.evaluate(PAGE_HELPERS);
     const gl = await page.evaluate(() => ({ float: !!window.__app.E.float, mode: window.__app.E.mode }));
