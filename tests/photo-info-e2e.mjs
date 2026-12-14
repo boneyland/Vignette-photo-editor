@@ -1,7 +1,7 @@
 // Photo info: format and extension, original size with megapixels and bytes on disk, cropped, export (with its cap and an
 // estimated file size), working size only when smaller, print size at 300 dpi, stored DPI, bit depth and size in memory.
 // usage: node tests/photo-info-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,6 +71,29 @@ async function run(name) {
     check('Cropped follows the crop, at full resolution', Math.abs(cw - full[0] / 2) <= 2 && Math.abs(ch - full[1] / 2) <= 2, o['Cropped']);
     check('Print size follows the crop', (o['Print size'] || '').startsWith((cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in'), o['Print size']);
 
+    // the export dialog: the own-size tile is Custom, its size line follows the size setting, and Photo info agrees
+    await page.evaluate(() => window.__app.openExport());
+    await page.click('#exp-t-file'); await page.evaluate(() => { document.querySelector('#exp-more').open = true; });
+    await page.click('#exp-more .seg button:has-text("Long edge")'); await page.evaluate(() => { const i = document.querySelector('#exp-more input[aria-label="Long edge in pixels"]'); i.value = '500'; i.dispatchEvent(new Event('input')); });   // Firefox's fill appends to a number input
+    const tile = await page.evaluate(() => [document.querySelector('#exp-t-file b').textContent, document.querySelector('#exp-t-file .num').textContent, document.querySelector('#exp-dims').textContent]);
+    check('the tile is called Custom and shows the size the settings give', tile[0] === 'Custom' && /^\d+ × 500$|^500 × \d+$/.test(tile[1]) && tile[2].startsWith(tile[1]), JSON.stringify(tile));
+    await page.evaluate(() => document.querySelector('.dlg button').click());
+    o = await info();
+    check('Photo info shows the capped export size', (o['Export size'] || '').startsWith(tile[1] + ' px'), o['Export size']);
+    // export metadata in every format: Keep writes the camera fields and the copyright, Strip only the copyright
+    const exiftool = spawnSync('exiftool', ['-ver']).status === 0;
+    for (const fmt of ['jpg', 'png', 'webp']) for (const camera of [true, false]) {
+      const r = await page.evaluate(async ([fmt, camera]) => { const a = window.__app; a.S.cur.exif = { make: 'TestCam', model: 'X1', iso: 400, lens: 'Lens 35' };
+        const o = await a.renderExport({ fmt, q: 90, size: { mode: 'long', long: 240 }, layout: 'edit', exif: camera, copyright: '© Test Person', artist: 'Test Person' });
+        const u = new Uint8Array(await o.blob.arrayBuffer()); let ok = false; try { const b = await createImageBitmap(o.blob); ok = b.width === o.w && b.height === o.h; } catch (e) {}
+        let bin = ''; for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768)); return { b64: btoa(bin), type: o.blob.type, decodes: ok, w: o.w, h: o.h }; }, [fmt, camera]);
+      const buf = Buffer.from(r.b64, 'base64'), str = buf.toString('latin1'), tag = fmt + (camera ? ' Keep' : ' Strip');
+      check(tag + ': still decodes at its size', r.decodes && r.type === 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt), JSON.stringify({ type: r.type, w: r.w, h: r.h }));
+      check(tag + ': ' + (camera ? 'camera fields and copyright' : 'copyright, no camera fields'), str.includes('Test Person') && str.includes('TestCam') === camera && str.includes('Lens 35') === camera);
+      if (exiftool) { const f = path.join(PHOTOS, 'meta.' + fmt); fs.writeFileSync(f, buf); const j = JSON.parse(spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', f]).stdout.toString())[0];
+        if (fmt === 'webp' && spawnSync('webpinfo', ['-version']).status === 0) { const w = spawnSync('webpinfo', [f]); check(tag + ': webpinfo finds a valid container', w.status === 0 && /EXIF/.test(w.stdout.toString()), w.stdout.toString().split('\n').slice(-3).join(' ')); }
+        check(tag + ': exiftool reads it', j.Copyright === '© Test Person' && (j.Model === 'X1') === camera && (j.ISO === 400) === camera && !j.Error && !j.Warning, JSON.stringify(j)); }
+    }
     // a 16-bit TIFF, opened as a file
     await page.evaluate(async () => { const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(); await window.__app.openFiles([new File([b], 'rgb16-le.tif', { type: 'image/tiff' })]); });
     const opened = await until(() => page.evaluate(() => { const c = window.__app.S.cur; return !!(c && c.name === 'rgb16-le' && c.src && c.lib); }), 30000);
