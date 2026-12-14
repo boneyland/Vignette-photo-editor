@@ -76,16 +76,17 @@ Three to five sentences: the state of the code, what matters most, any bugs foun
 Hot spots (last 300 commits): `<file or area>` <n>, ...
 
 ## Fix plan
-Not started. Each item is one branch in its own worktree and one PR, in this order. Line numbers are at commit
-<sha>; if they have moved, find the code by the quoted evidence. Tick an item, with its PR, when it merges.
+Not started. Each item is one local branch in its own worktree, merged into main by the user, in this order. Line
+numbers are at commit <sha>; if they have moved, find the code by the quoted evidence. Tick an item, with its branch
+and merge commit, when it is merged.
 
 - [ ] 1. **<bugs first>**: ... (covers H1, M3)
 - [ ] 2. ...
 (3-7 items, hot code first, the largest refactors last. A structure item moves rules without changing what the
-user sees: agree its interface with the user before any code; its PR adds node tests at the new module and
+user sees: agree its interface with the user before any code; its branch adds node tests at the new module and
 leaves the e2e tests unedited, as the proof.)
 
-The rest can ride along with a PR that touches the same code, or wait for the next audit.
+The rest can ride along with a branch that touches the same code, or wait for the next audit.
 
 ## Since the last audit
 (only if an earlier report covers these areas) Its findings and plan items: fixed / still open / no longer applies.
@@ -118,6 +119,6 @@ and not reproduced.
 ## Fixing (only with `fix`, or when the user approves)
 
 - Work in a new git worktree and branch (`audit-fix-<area>`), never in the main working tree.
-- Follow the report's Fix plan in order (high-severity findings first), one commit per finding, with a regression test where practical. Tick the plan item, with its PR, when it merges.
+- Follow the report's Fix plan in order (high-severity findings first), one commit per finding, with a regression test where practical. Tick the plan item, with its branch and merge commit, once the user has merged it into main.
 - Run the area's tests in Chromium and Firefox, one after the other.
-- Report what was fixed and what's left. Don't merge; the user merges.
+- Report what was fixed and what's left. Don't merge into main; the user merges.
