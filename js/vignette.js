@@ -8608,7 +8608,7 @@ function openExport() {
   const save = () => store.set('export2', EXP);
   // the three destinations
   const tg = el('div', 'etargets');
-  const T = [['post', 'Post', '4:5  ·  1080 × 1350', 'r45'], ['story', 'Story', '9:16  ·  1080 × 1920', 'r916'], ['carousel', 'Carousel', 'a wide photo in 3–10 slides', 'rcar'], ['file', 'Full size', (() => { try { const [w, h] = exportOutDims(img, P, { fmt: 'jpg', size: { mode: 'full' }, layout: 'edit' }); return w + ' × ' + h; } catch (e) { return 'original pixels'; } })(), 'rfull']];
+  const T = [['post', 'Post', '4:5  ·  1080 × 1350', 'r45'], ['story', 'Story', '9:16  ·  1080 × 1920', 'r916'], ['carousel', 'Carousel', 'a wide photo in 3–10 slides', 'rcar'], ['file', 'Custom', '', 'rfull']];   // your own size, format and layout: its size line follows the settings under More
   const tiles = {};
   T.forEach(([id, name, sub, cls]) => { const t = el('button', 'etg ' + cls); t.type = 'button'; t.id = 'exp-t-' + id; const fr = el('i', 'shape'); t.append(fr, el('b', null, name), el('span', 'num', sub)); tiles[id] = t;
     t.onclick = () => { if (id === 'carousel') { openCarousel(); return; } EXP.target = id; save(); upd(); }; tg.appendChild(t); });
@@ -8643,7 +8643,8 @@ function openExport() {
   ft.appendChild(go);
   const opts = () => ({ fmt: EXP.fmt, q: EXP.q, sharp: EXP.sharp, layout: EXP.target === 'file' ? EXP.layout : 'edit', mark: EXP.mark === true, size: EXP.target === 'file' ? EXP.size : { mode: 'full' }, target: EXP.target === 'file' ? null : EXP.target, exif: EXP.exif !== false, copyright: EXP.copyright, artist: EXP.artist, maxBytes: EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0 });
   function updName() { fnHelp.textContent = 'Saves as ' + exportName(EXP.tpl, { w: 0, h: 0, fmt: EXP.fmt === 'jpg' ? 'jpg' : EXP.fmt }, img).replace(/-?0x0|0-0/, '') + '.  Tokens: {name} {date} {n} {w} {h} {look}'; }
-  function updDims() { const o = opts(), [w, h] = exportOutDims(img, P, o); dims.textContent = w + ' × ' + h + ' px' + (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') + (EXP.target === 'file' && P.frame.style !== 'none' ? ', frame included' : ''); __last.exportDims = [w, h]; }
+  function updDims() { try { const [cw, ch] = exportOutDims(img, P, Object.assign(opts(), { size: EXP.size, layout: EXP.layout, target: null })); tiles.file.lastChild.textContent = cw + ' × ' + ch; } catch (e) {}
+    const o = opts(), [w, h] = exportOutDims(img, P, o); dims.textContent = w + ' × ' + h + ' px' + (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') + (EXP.target === 'file' && P.frame.style !== 'none' ? ', frame included' : ''); __last.exportDims = [w, h]; }
   function upd() {
     for (const id in tiles) tiles[id].classList.toggle('on', EXP.target === id);
     const file = EXP.target === 'file'; szRow.style.display = file ? '' : 'none'; mk.style.display = file && (EXP.layout === 'pair' || EXP.layout === 'split') ? '' : 'none';
@@ -9064,7 +9065,7 @@ async function openInfo() {
   if (I.kind === 'demo') { row('Source', 'Procedural scene, rendered by a shader in this page'); row('Data', GL && E.float ? 'Scene-linear, half-float: highlights are kept above white' : '8-bit'); }
   else if (Object.keys(x).length) { row('Camera', [x.make, x.model].filter(Boolean).join(' ')); row('Lens', x.lens); row('Exposure', x.exposureTime ? (x.exposureTime >= 0.4 ? +x.exposureTime.toFixed(1) : '1/' + Math.round(1 / x.exposureTime)) + ' s' : ''); row('Aperture', x.fNumber ? 'f/' + +x.fNumber.toFixed(1) : ''); row('ISO', x.iso); row('Focal length', x.focalLength ? Math.round(x.focalLength) + ' mm' + (x.focal35 ? ' (' + x.focal35 + ' mm equiv.)' : '') : ''); row('Compensation', x.bias ? (x.bias > 0 ? '+' : '') + x.bias.toFixed(1) + ' EV' : ''); row('Taken', x.taken); row('Orientation tag', x.orientation ? x.orientation + (x.orientation > 1 ? ' (applied on open)' : '') : ''); row('Software', x.software); }
   else row('EXIF', 'None in this file');
-  b.appendChild(el('p', 'note', I.kind === 'demo' ? '' : 'Read from the file here in the page. Exports are new files and do not carry this data.'));
+  b.appendChild(el('p', 'note', I.kind === 'demo' ? '' : 'Read from the file here in the page. A JPEG export keeps the camera settings when Camera data is set to Keep; other formats carry none.'));
   openDialog('Photo info', b);
 }
 // ---- picker readout: swatch, hue/saturation/lightness and a marker on the histogram -----------

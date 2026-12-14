@@ -71,6 +71,15 @@ async function run(name) {
     check('Cropped follows the crop, at full resolution', Math.abs(cw - full[0] / 2) <= 2 && Math.abs(ch - full[1] / 2) <= 2, o['Cropped']);
     check('Print size follows the crop', (o['Print size'] || '').startsWith((cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in'), o['Print size']);
 
+    // the export dialog: the own-size tile is Custom, its size line follows the size setting, and Photo info agrees
+    await page.evaluate(() => window.__app.openExport());
+    await page.click('#exp-t-file'); await page.evaluate(() => { document.querySelector('#exp-more').open = true; });
+    await page.click('#exp-more .seg button:has-text("Long edge")'); await page.evaluate(() => { const i = document.querySelector('#exp-more input[aria-label="Long edge in pixels"]'); i.value = '500'; i.dispatchEvent(new Event('input')); });   // Firefox's fill appends to a number input
+    const tile = await page.evaluate(() => [document.querySelector('#exp-t-file b').textContent, document.querySelector('#exp-t-file .num').textContent, document.querySelector('#exp-dims').textContent]);
+    check('the tile is called Custom and shows the size the settings give', tile[0] === 'Custom' && /^\d+ × 500$|^500 × \d+$/.test(tile[1]) && tile[2].startsWith(tile[1]), JSON.stringify(tile));
+    await page.evaluate(() => document.querySelector('.dlg button').click());
+    o = await info();
+    check('Photo info shows the capped export size', (o['Export size'] || '').startsWith(tile[1] + ' px'), o['Export size']);
     // a 16-bit TIFF, opened as a file
     await page.evaluate(async () => { const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(); await window.__app.openFiles([new File([b], 'rgb16-le.tif', { type: 'image/tiff' })]); });
     const opened = await until(() => page.evaluate(() => { const c = window.__app.S.cur; return !!(c && c.name === 'rgb16-le' && c.src && c.lib); }), 30000);
