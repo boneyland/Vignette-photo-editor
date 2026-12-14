@@ -26,7 +26,7 @@ async function run(name) {
   const browser = await launch(name);
   try {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
-    await page.addInitScript(() => localStorage.setItem('lumens.inviteOff', 'true'));   // no first-run invite over the page
+    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // also runs on about:blank, where Firefox refuses storage   // no first-run invite over the page
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name); }));
     await page.evaluate(() => { if (document.querySelector('#app').dataset.mode !== 'pro') document.querySelector('#mode-seg [data-m="pro"]').click(); });

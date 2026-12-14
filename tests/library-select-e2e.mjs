@@ -30,7 +30,7 @@ async function run(name) {
   try {
     browser = await launch(name);
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
-    await page.addInitScript(() => localStorage.setItem('lumens.inviteOff', 'true'));
+    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // also runs on about:blank, where Firefox refuses storage
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name && document.querySelector('#b-lib')); }));
     await page.evaluate(() => document.querySelector('#b-lib').click());
