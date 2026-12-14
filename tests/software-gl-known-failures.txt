@@ -1,10 +1,12 @@
 # Checks in tests/agent-e2e.mjs that fail on a machine without a GPU (GitHub's runners, containers): Chromium renders
-# WebGL2 with SwiftShader, Firefox with Mesa llvmpipe under Xvfb. They pass on a real GPU. With SOFTWARE_GL=1 (set
+# WebGL2 with SwiftShader, Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
 # in .github/workflows/test.yml) a failure here prints as KNOWN FAIL and does not fail the run; every other check must
 # pass. One per line, "browser: start of the check name". Remove a line once it passes in CI.
 
-# Software rasterisers round the GPU passes differently: one or two levels go backwards along the HDR test ramp,
-# and stripe removal moves ~1.2% of a clean photo's pixels by more than 2 levels (limit 1%)
+# Chromium: these pass with Chromium 158 on SwiftShader (checked December 2026) but fail with Playwright's Chromium
+# 160 on SwiftShader, headless or headed, so the cause looks like the newer SwiftShader/ANGLE build rather than the
+# missing GPU: one or two levels go backwards along the HDR test ramp, and stripe removal moves ~1.2% of a clean
+# photo's pixels by more than 2 levels (limit 1%). Worth a look if Chromium 160 users see the same.
 chromium: apply_hdr_look keeps a smooth ramp smooth
 chromium: remove_stripe_noise leaves a clean photo almost untouched
 # seen in earlier runs, not every run
