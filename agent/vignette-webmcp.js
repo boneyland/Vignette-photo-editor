@@ -93,12 +93,13 @@
     });
     tools.push({
       name: 'stack_photos',
-      description: 'Reduces noise by stacking several shots of the same scene: they are lined up on one of them (shift, rotation and scale, so handheld bursts work) and merged pixel by pixel, so random noise falls by about the square root of the number of shots (4 shots: half). The result is added as a new 16-bit photo and opened, ready to edit; the originals are not changed. paths: 2 to 16 photos from the photos folder, as list_photos gives them, all the same shape. method: robust (default: averages where the shots agree and keeps the reference where something moved, so no ghosts), median (removes things that pass through fewer than half of the shots, such as people; best with 5 or more) or mean (plain average, for a tripod and a still scene). reference: one of the paths to line up on and to take moving things from; omit to use the sharpest. Returns how each shot was lined up, which were left out and why, and the noise before and after.',
-      inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 16 }, method: { type: 'string', enum: ['robust', 'median', 'mean'] }, reference: { type: 'string' } }, required: ['paths'] },
-      execute: serial(async ({ paths, method, reference }) => {
+      description: 'Reduces noise by stacking several shots of the same scene: they are lined up on one of them (shift, rotation and scale, so handheld bursts work) and merged pixel by pixel, so random noise falls by about the square root of the number of shots (4 shots: half). The result is added as a new 16-bit photo and opened, ready to edit; the originals are not changed. paths: 2 to 16 photos from the photos folder, as list_photos gives them, all the same shape. method: robust (default: averages where the shots agree and keeps the reference where something moved, so no ghosts), median (removes things that pass through fewer than half of the shots, such as people; best with 5 or more) or mean (plain average, for a tripod and a still scene). reference: one of the paths to line up on and to take moving things from; omit to use the sharpest. Returns how each shot was lined up, which were left out and why, and the noise before and after. scale: 1 (default) keeps the size of one shot; 1.5 or 2 is multi-frame super-resolution (Wronski et al. 2019): the shots of a handheld burst are lined up to a fraction of a pixel and merged onto a 1.5x or 2x finer grid, which recovers detail and removes moiré that no single shot has, as well as noise (best with 8 or more handheld shots of a still scene; method is ignored, as it has its own ghost-free merge). It returns the output size, how much of each shot was kept, and whether the GPU (webgl2) or JavaScript did the merge.',
+      inputSchema: { type: 'object', properties: { paths: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 16 }, method: { type: 'string', enum: ['robust', 'median', 'mean'] }, reference: { type: 'string' }, scale: { type: 'number', enum: [1, 1.5, 2] } }, required: ['paths'] },
+      execute: serial(async ({ paths, method, reference, scale }) => {
         try {
           if (!Array.isArray(paths) || paths.length < 2 || paths.length > 16 || paths.some(p => typeof p !== 'string' || !p)) throw new Error('paths must list 2 to 16 photos');
           if (reference != null && paths.indexOf(reference) < 0) throw new Error('reference must be one of paths');
+          if (scale != null && ![1, 1.5, 2].includes(+scale)) throw new Error('scale must be 1, 1.5 or 2');
           // each original is checked now but read only when its turn to be decoded comes, so at most one is held at a time
           const files = [];
           for (const path of paths) {
@@ -106,11 +107,11 @@
             if (!h.ok) throw new Error(h.status === 404 ? 'no such photo: ' + path : 'HTTP ' + h.status);
             files.push({ name: path.split('/').pop(), get: async () => { const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status); const b = await r.blob(); return new File([b], path.split('/').pop(), { type: b.type || '' }); } });
           }
-          const out = await A.stack(files, { method, ref: reference != null ? paths.indexOf(reference) : undefined });
-          const R = out.report;
-          return text({ opened: out.photo, method: R.method, reference: R.frames[R.reference].name, reference_chosen: R.reference_chosen,
-            used: R.used, noise_before: R.noise_before, noise_after: R.noise_after, noise_reduction: R.noise_reduction, skipped: out.skipped.length ? out.skipped : undefined,
-            frames: R.frames.map(f => ({ name: f.name, used: f.used, reference: f.reference || undefined, why_left_out: f.why_left_out, match: f.match, shift_px: f.shift_px, rotation_deg: f.rotation_deg, scale: f.scale })), ms: R.ms });
+          const out = await A.stack(files, { method, scale: scale != null ? +scale : undefined, ref: reference != null ? paths.indexOf(reference) : undefined });
+          const R = out.report, sr = R.scale > 1;
+          return text({ opened: out.photo, method: R.method, scale: sr ? R.scale : undefined, size: sr ? [R.out_width, R.out_height] : undefined, backend: R.backend, reference: R.frames[R.reference].name, reference_chosen: R.reference_chosen,
+            used: R.used, noise_before: R.noise_before, noise_after: R.noise_after, noise_reduction: R.noise_reduction, reference_only: R.reference_only, skipped: out.skipped.length ? out.skipped : undefined,
+            frames: R.frames.map(f => ({ name: f.name, used: f.used, reference: f.reference || undefined, why_left_out: f.why_left_out, match: f.match, shift_px: f.shift_px, rotation_deg: f.rotation_deg, scale: f.scale, kept: f.kept, local_shift_px_max: f.local_shift_px_max })), ms: R.ms });
         } catch (e) { return fail(e); }
       })
     });

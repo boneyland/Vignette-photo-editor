@@ -153,11 +153,12 @@
     this.frames.push({ rgb, name: name || 'frame ' + (this.frames.length + 1), small, L: lumaOf(small), f });
     return this.frames.length;
   };
-  Job.prototype.run = function (o, prog) {
+  // lines every frame up on the reference: { ri, ref, T (per frame, null where it could not be lined up), use (the
+  // reference first, then every frame that lined up), cx, cy, report, t0 }. The alignment planes are freed afterwards.
+  Job.prototype.prepare = function (o, prog, method) {
     o = o || {}; prog = prog || (() => {});
     const Fr = this.frames, N = Fr.length, w = this.w, h = this.h, t0 = Date.now();
     if (N < 2) throw new Error('stacking needs at least two frames');
-    const method = o.method === 'median' || o.method === 'mean' ? o.method : 'robust';
     for (const fr of Fr) { const lv = pyramid(fr.L, fr.small.w, fr.small.h, false); fr.sharp = sharpness(lv[Math.min(1, lv.length - 1)]); }
     const auto = !(Number.isInteger(o.ref) && o.ref >= 0 && o.ref < N), ri = auto ? Fr.reduce((b, fr, i) => fr.sharp > Fr[b].sharp ? i : b, 0) : o.ref, ref = Fr[ri];
     ref.lv = pyramid(ref.L, ref.small.w, ref.small.h, false);
@@ -182,6 +183,12 @@
     const use = [ri].concat(Fr.map((_, i) => i).filter(i => i !== ri && report.frames[i].used));
     report.used = use.length; report.left_out = N - use.length;
     if (use.length < 2) { report.ms = Date.now() - t0; const e = new Error('none of the other frames lined up with the reference'); e.report = report; throw e; }
+    return { ri, ref, T, use, cx, cy, report, t0 };
+  };
+  Job.prototype.run = function (o, prog) {
+    o = o || {}; prog = prog || (() => {});
+    const w = this.w, h = this.h, method = o.method === 'median' || o.method === 'mean' ? o.method : 'robust';
+    const { ref, T, use, cx, cy, report, t0 } = this.prepare(o, prog, method);
     const px = this.merge(use, T, method, cx, cy, report, prog);
     report.noise_before = +noiseOf((x, y) => { const i = (y * w + x) * 3, r = ref.rgb; return 0.299 * r[i] + 0.587 * r[i + 1] + 0.114 * r[i + 2]; }, w, h).toFixed(3);
     report.noise_after = +noiseOf((x, y) => { const i = (y * w + x) * 3; return (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]) / 257; }, w, h).toFixed(3);
@@ -291,22 +298,34 @@
     const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
     return new Uint8Array(await new Response(s).arrayBuffer());
   }
-  // px: Uint16Array of RGB, w x h. Little-endian, chunky, strips of about 1 MB; Deflate (zlib) with the horizontal
-  // predictor where CompressionStream exists, else uncompressed
-  K.tiff16 = async function (px, w, h, o) {
-    o = o || {}; const zip = !o.raw && typeof CompressionStream === 'function';
-    const rowB = w * 6, rps = Math.max(1, Math.min(h, Math.floor((1 << 20) / rowB))), ns = Math.ceil(h / rps), strips = [];
-    for (let s = 0; s < ns; s++) {
-      const y0 = s * rps, y1 = Math.min(h, y0 + rps), raw = new Uint8Array((y1 - y0) * rowB), dv = new DataView(raw.buffer);
-      for (let y = y0; y < y1; y++) {
-        const ro = (y - y0) * rowB, po = y * w * 3;
-        for (let i = 0; i < w * 3; i++) dv.setUint16(ro + i * 2, zip && i >= 3 ? (px[po + i] - px[po + i - 3]) & 0xFFFF : px[po + i], true);
-      }
-      strips.push(zip ? await deflate(raw) : raw);
+  // A 16-bit RGB TIFF written a band of rows at a time, so a big picture never has to be held whole: little-endian,
+  // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
+  // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x 3 Uint16 each); t.finish()
+  const LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+  function TiffWriter(w, h, o) {
+    o = o || {}; this.w = w; this.h = h; this.zip = !o.raw && typeof CompressionStream === 'function'; this.sw = o.software || 'Vignette (stacked)';
+    this.rowB = w * 6; this.rps = Math.max(1, Math.min(h, Math.floor((1 << 20) / this.rowB))); this.strips = []; this.y = 0; this.cur = null; this.cy = 0;
+  }
+  TiffWriter.prototype.add = async function (px, n) {
+    const w = this.w, rowB = this.rowB, zip = this.zip;
+    for (let r = 0; r < n; r++) {
+      if (this.y >= this.h) throw new Error('more rows than the picture has');
+      if (!this.cur) { this.cur = new Uint8Array(Math.min(this.rps, this.h - this.y) * rowB); this.cy = 0; this.dv = new DataView(this.cur.buffer); this.u16 = LE ? new Uint16Array(this.cur.buffer) : null; }
+      const ro = this.cy * rowB, po = r * w * 3, dv = this.dv, n = w * 3;
+      if (this.u16) {   // little-endian, as TIFF's "II": straight into the strip
+        const o = ro >> 1, u = this.u16;
+        if (zip) { u[o] = px[po]; u[o + 1] = px[po + 1]; u[o + 2] = px[po + 2]; for (let i = 3; i < n; i++) u[o + i] = px[po + i] - px[po + i - 3]; }
+        else for (let i = 0; i < n; i++) u[o + i] = px[po + i];
+      } else for (let i = 0; i < n; i++) dv.setUint16(ro + i * 2, zip && i >= 3 ? (px[po + i] - px[po + i - 3]) & 0xFFFF : px[po + i], true);
+      this.y++; this.cy++;
+      if (this.cy * rowB === this.cur.length) { const raw = this.cur; this.cur = null; this.strips.push(zip ? await deflate(raw) : raw); }
     }
-    const sw = o.software || 'Vignette (stacked)';
+  };
+  TiffWriter.prototype.finish = function () {
+    if (this.y !== this.h) throw new Error('the picture has ' + this.h + ' rows, ' + this.y + ' were written');
+    const w = this.w, h = this.h, zip = this.zip, rps = this.rps, strips = this.strips; this.strips = [];
     const E = [[256, 4, [w]], [257, 4, [h]], [258, 3, [16, 16, 16]], [259, 3, [zip ? 8 : 1]], [262, 3, [2]], [273, 4, strips.map(() => 0)], [274, 3, [1]], [277, 3, [3]],
-      [278, 4, [rps]], [279, 4, strips.map(b => b.length)], [284, 3, [1]], [305, 2, sw], ...(zip ? [[317, 3, [2]]] : []), [339, 3, [1, 1, 1]]];
+      [278, 4, [rps]], [279, 4, strips.map(b => b.length)], [284, 3, [1]], [305, 2, this.sw], ...(zip ? [[317, 3, [2]]] : []), [339, 3, [1, 1, 1]]];
     const size = t => t === 3 ? 2 : t === 4 ? 4 : 1, cnt = e => e[1] === 2 ? e[2].length + 1 : e[2].length;
     let off = 8 + 2 + E.length * 12 + 4; const at = [];
     for (const e of E) { const b = cnt(e) * size(e[1]); if (b > 4) { at.push(off); off += b + (b & 1); } else at.push(-1); }
@@ -319,9 +338,14 @@
       if (e[1] === 2) { for (let i = 0; i < e[2].length; i++) buf[q + i] = e[2].charCodeAt(i) & 127; buf[q + e[2].length] = 0; }
       else for (const v of e[2]) { if (z === 2) dv.setUint16(q, v, true); else dv.setUint32(q, v, true); q += z; }
     });
-    let q = off; for (const s of strips) { buf.set(s, q); q += s.length; }
+    let q = off; for (let i = 0; i < strips.length; i++) { buf.set(strips[i], q); q += strips[i].length; strips[i] = null; }
     return buf;
   };
+  K.TiffWriter = TiffWriter;
+  // px: Uint16Array of RGB, w x h
+  K.tiff16 = async function (px, w, h, o) { const t = new TiffWriter(w, h, o); await t.add(px, h); return t.finish(); };
+  // shared with js/superres.js
+  Object.assign(K, { noiseOf, warpRow, median, solve, NB });
 
   G.VignetteStack = K;
 })(typeof self !== 'undefined' ? self : globalThis);
