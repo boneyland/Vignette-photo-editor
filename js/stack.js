@@ -301,6 +301,7 @@
   // A 16-bit RGB TIFF written a band of rows at a time, so a big picture never has to be held whole: little-endian,
   // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
   // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x 3 Uint16 each); t.finish()
+  const LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function TiffWriter(w, h, o) {
     o = o || {}; this.w = w; this.h = h; this.zip = !o.raw && typeof CompressionStream === 'function'; this.sw = o.software || 'Vignette (stacked)';
     this.rowB = w * 6; this.rps = Math.max(1, Math.min(h, Math.floor((1 << 20) / this.rowB))); this.strips = []; this.y = 0; this.cur = null; this.cy = 0;
@@ -309,9 +310,13 @@
     const w = this.w, rowB = this.rowB, zip = this.zip;
     for (let r = 0; r < n; r++) {
       if (this.y >= this.h) throw new Error('more rows than the picture has');
-      if (!this.cur) { this.cur = new Uint8Array(Math.min(this.rps, this.h - this.y) * rowB); this.cy = 0; this.dv = new DataView(this.cur.buffer); }
-      const ro = this.cy * rowB, po = r * w * 3, dv = this.dv;
-      for (let i = 0; i < w * 3; i++) dv.setUint16(ro + i * 2, zip && i >= 3 ? (px[po + i] - px[po + i - 3]) & 0xFFFF : px[po + i], true);
+      if (!this.cur) { this.cur = new Uint8Array(Math.min(this.rps, this.h - this.y) * rowB); this.cy = 0; this.dv = new DataView(this.cur.buffer); this.u16 = LE ? new Uint16Array(this.cur.buffer) : null; }
+      const ro = this.cy * rowB, po = r * w * 3, dv = this.dv, n = w * 3;
+      if (this.u16) {   // little-endian, as TIFF's "II": straight into the strip
+        const o = ro >> 1, u = this.u16;
+        if (zip) { u[o] = px[po]; u[o + 1] = px[po + 1]; u[o + 2] = px[po + 2]; for (let i = 3; i < n; i++) u[o + i] = px[po + i] - px[po + i - 3]; }
+        else for (let i = 0; i < n; i++) u[o + i] = px[po + i];
+      } else for (let i = 0; i < n; i++) dv.setUint16(ro + i * 2, zip && i >= 3 ? (px[po + i] - px[po + i - 3]) & 0xFFFF : px[po + i], true);
       this.y++; this.cy++;
       if (this.cy * rowB === this.cur.length) { const raw = this.cur; this.cur = null; this.strips.push(zip ? await deflate(raw) : raw); }
     }

@@ -5,7 +5,7 @@
 // than the reference frame upscaled, and than the ordinary stack upscaled; that the stripes come back at their true
 // frequency instead of as aliases; that the local alignment finds the true shifts; that a subject in one frame leaves
 // no ghost; that the TIFF reads back; and, where a WebGL2 context is offered (it is not in Node), nothing else.
-// usage: node tests/superres.mjs
+// usage: node tests/superres.mjs   (SR_CACHE=file keeps the frames between runs; SR_P=sigma=0.25,kStretch=2 overrides parameters)
 import fs from 'node:fs';
 
 const APP = new URL('..', import.meta.url).pathname;
@@ -106,11 +106,6 @@ const CACHE = process.env.SR_CACHE;   // a file to keep the frames in between ru
 const FR = CACHE && fs.existsSync(CACHE) ? (b => POSES.map((_, k) => new Uint8Array(b.buffer, b.byteOffset + k * W * H * 3, W * H * 3)))(fs.readFileSync(CACHE)) : POSES.map((p, k) => frame(p, { noise: true, mover: k === 3 }));
 if (CACHE && !fs.existsSync(CACHE)) fs.writeFileSync(CACHE, Buffer.concat(FR.map(f => Buffer.from(f))));
 for (const k of (process.env.SR_P || '').split(',').filter(Boolean)) { const [a, b] = k.split('='); S.SR_PARAMS[a] = b === undefined ? true : +b; }   // parameter overrides, while tuning
-if (process.env.SR_DEBUG) { const job = new S.Job(); FR.forEach((px, k) => job.add(px, W, H)); const r = await job.superres({ scale: 2, ref: 0, gpu: false, keepPx: true }); const inP = (x, y) => PATCH.some(q => x > q.x - 4 && x < q.x + q.s + 4 && y > q.y - 4 && y < q.y + q.s + 4);
-  for (const { i, map } of r.maps) { if (!i) continue; const [ox, oy, deg] = POSES[i], a = -deg * Math.PI / 180, ca = Math.cos(a), sa = Math.sin(a), pt = [0, 0]; let e = [], ep = [];
-    for (let y = 8; y < H - 8; y += 3) for (let x = 8; x < W - 8; x += 3) { map(x, y, pt); const X = x - cx, Y = y - cy, tu = ca * (X - ox) - sa * (Y - oy) + cx, tv = sa * (X - ox) + ca * (Y - oy) + cy; (inP(x, y) ? ep : e).push(Math.hypot(pt[0] - tu, pt[1] - tv)); }
-    e.sort((p, q) => p - q); ep.sort((p, q) => p - q); console.log('frame', i, 'map error median', e[e.length >> 1].toFixed(3), 'p90', e[e.length * 0.9 | 0].toFixed(3), 'in patches median', ep[ep.length >> 1].toFixed(3)); }
-  r.report.frames.forEach((f, k) => console.log(k, POSES[k].map(v => v.toFixed(2)), f.affine && f.affine.map(v => v.toFixed(3)), f.kept, f.local_shift_px_median, f.local_shift_px_max, f.flat_tiles)); }
 console.log('8 frames of ' + W + ' x ' + H + ' in ' + (Date.now() - t0) + ' ms');
 
 async function sr(scale, o) {

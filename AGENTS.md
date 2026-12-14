@@ -14,6 +14,7 @@ The agent tools switch on only when the page is served from localhost.
 - `agent/vignette-webmcp.js` registers those tools over WebMCP, plus the file tools `list_photos`, `open_photo`, `stack_photos`, `get_preview`, `export_photo`.
 - `serve.mjs` local server (no dependencies, `--help` for flags).
 - `js/stack.js` multi-shot stacking (align, merge, write a 16-bit TIFF), run in `js/stack-worker.js`; `stackPhotos()` in `js/vignette.js` decodes the originals and opens the result.
+- `js/superres.js` multi-frame super-resolution (Wronski et al. 2019 via the IPOL 2023 code, MIT): `Job.superres()` on top of `js/stack.js`'s alignment, with per-tile refinement, robustness and kernel accumulation in WebGL2 (`srGPU`) or JavaScript (`accumulateCPU`, `robustBand`); keep the two paths' arithmetic the same (`test:superres-e2e` compares them). Run by the same worker when `scale` is 1.5 or 2.
 - `js/formats.js` decodes TIFF and HEIF/HEIC (in the worker `js/formats-worker.js`); `decodeOriginal()` in `js/vignette.js` is the one entry point for every original.
 - `lib/` vendored, unmodified: `flashraw/` (RAW decoder), `utif/` (UTIF.js 3.1.0 and pako, TIFF), `libheif/` (libheif-js 1.23.7, HEIF/HEIC, LGPL-3.0) and `webmcp/` (`@mcp-b/global` and `@mcp-b/webmcp-local-relay` at 7.0.0). Each has a `VERSIONS.txt`. Keep the relay CLI in `package.json` on the same version as `lib/webmcp/`.
 - `samples/` sample photos, loaded by URL, so the page must be served, not opened as a file.
@@ -51,7 +52,7 @@ npm test           # e2e in headless Chromium then Firefox; or test:chromium / t
 
 `npm test` drives every MCP tool through the relay (`stack_photos` is driven by `test:stack-e2e`) and checks preview images, pixel-exact unedited renders, moiré/stripe/banding removal quality and that Before shows the original.
 
-Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`. `test:stack-e2e` stacks a burst in the browser. `test:library` checks the Library picks up added and removed photos. `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
+Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`. `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript. `test:library` checks the Library picks up added and removed photos. `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
 
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
