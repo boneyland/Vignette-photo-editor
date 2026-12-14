@@ -15,7 +15,8 @@
     "test:library": "node tests/library-photos.mjs",
     "test:formats": "node tests/formats.mjs",
     "test:stack": "node tests/stack.mjs",
-    "test:stack-e2e": "node tests/stack-e2e.mjs"
+    "test:stack-e2e": "node tests/stack-e2e.mjs",
+    "test:palette": "node tests/palette-e2e.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",

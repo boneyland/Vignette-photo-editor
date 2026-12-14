@@ -1,0 +1,79 @@
+// The search (command palette): the top-bar button opens it, results show where each lives and its key, the
+// highlighted result lights up its control on screen, panels are searchable, and what you ran comes back as Recent.
+// usage: node tests/palette-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, firefox } from 'playwright';
+
+const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = []; let current = '';
+const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
+const launch = name => name === 'chromium'
+  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
+async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+
+async function run(name) {
+  current = name;
+  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-pal-')), EXPORTS = PHOTOS + '-exports';
+  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  await sleep(800);
+  const browser = await launch(name);
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
+    await page.addInitScript(() => localStorage.setItem('lumens.inviteOff', 'true'));   // no first-run invite over the page
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name); }));
+    await page.evaluate(() => { if (document.querySelector('#app').dataset.mode !== 'pro') document.querySelector('#mode-seg [data-m="pro"]').click(); });
+    await sleep(300);
+
+    const btn = await page.evaluate(() => { const b = document.querySelector('#b-search'); return b && b.getClientRects().length ? b.dataset.tip : null; });
+    check('a search button sits in the top bar', !!btn && /Search commands, tools and panels/.test(btn), String(btn));
+    await page.click('#b-search');
+    const opened = await page.evaluate(() => { const i = document.querySelector('#pal .pal-in'); return !!i && document.activeElement === i && i.placeholder; });
+    check('it opens the search with the box focused', opened === 'Search commands, tools and panels…', String(opened));
+
+    await page.keyboard.type('undo');
+    const top = await page.evaluate(() => { const o = document.querySelector('#pal .pal-i.on'); return o && { n: o.querySelector('.pal-n').textContent, p: o.querySelector('.pal-p').textContent, k: o.querySelector('.pal-k') && o.querySelector('.pal-k').textContent, ic: !!o.querySelector('.pal-ic svg') }; });
+    check('a result shows its name, where it lives, its icon and its key', top && top.n === 'Undo' && top.p === 'Edit' && /Z/.test(top.k || '') && top.ic, JSON.stringify(top));
+    const lit = await page.evaluate(() => [...document.querySelectorAll('.pal-hl')].map(e => e.id));
+    check('the highlighted result lights up its button', lit.length === 1 && lit[0] === 'b-undo', JSON.stringify(lit));
+
+    await page.fill('#pal .pal-in', 'brush');
+    const brush = await page.evaluate(() => { const o = document.querySelector('#pal .pal-i.on'); const h = document.querySelector('.pal-hl'); return o && { n: o.querySelector('.pal-n').textContent, p: o.querySelector('.pal-p').textContent, hl: h && h.dataset.tool }; });
+    check('tools are found, with their group, and light up', brush && brush.n === 'Brush mask' && brush.p === 'Tools › Mask' && brush.hl === 'brush', JSON.stringify(brush));
+
+    await page.fill('#pal .pal-in', 'snapshots');
+    const snap = await page.evaluate(() => { const o = document.querySelector('#pal .pal-i.on'); return o && { n: o.querySelector('.pal-n').textContent, p: o.querySelector('.pal-p').textContent }; });
+    check('panels are found', snap && snap.n === 'Snapshots' && snap.p === 'Panels › Left', JSON.stringify(snap));
+    await page.keyboard.press('Enter');
+    const tab = await page.evaluate(() => ({ open: !!document.querySelector('#pal'), on: (document.querySelector('#ltabs .tab.on') || {}).textContent, lit: document.querySelectorAll('.pal-hl').length }));
+    check('running a panel opens its tab and closes the search, nothing left lit', !tab.open && tab.on === 'Snapshots' && tab.lit === 0, JSON.stringify(tab));
+
+    await page.click('#b-search'); await page.keyboard.type('tone curve');
+    const sec = await page.evaluate(() => { const o = document.querySelector('#pal .pal-i.on'); return o && o.querySelector('.pal-p').textContent; });
+    check('Develop sections are found as panels', sec === 'Panels › Develop', String(sec));
+    await page.fill('#pal .pal-in', 'adjust exposure');
+    const sl = await page.evaluate(() => { const o = document.querySelector('#pal .pal-i.on'); return o && { n: o.querySelector('.pal-n').textContent, p: o.querySelector('.pal-p').textContent }; });
+    check('sliders show their section', sl && sl.n === 'Adjust Exposure' && sl.p === 'Sliders › Light', JSON.stringify(sl));
+    await page.keyboard.press('Escape');
+
+    await page.keyboard.press('Control+k');
+    const rec = await page.evaluate(() => { const l = document.querySelector('#pal-l'); const g = l.querySelector('.pal-g'); const first = l.querySelector('.pal-i .pal-n'); return { g: g && g.textContent, first: first && first.textContent }; });
+    check('what you ran comes back first, as Recent', rec.g === 'Recent' && rec.first === 'Snapshots', JSON.stringify(rec));
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Escape');
+    check('Escape closes it and clears the light', await page.evaluate(() => !document.querySelector('#pal') && !document.querySelector('.pal-hl')));
+
+    await page.click('#b-search'); await page.mouse.click(1300, 800);
+    check('a click outside closes it', await page.evaluate(() => !document.querySelector('#pal')));
+    check('no page errors', !errs.length, errs.join(' | '));
+  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
+const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
