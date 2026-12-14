@@ -3991,22 +3991,33 @@ function libKey(e) {
 
 // ---- the selection bar: rate, flag, label, album, sync, match, quick develop, export, copy, delete ----
 function renderLibFoot() {
-  const f = LIB.foot; if (!f) return; const n = LV.sel.size; f.hidden = !LV.selecting; f.textContent = ''; if (!LV.selecting) return;
+  const f = LIB.foot; if (!f) return; const n = LV.sel.size; f.hidden = !LV.selecting; f.textContent = ''; LIB.footItems = []; if (!LV.selecting) return;
   const list = [...LV.sel];
   f.appendChild(el('span', 'lcount', n ? n + ' selected' : 'Tap photos to select'));
   const shown = libFiltered().length, qs = el('div', 'lqsel'); qs.setAttribute('role', 'group'); qs.setAttribute('aria-label', 'Selection');
   [['select', 'All', libSelAll, 'lib-sel-all', n >= shown], ['x', 'None', libSelNone, 'lib-sel-none', !n], ['invert', 'Invert', libSelInvert, 'lib-sel-inv', !shown]].forEach(([ic, label, fn, id, off]) => { const b = el('button', 'lact'); b.type = 'button'; b.id = id; b.append(icon(ic), el('span', null, label)); b.disabled = off; b.onclick = fn; qs.appendChild(b); });
   f.appendChild(qs);
-  const act = (ic, label, fn, id, need) => { const b = el('button', 'lact'); b.type = 'button'; if (id) b.id = id; b.append(icon(ic), el('span', null, label)); b.disabled = n < (need || 1); b.onclick = fn; f.appendChild(b); return b; };
-  const stars = el('div', 'lstars'); for (let r = 1; r <= 5; r++) { const s = el('button', 'lstar', '★'); s.type = 'button'; s.setAttribute('aria-label', r + ' stars'); s.disabled = !n; s.onclick = () => libSetMeta(list, m => { m.rating = m.rating === r ? 0 : r; }); stars.appendChild(s); } f.appendChild(stars);
+  // every action below can fold into More when the bar is too wide for the window (libFootFit)
+  const act = (ic, label, fn, id, need) => { const b = el('button', 'lact'); b.type = 'button'; if (id) b.id = id; b.append(typeof ic === 'string' ? icon(ic) : ic, el('span', null, label)); b.disabled = n < (need || 1); b.onclick = fn; f.appendChild(b); LIB.footItems.push({ b, label }); return b; };
+  // stars and colour labels fold into one button each, with a small menu
+  const same = k => { const v = list.length ? list[0].lib[k] : null; return list.every(i => i.lib[k] === v) ? v : null; };
+  const rate = act('star', 'Rate', () => libPop(rate, 'rate', it => {
+    const r0 = same('rating');
+    for (let r = 5; r >= 1; r--) it(null, '★'.repeat(r) + '☆'.repeat(5 - r), () => libSetMeta(list, m => { m.rating = r; }, r + (r === 1 ? ' star' : ' stars')), String(r), r0 === r, 'lstarrow');
+    it(null, 'No rating', () => libSetMeta(list, m => { m.rating = 0; }, 'Rating cleared'), '0', r0 === 0);
+  }), 'lib-rate');
+  const dot = el('i', 'ldoti'); const l0 = same('label'); if (l0) dot.style.background = labelCol(l0);
+  const lab = act(dot, 'Label', () => libPop(lab, 'label', it => {
+    LABELS.forEach(([id, c], k) => { const d = el('i', 'mdot' + (id ? '' : ' none')); if (id) d.style.background = c; it(d, id ? id[0].toUpperCase() + id.slice(1) : 'No label', () => { libSetMeta(list, m => { m.label = id; }); renderLibFoot(); }, id ? String(k + 5) : '', l0 === id); });
+  }), 'lib-label');
   act('flag', 'Pick', () => libSetMeta(list, m => { m.flag = m.flag === 1 ? 0 : 1; }), 'lib-pick');
   act('reject', 'Reject', () => libSetMeta(list, m => { m.flag = m.flag === -1 ? 0 : -1; }), 'lib-reject');
-  // the everyday ones first, so they are in reach on a phone without scrolling the bar
+  // the everyday ones first, so they stay out of More longest
+  act('export', 'Export', () => libExportDialog(list), 'lib-export');
   act('copy', 'Copy edits', () => copySettings(null, list[0]), 'lib-copy').disabled = n !== 1;
   act('paste', 'Paste edits', () => pasteMany(list), 'lib-paste').disabled = !n || !S.clipP;
   act('reset', 'Reset edits', () => resetMany(list), 'lib-reset');
   act('trash', 'Delete', () => libDeleteDialog(list), 'lib-del');
-  const lb = el('div', 'ldots'); LABELS.forEach(([id, c]) => { const d = el('button', 'ldot' + (id ? '' : ' none')); d.type = 'button'; if (id) d.style.background = c; d.setAttribute('aria-label', id ? 'Label ' + id : 'No label'); d.disabled = !n; d.onclick = () => libSetMeta(list, m => { m.label = id; }); lb.appendChild(d); }); f.appendChild(lb);
   act('album', 'Album', () => libAlbumDialog(list), 'lib-album');
   act('sync', 'Sync settings', () => libSyncDialog(list), 'lib-sync');
   act('sparkle', 'Match look', () => libMatchDialog(list), 'lib-match', 2);
@@ -4018,8 +4029,39 @@ function renderLibFoot() {
   if (typeof cullAvailable === 'function' && cullAvailable()) act('sparkle', 'Suggest picks', () => cullDialog(list), 'lib-cull', 2);
   act('layout', 'Story', () => { if (n < 2 || n > 4) { toast('Select 2 to 4 photos for a story'); return; } openStory(list); }, 'lib-story', 2);
   act('layers', 'Virtual copy', () => libVirtualCopy(list), 'lib-vc');
-  act('export', 'Export', () => libExportDialog(list), 'lib-export');
   act('info', 'Info', () => libInfo(list[0]), 'lib-info');
+  const more = el('button', 'lact lmorebtn'); more.type = 'button'; more.id = 'lib-more'; more.append(icon('more'), el('span', null, 'More')); more.setAttribute('aria-haspopup', 'menu'); more.hidden = true;
+  more.onclick = e => { e.stopPropagation(); libPop(more, 'more', it => { for (const x of LIB.footItems) if (x.b.hidden) { const ic = x.b.querySelector('svg, i'); it(ic ? ic.cloneNode(true) : null, x.label, () => x.b.click(), '', false, '', x.b.disabled); } }); };
+  f.appendChild(more); LIB.moreB = more;
+  libFootFit();
+  if (!LIB.footRO && window.ResizeObserver) { LIB.footRO = new ResizeObserver(() => { if (!LIB.foot.hidden) libFootFit(); }); LIB.footRO.observe(LIB.el); }
+}
+// the bar never scrolls or clips: the actions that do not fit go, last first, into More
+function libFootFit() {
+  const f = LIB.foot, items = LIB.footItems || [], more = LIB.moreB; if (!f || f.hidden || !more) return;
+  items.forEach(x => { x.b.hidden = false; }); more.hidden = true;
+  if (f.scrollWidth <= f.clientWidth + 1) return;
+  more.hidden = false;
+  for (let i = items.length - 1; i >= 0 && f.scrollWidth > f.clientWidth + 1; i--) items[i].b.hidden = true;
+}
+// a small menu over a button in the library: it(icon, label, run, key, checked, cls, disabled)
+function libPop(anchor, key, build) {
+  const old = $('#menu'); const again = old && old._for === key; if (old) old.remove(); if (again) return;
+  const m = el('div'); m.id = 'menu'; m.classList.add('pmenu', 'lpop'); m._for = key; m.setAttribute('role', 'menu');
+  build((ic, label, fn, kb, on, cls, off) => {
+    const b = el('button'); b.type = 'button'; b.setAttribute('role', on != null ? 'menuitemradio' : 'menuitem'); if (on != null) b.setAttribute('aria-checked', on ? 'true' : 'false'); if (cls) b.classList.add(cls); if (on) b.classList.add('on');
+    if (ic) b.appendChild(ic); b.appendChild(el('span', null, label)); if (kb) b.appendChild(el('kbd', null, kb)); if (off) b.disabled = true;
+    b.onclick = e => { e.stopPropagation(); m.remove(); fn(e); }; m.appendChild(b); return b;
+  });
+  m.style.position = 'fixed'; m.style.visibility = 'hidden'; appEl.appendChild(m);
+  const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight, W = innerWidth, H = innerHeight;
+  const x = Math.min(Math.max(8, a.left + a.width / 2 - w / 2), W - w - 8); let y = a.top - h - 8; if (y < 8) y = Math.min(a.bottom + 6, H - h - 8);
+  m.style.left = x + 'px'; m.style.top = Math.max(8, y) + 'px'; m.style.right = 'auto'; m.style.visibility = '';
+  m.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); m.remove(); anchor.focus(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); const bs = [...m.querySelectorAll('button:not(:disabled)')], i = bs.indexOf(document.activeElement); const nx = bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]; if (nx) nx.focus(); }
+  });
+  const fb = m.querySelector('button.on:not(:disabled)') || m.querySelector('button:not(:disabled)'); if (fb) fb.focus({ preventScroll: true });
 }
 function libAlbumDialog(list) {
   const b = el('div'), inp = el('input', 'tin'); inp.placeholder = 'New album name'; inp.maxLength = 40; inp.id = 'lib-album-in';

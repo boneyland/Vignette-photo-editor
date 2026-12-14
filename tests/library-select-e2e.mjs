@@ -107,6 +107,33 @@ async function run(name) {
     await page.mouse.click(gEmpty[0], gEmpty[1]);
     check('a click on the empty grid clears the selection', hit === 'lib-grid' && await nSel() === 0, hit);
 
+    // the selection bar fits the window: what does not fit goes into More, and stars and labels are one button each
+    await page.keyboard.press('Control+a');
+    const fit = () => page.evaluate(() => { const f = document.querySelector('#lib-foot'), r = f.getBoundingClientRect(), L = document.querySelector('#lib').getBoundingClientRect(); return { inside: r.left >= L.left - 1 && r.right <= L.right + 1, noScroll: f.scrollWidth <= f.clientWidth + 1, more: !document.querySelector('#lib-more').hidden, folded: [...f.querySelectorAll('.lact[hidden]:not(#lib-more)')].map(b => b.id), stars: f.querySelectorAll('.lstar').length, dots: f.querySelectorAll('.ldot').length }; });
+    let ft = await fit();
+    check('the bar is inside the library and nothing is cut off', ft.inside && ft.noScroll, JSON.stringify(ft));
+    check('stars and labels fold into Rate and Label', !ft.stars && !ft.dots && await page.evaluate(() => !!document.querySelector('#lib-rate') && !!document.querySelector('#lib-label')));
+    await page.setViewportSize({ width: 820, height: 800 }); await sleep(300);
+    ft = await fit();
+    check('at a narrow width, the rest goes into More', ft.inside && ft.noScroll && ft.more && ft.folded.length > 3, JSON.stringify(ft));
+    await page.click('#lib-more');
+    const moreItems = await page.evaluate(() => [...document.querySelectorAll('#menu button')].map(b => b.textContent));
+    check('More lists the folded actions', moreItems.length === ft.folded.length && moreItems.includes('Info'), JSON.stringify(moreItems));
+    await page.click('#menu button:has-text("Info")');
+    check('an action in More runs', await until(() => page.evaluate(() => !!document.querySelector('#dlg:not([hidden]), .dlg:not([hidden]), dialog[open]') || !!document.querySelector('[role="dialog"]'))), '');
+    await page.keyboard.press('Escape'); await sleep(200);
+    if (!(await page.evaluate(() => document.querySelector('#lib').classList.contains('selecting')))) await page.keyboard.press('Control+a');
+    await page.setViewportSize({ width: 1400, height: 900 }); await sleep(300);
+    check('wide again, More goes away if all fit, or holds fewer', (await fit()).folded.length < ft.folded.length);
+    await page.click('#lib-rate'); await page.click('#menu button:has-text("No rating")');
+    await page.click('#lib-rate'); await page.click('#menu button >> nth=1');
+    const rated = await page.evaluate(() => window.__app.lib().map(i => i.lib.rating));
+    check('Rate sets the stars on the selection', rated.every(r => r === 4), JSON.stringify(rated));
+    await page.click('#lib-label'); await page.click('#menu button:has-text("Blue")');
+    const labs = await page.evaluate(() => window.__app.lib().map(i => i.lib.label));
+    check('Label sets the colour label', labs.every(l => l === 'blue'), JSON.stringify(labs));
+    check('the Label button shows the label in use', await page.evaluate(() => !!document.querySelector('#lib-label .ldoti').style.background));
+
     // out of select mode a click on a tile still opens it
     await page.keyboard.press('Escape');
     await page.locator('.ltile').first().click();
