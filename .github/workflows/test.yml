@@ -1,0 +1,96 @@
+name: Tests
+
+on:
+  pull_request:
+    paths-ignore: ['**.md', '.claude/**', 'samples/**.md']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', '.claude/**', 'samples/**.md']
+  workflow_dispatch:
+
+# a new push to the same branch or PR cancels the run it supersedes (saves Actions minutes)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  quick:
+    name: Quick checks (Node, no browser)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run test:impulse
+      - run: npm run test:auto
+      - run: npm run test:stack
+      - run: npm run test:descreen
+      - run: npm run test:superres
+
+  browser:
+    name: Browser e2e (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox]
+    env:
+      # no GPU on the runner: run headed under Xvfb (headless Firefox has no WebGL2 without one), Chromium on SwiftShader
+      HEADED: '1'
+      # tolerate the image-quality checks listed in tests/software-gl-known-failures.txt
+      SOFTWARE_GL: '1'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(node -p 'require("playwright/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.browser }}
+      - name: Install ${{ matrix.browser }}
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+      - name: Install ${{ matrix.browser }} system libraries (browser cached)
+        if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps ${{ matrix.browser }}
+      - name: Xvfb
+        run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+      # each suite runs even if an earlier one failed, so one run shows every failure
+      - name: Agent tools over MCP (npm test)
+        run: xvfb-run -a node tests/agent-e2e.mjs ${{ matrix.browser }}
+      - name: TIFF and HEIC formats
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}
+      - name: Image layers
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/layers-e2e.mjs ${{ matrix.browser }}
+      - name: Stacking
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/stack-e2e.mjs ${{ matrix.browser }}
+      - name: Super-resolution
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/superres-e2e.mjs ${{ matrix.browser }}
+      - name: Library
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/library-photos.mjs ${{ matrix.browser }}
+      - name: Library selection
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/library-select-e2e.mjs ${{ matrix.browser }}
+      - name: Photo info
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/photo-info-e2e.mjs ${{ matrix.browser }}
+      - name: Search (command palette)
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/palette-e2e.mjs ${{ matrix.browser }}

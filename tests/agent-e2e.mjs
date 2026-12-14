@@ -128,7 +128,12 @@ const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 let current = '';
-const check = (name, ok, info) => { results.push({ name: current + ': ' + name, ok }); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
+// SOFTWARE_GL=1 (CI: no GPU, Chromium on SwiftShader, Firefox on llvmpipe) tolerates the image-quality checks listed in
+// tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run
+const KNOWN = process.env.SOFTWARE_GL ? fs.readFileSync(new URL('software-gl-known-failures.txt', import.meta.url), 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) : [];
+const isKnown = full => KNOWN.some(k => full.startsWith(k));
+const check = (name, ok, info) => { const full = current + ': ' + name, known = !ok && isKnown(full); results.push({ name: full, ok: ok || known, known });
+  console.log((ok ? 'PASS ' : known ? 'KNOWN FAIL (software GL) ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
 
 // WebGL2 without a GPU: Chromium uses SwiftShader. Headless Firefox needs a GPU (or Mesa render node) for WebGL;
 // on a machine without one, run headed under a virtual display: HEADED=1 xvfb-run -a npm test
@@ -535,7 +540,8 @@ const pick = process.argv.slice(2).filter(a => ALL.includes(a));
 for (const name of pick.length ? pick : ALL) {
   try { await runSuite(name); } catch (e) { check('suite ran to the end', false, String(e && e.stack || e).split('\n').slice(0, 3).join(' | ')); }
 }
-const failed = results.filter(r => !r.ok);
+const failed = results.filter(r => !r.ok), known = results.filter(r => r.known);
+if (known.length) console.log('\nKnown software-GL failures (tolerated, see tests/software-gl-known-failures.txt):\n  ' + known.map(r => r.name).join('\n  '));
 if (failed.length) console.log('\nFailed:\n  ' + failed.map(r => r.name).join('\n  '));
-console.log(`\n${results.length - failed.length}/${results.length} passed`);
+console.log(`\n${results.length - failed.length - known.length}/${results.length} passed` + (known.length ? `, ${known.length} known software-GL failure(s) tolerated` : ''));
 process.exit(failed.length ? 1 : 0);

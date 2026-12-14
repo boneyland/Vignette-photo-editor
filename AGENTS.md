@@ -57,3 +57,4 @@ Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `
 
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
+- CI (`.github/workflows/test.yml`) runs the quick checks, then every browser suite in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1`, which tolerates the GPU-less failures listed in `tests/software-gl-known-failures.txt`.
