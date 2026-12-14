@@ -8988,12 +8988,79 @@ function setProof(on) { S.proof = on; $('#b-proof').classList.toggle('on', on); 
 $('#b-proof').onclick = () => setProof(!S.proof);
 window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || dlgEl || libVisible()) return; const k = e.key.toLowerCase(); if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal'); else if (k === 'p' && GL) setProof(!S.proof); });
 // ---- photo info ------------------------------------------------------------------------------
-function openInfo() {
-  const I = S.cur; if (!I) return; const b = el('div'), kv = el('div', 'kv'); b.appendChild(kv);
-  const row = (k, v) => { if (v == null || v === '') return; kv.append(el('span', null, k), el('b', null, String(v))); };
-  const [ow, oh] = outSize(I, P.geo), x = I.exif || {};
-  row('Name', I.name); row('Working size', I.w + ' × ' + I.h + ' px'); if (I.origW && I.origW !== I.w) row('Original size', I.origW + ' × ' + I.origH + ' px'); row('After crop', ow + ' × ' + oh + ' px');
-  if (I.kind === 'sample') row('Source', sampleCredit(I.key) + ', bundled with the editor (' + I.origW + ' × ' + I.origH + ' JPEG)');
+// what the original file says about itself, from its first bytes: format, bit depth, channels and any stored DPI
+async function fileFacts(blob, name) {
+  const f = { bytes: blob.size, ext: '', fmt: '', bits: 0, ch: 0, dpi: 0 };
+  const m = /\.([a-z0-9]+)$/i.exec(name || blob.name || ''); if (m) f.ext = m[1].toLowerCase();
+  const u = await headBytes(blob, 262144), n = u.length, v = new DataView(u.buffer, u.byteOffset, n), s4 = o => String.fromCharCode(...u.subarray(o, o + 4));
+  // a TIFF block's first IFD: BitsPerSample, SamplesPerPixel, XResolution and ResolutionUnit (2 inch, 3 cm)
+  const tiff = t => { const le = v.getUint16(t) === 0x4949, u16 = p => v.getUint16(p, le), u32 = p => v.getUint32(p, le), r = {}; let res = 0, unit = 2;
+    const o = t + u32(t + 4); if (o + 2 > n) return r; const c = Math.min(u16(o), 300);
+    for (let i = 0; i < c; i++) { const e = o + 2 + i * 12; if (e + 12 > n) break; const tag = u16(e), ty = u16(e + 2), cnt = u32(e + 4);
+      if (tag === 258) r.bits = cnt > 2 ? (t + u32(e + 8) + 2 <= n ? u16(t + u32(e + 8)) : 0) : u16(e + 8);
+      else if (tag === 277) r.ch = u16(e + 8);
+      else if (tag === 282 && ty === 5) { const p = t + u32(e + 8); if (p + 8 <= n && u32(p + 4)) res = u32(p) / u32(p + 4); }
+      else if (tag === 296) unit = u16(e + 8); }
+    if (res > 0 && unit !== 1) r.dpi = unit === 3 ? res * 2.54 : res; return r; };
+  try {
+    if (u[0] === 0xFF && u[1] === 0xD8) { f.fmt = 'JPEG'; let o = 2;
+      while (o + 4 <= n && u[o] === 0xFF) { const mk = u[o + 1]; if (mk === 0xFF) { o++; continue; } const len = v.getUint16(o + 2);
+        if (mk === 0xE0 && s4(o + 4) === 'JFIF' && !f.dpi && o + 16 <= n) { const unit = u[o + 11], d = v.getUint16(o + 12); if (d && unit) f.dpi = unit === 2 ? d * 2.54 : d; }
+        else if (mk === 0xE1 && s4(o + 4) === 'Exif') { const r = tiff(o + 10); if (r.dpi) f.dpi = r.dpi; }
+        else if (mk >= 0xC0 && mk <= 0xCF && mk !== 0xC4 && mk !== 0xC8 && mk !== 0xCC) { f.bits = u[o + 4]; f.ch = u[o + 9]; break; }
+        if (mk === 0xDA) break; o += 2 + len; } }
+    else if (u[0] === 0x89 && s4(1).slice(0, 3) === 'PNG') { f.fmt = 'PNG'; const ct = u[25];
+      f.bits = ct === 3 ? 8 : u[24]; f.ch = { 0: 1, 2: 3, 3: 3, 4: 2, 6: 4 }[ct] || 3;
+      for (let o = 8; o + 12 <= n;) { const len = v.getUint32(o), ty = s4(o + 4); if (ty === 'pHYs' && o + 17 <= n) { if (u[o + 16] === 1) f.dpi = v.getUint32(o + 8) * 0.0254; break; } if (ty === 'IDAT') break; o += 12 + len; } }
+    else if ((u[0] === 0x49 && u[1] === 0x49 || u[0] === 0x4D && u[1] === 0x4D) && !RAW_RX.test('.' + f.ext)) { f.fmt = 'TIFF'; Object.assign(f, tiff(0)); }
+    else if (s4(0) === 'RIFF' && s4(8) === 'WEBP') { f.fmt = 'WebP'; f.bits = 8; }
+    else if (s4(4) === 'ftyp') f.fmt = /avi[fs]/.test(String.fromCharCode(...u.subarray(8, 40))) ? 'AVIF' : 'HEIF';
+    else if (s4(0) === 'GIF8') { f.fmt = 'GIF'; f.bits = 8; f.ch = 3; }
+    else if (u[0] === 0x42 && u[1] === 0x4D) f.fmt = 'BMP';
+  } catch (e) {}
+  if (RAW_RX.test('.' + f.ext)) { f.fmt = f.ext.toUpperCase() + ' (camera RAW)'; f.bits = 0; f.ch = 0; f.dpi = 0; }
+  if (!f.fmt && f.ext) f.fmt = f.ext.toUpperCase();
+  if (f.dpi) f.dpi = Math.round(f.dpi * 10) / 10;
+  return f;
+}
+// the photo's original file, without decoding it, or null (a rendered scene has none)
+async function infoFile(I) {
+  try {
+    if (I.kind === 'sample') { const url = sampleURL(I.key), r = await fetch(url); return r.ok ? { blob: await r.blob(), name: url.startsWith('data:') ? I.key + '.jpg' : url } : null; }
+    if (I.kind !== 'user' || !I.lib) return null;
+    const blob = I.lib.fsrc ? await folderFile(I.lib.fsrc, true) : await dbGet('blobs', I.lib.blob);
+    return blob ? { blob, name: blob.name || (I.lib.fsrc ? I.lib.fsrc.path : '') } : null;
+  } catch (e) { return null; }
+}
+// a rough size for an export: bytes per pixel by format and quality, for a typical photo
+function estExportBytes(w, h, fmt, q) {
+  if (fmt === 'png') return w * h * 1.9;
+  const Q = [[30, 0.07], [50, 0.1], [70, 0.15], [80, 0.2], [90, 0.32], [95, 0.5], [100, 1.1]], t = clamp(q || 90, 30, 100); let bpp = Q[Q.length - 1][1];
+  for (let i = 1; i < Q.length; i++) if (t <= Q[i][0]) { const a = Q[i - 1], b = Q[i]; bpp = a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0]); break; }
+  return w * h * bpp * (fmt === 'webp' ? 0.7 : 1);
+}
+async function openInfo() {
+  const I = S.cur; if (!I) return; const file = await infoFile(I); if (S.cur !== I) return;
+  const F = file ? await fileFacts(file.blob, file.name) : null; if (S.cur !== I) return;
+  const b = el('div'), kv = el('div', 'kv'); b.appendChild(kv); __last.info = {};
+  const row = (k, v) => { if (v == null || v === '') return; kv.append(el('span', null, k), el('b', null, String(v))); __last.info[k] = String(v); };
+  const mp = (w, h) => (w * h / 1e6).toFixed(w * h < 1e5 ? 2 : w * h < 1e7 ? 1 : 0) + ' MP', x = I.exif || {};
+  const W0 = I.origW || I.w, H0 = I.origH || I.h, [cw, ch] = fullOutSize(I, P);
+  const raw = !!(x.raw || F && /camera RAW/.test(F.fmt)), hdr = !!(I.src && I.src.hdr);
+  row('Name', I.name);
+  row('Format', F && F.fmt ? F.fmt + (F.ext ? ' (.' + F.ext + ')' : ', no file extension') : I.kind === 'demo' ? 'None: a scene rendered in this page' : '');
+  row('Original', W0 + ' × ' + H0 + ' px, ' + mp(W0, H0) + (F ? ', ' + fmtBytes(F.bytes) + ' on disk' : ''));
+  if (I.w < W0) row('Working size', I.w + ' × ' + I.h + ' px (the smaller copy edits are previewed on; exports use the original)');
+  row('Cropped', cw + ' × ' + ch + ' px, ' + mp(cw, ch));
+  const eo = { fmt: EXP.fmt, size: EXP.target === 'file' ? EXP.size : { mode: 'full' }, layout: EXP.target === 'file' ? EXP.layout : 'edit', target: EXP.target === 'file' ? null : EXP.target };
+  const [ew, eh] = exportOutDims(I, P, eo), cap = EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0, est = estExportBytes(ew, eh, EXP.fmt, EXP.q);
+  row('Export size', ew + ' × ' + eh + ' px ' + (EXP.fmt === 'png' ? 'PNG' : EXP.fmt === 'webp' ? 'WebP' : 'JPEG') + ', about ' + fmtBytes(cap ? Math.min(est, cap) : est) + (cap ? ' (at most ' + EXP.size.mb + ' MB)' : '') + (EXP.target === 'post' ? ', as a post' : EXP.target === 'story' ? ', as a story' : ''));
+  row('Print size', (cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in (' + (cw / 300 * 2.54).toFixed(1) + ' × ' + (ch / 300 * 2.54).toFixed(1) + ' cm) at 300 dpi');
+  if (F && F.dpi) row('Stored DPI', F.dpi + ' (a print label only, it changes no pixels)');
+  const bits = F && F.bits ? F.bits : raw || hdr ? 16 : 8, depth = bits > 8 ? 2 : 1, chans = F && F.ch ? F.ch : 3;
+  if (I.kind !== 'demo') row('Bit depth', raw ? (hdr ? 'RAW sensor data, developed to 16-bit float' : 'RAW sensor data, developed to 8-bit') : bits + '-bit' + (bits > 8 ? (hdr ? ', edited in float' : ', edited as 8-bit') : ''));
+  if (I.kind !== 'demo') row('In memory', fmtBytes(W0 * H0 * chans * depth) + ' uncompressed (' + W0 + ' × ' + H0 + ' × ' + chans + ' channel' + (chans > 1 ? 's' : '') + ' × ' + depth + ' byte' + (depth > 1 ? 's' : '') + ')');
+  if (I.kind === 'sample') row('Source', sampleCredit(I.key) + ', bundled with the editor');
   if (I.kind === 'demo') { row('Source', 'Procedural scene, rendered by a shader in this page'); row('Data', GL && E.float ? 'Scene-linear, half-float: highlights are kept above white' : '8-bit'); }
   else if (Object.keys(x).length) { row('Camera', [x.make, x.model].filter(Boolean).join(' ')); row('Lens', x.lens); row('Exposure', x.exposureTime ? (x.exposureTime >= 0.4 ? +x.exposureTime.toFixed(1) : '1/' + Math.round(1 / x.exposureTime)) + ' s' : ''); row('Aperture', x.fNumber ? 'f/' + +x.fNumber.toFixed(1) : ''); row('ISO', x.iso); row('Focal length', x.focalLength ? Math.round(x.focalLength) + ' mm' + (x.focal35 ? ' (' + x.focal35 + ' mm equiv.)' : '') : ''); row('Compensation', x.bias ? (x.bias > 0 ? '+' : '') + x.bias.toFixed(1) + ' EV' : ''); row('Taken', x.taken); row('Orientation tag', x.orientation ? x.orientation + (x.orientation > 1 ? ' (applied on open)' : '') : ''); row('Software', x.software); }
   else row('EXIF', 'None in this file');
@@ -9974,7 +10041,7 @@ boot();
 window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
-  openInfo, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
+  openInfo, fileFacts, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
   S, get P() { return P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
   LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,

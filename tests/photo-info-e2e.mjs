@@ -1,0 +1,88 @@
+// Photo info: format and extension, original size with megapixels and bytes on disk, cropped, export (with its cap and an
+// estimated file size), working size only when smaller, print size at 300 dpi, stored DPI, bit depth and size in memory.
+// usage: node tests/photo-info-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, firefox } from 'playwright';
+
+const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = []; let current = '';
+const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
+const launch = name => name === 'chromium'
+  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
+async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+
+// tiny headers, enough for fileFacts: a JPEG with JFIF density 300 dpi and a 3-channel 8-bit SOF0, a 16-bit RGBA PNG at 2835 px/m
+const JPEG = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 1, 1, 44, 1, 44, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0, 4, 0, 6, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9];
+const PNG = [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 6, 0, 0, 0, 4, 16, 6, 0, 0, 0, 0, 0, 0, 0,
+  0, 0, 0, 9, 0x70, 0x48, 0x59, 0x73, 0, 0, 0x0B, 0x13, 0, 0, 0x0B, 0x13, 1, 0, 0, 0, 0];
+
+async function run(name) {
+  current = name;
+  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-info-')), EXPORTS = PHOTOS + '-exports';
+  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  await sleep(800);
+  let browser;
+  try {
+    browser = await launch(name);
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 3).join(' < ')));
+    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // also runs on about:blank, where Firefox refuses storage
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name); }));
+    const info = () => page.evaluate(async () => { await window.__app.openInfo(); const d = [...document.querySelectorAll('.dlg .kv')].pop(); const o = {}; if (d) { const c = [...d.children]; for (let i = 0; i + 1 < c.length; i += 2) o[c[i].textContent] = c[i + 1].textContent; } document.querySelector('.dlg button')?.click(); return o; });
+
+    // file headers
+    const facts = await page.evaluate(async ([J, Pn]) => { const a = window.__app;
+      return { jpg: await a.fileFacts(new Blob([new Uint8Array(J)]), 'x.JPG'), png: await a.fileFacts(new Blob([new Uint8Array(Pn)]), 'y.png'),
+        tif: await a.fileFacts(await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(), 'rgb16-le.tif'), raw: await a.fileFacts(new Blob([new Uint8Array([0x49, 0x49, 42, 0])]), 'IMG_1.CR2'),
+        none: await a.fileFacts(new Blob([new Uint8Array(J)]), '') }; }, [JPEG, PNG]);
+    check('a JPEG: format, extension, bits, channels and its JFIF DPI', facts.jpg.fmt === 'JPEG' && facts.jpg.ext === 'jpg' && facts.jpg.bits === 8 && facts.jpg.ch === 3 && facts.jpg.dpi === 300, JSON.stringify(facts.jpg));
+    check('a PNG: 16-bit RGBA, pHYs read as 72 dpi', facts.png.fmt === 'PNG' && facts.png.bits === 16 && facts.png.ch === 4 && Math.abs(facts.png.dpi - 72) < 0.1, JSON.stringify(facts.png));
+    check('a TIFF: 16-bit, 3 channels', facts.tif.fmt === 'TIFF' && facts.tif.bits === 16 && facts.tif.ch === 3, JSON.stringify(facts.tif));
+    check('a camera RAW is named by its extension', /^CR2 \(camera RAW\)$/.test(facts.raw.fmt), JSON.stringify(facts.raw));
+    check('no file name: the format comes from the bytes', facts.none.fmt === 'JPEG' && facts.none.ext === '', JSON.stringify(facts.none));
+
+    // the sample that opens with the page
+    let o = await info();
+    const cur = await page.evaluate(() => { const c = window.__app.S.cur; return { kind: c.kind, w: c.w, h: c.h, ow: c.origW, oh: c.origH }; });
+    console.log('  [' + name + '] ' + JSON.stringify(cur)); console.log('  ' + JSON.stringify(o));
+    if (cur.kind === 'sample') {
+      check('Format shows the extension', /^JPEG \(\.jpg\)$/.test(o['Format'] || ''), o['Format']);
+      check('Original has megapixels and the size on disk', new RegExp('^' + cur.ow + ' × ' + cur.oh + ' px, [\\d.]+ MP, [\\d.]+ [KM]B on disk$').test(o['Original'] || ''), o['Original']);
+      check('Working size only when smaller than the original', cur.w < cur.ow ? /^\d+ × \d+ px \(/.test(o['Working size'] || '') : !('Working size' in o), o['Working size']);
+    }
+    check('Cropped with megapixels', /^\d+ × \d+ px, [\d.]+ MP$/.test(o['Cropped'] || ''), o['Cropped']);
+    check('Export size with an estimated file size', /^\d+ × \d+ px (JPEG|PNG|WebP), about [\d.]+ [KM]B/.test(o['Export size'] || ''), o['Export size']);
+    check('Print size at 300 dpi in inches and cm', /^[\d.]+ × [\d.]+ in \([\d.]+ × [\d.]+ cm\) at 300 dpi$/.test(o['Print size'] || ''), o['Print size']);
+    check('Bit depth', /^8-bit/.test(o['Bit depth'] || ''), o['Bit depth']);
+    if (cur.kind === 'sample') check('In memory is w × h × 3 × 1', (o['In memory'] || '').includes('(' + cur.ow + ' × ' + cur.oh + ' × 3 channels × 1 byte)'), o['In memory']);
+
+    // the cropped and print sizes follow a crop
+    await page.evaluate(() => { window.__app.P.geo.crop = [0.25, 0.25, 0.5, 0.5]; });
+    o = await info();
+    const full = await page.evaluate(() => { const c = window.__app.S.cur; return [c.origW, c.origH]; });
+    const [cw, ch] = (o['Cropped'] || '').match(/\d+/g).map(Number);
+    check('Cropped follows the crop, at full resolution', Math.abs(cw - full[0] / 2) <= 2 && Math.abs(ch - full[1] / 2) <= 2, o['Cropped']);
+    check('Print size follows the crop', (o['Print size'] || '').startsWith((cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in'), o['Print size']);
+
+    // a 16-bit TIFF, opened as a file
+    await page.evaluate(async () => { const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(); await window.__app.openFiles([new File([b], 'rgb16-le.tif', { type: 'image/tiff' })]); });
+    const opened = await until(() => page.evaluate(() => { const c = window.__app.S.cur; return !!(c && c.name === 'rgb16-le' && c.src && c.lib); }), 30000);
+    check('the TIFF opens', opened, await page.evaluate(() => { const c = window.__app.S.cur; return (c && c.name) + '; ' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '); }));
+    o = await info(); console.log('  ' + JSON.stringify(o));
+    const float = await page.evaluate(() => !!(window.__app.S.cur.src && window.__app.S.cur.src.hdr));
+    check('the TIFF: format and extension', o['Format'] === 'TIFF (.tif)', o['Format']);
+    check('the TIFF: 16-bit' + (float ? ', edited in float' : ''), o['Bit depth'] === '16-bit, ' + (float ? 'edited in float' : 'edited as 8-bit'), o['Bit depth']);
+    check('the TIFF: two bytes a channel in memory', /× 3 channels × 2 bytes\)$/.test(o['In memory'] || ''), o['In memory']);
+    check('the TIFF: bytes on disk', /[\d.]+ [KM]B on disk$/.test(o['Original'] || ''), o['Original']);
+    check('no page errors', !errs.length, errs.join(' | '));
+  } finally { if (browser) await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
+const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
