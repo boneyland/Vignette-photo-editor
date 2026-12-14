@@ -1,0 +1,63 @@
+# Agent brief (fill in the <...> parts, delete the hints in brackets)
+
+You are auditing one area of the Vignette photo editor repo at `<repo path>`, commit `<short sha>`.
+
+**Area:** <n. name> (agent <i> of <k> for this area)
+**Kinds in scope:** <bugs, security, performance, test gaps[, structure]>
+**Your code:**
+- `js/vignette.js` lines <start>-<end> (<banner or subsection name>), <start>-<end> (<name>) ...
+- <other files, whole: js/stack.js, serve.mjs, ...>
+
+**Hot spots (last 300 commits):** <file or area> <n>, ... [from SKILL.md step 2; say which of your ranges these touch]
+
+## Rules
+
+- **Read-only.** Don't edit, create, move or delete any file, and don't commit, stash or switch branches.
+- **Read your code in full**, in ranges of at most ~400 lines. Bugs hide in the middle of long functions; don't skim.
+- Outside your ranges, only `grep` for names you need (callers, guards, shared helpers) and read a few lines around each hit. Never read the whole of `js/vignette.js` (~1 MB, some lines over 1,000 characters).
+- **Go easy on the machine.** Don't start a browser, a dev server or a test suite. If one finding truly needs running code, use a single bounded `node -e` on a sliced function, or one of the node-only tests for your area (`npm run test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`), with `nice -n 10`, never in parallel with anything else, and no images over 12 MP.
+
+## Read first
+
+- `AGENTS.md`: files, run and test instructions, gotchas. A choice it records is a decision, not a fault: report it only if the code no longer matches it.
+- The banner comment at the top of each of your sections, which says what the code is meant to do.
+- `<newest audits/ report for this area, if any>`: its open findings. Say for each one in your ranges whether it is fixed, still open or no longer applies.
+
+## What to look for
+
+[Paste the area's checklist from SKILL.md, then add its key questions. Ones worth asking:]
+
+- **render**: what happens on `webglcontextlost`; half-float targets where `EXT_color_buffer_float` is missing; texture v=0 convention kept in every pass; does the Canvas-2D fallback say what it can't do?
+- **develop**: does the JS colour maths (Model's "mirrors the GLSL") still match the shader, value by value? Clamps before `pow`/`log`; linear vs sRGB at each step.
+- **detail**: GPU vs JavaScript superres arithmetic; worker failure and fallback; memory for N full-size frames; tile edges (halo) in impulse and descreen.
+- **masks-layers**: masks marked `layer: id` kept, renamed and deleted with their layer; brush masks after a library reload; mask resolution vs the full-size export.
+- **geometry**: does the proxy edit map exactly onto the full-resolution export (crop, rotate, heal positions)?
+- **io**: malformed or truncated files (TIFF strips, HEIC, RAW); EXIF orientation; metadata kept or stripped as Export says; 16-bit paths; size caps.
+- **library**: IndexedDB upgrades and migrations; quota errors; blobs left behind after delete (`layer:` keys, `<dbid>.base`); performance at thousands of photos.
+- **state**: undo across every kind of edit; share-hash parsing of hostile input; what survives a reload.
+- **ui-a11y**: narrow widths; shortcut clashes with browser and OS keys; focus after dialogs close; labels on icon buttons.
+- **assist-share**: what leaves the device and when; malformed, partial or slow replies; offline; carousel slices at the edges.
+- **agent-server**: `serve.mjs` Host check, path traversal (`..`, encoded, symlinks), never-overwrite exports; tool argument validation in `makeTools()`; localhost-only gating; `VERSIONS.txt` and `package.json` pins.
+- **security-privacy**: every `innerHTML`/`insertAdjacentHTML`/`new Function`/`eval` hit fed by a file name, EXIF, preset, link or agent; anything that sends a photo or its metadata off the device.
+- **tests**: behaviour in your areas no test reaches; tests that pass whatever the code does; source-slicing tests that break on a rename.
+- **docs**: each claim in `AGENTS.md` and `README.md` (files, scripts, flags, tests, behaviour) against the code; comments that name things that don't exist.
+- **structure** (if in scope): rules only an `-e2e` test reaches that could move to a plain module beside `js/vignette.js`; what they depend on (WebGL, IndexedDB, DOM, workers, timers) and whether each can be passed in.
+
+Report bugs you find outside your kinds or area too, labelled `[bug]`. Never drop a real defect for being out of scope.
+
+## Severity
+
+- **high**: a user gets wrong output, loses an edit or a photo, or is exposed **now** (XSS, a read outside `photos/`, an overwrite in `exports/`); or two copies of a rule (GLSL vs JS colour maths, superres GPU vs JS, preview vs export) have **already** drifted.
+- **medium**: a real bug with a narrow trigger, a notable performance cost on a 24 MP photo or a large library, or a rule copied in places that each need changing.
+- **low**: everything else worth knowing.
+
+## Report back
+
+1. **Findings**, most severe first, one per line:
+   `severity | file:line | problem | why it matters | suggested fix`
+   then the code quoted as evidence (a few lines), and the trigger: what the user or caller does to hit it. Mark anything you aren't sure of as `uncertain`, and say what would settle it.
+2. **Earlier findings** (if a report was given): fixed / still open / no longer applies, each with its ID.
+3. **Coverage:** each range and file you were given, `read in full` or `partly read` (which lines, and why).
+4. **Not checked:** what you couldn't judge from reading (runtime, a browser, a GPU) and anything you skipped.
+
+Keep it to findings and evidence; no summary of what the code does.
