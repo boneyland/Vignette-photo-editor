@@ -137,8 +137,7 @@
       if (cand.length < 3) continue;
       const k = ty * nx + tx, wmed = c => { const o = cand.map(z => [z[c], z[2]]).sort((p, q) => p[0] - q[0]); let tot = 0; for (const z of o) tot += z[1]; let acc = 0; for (const z of o) { acc += z[1]; if (acc >= tot / 2) return z[0]; } return 0; };
       let ru = wmed(0), rv = wmed(1); const mg = Math.hypot(ru, rv);
-      if (P.noMedian) { ru = rs[k * 2]; rv = rs[k * 2 + 1]; }
-      else if (mg <= tau) { ru = rv = 0; } else { const sh = (mg - tau) / mg; ru *= sh; rv *= sh; local++; }
+      if (mg <= tau) { ru = rv = 0; } else { const sh = (mg - tau) / mg; ru *= sh; rv *= sh; local++; }
       g[k * 2] += ru; g[k * 2 + 1] += rv;
     }
     let max = 0; const mags = []; for (let k = 0; k < nx * ny; k++) { const mm = Math.hypot(g[k * 2], g[k * 2 + 1]); mags.push(mm); if (mm > max) max = mm; }
@@ -354,19 +353,18 @@
     let t1 = Date.now(); const refS = new StatCache(ref.rgb, w, h), Lr = blur5(lumaPlane(ref.rgb, w * h, [1, 1, 1]), w, h), F = [];
     for (let k = 0; k < N; k++) {
       const i = use[k], fr = Fr[i], t = T[i]; fr._g = t.g;
-      if (i === ri) { F.push({ i, fr, map: makeMap(t, null, cx, cy), fl: null }); continue; }
+      if (i === ri) { F.push({ i, fr, t, map: makeMap(t, null, cx, cy), fl: null }); continue; }
       const Lf = blur5(lumaPlane(fr.rgb, w * h, t.g), w, h), fl = localFlow(Lr, Lf, w, h, t, cx, cy);
-      F.push({ i, fr, map: makeMap(t, P.noFlow ? null : fl, cx, cy), fl, keep: 0, n: 0, sc: new StatCache(fr.rgb, w, h, t.g) }); const f = F[F.length - 1]; f.nvb = diffNoise(refS, f.sc, f.map, w, h); fr._g = f.sc.g; report.frames[i].gain = f.sc.g.map(v => +v.toFixed(4));
+      F.push({ i, fr, t, map: makeMap(t, fl, cx, cy), fl, keep: 0, n: 0, sc: new StatCache(fr.rgb, w, h, t.g) }); const f = F[F.length - 1]; f.nvb = diffNoise(refS, f.sc, f.map, w, h); fr._g = f.sc.g; report.frames[i].gain = f.sc.g.map(v => +v.toFixed(4));
       Object.assign(report.frames[i], { local_shift_px_median: +fl.med.toFixed(3), local_shift_px_max: +fl.max.toFixed(3), flat_tiles: +fl.weak.toFixed(3) });
       prog({ stage: 'refine', done: k, of: N - 1 });
     }
     tm.refine = Date.now() - t1;
     const frameT = Math.min(4, 0.5 * (N - 1)), sigma0 = P.sigma; P.sigma = sigma0 * Math.min(1.4, Math.max(1, Math.pow(8 / N, 0.25))); report.kernel_sigma = +P.sigma.toFixed(3);
     for (const f of F) f.kc = new KernelCache(f.fr, w, h, nv);
-    const backend = o.gpu === false ? null : K.srGPU ? K.srGPU(w, h, OW, P) : null;
-    report.backend = backend ? 'webgl2' : 'js';
+    let backend = null; if (o.gpu !== false && K.srGPU) try { backend = K.srGPU({ w, h, OW, N, cx, cy, nv }); } catch (e) { report.gpu_error = String(e && e.message || e); }
     const tif = new K.TiffWriter(OW, OH, { software: 'Vignette (super-resolution ' + s + 'x)' }), keep = o.keepPx ? new Uint16Array(OW * OH * 3) : null;
-    const BH = P.band, num = new Float32Array(BH * OW * 3), den = new Float32Array(BH * OW), o16 = new Uint16Array(BH * OW * 3), pt = [0, 0];
+    const BH = backend ? backend.band : P.band, num = new Float32Array(BH * OW * 3), den = new Float32Array(BH * OW), o16 = new Uint16Array(BH * OW * 3), pt = [0, 0];
     let tAcc = 0, tPrep = 0, low = 0;
     try {
       for (let Y0 = 0; Y0 < OH; Y0 += BH) {
@@ -386,7 +384,8 @@
         F[0].pm = pm;
         tPrep += Date.now() - t1; t1 = Date.now();
         num.fill(0); den.fill(0);
-        if (backend) backend.accumulate(F, s, band, num, den); else accumulateCPU(F, w, h, s, OW, band, num, den);
+        if (backend) { try { backend.accumulate(F, s, band, num, den); } catch (e) { report.gpu_error = String(e && e.message || e); backend.free(); backend = null; } }
+        if (!backend) accumulateCPU(F, w, h, s, OW, band, num, den);
         tAcc += Date.now() - t1;
         const n = (Y1 - Y0) * OW;
         for (let i = 0; i < n; i++) {
@@ -401,6 +400,7 @@
         prog({ stage: 'merge', done: Y1, of: OH });
       }
     } finally { if (backend) backend.free(); P.sigma = sigma0; }
+    report.backend = backend ? 'webgl2' : 'js';
     for (const f of F) if (f.i !== ri) report.frames[f.i].kept = +(f.keep / Math.max(1, f.n)).toFixed(3);
     report.reference_only = +(low / (w * h)).toFixed(3);
     prog({ stage: 'save' });
@@ -408,5 +408,155 @@
     tm.prepare = tPrep; tm.accumulate = tAcc; report.timing_ms = tm; report.ms = Date.now() - t0;
     for (const fr of Fr) fr._g = null;
     return { tif: out, w: OW, h: OH, report, px: keep, maps: o.keepPx ? F.map(f => ({ i: f.i, map: f.map })) : undefined };
+  };
+
+  // ---- accumulation, in WebGL2 -------------------------------------------------------------------------------------
+  // The same arithmetic as accumulateCPU, one fragment per output pixel, every frame in one draw: the frames' rows the
+  // band reaches (an RGB8 array texture), their robustness (R32F, the reference's layer holding its kernel multiplier),
+  // their tile shifts (RG32F) and affines (uniforms). The kernel is built in the shader from the 3 x 3 luma around the
+  // nearest frame pixel, as kernelRow does. Output: RGBA32F (sum of weighted colour, sum of weights), read back a band
+  // at a time. Needs EXT_color_buffer_float; returns null where there is no such context.
+  const VS = `#version 300 es
+in vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+  const FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArray;
+uniform sampler2DArray uFr, uR, uFl;
+uniform int uN, uW, uH, uA, uB, uY0, uX0, uRef;
+uniform float uS, uCx, uCy, uTS;
+uniform ivec2 uFlN[16];
+uniform float uAff[96];
+uniform vec3 uG[16];
+uniform int uRow0[16], uRows[16];
+uniform vec4 uK1;   // 1/sigma_shrink, 1/sigma_stretch, 1/sigma_base, 1/sigma_blur
+uniform vec3 uK2;   // D_th, 1/D_tr, luma noise variance
+out vec4 o;
+vec3 px(int k, int x, int y) { return texelFetch(uFr, ivec3(clamp(x, 0, uW - 1), clamp(y - uRow0[k], 0, uRows[k] - 1), k), 0).rgb * 255.0; }
+float lu(int k, int x, int y) { vec3 c = px(k, clamp(x, 0, uW - 1), clamp(y, 0, uH - 1)); return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) / 255.0; }
+vec3 kern(int k, int x, int y) {
+  float l00 = lu(k, x - 1, y - 1), l01 = lu(k, x, y - 1), l02 = lu(k, x + 1, y - 1), l10 = lu(k, x - 1, y), l11 = lu(k, x, y), l12 = lu(k, x + 1, y), l20 = lu(k, x - 1, y + 1), l21 = lu(k, x, y + 1), l22 = lu(k, x + 1, y + 1);
+  float a = l01 - l10, b = l11 - l00, nn = a * a, ss = b * b, ns = a * b;
+  a = l02 - l11; b = l12 - l01; nn += a * a; ss += b * b; ns += a * b;
+  a = l11 - l20; b = l21 - l10; nn += a * a; ss += b * b; ns += a * b;
+  a = l12 - l21; b = l22 - l11; nn += a * a; ss += b * b; ns += a * b;
+  nn *= 0.25; ss *= 0.25; ns *= 0.25;
+  float tr = nn + ss, txx = 0.5 * tr + ns, tyy = 0.5 * tr - ns, txy = 0.5 * (ss - nn), del = txx - tyy, gap = sqrt(del * del + 4.0 * txy * txy);
+  float l1 = max(0.0, 0.5 * (tr + gap)), l2 = max(0.0, 0.5 * (tr - gap));
+  vec2 e1 = vec2(1.0, 0.0);
+  if (gap > 0.0) e1 = normalize(del >= 0.0 ? vec2(gap + del, 2.0 * txy) : vec2(2.0 * txy, gap - del));
+  float s1 = sqrt(l1), s2 = sqrt(l2), coh = (s1 - s2) / (s1 + s2 + 1e-6);
+  if (l1 > 0.0) l1 *= l1 / (l1 + 2.0 * uK2.z);
+  float str = sqrt(l1);
+  float m9 = (l00 + l01 + l02 + l10 + l11 + l12 + l20 + l21 + l22) / 9.0;
+  float v9 = max(0.0, (l00 * l00 + l01 * l01 + l02 * l02 + l10 * l10 + l11 * l11 + l12 * l12 + l20 * l20 + l21 * l21 + l22 * l22) / 9.0 - m9 * m9);
+  float sg = v9 > 0.0 ? sqrt(v9 * v9 / (v9 + uK2.z)) : 0.0, bs = max(str, sg);
+  float tb = clamp(1.0 - uK2.y * (bs - uK2.x), 0.0, 1.0), tsh = min(coh, 5.0 * str);
+  float k1a = uK1.z + (uK1.x - uK1.z) * tsh, k2a = uK1.z + (uK1.y - uK1.z) * coh;
+  float k1 = k1a + (uK1.w - k1a) * tb, k2 = k2a + (uK1.w - k2a) * tb, q1 = k1 * k1, q2 = k2 * k2;
+  vec2 e2 = vec2(-e1.y, e1.x);
+  return vec3(q1 * e1.x * e1.x + q2 * e2.x * e2.x, q1 * e1.y * e1.y + q2 * e2.y * e2.y, q1 * e1.x * e1.y + q2 * e2.x * e2.y);
+}
+void main() {
+  int X = int(gl_FragCoord.x) + uX0, Y = int(gl_FragCoord.y) + uY0;
+  float w = float(uW), h = float(uH), u = (float(X) + 0.5) / uS - 0.5, v = (float(Y) + 0.5) / uS - 0.5;
+  float vy = clamp(v, 0.0, h - 1.0); int ry = min(uB - 2, max(uA, int(floor(vy)))); float fy = clamp(vy - float(ry), 0.0, 1.0);
+  if (uB - uA < 2) ry = uA;
+  float ux = clamp(u, 0.0, w - 1.0); int rx = min(uW - 2, int(floor(ux))); float fx = ux - float(rx);
+  vec4 acc = vec4(0.0);
+  for (int k = 0; k < 16; k++) {
+    if (k >= uN) break;
+    float rob = 1.0, pm = 1.0;
+    if (k != uRef) {
+      int y1 = uB - uA > 1 ? ry + 1 - uA : ry - uA;
+      float r00 = texelFetch(uR, ivec3(rx, ry - uA, k), 0).r, r01 = texelFetch(uR, ivec3(rx + 1, ry - uA, k), 0).r, r10 = texelFetch(uR, ivec3(rx, y1, k), 0).r, r11 = texelFetch(uR, ivec3(rx + 1, y1, k), 0).r;
+      rob = (r00 * (1.0 - fx) + r01 * fx) * (1.0 - fy) + (r10 * (1.0 - fx) + r11 * fx) * fy;
+      if (rob < 0.02) continue;
+    } else pm = texelFetch(uR, ivec3(min(uW - 1, int(floor(ux + 0.5))), clamp(int(floor(vy + 0.5)), uA, uB - 1) - uA, k), 0).r;
+    int q = k * 6; float XX = u - uCx, YY = v - uCy;
+    float pu = uAff[q] * XX + uAff[q + 1] * YY + uAff[q + 4] + uCx, pv = uAff[q + 2] * XX + uAff[q + 3] * YY + uAff[q + 5] + uCy;
+    ivec2 fn = uFlN[k];
+    float gx = clamp((u + 0.5) / uTS - 0.5, 0.0, float(fn.x - 1)), gy = clamp((v + 0.5) / uTS - 0.5, 0.0, float(fn.y - 1));
+    int x0 = min(int(gx), max(0, fn.x - 2)), y0 = min(int(gy), max(0, fn.y - 2)), x1 = min(fn.x - 1, x0 + 1), y1 = min(fn.y - 1, y0 + 1);
+    float tx = fn.x > 1 ? gx - float(x0) : 0.0, ty = fn.y > 1 ? gy - float(y0) : 0.0;
+    vec2 f = mix(mix(texelFetch(uFl, ivec3(x0, y0, k), 0).rg, texelFetch(uFl, ivec3(x1, y0, k), 0).rg, tx), mix(texelFetch(uFl, ivec3(x0, y1, k), 0).rg, texelFetch(uFl, ivec3(x1, y1, k), 0).rg, tx), ty);
+    pu += f.x; pv += f.y;
+    if (pu < -0.5 || pv < -0.5 || pu > w - 0.5 || pv > h - 0.5) continue;
+    int cx = int(floor(pu + 0.5)), cy = int(floor(pv + 0.5));
+    vec3 P = kern(k, clamp(cx, 0, uW - 1), clamp(cy, 0, uH - 1)) * pm;
+    vec4 a = vec4(0.0);
+    for (int dy = -1; dy <= 1; dy++) {
+      int jy = cy + dy; if (jy < 0 || jy >= uH) continue; float ey = float(jy) - pv;
+      for (int dx = -1; dx <= 1; dx++) {
+        int jx = cx + dx; if (jx < 0 || jx >= uW) continue; float ex = float(jx) - pu;
+        float qq = P.x * ex * ex + 2.0 * P.z * ex * ey + P.y * ey * ey; if (qq > 40.0) continue;
+        float wt = rob * exp(-0.34657359 * qq);
+        a += vec4(wt * px(k, jx, jy), wt);
+      }
+    }
+    acc += vec4(a.rgb * uG[k], a.a);
+  }
+  o = acc;
+}`;
+  K.srGPU = function (c) {
+    const { w, h, OW, N, cx, cy, nv } = c;
+    if (N > 16 || typeof OffscreenCanvas === 'undefined') return null;
+    const cv = new OffscreenCanvas(1, 1), gl = cv.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: true, premultipliedAlpha: false, powerPreference: 'high-performance' });
+    if (!gl || !gl.getExtension('EXT_color_buffer_float')) return null;
+    const maxT = gl.getParameter(gl.MAX_TEXTURE_SIZE); if (w > maxT) return null;
+    const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error('super-resolution shader: ' + gl.getShaderInfoLog(x)); return x; };
+    const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('super-resolution shader: ' + gl.getProgramInfoLog(pr));
+    gl.useProgram(pr);
+    const U = n => gl.getUniformLocation(pr, n), vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const BAND = 128, CW = Math.min(4096, maxT), tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, t); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D_ARRAY, k, v); return t; };
+    const tFl = tex(); let tFr = null, tR = null, frRows = 0, rRows = 0, flDone = false;
+    const out = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, out); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, Math.min(CW, OW), BAND);
+    const fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, out, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) return null;
+    gl.uniform1i(U('uFr'), 0); gl.uniform1i(U('uR'), 1); gl.uniform1i(U('uFl'), 2);
+    gl.uniform1i(U('uW'), w); gl.uniform1i(U('uH'), h); gl.uniform1i(U('uN'), N); gl.uniform1f(U('uCx'), cx); gl.uniform1f(U('uCy'), cy); gl.uniform1f(U('uTS'), P.tile);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    const rb = new Float32Array(Math.min(CW, OW) * BAND * 4), pt = [0, 0];
+    return {
+      band: BAND,
+      accumulate(F, s, band, num, den) {
+        const { Y0, Y1, a, b } = band, rows = Y1 - Y0, v0 = (Y0 + 0.5) / s - 0.5, v1 = (Y1 - 0.5) / s - 0.5;
+        if (!flDone) {   // the tile shifts, once
+          let nx = 1, ny = 1; for (const f of F) if (f.fl) { nx = Math.max(nx, f.fl.nx); ny = Math.max(ny, f.fl.ny); }
+          gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, tFl); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG32F, nx, ny, N);
+          const z = new Float32Array(nx * ny * 2), fln = new Int32Array(32);
+          F.forEach((f, k) => { z.fill(0); if (f.fl) for (let y = 0; y < f.fl.ny; y++) z.set(f.fl.f.subarray(y * f.fl.nx * 2, (y + 1) * f.fl.nx * 2), y * nx * 2); gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, nx, ny, 1, gl.RG, gl.FLOAT, z); fln[k * 2] = f.fl ? f.fl.nx : 1; fln[k * 2 + 1] = f.fl ? f.fl.ny : 1; });
+          gl.uniform2iv(U('uFlN'), fln);
+          const aff = new Float32Array(96), g = new Float32Array(48);
+          F.forEach((f, k) => { const t = f.t; aff.set([t.a00, t.a01, t.a10, t.a11, t.tx, t.ty], k * 6); g.set(f.fr._g || [1, 1, 1], k * 3); });
+          gl.uniform1fv(U('uAff'), aff); gl.uniform3fv(U('uG'), g); gl.uniform1i(U('uRef'), 0);
+          gl.uniform4f(U('uK1'), P.kShrink / P.sigma, 1 / (P.kStretch * P.sigma), 1 / P.sigma, 1 / (P.sigma * P.kDenoise)); gl.uniform3f(U('uK2'), P.Dth, 1 / P.Dtr, nv);
+          flDone = true;
+        }
+        // each frame's rows that the band reaches
+        const r0 = new Int32Array(16), rn = new Int32Array(16); let need = 1;
+        F.forEach((f, k) => { let lo = Infinity, hi = -Infinity; for (const yy of [Math.max(0, v0), Math.min(h - 1, v1)]) for (const xx of [0, (w - 1) / 2, w - 1]) { f.map(xx, yy, pt); lo = Math.min(lo, pt[1]); hi = Math.max(hi, pt[1]); }
+          const m = (f.fl ? f.fl.max : 0) + 3; r0[k] = Math.max(0, Math.floor(lo - m)); rn[k] = Math.max(1, Math.min(h, Math.ceil(hi + m) + 1) - r0[k]); need = Math.max(need, rn[k]); });
+        gl.activeTexture(gl.TEXTURE0);
+        if (need > frRows) { if (tFr) gl.deleteTexture(tFr); tFr = tex(); frRows = need + 32; gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGB8, w, frRows, N); }
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tFr);
+        F.forEach((f, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, w, rn[k], 1, gl.RGB, gl.UNSIGNED_BYTE, f.fr.rgb.subarray(r0[k] * w * 3, (r0[k] + rn[k]) * w * 3)));
+        gl.uniform1iv(U('uRow0'), r0); gl.uniform1iv(U('uRows'), rn);
+        // robustness (reference rows a .. b - 1)
+        gl.activeTexture(gl.TEXTURE1);
+        if (b - a > rRows) { if (tR) gl.deleteTexture(tR); tR = tex(); rRows = Math.max(b - a, Math.ceil(BAND / s) + 4); gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.R32F, w, rRows, N); }
+        gl.bindTexture(gl.TEXTURE_2D_ARRAY, tR);
+        F.forEach((f, k) => gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, k, w, b - a, 1, gl.RED, gl.FLOAT, k === 0 ? f.pm : f.r));
+        gl.uniform1f(U('uS'), s); gl.uniform1i(U('uA'), a); gl.uniform1i(U('uB'), b); gl.uniform1i(U('uY0'), Y0);
+        for (let X0 = 0; X0 < OW; X0 += CW) {
+          const cw = Math.min(CW, OW - X0); gl.uniform1i(U('uX0'), X0);
+          gl.viewport(0, 0, cw, rows); gl.drawArrays(gl.TRIANGLES, 0, 3);
+          gl.readPixels(0, 0, cw, rows, gl.RGBA, gl.FLOAT, rb);
+          for (let r = 0; r < rows; r++) for (let x = 0; x < cw; x++) { const i = (r * cw + x) * 4, o = r * OW + X0 + x; num[o * 3] = rb[i]; num[o * 3 + 1] = rb[i + 1]; num[o * 3 + 2] = rb[i + 2]; den[o] = rb[i + 3]; }
+        }
+        const err = gl.getError(); if (err) throw new Error('WebGL error ' + err);
+      },
+      free() { try { const e = gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); } catch (x) {} }
+    };
   };
 })(typeof self !== 'undefined' ? self : globalThis);

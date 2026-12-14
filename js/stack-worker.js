@@ -1,6 +1,7 @@
-// Runs js/stack.js off the page. Messages: { id, cmd: 'new' | 'add' | 'run' | 'free', ... }; replies { id, ok, r | err },
-// and { id, progress } while a run goes. A run replies with the report and the merged picture as a 16-bit TIFF.
-importScripts('stack.js');
+// Runs js/stack.js (and js/superres.js, for a run with o.scale above 1) off the page. Messages: { id, cmd: 'new' | 'add' |
+// 'run' | 'free', ... }; replies { id, ok, r | err }, and { id, progress } while a run goes. A run replies with the report
+// and the merged picture as a 16-bit TIFF.
+importScripts('stack.js', 'superres.js');
 let job = null;
 onmessage = async e => {
   const m = e.data || {};
@@ -9,7 +10,9 @@ onmessage = async e => {
     else if (m.cmd === 'add') { if (!job) throw new Error('no stack started'); postMessage({ id: m.id, ok: true, r: job.add(new Uint8Array(m.buf), m.w, m.h, m.name) }); }
     else if (m.cmd === 'run') {
       if (!job) throw new Error('no stack started');
-      const r = job.run(m.o, p => postMessage({ id: m.id, progress: p })); job = null;
+      const prog = p => postMessage({ id: m.id, progress: p });
+      if (m.o && m.o.scale > 1) { const r = await job.superres(m.o, prog); job = null; postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif: r.tif } }, [r.tif.buffer]); return; }
+      const r = job.run(m.o, prog); job = null;
       postMessage({ id: m.id, progress: { stage: 'save' } });
       const tif = await self.VignetteStack.tiff16(r.px, r.w, r.h);
       postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif } }, [tif.buffer]);

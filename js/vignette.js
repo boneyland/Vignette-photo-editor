@@ -3980,6 +3980,10 @@ function stackKill(w, why) {
   try { w.terminate(); } catch (x) {} if (STACK.worker === w) STACK.worker = null;
   for (const p of STACK.wait.values()) { clearTimeout(p.timer); p.rej(new Error(why)); } STACK.wait.clear();
 }
+// Super-resolution (js/superres.js): the same burst merged onto a grid 1.5 or 2 times finer, using the hand's sub-pixel
+// shifts between shots. SR_MEM: what the worker may hold (every frame, the alignment's planes, the TIFF as it is
+// written, about 3 bytes an output pixel); SR_OUT: the most output pixels, so the result still opens and exports.
+const STACK_SCALES = [[1, 'Same size'], [1.5, '1.5×'], [2, '2×']], SR_MEM = 640e6, SR_OUT = 48e6;
 const STACK_METHODS = [['robust', 'Average', 'Averages wherever the shots agree. Where something moved, it keeps the reference shot, so there are no ghosts.'],
   ['median', 'Median', 'Keeps what most shots agree on, so people or cars that pass through fewer than half of them disappear. Best with 5 or more shots; a little less smoothing than Average.'],
   ['mean', 'Plain average', 'Averages everything: the cleanest result for a tripod and a still scene, but anything that moved becomes a ghost.']];
@@ -4007,19 +4011,23 @@ async function stackJob() {
       return { add: (px, pw, ph, name) => call('add', { buf: px.buffer, w: pw, h: ph, name }, [px.buffer]), run: (o, prog) => call('run', { o }, null, prog), free: () => call('free', {}).catch(() => {}) }; }
     catch (e) { if (!e.load) throw e; }
   }
-  if (!window.VignetteStack) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = new URL('js/stack.js', document.baseURI).href; s.onload = res; s.onerror = () => rej(new Error('Could not load js/stack.js')); document.head.appendChild(s); });
+  const load = f => new Promise((res, rej) => { const s = document.createElement('script'); s.src = new URL('js/' + f, document.baseURI).href; s.onload = res; s.onerror = () => rej(new Error('Could not load js/' + f)); document.head.appendChild(s); });
+  if (!window.VignetteStack) await load('stack.js');
+  if (!window.VignetteStack.Job.prototype.superres) await load('superres.js');
   const job = new window.VignetteStack.Job();
   return { add: async (px, pw, ph, name) => job.add(px, pw, ph, name), free: async () => {},
-    run: async (o, prog) => { await new Promise(r => setTimeout(r, 30)); const r = job.run(o, prog); return { report: r.report, w: r.w, h: r.h, tif: await window.VignetteStack.tiff16(r.px, r.w, r.h) }; } };
+    run: async (o, prog) => { await new Promise(r => setTimeout(r, 30)); if (o.scale > 1) { const r = await job.superres(o, prog); return { report: r.report, w: r.w, h: r.h, tif: r.tif }; }
+      const r = job.run(o, prog); return { report: r.report, w: r.w, h: r.h, tif: await window.VignetteStack.tiff16(r.px, r.w, r.h) }; } };
 }
-// srcs: [{ name, blob } or { name, get: async () => blob, exif }]; o: { method: robust | median | mean, ref: index into srcs (else the sharpest) }
+// srcs: [{ name, blob } or { name, get: async () => blob, exif }]; o: { method: robust | median | mean, ref: index into srcs
+// (else the sharpest), scale: 1 (default), 1.5 or 2 for super-resolution (which has its own merge, so method is ignored) }
 // resolves { report, skipped, photo }, with the stacked photo added to the library and open
 async function stackPhotos(srcs, o) {
   o = o || {};
   if (STACK.busy) throw new Error('a stack is already being made');
   if (srcs.length < 2) throw new Error('select at least two photos of the same scene');
   if (srcs.length > STACK.MAX) throw new Error('stack at most ' + STACK.MAX + ' photos at a time');
-  STACK.busy = true; const N = srcs.length, skipped = [], used = [];
+  STACK.busy = true; const N = srcs.length, skipped = [], used = [], SR = STACK_SCALES.some(z => z[0] === +o.scale && z[0] > 1) ? +o.scale : 0;
   let job = null, W = 0, H = 0, aspect = 0, refAt = -1;
   try {
     job = await stackJob();
@@ -4034,7 +4042,10 @@ async function stackPhotos(srcs, o) {
       // the working size: the first photo's, within the editor's limit, and small enough that the worker's peak fits in
       // STACK.MEM: 3 bytes a pixel for each frame and its alignment planes (up to ALIGN_MEM each, whatever the size), then the
       // merged picture (6 bytes a pixel) and its TIFF (about 12 while it is written)
-      if (!W) { const k = Math.min(1, SRC_MAX / Math.max(bw, bh), Math.sqrt(Math.max(1e6, STACK.MEM - N * STACK.ALIGN_MEM) / (bw * bh * (3 * N + 18)))); W = Math.max(16, Math.round(bw * k)); H = Math.max(16, Math.round(bh * k)); aspect = bw / bh; }
+      // For super-resolution, frames are not shrunk unless they must be (what is between their pixels is the point): its
+      // peak is the frames, two float planes while lining up, and the TIFF as it is written (about 3 bytes an output pixel)
+      if (!W) { const k = Math.min(1, SRC_MAX / Math.max(bw, bh), SR ? Math.min(Math.sqrt(SR_MEM / (bw * bh * (3 * N + 8 + 3 * SR * SR))), Math.sqrt(SR_OUT / (bw * bh * SR * SR)))
+          : Math.sqrt(Math.max(1e6, STACK.MEM - N * STACK.ALIGN_MEM) / (bw * bh * (3 * N + 18)))); W = Math.max(16, Math.round(bw * k)); H = Math.max(16, Math.round(bh * k)); aspect = bw / bh; }
       else if (Math.abs(bw / bh / aspect - 1) > 0.01) { if (bmp.close) bmp.close(); if (i === o.ref) throw new Error('the reference photo, ' + s.name + ', is a different shape from the first'); skipped.push(s.name + ' (a different shape, ' + bw + ' × ' + bh + ')'); continue; }
       const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, W, H); if (bmp.close) bmp.close();
       const px = x.getImageData(0, 0, W, H).data; c.width = c.height = 1;
@@ -4043,45 +4054,58 @@ async function stackPhotos(srcs, o) {
     }
     if (used.length < 2) throw new Error('fewer than two of the photos could be read' + (skipped.length ? ': ' + skipped.join(', ') : ''));
     const method = STACK_METHODS.some(m => m[0] === o.method) ? o.method : 'robust';
-    const r = await job.run({ method, ref: refAt >= 0 ? refAt : undefined }, p => busy(true,
-      p.stage === 'align' ? 'Lining up ' + p.done + ' of ' + p.of : p.stage === 'merge' ? 'Merging ' + used.length + ' shots' : 'Saving the stack',
-      p.stage === 'align' ? 0.4 + 0.2 * p.done / p.of : p.stage === 'merge' ? 0.6 + 0.35 * p.done / p.of : 0.97));
-    const ref = used[r.report.reference], name = ref.name + ' (stack of ' + r.report.used + ')';
-    busy(true, 'Opening the stack', 0.99);
+    const r = await job.run({ method, ref: refAt >= 0 ? refAt : undefined, scale: SR || undefined }, p => busy(true,
+      p.stage === 'align' ? 'Lining up ' + p.done + ' of ' + p.of : p.stage === 'refine' ? 'Lining up ' + (p.done + 1) + ' of ' + p.of + ' to a fraction of a pixel'
+        : p.stage === 'merge' ? (SR ? 'Building the ' + SR + '× picture' : 'Merging ' + used.length + ' shots') : 'Saving the stack',
+      SR ? (p.stage === 'align' ? 0.4 + 0.1 * p.done / p.of : p.stage === 'refine' ? 0.5 + 0.1 * (p.done + 1) / p.of : p.stage === 'merge' ? 0.6 + 0.37 * p.done / p.of : 0.97)
+        : p.stage === 'align' ? 0.4 + 0.2 * p.done / p.of : p.stage === 'merge' ? 0.6 + 0.35 * p.done / p.of : 0.97));
+    const ref = used[r.report.reference], name = ref.name + (SR ? ' (' + SR + '× from ' + r.report.used + ')' : ' (stack of ' + r.report.used + ')');
+    busy(true, SR ? 'Opening the ' + SR + '× picture' : 'Opening the stack', 0.99);
     const img = await openFiles([new File([r.tif], name + '.tif', { type: 'image/tiff' })]);
     if (!img) throw new Error('the stacked photo was made but could not be opened');
     // the reference's camera, lens, exposure and date; not its orientation (already applied) or RAW format (this is a TIFF)
     if (ref.exif) { const e = Object.assign({}, ref.exif); delete e.orientation; delete e.raw; img.exif = Object.assign({}, img.exif, e); }
-    img.hist[0].label = 'Stacked from ' + r.report.used + ' photos'; libSave(img); renderHistory();
+    img.hist[0].label = (SR ? 'Super-resolution ' + SR + '× from ' : 'Stacked from ') + r.report.used + ' photos'; libSave(img); renderHistory();
     return { report: r.report, skipped, photo: { name: img.name, width: img.w, height: img.h } };
   } finally { STACK.busy = false; busy(false); if (job) job.free(); }
 }
 function stackSummary(r) {
   const R = r.report, out = R.frames.filter(f => !f.used);
-  return 'Stacked ' + R.used + ' photos: noise ' + (R.noise_reduction > 1.05 ? 'down ' + R.noise_reduction.toFixed(1) + '×' : 'about the same') +
+  return (R.scale > 1 ? 'Super-resolution ' + R.scale + '× from ' + R.used + ' photos: ' + R.out_width + ' × ' + R.out_height
+    : 'Stacked ' + R.used + ' photos: noise ' + (R.noise_reduction > 1.05 ? 'down ' + R.noise_reduction.toFixed(1) + '×' : 'about the same')) +
     (out.length ? '. Left out ' + out.map(f => f.name).join(', ') + ': ' + out[0].why_left_out : '') + (r.skipped.length ? '. Skipped ' + r.skipped.join(', ') : '');
 }
 function libStackDialog(list, st) {
   if (list.length > STACK.MAX) { toast('Select up to ' + STACK.MAX + ' photos to stack'); return; }
-  st = st || { method: store.get('stackMethod', 'robust'), ref: null };
+  st = st || { method: store.get('stackMethod', 'robust'), scale: +store.get('stackScale', 1) || 1, ref: null };
   const b = el('div');
   b.appendChild(el('p', 'note', 'For several shots of the same scene. They are lined up on one of them (handheld is fine) and merged, so noise falls by about the square root of the number of shots: 4 shots halve it. The result is a new photo; the originals are not changed.'));
-  b.appendChild(sub('Merge'));
+  b.appendChild(sub('Size'));
+  const sz = el('div', 'lchips'), szAbout = el('p', 'note'); sz.id = 'lib-stack-scale';
+  for (const [k, label] of STACK_SCALES) { const c = el('button', 'lchip', label); c.type = 'button'; c.dataset.s = k; c.onclick = () => { st.scale = k; syncM(); }; sz.appendChild(c); }
+  b.append(sz, szAbout, sub('Merge'));
   const about = el('p', 'note'), meth = el('div', 'lchips'); meth.id = 'lib-stack-method';
-  const syncM = () => { meth.querySelectorAll('.lchip').forEach(c => c.classList.toggle('on', c.dataset.m === st.method)); about.textContent = (STACK_METHODS.find(m => m[0] === st.method) || STACK_METHODS[0])[2]; };
+  const syncM = () => {
+    const sr = st.scale > 1;
+    sz.querySelectorAll('.lchip').forEach(c => c.classList.toggle('on', +c.dataset.s === st.scale));
+    szAbout.textContent = sr ? 'Super-resolution: a handheld camera never sits still, so each shot samples the scene a fraction of a pixel apart. They are lined up to a tenth of a pixel or so and merged onto a ' + st.scale + '× finer grid, which recovers detail and removes the moiré that any one shot has, as well as noise. Works best with 8 or more shots of a still scene, taken by hand; on a tripod there is nothing between the pixels to recover.' : 'The stack is the size of one shot.';
+    meth.querySelectorAll('.lchip').forEach(c => { c.classList.toggle('on', !sr && c.dataset.m === st.method); c.disabled = sr; });
+    about.textContent = sr ? 'Super-resolution has its own merge: each shot counts where it agrees with the reference, so whatever moved comes from the reference alone and leaves no ghost.' : (STACK_METHODS.find(m => m[0] === st.method) || STACK_METHODS[0])[2];
+    go.textContent = (sr ? 'Make ' + st.scale + '× from ' : 'Stack ') + list.length + ' photos';
+  };
   for (const [id, label] of STACK_METHODS) { const c = el('button', 'lchip', label); c.type = 'button'; c.dataset.m = id; c.onclick = () => { st.method = id; syncM(); }; meth.appendChild(c); }
+  const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Stack ' + list.length + ' photos'); go.type = 'button'; go.id = 'lib-stack-go';
   syncM(); b.append(meth, about, sub('Line up on'));
   const auto = el('div', 'lchips'), sharp = el('button', 'lchip' + (st.ref ? '' : ' on'), 'The sharpest'); sharp.type = 'button'; auto.appendChild(sharp);
   const refs = refPicker(list, () => st.ref, img => { st.ref = img; sharp.classList.remove('on'); }, STACK.MAX);
   sharp.onclick = () => { st.ref = null; sharp.classList.add('on'); refs.querySelectorAll('.lref').forEach(q => q.classList.remove('on')); };
   b.append(auto, refs, el('p', 'note', 'Anything that moved is taken from this shot.'));
-  const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Stack ' + list.length + ' photos'); go.type = 'button'; go.id = 'lib-stack-go';
   go.onclick = async () => {
-    store.set('stackMethod', st.method); closeDialog(); setLibSelecting(false);
-    try { const r = await stackPhotos(list.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })), { method: st.method, ref: st.ref ? list.indexOf(st.ref) : undefined }); S.lastStack = r; toast(stackSummary(r), 6000); }
+    store.set('stackMethod', st.method); store.set('stackScale', st.scale); closeDialog(); setLibSelecting(false);
+    try { const r = await stackPhotos(list.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })), { method: st.method, scale: st.scale, ref: st.ref ? list.indexOf(st.ref) : undefined }); S.lastStack = r; toast(stackSummary(r), 6000); }
     catch (e) { console.warn(e); toast('Could not stack: ' + e.message, 5000); }
   };
-  ft.appendChild(go); openDialog('Stack ' + list.length + ' photos to reduce noise', b, ft);
+  ft.appendChild(go); openDialog('Stack ' + list.length + ' photos', b, ft);
 }
 function libDeleteDialog(list) {
   const b = el('div'); b.appendChild(el('p', 'note', 'This removes ' + (list.length === 1 ? 'the photo, its original and its edit' : 'these ' + list.length + ' photos, their originals and their edits') + ' from this device. It cannot be undone.' + (list.some(i => i.lib.fsrc) ? ' Files in linked folders are not touched.' : '')));
