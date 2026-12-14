@@ -6415,7 +6415,7 @@ viewEl.addEventListener('pointerdown', e => {
 viewEl.addEventListener('pointermove', e => {
   const p = vpos(e); hover = p;
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
-  if (!gest) { if (e.pointerType === 'mouse') { const o = scr2out(p[0], p[1]); readoutAt(cropMode() ? null : o[0], o[1]); if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule(); } return; }
+  if (!gest) { if (e.pointerType === 'mouse' && S.cur) { const o = scr2out(p[0], p[1]); readoutAt(cropMode() ? null : o[0], o[1]); if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule(); } return; }
   const [x, y] = p;
   if (gest.kind === 'wipe2') return;
   if (gest.kind === 'pinch') { if (ptrs.size < 2) return; const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
