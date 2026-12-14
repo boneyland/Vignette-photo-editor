@@ -661,7 +661,7 @@ void main(){
 }`;
 
 const FS_VIEW = `
-uniform sampler2D uAfter,uBefore,uAfter2; uniform float uSplit; uniform float uClip; uniform float uOverlay; uniform float uDim; uniform float uProof;
+uniform sampler2D uAfter,uBefore,uAfter2,uLeft; uniform float uSplit; uniform float uClip; uniform float uOverlay; uniform float uDim; uniform float uProof;
 uniform float uMixB; uniform vec4 uWipe; uniform float uAsp; uniform vec2 uDevIn; uniform float uShim; uniform vec3 uOvCol; uniform float uOvMode; uniform float uOvT;
 void main(){
   vec2 uv=vUv; float dt=uDevIn.x;
@@ -673,7 +673,7 @@ void main(){
   if(uWipe.z>0.){ vec2 d=(uv-uWipe.xy)*vec2(uAsp,1.); float r=length(d), an=atan(d.y,d.x);
     float e=uWipe.z*(1.+.055*sin(an*5.+uWipe.w*2.6)+.035*sin(an*9.-uWipe.w*3.9)+.02*sin(an*14.+uWipe.w*5.3));
     wb=1.-smoothstep(e-.003,e+.003,r); rim=exp(-pow((r-e)/.02,2.)); wn=r>0.?d/r:vec2(0.); }
-  if(isB){ c=texture(uBefore,uv).rgb; }
+  if(isB){ c=texture(uLeft,uv).rgb; }   // the left of the split: the Before frame, or a snapshot being compared
   else {
     if(wb>0.||rim>.01){ vec3 bc=texture(uBefore,uv-wn*rim*.012/vec2(uAsp,1.)).rgb; c=mix(c,bc,wb); c*=1.-rim*.07; }   // a faint darkening at the edge of the pool, not a bright line across a face
     if(uOverlay>0.){ if(uOvMode<.5) c=mix(c,uOvCol,a.a*.6*uOverlay);
@@ -1221,6 +1221,9 @@ function Engine(canvas, force) {
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, v.nearest ? gl.NEAREST : gl.LINEAR);
     if (v.minify && !p.bmip) { gl.generateMipmap(gl.TEXTURE_2D); p.bmip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, v.minify && p.bmip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    // left of the split: a snapshot's finished frame (v.left, rendered at the same size and filtered as After is), else Before
+    const lp = v.left && v.left.fin && v.left.w === p.w && v.left.h === p.h ? v.left : null;
+    gl.activeTexture(gl.TEXTURE3); if (lp) filt(lp); else gl.bindTexture(gl.TEXTURE_2D, bt); gl.uniform1i(cur.loc('uLeft'), 3);
     const cw = canvas.width, ch = canvas.height; gl.viewport(Math.round(rect[0] * cw), Math.round(ch - (rect[1] + rect[3]) * ch), Math.round(rect[2] * cw), Math.round(rect[3] * ch));
     U.f('uSplit', v.split); U.f('uClip', v.clip === true ? 3 : +v.clip || 0); U.f('uOverlay', v.overlay || 0); U.f('uProof', v.proof ? 1 : 0); U.f('uDim', v.dim == null ? 1 : v.dim);
     U.f('uMixB', b2 ? v.mixB : 0); U.v4('uWipe', v.wipe || [0, 0, 0, 0]); U.f('uAsp', p.w / p.h); U.v2('uDevIn', v.devIn == null ? 1 : v.devIn, 3.1); U.f('uShim', v.shim == null ? -9 : v.shim);
@@ -2491,13 +2494,13 @@ const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 const PROXY_MAX = coarse ? 1280 : 1680;
 
 const S = {
-  imgs: [], cur: null, tool: 'view', splitOn: false, split: 0.5, before: false, clip: false, overlay: true,
+  imgs: [], cur: null, tool: 'view', splitOn: false, split: 0.5, cmpSnap: null, before: false, clip: false, overlay: true,
   zoom: null, pan: [0, 0], sel: -1, scope: 'hist', draft: false, clipboard: null, presets: store.get('presets', []),
   sample: null, downloads: null, brush: { size: 12, feather: 60, flow: 70, erase: false, snap: store.get('brushSnap', false) }, ovMode: store.get('ovMode', 'red'), intro: null, busy: 0, hsl: 0, curveCh: 'rgb',
   closed: new Set()          // photos you closed with the filmstrip's ×: left out of the strip until you open them again
 };
 let P = newP();
-const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null;
+const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
 let uploaded = [];           // raster refs currently in each GPU mask layer
 let slowN = 0, lastFrameTs = 0;
 let dirtyStage = 3, raf = 0, scopeDirty = false, lastScope = 0, lastRenderMs = 0;
@@ -2664,7 +2667,7 @@ function selectImage(img) {
   endIntro(); demoPlaceholder(img);
   if (S.tool !== 'view') setTool('view');
   attachPhotoLooks(img);
-  S.closed.delete(img); S.cur = img; P = img.P; S.sel = P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; uploaded = [];
+  S.closed.delete(img); S.cur = img; P = img.P; S.cmpSnap = null; snapKey = ''; S.sel = P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; uploaded = [];
   maskSeq = Math.max(maskSeq, ...P.masks.map(m => m.id + 1), 1);
   syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
@@ -3261,13 +3264,29 @@ function renderWith(pipe, img, p, w, h, stage, o) {
   const base = deblockSrc(img, p), src = toneSrc(img, p, base);
   E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
 }
-let lastPipeKey = '';
+let lastPipeKey = '', snapKey = '', snapSeq = 0;
+// the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
+function cmpSnapP() {
+  const c = S.cmpSnap, I = S.cur;
+  if (!c || !I || !S.splitOn || I.snaps.indexOf(c.snap) < 0) return null;
+  return Object.assign({}, c.snap.P, { geo: P.geo });
+}
+function compareSnap(snap) {
+  if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); }
+  else { S.cmpSnap = { snap, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  renderSnaps(); invalidate(0);
+}
 function renderMain(stage) {
   const img = S.cur; if (!img) return;
   if (!GL) { render2D(); return; }
   const [w, h, s] = previewSize();
   const key = img.id + ':' + img.src.w + ':' + cropMode();
   if (key !== lastPipeKey) { stage = 0; lastPipeKey = key; }
+  // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
+  // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
+  const sp = cmpSnapP();
+  if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, P.geo]);
+    if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); lutKey = ''; snapKey = sk; stage = 0; } }
   syncMasks(img, P);
   const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub, pa = sc ? Object.assign({}, P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : P;
@@ -3305,6 +3324,8 @@ function drawView() {
   const r = viewRect(), [vw, vh] = viewSize();
   const split = S.before && !S.wipe && (reduceMotion || !S.cur) ? 2 : S.splitOn && !S.before ? S.split : -1;
   $('#lab-b').hidden = !(S.splitOn || S.before); $('#lab-a').hidden = !S.splitOn || S.before;
+  const cs = S.splitOn && !S.before && GL && cmpSnapP() ? S.cmpSnap.snap : null, lb = cs ? cs.name : 'Before', la = cs ? 'Current' : 'After';
+  if ($('#lab-b').textContent !== lb) $('#lab-b').textContent = lb; if ($('#lab-a').textContent !== la) $('#lab-a').textContent = la;
   $('#lab-b').style.top = $('#lab-a').style.top = Math.max(12, r[1] + 10) + 'px';
   if (S.splitOn && !S.before) { const sx = r[0] + r[2] * S.split; $('#lab-b').style.left = Math.max(12, r[0] + 10) + 'px'; $('#lab-a').style.right = Math.max(12, vw - r[0] - r[2] + 10) + 'px'; $('#lab-a').style.left = 'auto'; $('#lab-a').style.transform = 'none'; $('#lab-b').style.opacity = sx - r[0] < 70 ? 0 : 1; $('#lab-a').style.opacity = r[0] + r[2] - sx < 60 ? 0 : 1; }
   else { $('#lab-b').style.left = Math.max(12, r[0] + 10) + 'px'; $('#lab-b').style.opacity = 1; }
@@ -3315,9 +3336,9 @@ function drawView() {
   const bk = fxu.breath || 1, rb = bk === 1 ? r : [r[0] - r[2] * (bk - 1) / 2, r[1] - r[3] * (bk - 1) / 2, r[2] * bk, r[3] * bk];
   const ovMode = !ovCol && ov > 0 && S.overlay ? ({ bw: 1, edge: 2 })[S.ovMode] || 0 : 0;
   const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
-    mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
+    mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, left: cs ? snapPipe : null, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
-  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0 })]);
+  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
   if (vkey !== drawView.key) { drawView.key = vkey; E.view(mainPipe, vr4, vo); }
   if (vo.ovMode === 2 && !reduceMotion) { clearTimeout(drawView.ant); drawView.ant = setTimeout(schedule, 60); }   // the marching edge marches
   const zt = S.zoom == null ? 'Fit' : Math.round(curZoom() * DPR() * 100) + '%'; const zv = $('#zoomv'); if (zv.textContent !== zt) zv.textContent = zt;
@@ -4782,7 +4803,7 @@ function buildLeft() {
   const take = () => { const I = S.cur; I.snaps.push({ name: sin.value.trim() || 'Snapshot ' + (I.snaps.length + 1), P: cloneP(P) }); sin.value = ''; renderSnaps(); persist(); toast('Snapshot taken'); };
   sb.onclick = take; sin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') take(); });
   f2.append(sin, sb); b.appendChild(f2);
-  b.appendChild(el('p', 'note', 'A snapshot keeps the whole edit, masks included, so you can compare versions.'));
+  b.appendChild(el('p', 'note', 'A snapshot keeps the whole edit, masks included. The split button on a snapshot shows it beside the current edit; drag the line to compare.'));
 }
 const BUILTIN_PRESETS = [
   { name: 'Clear day', P: { contrast: 16, highlights: -30, shadows: 22, whites: 10, blacks: -12, dehaze: 22, vibrance: 26, clarity: 12 } },
@@ -4829,7 +4850,9 @@ function renderHistory() {
 function renderSnaps() {
   const sl = $('#snap-list'); if (!sl || !S.cur) return; sl.textContent = ''; const I = S.cur;
   if (!I.snaps.length) sl.appendChild(el('p', 'note', 'No snapshots of this photo yet.'));
-  I.snaps.forEach((s, i) => { const li = el('div', 'li'); li.append(el('span', 'nm', s.name)); li.appendChild(ibtn('trash', 'Delete snapshot', () => { I.snaps.splice(i, 1); renderSnaps(); persist(); })); li.onclick = () => { cancelTweens(); setP(cloneP(s.P)); commit('Snapshot: ' + s.name); }; sl.appendChild(li); });
+  I.snaps.forEach((s, i) => { const on = !!(S.cmpSnap && S.cmpSnap.snap === s && S.splitOn), li = el('div', 'li' + (on ? ' cmp' : '')); li.append(el('span', 'nm', s.name));
+    if (GL) { const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the current edit in a split view', () => compareSnap(s)); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb); }
+    li.appendChild(ibtn('trash', 'Delete snapshot', () => { I.snaps.splice(i, 1); if (S.cmpSnap && S.cmpSnap.snap === s) compareSnap(null); renderSnaps(); persist(); })); li.onclick = () => { cancelTweens(); setP(cloneP(s.P)); commit('Snapshot: ' + s.name); }; sl.appendChild(li); });
 }
 
 // ---- filmstrip ------------------------------------------------------------------------------------------
@@ -6010,7 +6033,7 @@ $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
 { let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
 let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
-function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); schedule(); }
+function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; snapKey = ''; renderSnaps(); } schedule(); }
 function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
   if (!reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
 function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
@@ -9489,6 +9512,8 @@ window.__vignetteAgent = {
   ready: () => LIB.ready,
   setInstant(on) { reduceMotion = !!on || REDUCE_MOTION0; },
   // the Before and After frames of the view as rendered (RGBA, w x h), for tests
-  beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; }
+  beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; },
+  // the snapshot compared in the split (its frame as rendered) and the current frame, for tests
+  snapCompare() { if (!GL || !mainPipe.fin || !cmpSnapP()) return null; snapKey = ''; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name }; }
 };
 })();

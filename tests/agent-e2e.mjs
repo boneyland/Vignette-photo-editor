@@ -287,6 +287,36 @@ async function runSuite(name) {
       const dB = (await diff(b1, b0)).mean, dA = (await diff(a1, b0)).mean;
       check('Before shows the original, not the cleaned photo', dB < 0.5 && dA > 3, `Before with and without salt-and-pepper and stripe removal differs by ${dB.toFixed(3)} levels; the cleaned After differs from Before by ${dA.toFixed(2)}`); }
 
+    // a snapshot in the split view: the left of the line shows the snapshot, the right the current edit, each as it looks on its own
+    { const snapAt = 'samples/' + SAMPLES[0]; await call('open_photo', { path: snapAt }); await sleep(600);
+      await call('set_adjustments', { values: { exposure: 0.8, saturation: 30 } }); await sleep(400);
+      await page.evaluate(() => { const i = document.querySelector('#snap-name'); i.value = 'Bright'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+      await call('set_adjustments', { values: { exposure: -0.5, saturation: -40 } }); await sleep(400);
+      const cmpBtn = () => page.evaluate(() => { const b = document.querySelector('#snap-list .snap-cmp'); if (!b) return false; b.click(); return true; });
+      check('a snapshot offers a split-view compare button', await cmpBtn());
+      const st = await page.evaluate(() => ({ split: document.querySelector('#b-split').classList.contains('on'), lb: document.querySelector('#lab-b').textContent, la: document.querySelector('#lab-a').textContent, pressed: document.querySelector('#snap-list .snap-cmp').getAttribute('aria-pressed') }));
+      await sleep(300); const lab = await page.evaluate(() => [document.querySelector('#lab-b').textContent, document.querySelector('#lab-a').textContent]);
+      check('comparing a snapshot turns the split on and labels its sides', st.split && st.pressed === 'true' && lab[0] === 'Bright' && lab[1] === 'Current', JSON.stringify({ st, lab }));
+      const fr = () => page.evaluate(() => { const x = window.__vignetteAgent.snapCompare(); if (!x) return null; let n = 0, m = 0; for (let i = 0; i < x.snap.length; i += 4) { const e = Math.max(Math.abs(x.snap[i] - x.after[i]), Math.abs(x.snap[i + 1] - x.after[i + 1]), Math.abs(x.snap[i + 2] - x.after[i + 2])); if (e) n++; if (e > m) m = e; } return { size: x.w + 'x' + x.h, differing: n, max: m }; });
+      let r = await fr(); check('the snapshot side is rendered from the snapshot, not the current edit', r && r.max > 20, JSON.stringify(r));
+      // the screen: left of the line as the snapshot alone, right of it as the current edit alone (a band around the line is left out)
+      const shotV = async () => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap')) l.style.visibility = 'hidden'; }); await sleep(700); return (await page.locator('#view').screenshot()).toString('base64'); };
+      const band = (a, b, x0, x1) => page.evaluate(async ([a, b, x0, x1]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(0, 0, bm.width, bm.height).data, bm.width, bm.height]; };
+        const [p, W, H] = await px(a), [q] = await px(b); let d = 0, n = 0, m = 0; for (let y = 0; y < H; y++) for (let x = Math.round(x0 * W); x < Math.round(x1 * W); x++) { const i = (y * W + x) * 4, e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; n++; if (e > m) m = e; } return { mean: +(d / n).toFixed(3), max: m }; }, [a, b, x0, x1]);
+      const vr = await page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return [r.width, r.height]; });
+      const split = await shotV();
+      await cmpBtn(); const off = await page.evaluate(() => [document.querySelector('#b-split').classList.contains('on'), document.querySelector('#lab-b').textContent]);
+      check('a second press stops comparing and turns the split off', !off[0], JSON.stringify(off));
+      const cur = await shotV();
+      await page.evaluate(() => document.querySelector('#snap-list .li').click()); await sleep(800); const snapOnly = await shotV();
+      // the photo sits centred in the view, so its middle third is either side of the line at 0.5: take 20-42% and 58-80% of the view's width
+      const L = await band(split, snapOnly, 0.2, 0.42), R = await band(split, cur, 0.58, 0.8), X = await band(split, cur, 0.2, 0.42);
+      check('split view: left of the line looks as the snapshot does on its own', L.mean < 0.5 && L.max <= 3 && X.mean > 10, `left vs snapshot ${JSON.stringify(L)}, left vs current ${JSON.stringify(X)}, view ${vr.join('x')}`);
+      check('split view: right of the line looks as the current edit does on its own', R.mean < 0.5 && R.max <= 3, JSON.stringify(R));
+      r = await fr(); check('the snapshot applied: nothing compared any more', r === null, JSON.stringify(r));
+      await page.evaluate(() => window.__vignetteAgent.setInstant(false));
+      await call('open_photo', { path: 'specks.png' }); await sleep(400); }
+
     // ---- moiré and stripes: measured against the clean versions of the synthetic photos ----
     // q(): renders the open photo at full size and compares it with truth/<name>.png and with the photo as it came in:
     // OKLab chroma and lightness error (x100) inside and outside a box, and the row and column stripe energy; block_err:
