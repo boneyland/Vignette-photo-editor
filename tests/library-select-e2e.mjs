@@ -1,0 +1,118 @@
+// Library selection: the Select menu (all, none, invert, by flag, rating, label), the quick All / None / Invert in the
+// selection bar, the keys, and dragging a box with the mouse (replace, add with Shift/Ctrl, take away with Alt), which
+// must not open a photo and must leave file drops alone.
+// usage: node tests/library-select-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, firefox } from 'playwright';
+
+const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = []; let current = '';
+const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
+const launch = name => name === 'chromium'
+  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
+async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+const N = 8;
+
+async function run(name) {
+  current = name;
+  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-sel-')), EXPORTS = PHOTOS + '-exports';
+  for (let i = 0; i < N; i++) fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/p' + i + '.png');
+  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  await sleep(800);
+  let browser;
+  try {
+    browser = await launch(name);
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
+    await page.addInitScript(() => localStorage.setItem('lumens.inviteOff', 'true'));
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name && document.querySelector('#b-lib')); }));
+    await page.evaluate(() => document.querySelector('#b-lib').click());
+    await until(() => page.evaluate(n => document.querySelectorAll('.ltile').length >= n, N));
+    const nTiles = await page.evaluate(() => document.querySelectorAll('.ltile').length);
+    const sel = () => page.evaluate(() => [...document.querySelectorAll('.ltile.sel')].map(t => t.getAttribute('aria-label')).sort().join(','));
+    const nSel = () => page.evaluate(() => document.querySelectorAll('.ltile.sel').length);
+    const cur = () => page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name; });
+    const libOn = () => page.evaluate(() => !document.querySelector('#lib').hidden);
+
+    check('there is a menu button beside Select', await page.evaluate(() => !!document.querySelector('#lib-selmenu')?.getClientRects().length));
+    await page.click('#lib-selmenu');
+    const items = await page.evaluate(() => [...document.querySelectorAll('#menu button')].map(b => b.textContent));
+    check('the menu offers all, none, invert and select-by', ['Select all', 'Select none', 'Invert selection', 'Picks', 'Rejected', 'Unflagged', '3 stars or more', 'Unrated', 'Edited', 'Red label'].every(s => items.some(t => t.startsWith(s))), JSON.stringify(items));
+    await page.click('#ls-all');
+    check('Select all selects every photo shown', await nSel() === nTiles, String(await nSel()));
+    check('the selection bar shows the count and quick buttons', await page.evaluate(n => /^\d+ selected$/.test(document.querySelector('.lcount').textContent) && !!document.querySelector('#lib-sel-none') && !!document.querySelector('#lib-sel-inv') && document.querySelector('#lib-sel-all').disabled, nTiles));
+    await page.click('#lib-sel-none');
+    check('None clears it, select mode stays on', await nSel() === 0 && await page.evaluate(() => document.querySelector('#lib').classList.contains('selecting')));
+
+    // rate and flag two photos, then select by them
+    await page.evaluate(() => { const L = window.__app.lib(); const by = n => L.find(i => i.name === n); window.__app.libSetMeta([by('p1'), by('p2')], m => { m.rating = 4; }); window.__app.libSetMeta([by('p3')], m => { m.flag = 1; m.label = 'red'; }); });
+    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("4 stars or more")');
+    check('select by rating', await sel() === 'p1,p2', await sel());
+    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("Picks")', { modifiers: ['Shift'] });
+    check('Shift-click in the menu adds', await sel() === 'p1,p2,p3', await sel());
+    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("Red label")');
+    check('select by label replaces', await sel() === 'p3', await sel());
+    await page.click('#lib-sel-inv');
+    check('Invert', await nSel() === nTiles - 1 && !(await sel()).split(',').includes('p3'), await sel());
+
+    // keys
+    await page.locator('.ltile').first().hover();
+    await page.keyboard.press('Control+d');
+    check('Ctrl+D selects none', await nSel() === 0);
+    await page.keyboard.press('Control+a');
+    check('Ctrl+A selects all', await nSel() === nTiles);
+    await page.keyboard.press('Control+i');
+    check('Ctrl+I inverts', await nSel() === 0);
+    await page.keyboard.press('Escape');
+    check('Escape leaves select mode', await page.evaluate(() => !document.querySelector('#lib').classList.contains('selecting')) && await libOn());
+
+    // drag a box: from the empty grid padding across the first row
+    const box = await page.evaluate(() => { const t = [...document.querySelectorAll('.ltile')].slice(0, 3).map(x => x.getBoundingClientRect()); const g = document.querySelector('#lib-grid').getBoundingClientRect(); return { x0: t[0].left - 4, y0: Math.max(g.top + 4, t[0].top - 6), x1: t[1].left + 20, y1: t[1].top + 30, t2: [t[2].left + t[2].width / 2, t[2].top + t[2].height / 2] }; });
+    const first2 = await page.evaluate(() => [...document.querySelectorAll('.ltile')].slice(0, 2).map(t => t.getAttribute('aria-label')).sort().join(','));
+    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, { steps: 4 });
+    check('a box is drawn while dragging', await page.evaluate(() => { const m = document.querySelector('.lmarq'); return !!m && !m.hidden && m.offsetWidth > 10; }));
+    await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
+    check('dragging selects the photos the box touches', await sel() === first2, await sel() + ' vs ' + first2);
+    check('the box is gone after', await page.evaluate(() => document.querySelector('.lmarq').hidden));
+    check('the drag did not open a photo', await libOn());
+
+    // a plain drag starting on a tile replaces the selection and does not open it
+    const third = await page.evaluate(() => document.querySelectorAll('.ltile')[2].getAttribute('aria-label'));
+    await page.mouse.move(box.t2[0], box.t2[1]); await page.mouse.down(); await page.mouse.move(box.t2[0] + 30, box.t2[1] + 20, { steps: 5 }); await page.mouse.up();
+    check('a drag from a tile replaces the selection, without opening it', await sel() === third && await libOn(), await sel());
+
+    // Shift-drag adds, Alt-drag takes away
+    await page.keyboard.down('Shift');
+    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
+    await page.keyboard.up('Shift');
+    check('Shift-drag adds', await sel() === [first2, third].join(',').split(',').sort().join(','), await sel());
+    await page.keyboard.down('Alt');
+    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
+    await page.keyboard.up('Alt');
+    check('Alt-drag takes away', await sel() === third, await sel());
+
+    // a short click on a tile in select mode toggles it; a click on the empty grid clears
+    await page.mouse.click(box.t2[0], box.t2[1]);
+    check('a click still toggles a tile', await nSel() === 0, String(await nSel()));
+    await page.mouse.click(box.t2[0], box.t2[1]);
+    const gEmpty = await page.evaluate(() => { const g = document.querySelector('#lib-grid').getBoundingClientRect(); const t = [...document.querySelectorAll('.ltile')].pop().getBoundingClientRect(); return [g.left + g.width / 2, Math.min(t.bottom + 40, g.bottom - 120)]; });
+    const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, gEmpty);
+    await page.mouse.click(gEmpty[0], gEmpty[1]);
+    check('a click on the empty grid clears the selection', hit === 'lib-grid' && await nSel() === 0, hit);
+
+    // out of select mode a click on a tile still opens it
+    await page.keyboard.press('Escape');
+    await page.locator('.ltile').first().click();
+    check('a click opens the photo as before', await until(async () => !(await libOn())) && !!(await cur()));
+    check('no page errors', !errs.length, errs.join(' | '));
+  } finally { if (browser) await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
+const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
