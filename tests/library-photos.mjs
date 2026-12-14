@@ -25,7 +25,7 @@ async function run(name) {
   await sleep(800);
   const browser = await launch(name);
   try {
-    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
+    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await page.evaluate(() => document.querySelector('#b-lib').click());
     const tiles = () => page.evaluate(() => [...document.querySelectorAll('.ltile')].map(t => t.getAttribute('aria-label') + (t.classList.contains('miss') ? ' (missing)' : '')).sort().join(','));

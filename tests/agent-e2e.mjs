@@ -163,7 +163,7 @@ async function runSuite(name) {
     cleanup.push(() => browser.close());
     const context = await browser.newContext();
     const page = await context.newPage();
-    const errs = []; page.on('pageerror', e => errs.push(String(e))); page.on('console', m => { if (/vignette-agent|webmcp/i.test(m.text())) console.log('[page]', m.text()); });
+    const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < '))); page.on('console', m => { if (/vignette-agent|webmcp/i.test(m.text())) console.log('[page]', m.text()); });
     await page.goto(ORIGIN + (RELAY !== 9333 ? '/?relay=' + RELAY : '/'), { waitUntil: 'load' });
     const env = await page.evaluate(() => ({ iso: crossOriginIsolated, sab: typeof SharedArrayBuffer === 'function', gl2: !!document.createElement('canvas').getContext('webgl2') }));
     console.log(name + ' ' + browser.version() + '  crossOriginIsolated:', env.iso, ' webgl2:', env.gl2);
