@@ -2,7 +2,7 @@
 
 - When working in the repo on my machine, each Project thread or Claude Code session creates its own git worktree and branch for its changes instead of editing the main working tree directly.
 
-- When working in the cloud, please rename the branch to something meaningful, such as fix/<topic>
+- Please rename the branch to something meaningful, such as fix/<topic>
 
 - Don't write https://claude.ai/code/session... links in commit message and PR description.
 
