@@ -30,7 +30,9 @@ services:
       - path: /*
         name: Referrer-Policy
         value: no-referrer
-
+    # each pull request gets a temporary deployment, linked on the PR; a Blueprint without this turns them off
+    previews:
+      generation: automatic
   # the relay: editor tab over wss://<host>/page, agents over https://<host>/mcp
   - type: web
     runtime: node
