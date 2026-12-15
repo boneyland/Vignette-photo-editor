@@ -1585,7 +1585,7 @@ const HSL_BANDS = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple',
 const HSL_HUES = [28, 58, 100, 142, 196, 256, 304, 340];   // OKLab hue centres, same table as the shader
 const MASK_ADJ = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'hue', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'noise', 'moire', 'blur'];
 const DEF = {
-  exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+  exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, fade: 0,
   temp: 0, tint: 0, vibrance: 0, saturation: 0,
   texture: 0, clarity: 0, dehaze: 0, sharpen: 0, sharpRadius: 1, sharpDetail: 25, sharpMask: 0, nr: 0, nrColor: 0, deblock: 0, mottle: 0, halo: 0, impulse: 0, impulseWin: 3, moire: 0, stripes: 0, stripeDir: 0, descreen: 0, deband: 0,
   hdr: 0, hdrDetail: 0, hdrBright: 0, hdrContrast: 0, hdrColor: 0,
@@ -1608,7 +1608,7 @@ const DEF = {
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
-  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0], deband: [0, 100, 1, 0], hdr: [0, 100, 1, 0],
+  exposure: [-5, 5, 0.01, 2], sharpRadius: [0.5, 3, 0.1, 1], sharpDetail: [0, 100, 1, 0], defringeP: [0, 100, 1, 0], defringeG: [0, 100, 1, 0], pcS1: [5, 45, 1, 0], pcS2: [30, 70, 1, 0], pcS3: [55, 95, 1, 0], sharpen: [0, 150, 1, 0], sharpMask: [0, 100, 1, 0], nr: [0, 100, 1, 0], nrColor: [0, 100, 1, 0], deblock: [0, 100, 1, 0], mottle: [0, 100, 1, 0], halo: [0, 100, 1, 0], impulse: [0, 100, 1, 0], impulseWin: [3, 5, 2, 0], descreen: [0, 100, 1, 0], moire: [0, 100, 1, 0], stripes: [0, 100, 1, 0], stripeDir: [0, 2, 1, 0], deband: [0, 100, 1, 0], hdr: [0, 100, 1, 0], fade: [0, 100, 1, 0],
   vigMid: [0, 100, 1, 0], vigFeather: [0, 100, 1, 0], grain: [0, 100, 1, 0], grainSize: [0, 100, 1, 0], grainRough: [0, 100, 1, 0],
   halation: [0, 100, 1, 0], bloom: [0, 100, 1, 0], lookAmt: [0, 100, 1, 0],
   dust: [0, 100, 1, 0], scratches: [0, 100, 1, 0], leak: [0, 100, 1, 0], leakType: [0, 5, 1, 0], leakRot: [0, 360, 1, 0], leakMode: [0, 2, 1, 0], diffuse: [0, 100, 1, 0], glow: [0, 100, 1, 0],
@@ -1617,7 +1617,7 @@ const RANGE = {
 };
 const rangeOf = k => RANGE[k] || RANGE._;
 const NAMES = {
-  exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks',
+  exposure: 'Exposure', contrast: 'Contrast', highlights: 'Highlights', shadows: 'Shadows', whites: 'Whites', blacks: 'Blacks', fade: 'Fade',
   temp: 'Temp', tint: 'Tint', vibrance: 'Vibrance', saturation: 'Saturation', texture: 'Texture', clarity: 'Clarity', dehaze: 'Dehaze',
   sharpen: 'Sharpening', sharpRadius: 'Radius', sharpDetail: 'Detail', sharpMask: 'Masking', lensDist: 'Distortion', lensVig: 'Vignetting', defringeP: 'Purple fringe', defringeG: 'Green fringe',
   pcHi: 'Highlights', pcLi: 'Lights', pcDa: 'Darks', pcSh: 'Shadows', pcS1: 'Shadow split', pcS2: 'Middle split', pcS3: 'Highlight split', nr: 'Noise reduction', nrColor: 'Colour noise', deblock: 'JPEG clean-up', mottle: 'Mottling', halo: 'Halo reduction', impulse: 'Impulse noise', impulseWin: 'Impulse window', descreen: 'Descreen', moire: 'Moiré', stripes: 'Stripes', stripeDir: 'Stripe direction', deband: 'Gradient debanding',
@@ -1804,19 +1804,20 @@ function paramCurve(P) {
 }
 function buildLut(P, e) {
   const st = S.cur && S.cur.stats, dk = st ? clamp((st.p50 - 0.06) / 0.22, 0.2, 1) : 1;   // night: a faded look keeps its blacks, so it does not turn to grey mud
-  const key = JSON.stringify([P.curve, e.whites, e.blacks, P.look, dk, P.pcHi, P.pcLi, P.pcDa, P.pcSh, P.pcS1, P.pcS2, P.pcS3]);
+  const key = JSON.stringify([P.curve, e.whites, e.blacks, e.fade, P.look, dk, P.pcHi, P.pcLi, P.pcDa, P.pcSh, P.pcS1, P.pcS2, P.pcS3]);
   const pc = paramCurve(P);
   if (key === lutKey) return null; lutKey = key;
   const fm = splineEval(P.curve.rgb), fc = [splineEval(P.curve.r), splineEval(P.curve.g), splineEval(P.curve.b)];
-  const wh = e.whites / 100, bl = e.blacks / 100, L = e._look;
+  const wh = e.whites / 100, bl = e.blacks / 100, fd = (e.fade || 0) / 100, L = e._look;
   const one = [[0, 0], [1, 1]];
   const lm = splineEval(L.cm || one), lm0 = Math.max(0, splineEval(L.cm || one)(0)), lc = [splineEval(L.cr || one), splineEval(L.cg || one), splineEval(L.cb || one)];
   for (let i = 0; i < LUT_N; i++) {
     const x = i / (LUT_N - 1);
     let y = x + 0.25 * wh * x * x + 0.25 * bl * (1 - x) * (1 - x);
     y = fm(clamp(pc(clamp(y, 0, 1)), 0, 1));
+    const fy = c => fd ? 0.22 * fd + c * (1 - 0.22 * fd - 0.04 * fd) : c;   // Fade: lifts the blacks and softens the whites, like faded film
     const ly = lm(x) - lm0 * (1 - dk) * (1 - x) * (1 - x);
-    for (let c = 0; c < 3; c++) { lutBuf[i * 4 + c] = clamp(fc[c](clamp(y, 0, 1)), 0, 1); lutBuf[(LUT_N + i) * 4 + c] = clamp(lc[c](clamp(ly, 0, 1)), 0, 1); }
+    for (let c = 0; c < 3; c++) { lutBuf[i * 4 + c] = clamp(fy(fc[c](clamp(y, 0, 1))), 0, 1); lutBuf[(LUT_N + i) * 4 + c] = clamp(lc[c](clamp(ly, 0, 1)), 0, 1); }
     lutBuf[i * 4 + 3] = 1; lutBuf[(LUT_N + i) * 4 + 3] = 1;
   }
   return lutBuf;
@@ -3322,7 +3323,7 @@ function freeTone(img) { if (img && img.tmo) { if (GL && img.tmo.out !== img.tmo
 const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
 // true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
 // at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
-const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
+const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
   'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
 function devIdentity(p, e) {
   return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && !(p.layers || []).some(l => l.on) && p.hsl.every(b => !b[0] && !b[1] && !b[2])
@@ -4098,7 +4099,7 @@ function libAlbumDialog(list) {
 }
 // what Sync can carry, grouped the way a photographer thinks about it
 const SYNC_GROUPS = [
-  ['light', 'Light', ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks']],
+  ['light', 'Light', ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade']],
   ['hdr', 'HDR look', ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor']],
   ['wb', 'White balance', ['temp', 'tint']],
   ['color', 'Colour', ['vibrance', 'saturation', 'hsl']],
@@ -5005,8 +5006,8 @@ syncers.push(syncModDots);
 
 // ---- Light / Colour / Detail / Effects ------------------------------------------------------
 function buildDevelop() {
-  let b = section('light', 'Light', { home: 'r:develop', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'], reset: () => resetKeys(SEC.light.keys, 'Light') });
-  ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'].forEach(k => b.appendChild(pslider(k)));
+  let b = section('light', 'Light', { home: 'r:develop', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'], reset: () => resetKeys(SEC.light.keys, 'Light') });
+  ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'].forEach(k => b.appendChild(pslider(k)));
 
   // HDR look: one photo with blown highlights and blocked shadows, tone-mapped with the fast local Laplacian filter
   b = section('hdr', 'HDR look', { home: 'r:develop', short: 'HDR', glOnly: true, shut: true, keys: HDR_KEYS.slice(), reset: () => resetKeys(SEC.hdr.keys, 'HDR look') });
@@ -5631,11 +5632,11 @@ function lookName(name, sub) { const n = $('#lookname'); if (!name) { n.classLis
 // ---- Simple tools -------------------------------------------------------------------------------
 const STOOLS = [['looks', 'Looks', 'looks'], ['light', 'Light', 'sun'], ['color', 'Colour', 'drop2'], ['fx', 'Effects', 'fx'], ['crop', 'Crop', 'crop'], ['frame', 'Frame', 'frame']];
 const SCTL = {
-  light: [['exposure', 'sun'], ['contrast', 'contrast'], ['highlights', 'hi'], ['shadows', 'lo'], ['whites', 'whites'], ['blacks', 'blacks']],
+  light: [['exposure', 'sun'], ['contrast', 'contrast'], ['highlights', 'hi'], ['shadows', 'lo'], ['whites', 'whites'], ['blacks', 'blacks'], ['fade', 'blacks']],
   color: [['temp', 'temp'], ['tint', 'tint'], ['vibrance', 'vib'], ['saturation', 'sat']],
   fx: [['grain', 'grain'], ['dust', 'dust'], ['leak', 'leak'], ['tilt', 'blur'], ['halation', 'halo'], ['glow', 'glow'], ['diffuse', 'soft'], ['vignette', 'vig'], ['scratches', 'dust'], ['motion', 'blur'], ['ca', 'fringe']]
 };
-const STOOL_KEYS = { light: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks'], color: ['temp', 'tint', 'vibrance', 'saturation', 'hsl'], fx: ['grain', 'dust', 'scratches', 'leak', 'tilt', 'motion', 'halation', 'glow', 'diffuse', 'vignette', 'ca', 'bloom'], crop: ['geo'], frame: ['frame', 'text'], looks: ['look'] };
+const STOOL_KEYS = { light: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'], color: ['temp', 'tint', 'vibrance', 'saturation', 'hsl'], fx: ['grain', 'dust', 'scratches', 'leak', 'tilt', 'motion', 'halation', 'glow', 'diffuse', 'vignette', 'ca', 'bloom'], crop: ['geo'], frame: ['frame', 'text'], looks: ['look'] };
 S.stool = 'looks'; S.sctl = { light: 'exposure', color: 'temp', fx: 'grain' }; S.targetMode = 'lum'; S.paint = { mode: 'light', size: 10, flow: 55 }; S.colorTouch = 'hs';
 const PANES = {};
 function buildSimple() {
@@ -8507,7 +8508,7 @@ function stateForClaude() {
     layers: P.layers.map((L, i) => { const h = layerMaskHead(L); return Object.assign({ index: i, kind: L.kind || 'image', name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: P.masks[h].type, index: h, invert: P.masks[h].invert } : null }, vecState(L)); }),
     rendered_result: renderedStats() };
 }
-const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, fade (0..100, lifts the blacks and softens the whites like faded film), temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 // a text or shape layer's drawing as the agent tools name it (sizes in the photo's 0..1 coordinates where they can be)
 function vecState(L) {
@@ -9921,7 +9922,7 @@ CMD_EXTRA.push(() => {
 // numbers; without Claude a small phrase reader handles the simple cases. The plan is shown, per photo, before and
 // after; nothing changes until Apply, and the whole batch is one undo.
 const BATCH_MAX = 40, BATCH_OPS = ['adjust', 'set', 'look', 'match', 'auto', 'rate', 'flag', 'album', 'export'];
-const BATCH_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'vignette', 'grain', 'lookAmt', 'lookMood', 'sharpen', 'nr'];
+const BATCH_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'vignette', 'grain', 'lookAmt', 'lookMood', 'sharpen', 'nr'];
 const LIBU = [];   // the library's own undo: one entry per applied batch
 function batchScope() { const a = LV.selecting && LV.sel.size ? libFiltered().filter(i => LV.sel.has(i)) : libFiltered(); return a.slice(0, BATCH_MAX); }
 async function batchMeta(list) {
