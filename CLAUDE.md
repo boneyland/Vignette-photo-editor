@@ -1,5 +1,7 @@
 @AGENTS.md
 
+## Project instructions
+
 - When working in the repo on my machine, each Project thread or Claude Code session creates its own git worktree and branch for its changes instead of editing the main working tree directly.
 
 - Please rename the branch to something meaningful, such as fix/<topic>
@@ -12,3 +14,10 @@
 <!-- claude-projects-attribution: {"github_login":"boneyland"} -->
 _Requested by **boneyland** · [project thread](https://claude.ai/code/project/chan_01B2XgWtiXqJg3wNAkE4AZqt?thread=cmsg_01B2XgWtiXqJg3wNAkE4AZqtHzb28C5oMxvgv2Xt1gpTAW)_
 ```
+
+## Playwright in cloud sessions
+
+- Browsers are preinstalled in /opt/pw-browsers (Chromium and Firefox) and PLAYWRIGHT_BROWSERS_PATH already points there. Don't run `npm run browsers` or `playwright install`.
+- Use the repo's Playwright (package.json pins 1.66.0), not the global one: only it matches the installed Firefox build. Run `npm install` first, then use the npm test scripts, or put scratch scripts inside the repo (for example tests/tmp-*.mjs) so `require('playwright')` resolves to node_modules.
+- Test in both Chromium and Firefox. If a browser "isn't available", check which Playwright was loaded before reporting it missing.
+- No GPU: Firefox WebGL2 needs `HEADED=1 xvfb-run -a`, or SOFTWARE_GL=1 as CI does.
