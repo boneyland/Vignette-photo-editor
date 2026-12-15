@@ -195,6 +195,15 @@ async function runSuite(name) {
     x = await call('set_adjustments', { values: { exposure: 0.6, temp: 20, shadows: 25 }, why: 'Brighter and warmer.' });
     check('set_adjustments', !x.r.isError && /applied/.test(x.t), x.t.slice(0, 160));
 
+    { // Fade lifts the blacks and softens the whites; undo restores the frame; export carries it
+      const ext = () => page.evaluate(async () => { const bl = await window.__vignetteAgent.preview(512), bm = await createImageBitmap(bl), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+        const d = g.getImageData(0, 0, bm.width, bm.height).data; let lo = 255, hi = 0; for (let i = 0; i < d.length; i += 4) { const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; if (l < lo) lo = l; if (l > hi) hi = l; } return { lo, hi }; });
+      const f0 = await ext(); x = await call('set_adjustments', { values: { fade: 60 } }); const f1 = await ext();
+      check('set_adjustments accepts fade and lifts the blacks', !x.r.isError && /"fade":60/.test(x.t) && f1.lo >= f0.lo + 20 && f1.hi < f0.hi, JSON.stringify({ f0, f1 }));
+      await page.evaluate(() => window.__app.undo()); const f2 = await ext();
+      check('undo takes the fade off again', Math.abs(f2.lo - f0.lo) <= 1 && Math.abs(f2.hi - f0.hi) <= 1, JSON.stringify({ f0, f2 }));
+    }
+
     x = await call('add_mask', { type: 'linear', name: 'Top', from: [0.5, 0], to: [0.5, 0.5], adjustments: { exposure: -0.4, saturation: 15 } });
     check('add_mask', !x.r.isError, x.t.slice(0, 160));
 
