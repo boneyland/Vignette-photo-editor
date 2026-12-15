@@ -68,7 +68,7 @@ async function run(name) {
   try {
     await sleep(800); await client.connect(transport);
     browser = await launch(name);
-    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e)));
+    const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await page.goto(ORIGIN + (RELAY !== 9333 ? '/?relay=' + RELAY : '/'), { waitUntil: 'load' });
     let names = []; for (let i = 0; i < 60; i++) { names = (await client.listTools()).tools.map(t => t.name); if (names.includes('add_layer')) break; await sleep(500); }
     check('the relay lists add_layer and update_layer', names.includes('add_layer') && names.includes('update_layer'), names.join(','));
