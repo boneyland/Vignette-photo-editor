@@ -1,11 +1,13 @@
 // Offers Vignette's editing tools to AI agents, three ways:
-//  - served from this machine (localhost): over WebMCP (document.modelContext) and the local relay, for agents on this
+//  - served from this machine (localhost): over WebMCP (modelContext) and the local relay, for agents on this
 //    machine (Claude Code, Claude Desktop, Cursor...). Files come from and go to the folders that serve.mjs was given.
 //  - anywhere a hosted relay is known: over a WebSocket to relay/server.mjs, which remote agents (Claude on the web,
 //    desktop and mobile, Claude Code) reach as an MCP server. A deployment names its relay in relay.json (render.yaml
 //    writes it), and the tab then gets a private session of its own with no setup: an agent signs in with OAuth and
 //    the pairing code shown under More > Agent relay. A relay set by hand there (address and token) is used instead.
-//  - anywhere, in a browser with WebMCP built in: registered with document.modelContext for the browser's own agent.
+//  - anywhere, in a browser with WebMCP built in: registered with modelContext for the browser's own agent. Browsers
+//    disagree on where it lives (newer builds: document.modelContext; older ones, such as Opera with the WebMCP flag:
+//    navigator.modelContext), so the tools go on both, once each.
 // See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
 (() => {
   'use strict';
@@ -14,7 +16,11 @@
   const OFF_KEY = 'lumens.agentRelayOff';   // 'true': do not connect to the deployment's relay by itself
   const SESSION_KEY = 'lumens.relaySession';   // this browser's private session secret on the deployment's relay
   const readRelay = () => { try { const v = JSON.parse(localStorage.getItem(RELAY_KEY) || 'null'); return v && typeof v.url === 'string' && typeof v.token === 'string' && v.url.trim() && v.token.trim() ? { url: v.url.trim(), token: v.token.trim() } : null; } catch (e) { return null; } };
-  const NATIVE = !!document.modelContext;
+  // the browser's own WebMCP, looked up before the polyfill can add one: document.modelContext (current spec) and/or
+  // navigator.modelContext (earlier builds). Either one counts as built in.
+  const NATIVE_DOC = document.modelContext || null;
+  const NATIVE_NAV = (typeof navigator !== 'undefined' && navigator.modelContext) || null;
+  const NATIVE = !!(NATIVE_DOC || NATIVE_NAV);
   const here = document.currentScript && document.currentScript.src ? document.currentScript.src : location.href;
   const root = new URL('../', here);
   const params = new URLSearchParams(location.search);
@@ -178,13 +184,40 @@
   }
 
   // ---- WebMCP: the local relay (localhost) and browsers with WebMCP built in ----
+  // The polyfill (@mcp-b/global) puts a document.modelContext on the page that hands each tool to the browser's own
+  // document.modelContext when there is one, and offers it over MCP to extensions (Claude in Chrome) and the local
+  // relay. navigator.modelContext is a separate object in older builds, so the tools are registered there too, unless
+  // it is the object already given them.
   async function startWebMCP(tools) {
-    if (!document.modelContext) await load(new URL('lib/webmcp/global/index.iife.js', root).href);
-    const mc = document.modelContext;
-    if (!mc || typeof mc.registerTool !== 'function') { console.warn('[vignette-agent] WebMCP unavailable'); return; }
-    for (const t of tools) {
-      try { await mc.registerTool(t); } catch (e) { console.warn('[vignette-agent] could not register ' + t.name, e); }
+    if (!window.__vignetteWebMCP) {
+      try { await load(new URL('lib/webmcp/global/index.iife.js', root).href); }
+      catch (e) { if (!NATIVE) throw e; console.warn('[vignette-agent]', e.message); }   // the browser's own still works
+      window.__vignetteWebMCP = true;
     }
+    const doc = document.modelContext || null;
+    const done = new Set();
+    const register = async (mc, where) => {
+      if (!mc || done.has(mc)) return 0;
+      done.add(mc);
+      let n = 0;
+      if (typeof mc.registerTool === 'function') {
+        for (const t of tools) {
+          try { await mc.registerTool(t); n++; } catch (e) { console.warn('[vignette-agent] could not register ' + t.name + ' on ' + where, e); }
+        }
+      } else if (typeof mc.provideContext === 'function') {   // the earliest drafts: all tools at once
+        try { await mc.provideContext({ tools }); n = tools.length; } catch (e) { console.warn('[vignette-agent] could not provide the tools on ' + where, e); }
+      }
+      return n;
+    };
+    const onDoc = await register(doc, 'document.modelContext');
+    // the polyfill passes its tools on to the native document.modelContext, so that one is already served
+    if (doc && doc !== NATIVE_DOC && NATIVE_DOC) done.add(NATIVE_DOC);
+    const nav = navigator.modelContext || NATIVE_NAV;
+    const onNav = await register(nav, 'navigator.modelContext');
+    // no navigator.modelContext at all: show the same object there, for agents that only look on navigator
+    if (!nav && doc) { try { Object.defineProperty(navigator, 'modelContext', { value: doc, configurable: true, enumerable: true }); } catch (e) {} }
+    if (!onDoc && !onNav) console.warn('[vignette-agent] WebMCP unavailable');
+    window.__vignetteWebMCPInfo = { native: { document: !!NATIVE_DOC, navigator: !!NATIVE_NAV }, document: onDoc, navigator: onNav || (!nav && doc ? onDoc : 0) };
     if (!LOCAL) return;
     // the page side of @mcp-b/webmcp-local-relay: forwards the tools to agents on this machine
     const s = document.createElement('script');
