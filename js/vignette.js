@@ -3495,9 +3495,9 @@ function runThumbJob() {
   if (!GL) { const r = cpuRender(img, p, w, h, false); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } cv.getContext('2d').drawImage(r.after, 0, 0); return; }
   if (img === S.cur) syncMasks(img, p);
   renderWith(thumbPipe, img, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1 });
-  const px = E.readFinal(thumbPipe);
+  const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img, 'checks');
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+  const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
   cv.getContext('2d').putImageData(id, 0, 0);
   lutKey = ''; if (j.kind === 'look') lookThumbDone(j.look); else { inviteThumbs(); if (img === S.cur) refreshTemplateTiles(); }
 }
@@ -3738,9 +3738,9 @@ async function libCanvas(img, p, long) {
   if (GL) {
     let src = img.src;
     if (!src) { if (!img.lib.thumb0) return null; const b = await createImageBitmap(img.lib.thumb0); src = tmp = E.sourceFrom(b, b.width, b.height); b.close && b.close(); }
-    const proxy = { w: img.w, h: img.h, src, stats: img.stats };
+    const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : null };
     renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
-    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, false);
+    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, 'checks');
     cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
     if (tmp) E.freeTex(tmp.tex); lutKey = ''; invalidate(1);
   } else if (img.bitmap) { cv = cpuRender(img, p, w, h, false).after; }
@@ -4735,15 +4735,17 @@ async function splitAlpha(dec, long, o, may) {
 // give img the alpha of what decodeOriginal returned (or none)
 function setAlpha(img, dec) { freeAlpha(img); if (GL && dec && dec.alpha) img.alphaTex = E.alphaFrom(dec.alpha); }
 function freeAlpha(img) { if (img.alphaTex) { E.freeTex(img.alphaTex.tex); img.alphaTex = null; } }
-// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture: keep (PNG, WebP)
-// gives straight colours and the alpha, otherwise the picture over white
-function applyCov(px, pipe, img, keep) {
+// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
+// straight colours and the alpha (PNG, WebP), 'checks' puts the picture over grey checks as the view does (thumbnails,
+// Look previews), anything else over white
+function applyCov(px, pipe, img, mode) {
   if (!img.alphaTex) { for (let i = 3; i < px.length; i += 4) px[i] = 255; return px; }
-  const a = E.readCov(pipe);
+  const a = E.readCov(pipe), W = pipe.w, sq = Math.max(4, Math.round(Math.max(pipe.w, pipe.h) / 24));
   for (let i = 0, j = 0; j < a.length; i += 4, j++) {
     const v = a[j]; if (v === 255) { px[i + 3] = 255; continue; }
-    for (let c = 0; c < 3; c++) { const u = v ? Math.min(255, px[i + c] * 255 / v) : 0; px[i + c] = keep ? u : Math.round(u * v / 255 + 255 - v); }
-    px[i + 3] = keep ? v : 255;
+    const bg = mode === 'checks' ? ((Math.floor((j % W) / sq) + Math.floor(Math.floor(j / W) / sq)) % 2 ? 153 : 204) : 255;
+    for (let c = 0; c < 3; c++) { const u = v ? Math.min(255, px[i + c] * 255 / v) : 0; px[i + c] = mode === true ? u : Math.round((u * v + bg * (255 - v)) / 255); }
+    px[i + 3] = mode === true ? v : 255;
   }
   return px;
 }

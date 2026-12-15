@@ -87,6 +87,16 @@ async function run(name) {
     const grid = []; for (let k = 0; k < 24; k++) grid.push(at(0.01 + 0.002 * k * 2, 0.08));   // along a row in the transparent corner
     r = { mid: at(0.5, 0.5), lo: Math.min(...grid.map(p => p[0])), hi: Math.max(...grid.map(p => p[0])), grey: grid.every(p => Math.abs(p[0] - p[1]) < 6 && Math.abs(p[1] - p[2]) < 6), rect };
     check('the view shows the transparent part as grey checks', r.mid[0] > 200 && r.mid[1] < 60 && r.grey && r.lo > 120 && r.hi - r.lo > 20, JSON.stringify(r));
+    // thumbnails and Look previews show grey checks there too
+    r = await until(() => page.evaluate(() => {
+      const greyAt = (cv, u, v) => { if (!cv || !cv.width) return null; const d = cv.getContext('2d').getImageData(Math.round(u * (cv.width - 1)), Math.round(v * (cv.height - 1)), 1, 1).data; return [d[0], d[1], d[2]]; };
+      const row = cv => { const out = []; for (let k = 0; k < 20; k++) out.push(greyAt(cv, 0.01 + k * 0.01, 0.1)); return out; };
+      const ok = ps => ps.every(p => p && Math.abs(p[0] - p[1]) < 8 && Math.abs(p[1] - p[2]) < 8 && p[0] > 120) && Math.max(...ps.map(p => p[0])) - Math.min(...ps.map(p => p[0])) > 20;
+      const strip = window.__app.S.cur.thumb, look = document.querySelector('button.look[data-look] canvas');
+      const res = { strip: ok(row(strip)), look: ok(row(look)), stripMid: greyAt(strip, 0.5, 0.5), lookRow: row(look).slice(0, 4) };
+      return res.strip && res.look ? res : null; }), 30000) || await page.evaluate(() => 'timed out');
+    check('the filmstrip thumbnail and the Look previews show grey checks where it is transparent', r && r.strip && r.look && r.stripMid[0] > 200 && r.stripMid[1] < 60, JSON.stringify(r));
+
     // a transparent PNG keeps its alpha too
     r = await page.evaluate(async () => { const c = new OffscreenCanvas(200, 100), x = c.getContext('2d'); x.fillStyle = '#00f'; x.fillRect(0, 0, 100, 100);
       const a = window.__app; await a.openFiles([new File([await c.convertToBlob({ type: 'image/png' })], 'half.png', { type: 'image/png' })]); if (!(await window.__t.opened('half'))) return null;
