@@ -8713,6 +8713,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
       const x0 = one ? 0 : tx * T, y0 = one ? 0 : ty * T, tw = one ? w : Math.min(T, w - x0), th = one ? h : Math.min(T, h - y0);
       const rx = Math.max(0, x0 - M), ry = Math.max(0, y0 - M), rw = Math.min(w, x0 + tw + M) - rx, rh = Math.min(h, y0 + th + M) - ry;
       renderWith(pipe, srcImg, p, rw, rh, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0, tile: [rx / w, ry / h, rw / w, rh / h], longPx: long, layerTex: lt });
+      if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
       const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
       x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
       done++; if (onProgress) onProgress(done / (nx * ny));

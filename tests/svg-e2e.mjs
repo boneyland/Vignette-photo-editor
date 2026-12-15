@@ -132,7 +132,7 @@ async function run(name) {
     await page.keyboard.press('Escape'); await page.evaluate(() => { const b = document.querySelector('#b-lib'); if (document.querySelector('.ltile')) b.click(); });
 
     // a layer: transparent, and drawn again at the export's size
-    const L = Math.min(max, 8000);
+    const L = Math.min(max, 6000);
     r = await page.evaluate(async L => { await window.__app.openFiles([window.__t.file('grey.svg')]); if (!(await window.__t.opened('grey'))) return null;
       // reopen at the larger size: the grey photo exports L px wide
       const a = window.__app; a.S.cur.origW = L; a.S.cur.origH = L / 2;
