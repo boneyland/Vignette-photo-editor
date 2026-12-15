@@ -2534,7 +2534,10 @@ const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:
 const isPhone = () => phoneMQ.matches;
 const coarse = matchMedia('(pointer:coarse)').matches;
 const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
-let reduceMotion = REDUCE_MOTION0;   // an agent driving a hidden tab turns animations off (see __vignetteAgent)
+// instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
+// ?instant=1 in the address, the set_instant agent tool or the OS's reduced-motion setting; a hidden tab is instant while an agent works
+let instantMode = REDUCE_MOTION0 || /^(1|true|on|yes)?$/i.test(new URLSearchParams(location.search).get('instant') ?? 'no');
+let reduceMotion = instantMode;
 const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 const PROXY_MAX = coarse ? 1280 : 1680;
@@ -8967,7 +8970,7 @@ function showTools(tools) {
       cap(input && typeof input.why === 'string' && input.why ? input.why : TOOL_SAY[t.name] || 'Working');
       const i2 = Object.assign({}, input); delete i2.why; const r = await t.execute(i2, ctx);
       if ((mask || t.name === 'select_region') && S.sel >= 0) edgeGlow(S.sel, 700);   // the touched area glows, briefly
-      await wait(Math.max(0, 1250 - (performance.now() - t0))); return r;
+      if (!reduceMotion) await wait(Math.max(0, 1250 - (performance.now() - t0))); return r;
     } }); });
 }
 // ---- three versions --------------------------------------------------------------------
@@ -10207,7 +10210,9 @@ window.__vignetteAgent = {
   preview: long => renditionBlob(long),
   render: o => renderExport(o),
   ready: () => LIB.ready,
-  setInstant(on) { reduceMotion = !!on || REDUCE_MOTION0; },
+  setInstant(on) { reduceMotion = !!on || instantMode; },   // for one call (a hidden tab) or a test; off returns to the mode
+  // instant mode itself (?instant=1, the set_instant tool): stays until changed or the page reloads. The OS's reduced motion keeps it on
+  instantMode(on) { if (on != null) { instantMode = !!on || REDUCE_MOTION0; reduceMotion = instantMode; } return { instant: instantMode, reduced_motion_preference: REDUCE_MOTION0 }; },
   // the Before and After frames of the view as rendered (RGBA, w x h), for tests
   beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; },
   // the snapshot compared in the split (its frame as rendered) and the current frame, for tests
