@@ -26,7 +26,9 @@ const site = http.createServer((req, res) => {
 });
 
 async function launch(name) {
-  if (name === 'chromium') return chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
+  // channel 'chromium' (new headless, the full browser): the headless shell ignores --unsafely-treat-insecure-origin-as-secure,
+  // and the polyfill only installs itself in a secure context
+  if (name === 'chromium') return chromium.launch({ headless: !HEADED, ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
   return firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true, 'network.dns.localDomains': HOST, 'dom.securecontext.allowlist': HOST, 'network.proxy.allow_hijacking_localhost': false }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
 }
 
@@ -57,6 +59,7 @@ async function open(context, url, mode) {
   const page = await context.newPage();
   await page.addInitScript(fakes, mode);
   page.on('pageerror', e => console.log('[pageerror]', String(e)));
+  if (process.env.DEBUG) page.on('console', m => { if (/vignette-agent|WebModelContext|BrowserMcp/.test(m.text())) console.log('[console]', m.text().slice(0, 300)); });
   await page.goto(url + '/', { waitUntil: 'load' });
   await page.waitForFunction(() => window.__vignetteAgent && window.__vignetteAgent.current(), null, { timeout: 60000 });
   return page;
@@ -69,7 +72,7 @@ const counts = page => page.evaluate(() => {
     tools: window.__vignetteAgentTools || null, info: window.__vignetteWebMCPInfo || null,
     doc: f.doc ? tally(f.doc.calls) : null, nav: f.nav ? tally(f.nav.calls) : null,
     same: !!navigator.modelContext && navigator.modelContext === document.modelContext,
-    hasDoc: !!document.modelContext, hasNav: !!navigator.modelContext
+    hasDoc: !!document.modelContext, hasNav: !!navigator.modelContext, secure: isSecureContext
   };
 });
 const once = (m, tools) => !!m && !!tools && tools.length > 0 && tools.every(n => m[n] === 1) && Object.keys(m).length === tools.length;
@@ -90,7 +93,8 @@ async function runSuite(name) {
 
     page = await open(context, ORIGIN, 'navigator'); await settle(page); c = await counts(page);
     check('navigator.modelContext only (older Opera): the tools go there, once each', once(c.nav, c.tools), JSON.stringify(c.nav));
-    check('navigator.modelContext only: document.modelContext (the polyfill) has them too', c.hasDoc && c.info.document === c.tools.length, JSON.stringify(c.info));
+    if (c.secure) check('navigator.modelContext only: document.modelContext (the polyfill) has them too', c.hasDoc && c.info.document === c.tools.length, JSON.stringify(c.info));
+    else check('the page is a secure context (needed to check the polyfill)', false, 'the browser ignored --unsafely-treat-insecure-origin-as-secure');
     await page.close();
 
     page = await open(context, ORIGIN, 'navigator-provide'); await settle(page); c = await counts(page);
