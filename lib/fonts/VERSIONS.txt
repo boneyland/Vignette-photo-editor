@@ -1,0 +1,3 @@
+Inter, Playfair Display, Caveat, Courier Prime and Archivo (latin and latin-ext subsets), SIL Open Font License 1.1.
+Fetched from Google Fonts (fonts.googleapis.com/css2 and fonts.gstatic.com) so the editor needs no network for type.
+Inter is one variable file for weights 400 to 600.

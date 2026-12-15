@@ -104,6 +104,9 @@ jobs:
       - name: Hosted relay (static site paired over OAuth and relay.json)
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/relay-e2e.mjs ${{ matrix.browser }}
+      - name: Installable and offline (PWA)
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/pwa-e2e.mjs ${{ matrix.browser }}
       - name: WebMCP on document and navigator modelContext
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/webmcp-native-e2e.mjs ${{ matrix.browser }}
