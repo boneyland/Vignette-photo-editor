@@ -238,7 +238,7 @@
       const r = await fetch(new URL('relay.json', root), { cache: 'no-cache' });
       const j = r.ok ? await r.json() : null;
       autoUrl = j && typeof j.url === 'string' && /^https?:\/\//.test(j.url.trim()) ? j.url.trim() : '';
-    } catch (e) { autoUrl = ''; }
+    } catch (e) { R.auto = ''; return ''; }   // offline or the host is not answering: not known yet, ask again at the next connect (the 'online' event triggers one)
     R.auto = autoUrl; return autoUrl;
   }
   const autoOff = () => { try { return localStorage.getItem(OFF_KEY) === 'true'; } catch (e) { return false; } };
@@ -282,6 +282,8 @@
     let url; try { url = socketUrl(cfg.url); } catch (e) { return setState('error', e.message); }
     R.url = url;
     { const h = new URL(url); h.protocol = h.protocol === 'ws:' ? 'http:' : 'https:'; h.pathname = '/mcp'; R.mcpUrl = h.href; }
+    // offline: wait for the 'online' event instead of retrying a socket that cannot open (a relay on this machine needs no network)
+    if (navigator.onLine === false && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(url).hostname)) return setState('waiting', 'You are offline. The agent relay reconnects when you are back online.');
     let tools; try { tools = await getTools(); } catch (e) { return setState('error', e.message); }
     if (gen !== R.gen) return;
     const desc = tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations }));
@@ -317,7 +319,10 @@
     };
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && R.state === 'waiting') connect(); });
-  window.addEventListener('online', () => { if (R.state === 'waiting') connect(); });
+  window.addEventListener('online', () => {
+    if (R.state === 'waiting') connect();
+    else if (R.state === 'off' && autoUrl === null) start().catch(e => console.warn('[vignette-agent]', e));   // loaded offline: relay.json was out of reach
+  });
   // for the Agent relay dialog: apply() after saving or clearing the settings
   window.__vignetteRelay = {
     status: relayStatus, apply: () => connect(), disconnect: () => disconnect('off'), saved: readRelay,

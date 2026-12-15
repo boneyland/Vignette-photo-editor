@@ -10424,11 +10424,13 @@ function openMenu() {
   }
   it('sound', SFX.on ? 'Sound off' : 'Sound on', () => setSound(!SFX.on));
   it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
-  it('link', 'Share the recipe', openShare); if (window.__vignetteRelay) it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); it('info', 'About', openAbout);
+  it('link', 'Share the recipe', openShare); if (window.__vignetteRelay) it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); if (window.__pwa && window.__pwa.canInstall()) it('export', 'Install app', () => window.__pwa.install(), 'm-install'); it('info', 'About', openAbout);
   appEl.appendChild(m);
 }
 function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }
 function boot() {
+  window.addEventListener('offline', () => toast('You are offline. Editing keeps working; the agent relay is paused.', 3600));
+  window.addEventListener('online', () => toast('Back online'));
   setTheme(store.get('theme', 'dark'));
   buildLeft(); buildDevelop(); buildMasks(); buildLayers(); buildGeo(); buildFrameSection(); buildTabs(); buildSimple(); wire();
   setMode(store.get('mode', isPhone() ? 'simple' : 'pro'), true);

@@ -24,6 +24,7 @@
     "test:library-select": "node tests/library-select-e2e.mjs",
     "test:photo-info": "node tests/photo-info-e2e.mjs",
     "test:svg": "node tests/svg-e2e.mjs",
+    "test:pwa": "node tests/pwa-e2e.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
     "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
