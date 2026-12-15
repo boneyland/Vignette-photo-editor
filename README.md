@@ -17,6 +17,7 @@ A photo editor that runs in the browser. No build step, no framework, no install
 - **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos. When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files. In Chromium you can also link a local folder.
 - **RAW**: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF and more, decoded in the browser by the vendored `lib/flashraw` (WebAssembly).
 - **TIFF and HEIF/HEIC**: TIFF (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey, palette or CMYK; stripped or tiled) is decoded by the vendored `lib/utif`, and a 16-bit TIFF is edited in float, keeping its precision. HEIF/HEIC opens natively where the browser can (Safari) and otherwise through the vendored `lib/libheif` (WebAssembly, about 1.5 MB, fetched only when a HEIC is opened). Both decode in a worker. Colour profiles are converted to sRGB on load: matrix/TRC ICC profiles in TIFF and HEIF (Adobe RGB, ProPhoto, Display P3, grey gamma and the like) and HEIF's nclx descriptions. Profiles built on lookup tables, CMYK profiles and HDR (PQ, HLG) curves are not converted, so such pixels are taken as sRGB. Not supported: floating-point, BigTIFF and JPEG-compressed TIFFs.
+- **SVG**: opened as a photo at a size you choose (its long edge; 4000 px by default), or added as a layer that keeps its transparency for logos and watermarks. The browser draws it, so scripts and outside images or fonts in the file are ignored. A layer is drawn again at the export's size, so its edges stay sharp.
 - **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
 - **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
 - **Claude**: when the page runs where Claude is available (as a claude.ai artifact), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
@@ -62,6 +63,7 @@ npm test             # end-to-end in headless Chromium, then Firefox
 - `test:superres` checks super-resolution without a browser on a synthetic burst with detail past one frame's resolution: alignment, closeness to the true scene against one frame enlarged and against the stack, moiré, ghosts, the TIFF. `test:superres-e2e` checks in the browser that the WebGL2 merge matches the JavaScript one, and runs it through the agent tool and the Library.
 - `test:library` checks the Library picks up added and removed photos.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
+- `test:svg` opens SVG files (the size dialog, default sizes, the photos folder) and checks that an SVG layer stays transparent and sharp in a large export.
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser instead.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
 
