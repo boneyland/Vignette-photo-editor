@@ -1,4 +1,5 @@
-// SVG: opened from the file picker at the size asked for (and not at all when that dialog is closed), at its default size
+// SVG: opened from the file picker at the size asked for (and not at all when that dialog is closed), transparent where it is
+// (grey checks in the view, alpha in PNG exports, white in JPEG), at its default size
 // otherwise (from width/height in any unit, or the viewBox), known by its bytes, listed by the Library's photos folder,
 // and added as a layer that keeps its transparency and is drawn again at the export's size, so its edges stay sharp.
 // usage: node tests/svg-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
@@ -6,6 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
@@ -28,6 +30,18 @@ const SVGS = {
   // black left of x = 10.37 of 20, transparent to the right of it
   'edge.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="10.37" height="10" fill="#000"/></svg>',
 };
+function unpng(buf) {   // 8-bit RGB or RGBA, not interlaced: returns RGB
+  let o = 8, w = 0, h = 0, ch = 3; const idat = [];
+  while (o < buf.length) { const n = buf.readUInt32BE(o), t = buf.toString('ascii', o + 4, o + 8), d = buf.subarray(o + 8, o + 8 + n); o += 12 + n;
+    if (t === 'IHDR') { w = d.readUInt32BE(0); h = d.readUInt32BE(4); ch = d[9] === 6 ? 4 : 3; if (d[8] !== 8 || d[12]) throw new Error('unsupported PNG'); } else if (t === 'IDAT') idat.push(d); else if (t === 'IEND') break; }
+  const raw = zlib.inflateSync(Buffer.concat(idat)), bpl = w * ch, px = Buffer.alloc(h * bpl), out = new Uint8Array(w * h * 3);
+  for (let y = 0; y < h; y++) { const f = raw[y * (bpl + 1)], s = raw.subarray(y * (bpl + 1) + 1, (y + 1) * (bpl + 1)), r = px.subarray(y * bpl, (y + 1) * bpl), p = y ? px.subarray((y - 1) * bpl, y * bpl) : null;
+    for (let i = 0; i < bpl; i++) { const a = i >= ch ? r[i - ch] : 0, b = p ? p[i] : 0, c = p && i >= ch ? p[i - ch] : 0; let v = s[i];
+      if (f === 1) v += a; else if (f === 2) v += b; else if (f === 3) v += (a + b) >> 1; else if (f === 4) { const q = a + b - c, pa = Math.abs(q - a), pb = Math.abs(q - b), pc = Math.abs(q - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c; }
+      r[i] = v & 255; } }
+  for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) out[i * 3 + c] = px[i * ch + c];
+  return { w, h, px: out };
+}
 const pick = (name, text) => ({ name, mimeType: 'image/svg+xml', buffer: Buffer.from(text) });
 
 async function run(name) {
@@ -59,8 +73,26 @@ async function run(name) {
     await page.fill('#svg-long', '1200'); await page.click('#svg-go');
     let r = await page.evaluate(async () => (await window.__t.opened('logo')) && window.__t.cur());
     check('it opens at the size chosen', r && r.origW === 1200 && r.origH === 600 && r.w === 1200, JSON.stringify(r));
-    r = await page.evaluate(() => ({ mid: window.__t.rgb(0.5, 0.5), corner: window.__t.rgb(0.05, 0.05) }));
-    check('it is drawn on white, with its shapes where they belong', r.mid[0] > 230 && r.mid[1] < 25 && r.mid[2] < 25 && r.corner.every(v => v > 240), JSON.stringify(r));
+    r = await page.evaluate(async () => {
+      const a = window.__app, I = a.S.cur, px = (e, x, y) => { const c = e.canvas, d = c.getContext('2d').getImageData(Math.round(x * (c.width - 1)), Math.round(y * (c.height - 1)), 1, 1).data; return [...d]; };
+      const png = await a.renderExport({ fmt: 'png', keepCanvas: true }), jpg = await a.renderExport({ fmt: 'jpg', keepCanvas: true });
+      // the view: grey checks where it is transparent
+      await a.idle(); const cv = document.querySelector('#view canvas, canvas#gl, canvas'); 
+      return { alpha: !!I.alphaTex, pngMid: px(png, 0.5, 0.5), pngCorner: px(png, 0.05, 0.05), jpgCorner: px(jpg, 0.05, 0.05), jpgMid: px(jpg, 0.5, 0.5) };
+    });
+    check('it keeps its transparency: PNG exports keep the alpha, JPEG puts it on white', r.alpha && r.pngMid[0] > 230 && r.pngMid[1] < 25 && r.pngMid[3] === 255 && r.pngCorner[3] === 0 && r.jpgCorner.slice(0, 3).every(v => v > 240) && r.jpgMid[0] > 230 && r.jpgMid[1] < 25, JSON.stringify(r));
+    await page.evaluate(() => window.__app.idle());
+    const rect = await page.evaluate(() => { const v = document.querySelector('#view').getBoundingClientRect(), r = window.__app.viewRect(); return { x: v.left + r[0], y: v.top + r[1], w: r[2], h: r[3] }; });
+    const sh = unpng(await page.screenshot()), at = (u, v) => { const x = Math.round(rect.x + u * rect.w), y = Math.round(rect.y + v * rect.h), i = (y * sh.w + x) * 3; return [...sh.px.subarray(i, i + 3)]; };
+    const grid = []; for (let k = 0; k < 24; k++) grid.push(at(0.01 + 0.002 * k * 2, 0.08));   // along a row in the transparent corner
+    r = { mid: at(0.5, 0.5), lo: Math.min(...grid.map(p => p[0])), hi: Math.max(...grid.map(p => p[0])), grey: grid.every(p => Math.abs(p[0] - p[1]) < 6 && Math.abs(p[1] - p[2]) < 6), rect };
+    check('the view shows the transparent part as grey checks', r.mid[0] > 200 && r.mid[1] < 60 && r.grey && r.lo > 120 && r.hi - r.lo > 20, JSON.stringify(r));
+    // a transparent PNG keeps its alpha too
+    r = await page.evaluate(async () => { const c = new OffscreenCanvas(200, 100), x = c.getContext('2d'); x.fillStyle = '#00f'; x.fillRect(0, 0, 100, 100);
+      const a = window.__app; await a.openFiles([new File([await c.convertToBlob({ type: 'image/png' })], 'half.png', { type: 'image/png' })]); if (!(await window.__t.opened('half'))) return null;
+      const e = await a.renderExport({ fmt: 'png', keepCanvas: true }), d = e.canvas.getContext('2d'), L = [...d.getImageData(50, 50, 1, 1).data], R = [...d.getImageData(150, 50, 1, 1).data]; return { L, R }; });
+    check('a transparent PNG keeps its alpha as well', r && r.L[2] > 240 && r.L[3] === 255 && r.R[3] === 0, JSON.stringify(r));
+    await page.evaluate(() => window.__app.selectImage(window.__app.S.imgs.findIndex(i => i.name === 'logo')));
 
     // closing the dialog opens nothing
     await page.setInputFiles('#file', pick('other.svg', LOGO));

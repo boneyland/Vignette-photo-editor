@@ -41,7 +41,7 @@ layout(location=0) in vec2 aPos; out vec2 vUv;
 void main(){vec2 q=aPos*.5+.5;vUv=vec2(q.x,1.-q.y);gl_Position=vec4(aPos,0.,1.);}`;
 
 const FS_GEOM = `
-uniform sampler2D uSrc; uniform mat3 uH; uniform float uCA; uniform vec4 uTile; uniform vec4 uLens; uniform float uOutAsp;
+uniform sampler2D uSrc,uAlpha; uniform float uHasA; uniform mat3 uH; uniform float uCA; uniform vec4 uTile; uniform vec4 uLens; uniform float uOutAsp;
 uniform int uNS; uniform vec4 uSP[48],uSS[48]; uniform float uSA;
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 // heal spots: inside a spot the pixels come from a nearby patch, tone-matched, with a soft edge
@@ -68,7 +68,7 @@ void main(){
   c=defringe(c,s);
   if(uLens.y!=0.){ vec2 d=(s-.5)*2.; float r2=dot(d,d)*.5; c*=1.+uLens.y*(r2*.9+r2*r2*.6); }
   float inside=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.);
-  o=vec4(ST(c*inside),inside);
+  o=vec4(ST(c*inside),inside*(uHasA>.5?texture(uAlpha,s).r:1.));   // alpha: how much of the picture covers this pixel (a transparent original)
 }`;
 // edge-preserving denoise: joint bilateral on luma, wider chroma smoothing
 const FS_NR = `
@@ -663,6 +663,7 @@ void main(){
 const FS_VIEW = `
 uniform sampler2D uAfter,uBefore,uAfter2,uLeft; uniform float uSplit; uniform float uClip; uniform float uOverlay; uniform float uDim; uniform float uProof;
 uniform float uMixB; uniform vec4 uWipe; uniform float uAsp; uniform vec2 uDevIn; uniform float uShim; uniform vec3 uOvCol; uniform float uOvMode; uniform float uOvT;
+uniform sampler2D uCov; uniform float uHasA;
 void main(){
   vec2 uv=vUv; float dt=uDevIn.x;
   if(dt<1.){ float k=1.-dt; uv=.5+(uv-.5)*(1.-.012*k*k); }   // a slight settle of scale as the light comes up
@@ -691,6 +692,9 @@ void main(){
       if(oog&&mod(gl_FragCoord.x+gl_FragCoord.y,6.)<3.) c=vec3(.5);
     }
   }
+  if(uHasA>.5){   // a transparent picture over grey checks, as image editors show it; its colours are matted on black, so they are divided back out
+    float a=texture(uCov,uv).a; vec3 k=vec3(mod(floor(gl_FragCoord.x/8.)+floor(gl_FragCoord.y/8.),2.)<1.?.8:.6);
+    c=mix(k,clamp(c/max(a,.004),0.,1.),a); }
   if(uShim>-1.){ float s=uv.x*.8+uv.y*.45-uShim; float k=exp(-s*s/.024); c+=k*.2*(1.-c)*vec3(1.,.9,.74); }
   if(dt<1.){ float Y=dot(c,vec3(.2126,.7152,.0722)); float e=smoothstep(0.,1.,dt*1.5-(1.-Y)*.5);   // light comes up: highlights first, the shadows last
     c*=e*(1.+.18*(1.-e)*Y); }
@@ -715,6 +719,9 @@ void main(){ vec3 c=max(rawAt(ori(vUv)),0.); o=vec4(ST(vec3(bc(c.r),bc(c.g),bc(c
 const FS_SRCDELTA = `
 uniform sampler2D uSrc; uniform sampler2D uA; uniform sampler2D uB;
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy); o=vec4(ST(LD(texelFetch(uSrc,p,0).rgb)+texelFetch(uB,p,0).rgb-texelFetch(uA,p,0).rgb),1.); }`;
+const FS_COVA = `
+uniform sampler2D uT;
+void main(){ float a=texelFetch(uT,ivec2(gl_FragCoord.xy),0).a; o=vec4(a,a,a,1.); }`;
 const FS_COPY = `
 uniform sampler2D uT; uniform float uEnc;
 void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb)); o=vec4(c.rgb,1.); }`;
@@ -804,7 +811,7 @@ function Engine(canvas, force) {
     E.mode = E.float ? 'gl16' : 'gl8';
     cur = null;
     progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.deband = prog(FS_DEBAND); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
-    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
+    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.cova = prog(FS_COVA); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
     progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
     progs.llf0 = prog(FS_LLF_DOWN0); progs.llfd = prog(FS_LLF_DOWN); progs.llft = prog(FS_LLF_TOP); progs.llfc = prog(FS_LLF_COLLAPSE); progs.llfo = prog(FS_LLF_OUT);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
@@ -1087,7 +1094,7 @@ function Engine(canvas, force) {
     const long = Math.max(w, h);
     if (stage <= 0) p.hdr = !!(src && src.hdr); if (share) p.hdr = !!share.hdr;
     if (stage <= 0) {
-      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
+      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); U.t('uAlpha', 5, (u.alphaTex || src).tex); U.f('uHasA', u.alphaTex ? 1 : 0); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
       U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
       // Before: the same framing of the untouched photo, without the source clean-ups (salt and pepper, stripes, JPEG
       // artefacts, halos) and pixel corrections (heal, fringing, lens vignetting and defringe) the edit made
@@ -1101,6 +1108,7 @@ function Engine(canvas, force) {
       if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
       // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
       const g0 = u.layers && u.layers.length && !share ? window.VignetteLayers.passes(E, p, u, p.L0, MAXM) : p.L0;
+      p.cov = g0;   // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
         if (!p.L1) p.L1 = target(w, h, 'f');
@@ -1190,6 +1198,14 @@ function Engine(canvas, force) {
   E.readBefore = function (p) {
     if (!p.bfin) return null; bind(p.bfin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
   };
+  // the coverage of the finished frame (see p.cov), one byte a pixel, rows as readFinal gives them
+  E.readCov = function (p) {
+    const T = target(p.w, p.h, '8'); use(progs.cova); bind(T); U.t('uT', 0, (p.cov || p.L0).tex); draw();
+    const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); freeTarget(T);
+    const a = new Uint8Array(p.w * p.h); for (let i = 0; i < a.length; i++) a[i] = px[i * 4]; return a;
+  };
+  // a transparent original's alpha ({ data: one byte a pixel, w, h }) as a one-channel texture
+  E.alphaFrom = function (al) { return { tex: tex2d(al.w, al.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, al.data), w: al.w, h: al.h }; };
   E.readFinal = function (p) {
     bind(p.fin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
   };
@@ -1230,6 +1246,7 @@ function Engine(canvas, force) {
     U.f('uSplit', v.split); U.f('uClip', v.clip === true ? 3 : +v.clip || 0); U.f('uOverlay', v.overlay || 0); U.f('uProof', v.proof ? 1 : 0); U.f('uDim', v.dim == null ? 1 : v.dim);
     U.f('uMixB', b2 ? v.mixB : 0); U.v4('uWipe', v.wipe || [0, 0, 0, 0]); U.f('uAsp', p.w / p.h); U.v2('uDevIn', v.devIn == null ? 1 : v.devIn, 3.1); U.f('uShim', v.shim == null ? -9 : v.shim);
     U.v3('uOvCol', v.ovCol || [0.93, 0.16, 0.13]); U.f('uOvMode', v.ovMode || 0); U.f('uOvT', v.ovT || 0);
+    const cov = v.alpha && p.cov ? p.cov : null; U.t('uCov', 4, (cov || p.fin).tex); U.f('uHasA', cov ? 1 : 0);
     draw();
     // the develop passes read the same texture pixel for pixel: give it back its plain linear filtering
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
@@ -1853,7 +1870,7 @@ function buildUniforms(img, P, o) {
   const geo = P.geo;
   { let GM = geoMatrix(img, geo, o.full); if (o.tile) GM = m3mul(GM, [o.tile[2], 0, o.tile[0], 0, o.tile[3], o.tile[1], 0, 0, 1]); u.H = m3gl(GM); }
   const [ow, oh] = outSize(img, geo, o.full); u.fullW = ow; u.fullH = oh; u.scale = o.scale;
-  u.srcAspect = img.w / img.h;
+  u.srcAspect = img.w / img.h; u.alphaTex = GL && img.alphaTex || null;
   u.ca = e.ca / 100 * 0.014;
   u.nr = [e.nr / 100, e.nrColor / 100]; u.deband = (e.deband || 0) / 100; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
@@ -2670,7 +2687,7 @@ async function openFiles(files, o) {
       const img = makeImage({ name, kind: 'user', w, h, bitmap: src, origW: dec.size ? dec.size[0] : bmp.width, origH: dec.size ? dec.size[1] : bmp.height });
       if (dec.exif) img.exif = dec.exif; else if (/jpe?g$/i.test(f.type || '') || /\.jpe?g$/i.test(f.name || '')) { try { img.exif = readExif(await f.slice(0, 393216).arrayBuffer()); } catch (e) {} }
 
-      if (GL && !first) img.src = fsrc ? fsrc.src : E.sourceFrom(src, w, h);
+      if (GL && !first) { img.src = fsrc ? fsrc.src : E.sourceFrom(src, w, h); setAlpha(img, dec); }
       if (GL && !first) setProxy(img); else { const c = smallCanvas(src, w, h, 320), x = c.getContext('2d', { willReadFrequently: true }); img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); }
       img.hist = [{ label: 'Opened', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
       await libAdd(img, f);
@@ -2707,7 +2724,7 @@ function closeImage(img, quiet) {
     if (!quiet) renderStrip(); return;
   }
   if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex);
+  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
@@ -3400,7 +3417,7 @@ function drawView() {
   const ov = fxu.glow ? -fxu.glow : S.touchOv ? pulse : S.paintOv ? 0.45 : (S.overlay && showOverlayNow()) || S.flash ? 1 : 0, ovCol = S.touchOv ? [1, 0.97, 0.9] : S.paintOv ? (S.paint.mode === 'light' ? [1, 0.82, 0.5] : [0.4, 0.55, 1]) : null;
   const bk = fxu.breath || 1, rb = bk === 1 ? r : [r[0] - r[2] * (bk - 1) / 2, r[1] - r[3] * (bk - 1) / 2, r[2] * bk, r[3] * bk];
   const ovMode = !ovCol && ov > 0 && S.overlay ? ({ bw: 1, edge: 2 })[S.ovMode] || 0 : 0;
-  const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
+  const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, alpha: !!(S.cur && S.cur.alphaTex), nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
     mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, left: cs ? snapPipe : null, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
   const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
@@ -3672,12 +3689,12 @@ async function libLoad(img) {
     if (fsrc) { img.w = fsrc.w; img.h = fsrc.h; img.bitmap = bmp; img.src = fsrc.src; img.trans = null; setProxy(img); return true; }
     let w = bmp.width, h = bmp.height, src = bmp;
     if (Math.max(w, h) > SRC_MAX) { const k = SRC_MAX / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h)); }
-    img.w = w; img.h = h; img.bitmap = src; if (GL) img.src = E.sourceFrom(src, w, h); img.trans = null; setProxy(img); return true;
+    img.w = w; img.h = h; img.bitmap = src; if (GL) { img.src = E.sourceFrom(src, w, h); setAlpha(img, dec); } img.trans = null; setProxy(img); return true;
   } catch (e) { console.warn(e); toast('Could not decode ' + img.name); return false; }
 }
 function libUnload(img) {
   const i = S.imgs.indexOf(img); if (i >= 0) S.imgs.splice(i, 1);
-  freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
+  freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
   img.src = null; img.bitmap = null; img.proxy = null;
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
@@ -3723,7 +3740,7 @@ async function libCanvas(img, p, long) {
     if (!src) { if (!img.lib.thumb0) return null; const b = await createImageBitmap(img.lib.thumb0); src = tmp = E.sourceFrom(b, b.width, b.height); b.close && b.close(); }
     const proxy = { w: img.w, h: img.h, src, stats: img.stats };
     renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
-    const px = E.readFinal(thumbPipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, false);
     cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
     if (tmp) E.freeTex(tmp.tex); lutKey = ''; invalidate(1);
   } else if (img.bitmap) { cv = cpuRender(img, p, w, h, false).after; }
@@ -4687,12 +4704,48 @@ function sourceOfDecoded(dec, lim) {
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
 // TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
 async function decodeOriginal(file, long, o) {
-  if (await isSvgFile(file)) return decodeSvg(file, long, o);
+  if (await isSvgFile(file)) return splitAlpha(await decodeSvg(file, long, o), long, o);
   if (await isRawFile(file)) return decodeRaw(file, long, o);
   if (await isTiffFile(file)) return decodeFormat('tiff', file, long, o);
   let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) {
     try { bmp = await createImageBitmap(file); } catch (e2) { if (await isHeifFile(file)) return decodeFormat('heif', file, long, o); throw e2; } }
-  return { bmp, exif: null, preview: false };
+  return splitAlpha({ bmp, exif: null, preview: false }, long, o, await mayHaveAlpha(file));
+}
+// A transparent picture (PNG, WebP, GIF, AVIF, SVG) is edited as its colours matted on black, which is what the develop
+// passes expect, with its alpha beside it (dec.alpha: one byte a pixel, at the bitmap's size, which is then at most long).
+// The geometry pass carries the alpha, the view shows it over grey checks, and PNG and WebP exports keep it. Layers
+// (o.alpha) and thumbnails (o.thumb) keep the bitmap as it is.
+async function mayHaveAlpha(b) {
+  if (b.type && /^image\/(png|webp|gif|avif|svg)/.test(b.type) || b.name && /\.(png|webp|gif|avif|svg)$/i.test(b.name)) return true;
+  const u = await headBytes(b, 16), s = String.fromCharCode(...u);
+  return s.startsWith('\x89PNG') || s.startsWith('GIF8') || s.startsWith('RIFF') && s.slice(8, 12) === 'WEBP' || /^....ftypavi/.test(s);
+}
+async function splitAlpha(dec, long, o, may) {
+  if (o && (o.alpha || o.thumb) || may === false || !dec.bmp) return dec;
+  const b = dec.bmp, k = Math.min(1, long / Math.max(b.width, b.height)), w = Math.max(1, Math.round(b.width * k)), h = Math.max(1, Math.round(b.height * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h); let clear = true;
+  for (let i = 0; i < a.length; i++) { const v = d[i * 4 + 3]; a[i] = v; if (v < 255) clear = false; }
+  if (clear) { c.width = c.height = 0; return dec; }   // opaque after all
+  x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+  const bmp = await createImageBitmap(c); c.width = c.height = 0; if (b.close) b.close();
+  return Object.assign({}, dec, { bmp, alpha: { data: a, w, h } });
+}
+// give img the alpha of what decodeOriginal returned (or none)
+function setAlpha(img, dec) { freeAlpha(img); if (GL && dec && dec.alpha) img.alphaTex = E.alphaFrom(dec.alpha); }
+function freeAlpha(img) { if (img.alphaTex) { E.freeTex(img.alphaTex.tex); img.alphaTex = null; } }
+// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture: keep (PNG, WebP)
+// gives straight colours and the alpha, otherwise the picture over white
+function applyCov(px, pipe, img, keep) {
+  if (!img.alphaTex) { for (let i = 3; i < px.length; i += 4) px[i] = 255; return px; }
+  const a = E.readCov(pipe);
+  for (let i = 0, j = 0; j < a.length; i += 4, j++) {
+    const v = a[j]; if (v === 255) { px[i + 3] = 255; continue; }
+    for (let c = 0; c < 3; c++) { const u = v ? Math.min(255, px[i + c] * 255 / v) : 0; px[i + c] = keep ? u : Math.round(u * v / 255 + 255 - v); }
+    px[i + 3] = keep ? v : 255;
+  }
+  return px;
 }
 // ============================================================================
 // TIFF and HEIF/HEIC (with their colour profiles, see js/formats.js). TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,
@@ -4706,8 +4759,7 @@ const TIFF_RX = /\.tiff?$/i, HEIF_RX = /\.(heic|heif|hif)$/i;
 // A vector picture is drawn by the browser through an image element (which runs no scripts and fetches nothing, so an
 // SVG that links to outside images or fonts shows without them), at whatever size it is needed, so it stays sharp. It has
 // no pixels of its own: its size as a photo is SVG_LONG px on the long edge (or the size it names, if larger), or the
-// size chosen when it was opened (o.svgLong, which callers take from img.origW). o.alpha keeps it transparent (layers);
-// otherwise it is drawn on white.
+// size chosen when it was opened (o.svgLong, which callers take from img.origW). It keeps its transparency (splitAlpha).
 const SVG_RX = /\.svg$/i, SVG_LONG = 4000, SVG_UNITS = { '': 1, px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, ex: 8 };
 const svgMax = () => Math.min(E.maxTex || 4096, 8192);
 async function isSvgFile(b) {
@@ -4741,7 +4793,6 @@ async function decodeSvg(file, long, o) {
   try {
     const im = new Image(); im.src = url; await im.decode();
     const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
-    if (!o.alpha) { x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); }
     x.drawImage(im, 0, 0, w, h);
     const bmp = await createImageBitmap(c); c.width = c.height = 0;
     return { bmp, exif: null, preview: false, size, svg: true };
@@ -8634,16 +8685,18 @@ async function originalSource(img) {
   let w = bmp.width, h = bmp.height, src = bmp; const lim = E.maxTex || 4096;
   if (Math.max(w, h) > lim) { const k = lim / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h)); }
   const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close();
+  if (dec.alpha && img.alphaTex) t.alpha = E.alphaFrom(dec.alpha);   // a transparent original's alpha at the same size
   return t;
 }
 // render p at w x h through the full pipeline, in overlapping tiles; returns a 2-D canvas
-async function renderTiled(img, p, w, h, sharp, onProgress) {
+// keepAlpha: a transparent picture keeps its alpha (PNG, WebP); otherwise it is put on white
+async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
   if (!GL) return cpuRender(img, p, w, h, false).after;
   const [ow] = outSize(img, p.geo), long = Math.max(w, h);
   const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
   // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
-  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
+  const srcImg = big ? Object.assign({}, img, { src: big, alphaTex: big.alpha || img.alphaTex, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
   await impulseReady(srcImg, p); await layersReady(p);
   const sharpL = await svgLayersAt(img, p, s), lt = sharpL.size ? L => sharpL.get(L.src) || layerTex(L) : undefined;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
@@ -8658,12 +8711,12 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
       const x0 = one ? 0 : tx * T, y0 = one ? 0 : ty * T, tw = one ? w : Math.min(T, w - x0), th = one ? h : Math.min(T, h - y0);
       const rx = Math.max(0, x0 - M), ry = Math.max(0, y0 - M), rw = Math.min(w, x0 + tw + M) - rx, rh = Math.min(h, y0 + th + M) - ry;
       renderWith(pipe, srcImg, p, rw, rh, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0, tile: [rx / w, ry / h, rw / w, rh / h], longPx: long, layerTex: lt });
-      const px = E.readFinal(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+      const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
       x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); for (const t of sharpL.values()) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); for (const t of sharpL.values()) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); if (big.alpha) E.freeTex(big.alpha.tex); } lastPipeKey = ''; lutKey = ''; }
   return cv;
 }
 
@@ -8795,7 +8848,7 @@ async function renderExport(o) {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920, [fw, fh] = fullOutSize(img, P), s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
     w = Math.max(8, Math.round(fw * s)); h = Math.max(8, Math.round(fh * s)); }
   if (pair) { const lim = Math.min(E.maxTex || 4096, 4096) / Math.max(w, h); if (lim < 1) { w = Math.round(w * lim); h = Math.round(h * lim); } }
-  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress);
+  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920;
     if (P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
