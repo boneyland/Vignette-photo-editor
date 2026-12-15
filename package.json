@@ -26,6 +26,7 @@
     "test:svg": "node tests/svg-e2e.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
+    "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
     "relay:hosted": "node relay/server.mjs"
   },
   "devDependencies": {
