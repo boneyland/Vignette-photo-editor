@@ -5,7 +5,11 @@ services:
   - type: web
     runtime: static
     name: vignette-photo-editor
-    buildCommand: rm -rf public && mkdir public && cp -R index.html thumb.png css js agent lib samples public/
+    # relay.json names the relay, so every visitor's tab gets a private session on it with no setup
+    buildCommand: rm -rf public && mkdir public && cp -R index.html thumb.png css js agent lib samples public/ && if [ -n "$RELAY_URL" ]; then printf '{"url":"%s"}\n' "$RELAY_URL" > public/relay.json; fi
+    envVars:
+      - key: RELAY_URL       # the relay's public address; empty: tabs connect only to a relay set by hand
+        value: https://vignette-relay.onrender.com
     staticPublishPath: ./public
     # the same headers serve.mjs sends: cross-origin isolation lets the RAW decoder use threads
     headers:
@@ -33,7 +37,7 @@ services:
     # each pull request gets a temporary deployment, linked on the PR; a Blueprint without this turns them off
     previews:
       generation: automatic
-  # the relay: editor tab over wss://<host>/page, agents over https://<host>/mcp
+  # the relay: editor tabs over wss://<host>/page, agents over https://<host>/mcp (OAuth, or the token)
   - type: web
     runtime: node
     name: vignette-relay
@@ -47,5 +51,7 @@ services:
         value: "22"
       - key: RELAY_TOKEN       # the pairing secret: copy it from the service's Environment page
         generateValue: true
-      - key: ALLOWED_ORIGINS   # the static site's address, e.g. https://vignette.onrender.com (comma separated)
+      - key: ALLOWED_ORIGINS   # the static site's address, e.g. https://vignette-photo-editor.onrender.com (comma separated)
         sync: false
+      # optional: OAUTH_SECRET signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign
+      # every agent out. PUBLIC_URL overrides the address OAuth clients see (default: RENDER_EXTERNAL_URL).

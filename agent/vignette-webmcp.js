@@ -1,14 +1,18 @@
 // Offers Vignette's editing tools to AI agents, three ways:
 //  - served from this machine (localhost): over WebMCP (document.modelContext) and the local relay, for agents on this
 //    machine (Claude Code, Claude Desktop, Cursor...). Files come from and go to the folders that serve.mjs was given.
-//  - anywhere, once a hosted relay is set under More > Agent relay: over a WebSocket to relay/server.mjs, which remote
-//    agents (Claude on the web...) reach as an MCP server. The token pairs this tab with the relay.
+//  - anywhere a hosted relay is known: over a WebSocket to relay/server.mjs, which remote agents (Claude on the web,
+//    desktop and mobile, Claude Code) reach as an MCP server. A deployment names its relay in relay.json (render.yaml
+//    writes it), and the tab then gets a private session of its own with no setup: an agent signs in with OAuth and
+//    the pairing code shown under More > Agent relay. A relay set by hand there (address and token) is used instead.
 //  - anywhere, in a browser with WebMCP built in: registered with document.modelContext for the browser's own agent.
 // See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
 (() => {
   'use strict';
   const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   const RELAY_KEY = 'lumens.agentRelay';   // { url, token }, written by the Agent relay dialog in js/vignette.js
+  const OFF_KEY = 'lumens.agentRelayOff';   // 'true': do not connect to the deployment's relay by itself
+  const SESSION_KEY = 'lumens.relaySession';   // this browser's private session secret on the deployment's relay
   const readRelay = () => { try { const v = JSON.parse(localStorage.getItem(RELAY_KEY) || 'null'); return v && typeof v.url === 'string' && typeof v.token === 'string' && v.url.trim() && v.token.trim() ? { url: v.url.trim(), token: v.token.trim() } : null; } catch (e) { return null; } };
   const NATIVE = !!document.modelContext;
   const here = document.currentScript && document.currentScript.src ? document.currentScript.src : location.href;
@@ -182,17 +186,38 @@
     document.body.appendChild(s);
   }
 
-  // ---- the hosted relay (relay/server.mjs): one WebSocket, paired by token ----
-  // page -> relay: hello { token, tabId, title, url, tools }, tools/changed, result { callId, result }, ping
-  // relay -> page: hello/accepted, hello/rejected { message }, replaced, invoke { callId, toolName, args }, cancel, pong
-  const R = { ws: null, state: 'off', message: '', url: '', tries: 0, timer: 0, ping: 0, gen: 0 };
+  // ---- the hosted relay (relay/server.mjs): one WebSocket, a private session or paired by token ----
+  // page -> relay: hello { session | token, tabId, title, url, tools }, tools/changed, result { callId, result }, ping
+  // relay -> page: hello/accepted { session, code }, hello/rejected { message }, replaced, code { code } (a new pairing
+  //   code after one was used), authorized { client }, invoke { callId, toolName, args }, cancel, pong
+  const R = { ws: null, state: 'off', message: '', url: '', mcpUrl: '', code: '', mode: '', auto: '', tries: 0, timer: 0, ping: 0, gen: 0 };
+  // the deployment's relay, from relay.json next to the page ({ "url": "https://…" }); '' when there is none
+  let autoUrl = null;
+  async function findAuto() {
+    if (autoUrl !== null) return autoUrl;
+    try {
+      const r = await fetch(new URL('relay.json', root), { cache: 'no-cache' });
+      const j = r.ok ? await r.json() : null;
+      autoUrl = j && typeof j.url === 'string' && /^https?:\/\//.test(j.url.trim()) ? j.url.trim() : '';
+    } catch (e) { autoUrl = ''; }
+    R.auto = autoUrl; return autoUrl;
+  }
+  const autoOff = () => { try { return localStorage.getItem(OFF_KEY) === 'true'; } catch (e) { return false; } };
+  const newSecret = () => { const b = crypto.getRandomValues(new Uint8Array(32)); return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+  function sessionSecret(fresh) {
+    let v = ''; try { v = localStorage.getItem(SESSION_KEY) || ''; } catch (e) {}
+    if (fresh || !/^[\w-]{32,128}$/.test(v)) { v = newSecret(); try { localStorage.setItem(SESSION_KEY, v); } catch (e) {} }
+    return v;
+  }
+  // what to connect to: the relay set by hand, else the deployment's own (unless turned off)
+  const target = () => { const m = readRelay(); if (m) return { url: m.url, token: m.token }; return autoUrl && !autoOff() ? { url: autoUrl, session: sessionSecret() } : null; };
   const RETRY = [1000, 2000, 5000, 10000, 20000, 30000];
   const tabId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
-  const setState = (state, message) => {
+  const setState = (state, message, notice) => {
     R.state = state; R.message = message || '';
-    window.dispatchEvent(new CustomEvent('vignette-relay', { detail: relayStatus() }));
+    window.dispatchEvent(new CustomEvent('vignette-relay', { detail: { ...relayStatus(), notice } }));
   };
-  const relayStatus = () => ({ state: R.state, message: R.message, url: R.url });
+  const relayStatus = () => ({ state: R.state, message: R.message, url: R.url, mcpUrl: R.mcpUrl, code: R.state === 'connected' ? R.code : '', mode: R.mode, auto: R.auto || '', autoOff: autoOff(), manual: !!readRelay() });
   function socketUrl(u) {
     const x = new URL(/^[a-z]+:\/\//i.test(u) ? u : 'https://' + u);
     if (x.protocol === 'https:') x.protocol = 'wss:'; else if (x.protocol === 'http:') x.protocol = 'ws:';
@@ -209,10 +234,15 @@
   }
   async function connect() {
     disconnect('connecting');
-    const cfg = readRelay(), gen = R.gen;
+    const gen = R.gen;
+    await findAuto();
+    if (gen !== R.gen) return;
+    const cfg = target();
+    R.code = ''; R.mode = cfg ? (cfg.token ? 'owner' : 'private') : '';
     if (!cfg) return setState('off');
     let url; try { url = socketUrl(cfg.url); } catch (e) { return setState('error', e.message); }
     R.url = url;
+    { const h = new URL(url); h.protocol = h.protocol === 'ws:' ? 'http:' : 'https:'; h.pathname = '/mcp'; R.mcpUrl = h.href; }
     let tools; try { tools = await getTools(); } catch (e) { return setState('error', e.message); }
     if (gen !== R.gen) return;
     const desc = tools.map(t => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.annotations }));
@@ -221,13 +251,15 @@
     let stop = false;   // rejected or replaced: do not keep retrying
     const inflight = new Set(), cancelled = new Set();   // callIds running here, and those the relay has given up on
     const send = m => { try { if (ws.readyState === 1) ws.send(JSON.stringify(m)); } catch (e) {} };
-    ws.onopen = () => send({ type: 'hello', token: cfg.token, tabId, title: document.title, url: location.origin + location.pathname, tools: desc });
+    ws.onopen = () => send({ type: 'hello', ...(cfg.token ? { token: cfg.token } : { session: cfg.session }), tabId, title: document.title, url: location.origin + location.pathname, tools: desc });
     ws.onmessage = ev => {
       let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m || typeof m.type !== 'string' || R.ws !== ws) return;
-      if (m.type === 'hello/accepted') { R.tries = 0; setState('connected'); clearInterval(R.ping); R.ping = setInterval(() => send({ type: 'ping' }), 60000); return; }
+      if (m.type === 'hello/accepted') { R.tries = 0; R.code = typeof m.code === 'string' ? m.code : ''; setState('connected'); clearInterval(R.ping); R.ping = setInterval(() => send({ type: 'ping' }), 60000); return; }
       if (m.type === 'hello/rejected') { stop = true; setState('error', m.message || 'The relay refused the token.'); return; }
       if (m.type === 'replaced') { stop = true; setState('off', 'Another tab connected to the relay and took over.'); return; }
+      if (m.type === 'code' && typeof m.code === 'string') { R.code = m.code; setState(R.state, R.message); return; }
+      if (m.type === 'authorized') { setState(R.state, R.message, String(m.client || 'An agent').slice(0, 60) + ' can now use this editor.'); return; }
       if (m.type === 'cancel' && typeof m.callId === 'string') { if (inflight.has(m.callId)) cancelled.add(m.callId); return; }
       if (m.type === 'invoke' && typeof m.callId === 'string') {
         const t = tools.find(x => x.name === m.toolName), id = m.callId; inflight.add(id);
@@ -248,10 +280,16 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden && R.state === 'waiting') connect(); });
   window.addEventListener('online', () => { if (R.state === 'waiting') connect(); });
   // for the Agent relay dialog: apply() after saving or clearing the settings
-  window.__vignetteRelay = { status: relayStatus, apply: () => connect(), disconnect: () => disconnect('off'), saved: readRelay };
+  window.__vignetteRelay = {
+    status: relayStatus, apply: () => connect(), disconnect: () => disconnect('off'), saved: readRelay,
+    // the deployment's relay: on or off in this browser, and a new private session (agents signed in before lose it)
+    setAuto: on => { try { if (on) localStorage.removeItem(OFF_KEY); else localStorage.setItem(OFF_KEY, 'true'); } catch (e) {} return connect(); },
+    newSession: () => { sessionSecret(true); return connect(); }
+  };
 
   async function start() {
-    const relay = readRelay();
+    await findAuto();
+    const relay = target();
     if (!LOCAL && !NATIVE && !relay) return;   // nothing to offer the tools to
     const tools = await getTools();
     window.__vignetteAgentTools = tools.map(t => t.name);

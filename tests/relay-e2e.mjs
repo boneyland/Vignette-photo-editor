@@ -6,6 +6,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { chromium, firefox } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -101,7 +102,70 @@ async function runSuite(name, relay) {
     check('and the setting is gone', await page.evaluate(() => localStorage.getItem('lumens.agentRelay') === null));
   } catch (e) { check('suite ran', false, String(e && e.stack || e)); }
   if (client) await client.close().catch(() => {});
+  await autoSuite(browser).catch(e => check('auto suite ran', false, String(e && e.stack || e)));
   await browser.close();
+}
+
+// a deployment that names its relay (relay.json): each visitor's tab gets a private session with no setup, and an
+// agent signed in with OAuth and that tab's code drives that tab only
+async function autoSuite(browser) {
+  const R = `http://127.0.0.1:${RELAY_PORT}`, CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+  const open = async () => {
+    const context = await browser.newContext({ acceptDownloads: true });
+    await context.route('**/relay.json', r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'cross-origin-resource-policy': 'same-origin' }, body: JSON.stringify({ url: R }) }));
+    const page = await context.newPage();
+    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
+    page.on('pageerror', e => console.log('[pageerror]', String(e)));
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__vignetteRelay && window.__vignetteRelay.status().state === 'connected' && window.__vignetteRelay.status().code, null, { timeout: 60000 });
+    return { context, page };
+  };
+  const codeOf = async page => {
+    if (!(await page.$('#relay-code'))) { await page.click('#b-more'); await page.click('#m-relay'); }
+    await page.waitForFunction(() => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(document.querySelector('#relay-code').textContent), null, { timeout: 10000 });
+    return page.$eval('#relay-code', e => e.textContent);
+  };
+  // what Claude does: register, send the user to the consent page (where they type the code), exchange the code
+  async function signIn(code) {
+    const reg = await (await fetch(R + '/oauth/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ redirect_uris: [CALLBACK], client_name: 'Claude' }) })).json();
+    const v = crypto.randomBytes(32).toString('base64url'), c = crypto.createHash('sha256').update(v).digest('base64url');
+    const html = await (await fetch(R + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: CALLBACK, code_challenge: c, code_challenge_method: 'S256', state: 's' }))).text();
+    const request = /name="request" value="([^"]+)"/.exec(html)[1];
+    const res = await fetch(R + '/oauth/authorize', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ request, code, action: 'approve' }) });
+    const back = res.headers.get('location'); if (!back) return null;
+    const t = await (await fetch(R + '/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'authorization_code', code: new URL(back).searchParams.get('code'), redirect_uri: CALLBACK, client_id: reg.client_id, code_verifier: v }) })).json();
+    return t.access_token;
+  }
+  const A = await open(), B = await open();
+  let ca;
+  try {
+    check('auto: a tab connects to the deployment\'s relay by itself', true);
+    const codeA = await codeOf(A.page), codeB = await codeOf(B.page);
+    check('auto: the dialog shows a pairing code, different for each visitor', codeA !== codeB, codeA + ' ' + codeB);
+    check('auto: the dialog shows the address to add in Claude', await A.page.$eval('#relay-mcp-url', e => e.value) === R + '/mcp');
+    const tok = await signIn(codeA);
+    check('auto: OAuth with the tab\'s code gives a token', !!tok);
+    await A.page.waitForFunction(() => /can now use this editor/.test(document.querySelector('#toast').textContent), null, { timeout: 5000 }).catch(() => {});
+    check('auto: the tab says an agent connected', /can now use this editor/.test(await A.page.$eval('#toast', e => e.textContent)));
+    const newCode = await A.page.$eval('#relay-code', e => e.textContent);
+    check('auto: the dialog shows a fresh code after one is used', newCode !== codeA && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(newCode), newCode);
+    ca = new Client({ name: 'e2e-auto', version: '1' });
+    await ca.connect(new StreamableHTTPClientTransport(new URL(R + '/mcp'), { requestInit: { headers: { authorization: 'Bearer ' + tok } } }));
+    const r = await ca.callTool({ name: 'set_adjustments', arguments: { values: { exposure: 0.3 }, why: 'Brighter.' } });
+    check('auto: the signed-in agent edits its own tab', !r.isError && /applied/.test(text(r)), text(r).slice(0, 200));
+    const hist = p => p.evaluate(() => document.querySelector('#hist-list') ? document.querySelector('#hist-list').textContent : '');
+    check('auto: the edit lands in that tab only', /Claude/.test(await hist(A.page)) && !/Claude/.test(await hist(B.page)));
+    await A.page.click('#relay-new-session');
+    await A.page.waitForFunction(() => window.__vignetteRelay.status().state === 'connected', null, { timeout: 15000 });
+    const r2 = await ca.callTool({ name: 'get_photo_state', arguments: {} });
+    check('auto: Sign agents out cuts the agent off', r2.isError && /No Vignette tab/.test(text(r2)), text(r2).slice(0, 200));
+    await A.page.click('#relay-toggle');
+    await A.page.waitForFunction(() => window.__vignetteRelay.status().state === 'off', null, { timeout: 5000 }).catch(() => {});
+    check('auto: Turn off disconnects and is remembered', await A.page.evaluate(() => window.__vignetteRelay.status().state === 'off' && localStorage.getItem('lumens.agentRelayOff') === 'true'));
+  } finally {
+    if (ca) await ca.close().catch(() => {});
+    await A.context.close(); await B.context.close();
+  }
 }
 
 const relay = createRelay({ token: TOKEN });
