@@ -4,7 +4,7 @@ services:
   # the editor: plain files, no build step beyond copying the ones the page needs
   - type: web
     runtime: static
-    name: vignette
+    name: vignette-photo-editor
     buildCommand: rm -rf public && mkdir public && cp -R index.html thumb.png css js agent lib samples public/
     staticPublishPath: ./public
     # the same headers serve.mjs sends: cross-origin isolation lets the RAW decoder use threads
