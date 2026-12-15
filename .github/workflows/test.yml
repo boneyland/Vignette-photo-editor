@@ -80,6 +80,9 @@ jobs:
       - name: Image layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/layers-e2e.mjs ${{ matrix.browser }}
+      - name: Text and shape layers
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/vector-layers-e2e.mjs ${{ matrix.browser }}
       - name: Stacking
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/stack-e2e.mjs ${{ matrix.browser }}
