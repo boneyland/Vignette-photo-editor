@@ -48,6 +48,7 @@ Gotchas:
 - Different port: `node serve.mjs --port 9000`, open `http://localhost:9000/?relay=9333`, and update `--widget-origin` to match.
 - Use one editor tab. With two, the relay suffixes the tool names.
 - Agent edits land in History labelled "Claude: ...".
+- Each editing step animates its sliders and lasts at least 1.25 s so a person can follow it. For batch work or a headless browser, open the page with `?instant=1` or have the agent call `set_instant` with `on: true`: steps then apply at once. The OS's reduced-motion setting, and a hidden tab while an agent works, do the same.
 
 ## Host on Render
 

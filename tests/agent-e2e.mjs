@@ -516,6 +516,18 @@ async function runSuite(name) {
       await page.evaluate(() => document.querySelector('#b-fit').click()); await page.setViewportSize(vp); await sleep(300); }
     x = await call('open_photo', { path: 'trip/field.png' });
 
+    // instant mode: off, a step lasts at least 1.25 s so a person can follow it; on, it applies at once
+    { const timed = async v => { const t0 = Date.now(); const y = await call('set_adjustments', { values: { contrast: v } }); return { ms: Date.now() - t0, ok: !y.r.isError }; };
+      const off = await timed(5);
+      x = await call('set_instant', { on: true });
+      check('set_instant turns instant mode on', !x.r.isError && /"instant":true/.test(x.t), x.t.slice(0, 120));
+      const on = await timed(10), st = await page.evaluate(() => window.__vignetteAgent.state().settings_changed_from_neutral || {});
+      check('instant mode applies steps without the pause', off.ok && on.ok && off.ms >= 1200 && on.ms < 900 && st.contrast === 10, off.ms + ' ms animated, ' + on.ms + ' ms instant, contrast ' + st.contrast);
+      x = await call('set_instant', { on: false });
+      check('set_instant turns instant mode off', !x.r.isError && /"instant":false/.test(x.t), x.t.slice(0, 120));
+      x = await call('set_instant', { on: 'yes' });
+      check('set_instant refuses a non-boolean', x.r.isError, x.t.slice(0, 120)); }
+
     // a hidden tab gets no animation frames: the tools must still finish
     const hidden = await context.newPage(); await hidden.goto('about:blank'); await hidden.bringToFront();
     const vis = await page.evaluate(() => document.visibilityState);
@@ -528,6 +540,12 @@ async function runSuite(name) {
     const http = await import('node:http');
     const code = await new Promise(res => http.get({ host: '127.0.0.1', port: PORT, path: '/', headers: { host: 'evil.example:' + PORT } }, r => { r.resume(); res(r.statusCode); }).on('error', () => res(0)));
     check('server refuses foreign Host headers (DNS rebinding)', code === 421, 'HTTP ' + code);
+
+    // ?instant=1 starts the page in instant mode (relay=1: this tab must not join the relay)
+    { const p2 = await (await browser.newContext()).newPage();
+      const mode = async q => { await p2.goto(ORIGIN + '/?relay=1' + q, { waitUntil: 'load' }); return p2.evaluate(() => window.__vignetteAgent.instantMode().instant); };
+      const a = await mode(''), b = await mode('&instant=1'), c = await mode('&instant'), d = await mode('&instant=0');
+      check('?instant=1 starts in instant mode', !a && b && c && !d, [a, b, c, d].join(' ')); await p2.close(); }
 
     check('no page errors', errs.length === 0, errs.slice(0, 3).join(' | '));
   } finally {

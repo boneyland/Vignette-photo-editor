@@ -133,6 +133,12 @@
       })
     });
     tools.push({
+      name: 'set_instant',
+      description: 'Turns instant mode on or off for this editor tab. Off (the default), each editing step animates its sliders and lasts at least about a second so a person watching can follow it; on, steps apply at once with no animation, which suits batch work or a headless browser. The page address can start it on with ?instant=1. It lasts until changed or the page reloads; the system\'s reduced-motion setting keeps it on. Returns the mode now in force.',
+      inputSchema: { type: 'object', properties: { on: { type: 'boolean', description: 'true for instant, false for animated steps' } }, required: ['on'] },
+      execute: serial(async ({ on }) => { try { if (typeof on !== 'boolean') throw new Error('on must be true or false'); return text(A.instantMode(on)); } catch (e) { return fail(e); } })
+    });
+    tools.push({
       name: 'get_preview',
       description: 'Returns the current edit as a JPEG image so you can see it. long_edge is the size in pixels of the longer side (256 to 2048, default 1024).',
       inputSchema: { type: 'object', properties: { long_edge: { type: 'number' } } }, annotations: { readOnlyHint: true },
