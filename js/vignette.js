@@ -41,7 +41,7 @@ layout(location=0) in vec2 aPos; out vec2 vUv;
 void main(){vec2 q=aPos*.5+.5;vUv=vec2(q.x,1.-q.y);gl_Position=vec4(aPos,0.,1.);}`;
 
 const FS_GEOM = `
-uniform sampler2D uSrc; uniform mat3 uH; uniform float uCA; uniform vec4 uTile; uniform vec4 uLens; uniform float uOutAsp;
+uniform sampler2D uSrc,uAlpha; uniform float uHasA; uniform mat3 uH; uniform float uCA; uniform vec4 uTile; uniform vec4 uLens; uniform float uOutAsp;
 uniform int uNS; uniform vec4 uSP[48],uSS[48]; uniform float uSA;
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 // heal spots: inside a spot the pixels come from a nearby patch, tone-matched, with a soft edge
@@ -68,7 +68,7 @@ void main(){
   c=defringe(c,s);
   if(uLens.y!=0.){ vec2 d=(s-.5)*2.; float r2=dot(d,d)*.5; c*=1.+uLens.y*(r2*.9+r2*r2*.6); }
   float inside=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.);
-  o=vec4(ST(c*inside),inside);
+  o=vec4(ST(c*inside),inside*(uHasA>.5?texture(uAlpha,s).r:1.));   // alpha: how much of the picture covers this pixel (a transparent original)
 }`;
 // edge-preserving denoise: joint bilateral on luma, wider chroma smoothing
 const FS_NR = `
@@ -663,6 +663,7 @@ void main(){
 const FS_VIEW = `
 uniform sampler2D uAfter,uBefore,uAfter2,uLeft; uniform float uSplit; uniform float uClip; uniform float uOverlay; uniform float uDim; uniform float uProof;
 uniform float uMixB; uniform vec4 uWipe; uniform float uAsp; uniform vec2 uDevIn; uniform float uShim; uniform vec3 uOvCol; uniform float uOvMode; uniform float uOvT;
+uniform sampler2D uCov; uniform float uHasA;
 void main(){
   vec2 uv=vUv; float dt=uDevIn.x;
   if(dt<1.){ float k=1.-dt; uv=.5+(uv-.5)*(1.-.012*k*k); }   // a slight settle of scale as the light comes up
@@ -691,6 +692,9 @@ void main(){
       if(oog&&mod(gl_FragCoord.x+gl_FragCoord.y,6.)<3.) c=vec3(.5);
     }
   }
+  if(uHasA>.5){   // a transparent picture over grey checks, as image editors show it; its colours are matted on black, so they are divided back out
+    float a=texture(uCov,uv).a; vec3 k=vec3(mod(floor(gl_FragCoord.x/8.)+floor(gl_FragCoord.y/8.),2.)<1.?.8:.6);
+    c=mix(k,clamp(c/max(a,.004),0.,1.),a); }
   if(uShim>-1.){ float s=uv.x*.8+uv.y*.45-uShim; float k=exp(-s*s/.024); c+=k*.2*(1.-c)*vec3(1.,.9,.74); }
   if(dt<1.){ float Y=dot(c,vec3(.2126,.7152,.0722)); float e=smoothstep(0.,1.,dt*1.5-(1.-Y)*.5);   // light comes up: highlights first, the shadows last
     c*=e*(1.+.18*(1.-e)*Y); }
@@ -715,6 +719,9 @@ void main(){ vec3 c=max(rawAt(ori(vUv)),0.); o=vec4(ST(vec3(bc(c.r),bc(c.g),bc(c
 const FS_SRCDELTA = `
 uniform sampler2D uSrc; uniform sampler2D uA; uniform sampler2D uB;
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy); o=vec4(ST(LD(texelFetch(uSrc,p,0).rgb)+texelFetch(uB,p,0).rgb-texelFetch(uA,p,0).rgb),1.); }`;
+const FS_COVA = `
+uniform sampler2D uT;
+void main(){ float a=texelFetch(uT,ivec2(gl_FragCoord.xy),0).a; o=vec4(a,a,a,1.); }`;
 const FS_COPY = `
 uniform sampler2D uT; uniform float uEnc;
 void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb)); o=vec4(c.rgb,1.); }`;
@@ -804,7 +811,7 @@ function Engine(canvas, force) {
     E.mode = E.float ? 'gl16' : 'gl8';
     cur = null;
     progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.deband = prog(FS_DEBAND); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
-    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
+    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.cova = prog(FS_COVA); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
     progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
     progs.llf0 = prog(FS_LLF_DOWN0); progs.llfd = prog(FS_LLF_DOWN); progs.llft = prog(FS_LLF_TOP); progs.llfc = prog(FS_LLF_COLLAPSE); progs.llfo = prog(FS_LLF_OUT);
     E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
@@ -1087,7 +1094,7 @@ function Engine(canvas, force) {
     const long = Math.max(w, h);
     if (stage <= 0) p.hdr = !!(src && src.hdr); if (share) p.hdr = !!share.hdr;
     if (stage <= 0) {
-      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
+      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); U.t('uAlpha', 5, (u.alphaTex || src).tex); U.f('uHasA', u.alphaTex ? 1 : 0); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
       U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
       // Before: the same framing of the untouched photo, without the source clean-ups (salt and pepper, stripes, JPEG
       // artefacts, halos) and pixel corrections (heal, fringing, lens vignetting and defringe) the edit made
@@ -1101,6 +1108,7 @@ function Engine(canvas, force) {
       if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
       // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
       const g0 = u.layers && u.layers.length && !share ? window.VignetteLayers.passes(E, p, u, p.L0, MAXM) : p.L0;
+      p.cov = g0;   // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
         if (!p.L1) p.L1 = target(w, h, 'f');
@@ -1190,6 +1198,14 @@ function Engine(canvas, force) {
   E.readBefore = function (p) {
     if (!p.bfin) return null; bind(p.bfin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
   };
+  // the coverage of the finished frame (see p.cov), one byte a pixel, rows as readFinal gives them
+  E.readCov = function (p) {
+    const T = target(p.w, p.h, '8'); use(progs.cova); bind(T); U.t('uT', 0, (p.cov || p.L0).tex); draw();
+    const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); freeTarget(T);
+    const a = new Uint8Array(p.w * p.h); for (let i = 0; i < a.length; i++) a[i] = px[i * 4]; return a;
+  };
+  // a transparent original's alpha ({ data: one byte a pixel, w, h }) as a one-channel texture
+  E.alphaFrom = function (al) { return { tex: tex2d(al.w, al.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, al.data), w: al.w, h: al.h }; };
   E.readFinal = function (p) {
     bind(p.fin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
   };
@@ -1230,6 +1246,7 @@ function Engine(canvas, force) {
     U.f('uSplit', v.split); U.f('uClip', v.clip === true ? 3 : +v.clip || 0); U.f('uOverlay', v.overlay || 0); U.f('uProof', v.proof ? 1 : 0); U.f('uDim', v.dim == null ? 1 : v.dim);
     U.f('uMixB', b2 ? v.mixB : 0); U.v4('uWipe', v.wipe || [0, 0, 0, 0]); U.f('uAsp', p.w / p.h); U.v2('uDevIn', v.devIn == null ? 1 : v.devIn, 3.1); U.f('uShim', v.shim == null ? -9 : v.shim);
     U.v3('uOvCol', v.ovCol || [0.93, 0.16, 0.13]); U.f('uOvMode', v.ovMode || 0); U.f('uOvT', v.ovT || 0);
+    const cov = v.alpha && p.cov ? p.cov : null; U.t('uCov', 4, (cov || p.fin).tex); U.f('uHasA', cov ? 1 : 0);
     draw();
     // the develop passes read the same texture pixel for pixel: give it back its plain linear filtering
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
@@ -1853,7 +1870,7 @@ function buildUniforms(img, P, o) {
   const geo = P.geo;
   { let GM = geoMatrix(img, geo, o.full); if (o.tile) GM = m3mul(GM, [o.tile[2], 0, o.tile[0], 0, o.tile[3], o.tile[1], 0, 0, 1]); u.H = m3gl(GM); }
   const [ow, oh] = outSize(img, geo, o.full); u.fullW = ow; u.fullH = oh; u.scale = o.scale;
-  u.srcAspect = img.w / img.h;
+  u.srcAspect = img.w / img.h; u.alphaTex = GL && img.alphaTex || null;
   u.ca = e.ca / 100 * 0.014;
   u.nr = [e.nr / 100, e.nrColor / 100]; u.deband = (e.deband || 0) / 100; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
@@ -1904,7 +1921,7 @@ function buildUniforms(img, P, o) {
   }
   const sp = P.spots || []; u.ns = Math.min(MAX_SPOTS, sp.length); u.SP = new Float32Array(MAX_SPOTS * 4); u.SS = new Float32Array(MAX_SPOTS * 4);
   for (let i = 0; i < u.ns; i++) { u.SP.set([sp[i].x, sp[i].y, sp[i].r, sp[i].c ? 1 : sp[i].g], i * 4); u.SS.set([sp[i].dx, sp[i].dy, sp[i].c ? 1 : 0, 0], i * 4); }
-  u.layers = GL && P.layers && P.layers.length ? window.VignetteLayers.uniforms(P.layers, P.masks, u.srcAspect, layerTex, m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
+  u.layers = GL && P.layers && P.layers.length ? window.VignetteLayers.uniforms(P.layers, P.masks, u.srcAspect, o.layerTex || layerTex, m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
   u._e = e;
   return u;
 }
@@ -2650,16 +2667,19 @@ function upgradeDemo(img) {
   });
 }
 // resolves the first photo opened (undefined if none could be: errors are toasted, not thrown)
-async function openFiles(files) {
-  let first = null, n = 0; files = [...files];
+// o.ask: a single SVG asks the size to open it at (the file picker, drop and paste); otherwise it opens at its default size
+async function openFiles(files, o) {
+  let first = null, n = 0; files = [...files]; o = o || {};
   const many = files.length > 1;
   for (let fi = 0; fi < files.length; fi++) {
     const f = files[fi];
     const isRaw = f && isRawName(f.name);
-    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
+    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?|svg)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
     try {
+      const svg = !isRaw && await isSvgFile(f); let svgLong = 0;
+      if (svg && !many && o.ask) { svgLong = await svgSizeDialog(f); if (!svgLong) continue; }
       busy(true, (many ? 'Importing ' + (fi + 1) + ' of ' + files.length : (isRaw ? 'Developing ' : 'Opening ') + (f.name || 'photo')), many ? (fi + 0.5) / files.length : 0.3);
-      const dec = await decodeOriginal(f, SRC_MAX, first ? { eightBit: true } : null); let bmp = dec.bmp;
+      const dec = await decodeOriginal(f, SRC_MAX, first || svgLong ? Object.assign(first ? { eightBit: true } : {}, svgLong ? { svgLong } : null) : null); let bmp = dec.bmp;
       const fsrc = GL && !first ? sourceOfDecoded(dec, SRC_MAX) : null;   // a RAW or 16-bit TIFF, developed in float on the GPU
       let w = fsrc ? fsrc.w : bmp.width, h = fsrc ? fsrc.h : bmp.height, src = bmp, scaled = (fsrc ? fsrc.scaled : false) || !!dec.binned;
       if (!fsrc && Math.max(w, h) > SRC_MAX) { const k = SRC_MAX / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h); src = c; scaled = true; }
@@ -2667,7 +2687,7 @@ async function openFiles(files) {
       const img = makeImage({ name, kind: 'user', w, h, bitmap: src, origW: dec.size ? dec.size[0] : bmp.width, origH: dec.size ? dec.size[1] : bmp.height });
       if (dec.exif) img.exif = dec.exif; else if (/jpe?g$/i.test(f.type || '') || /\.jpe?g$/i.test(f.name || '')) { try { img.exif = readExif(await f.slice(0, 393216).arrayBuffer()); } catch (e) {} }
 
-      if (GL && !first) img.src = fsrc ? fsrc.src : E.sourceFrom(src, w, h);
+      if (GL && !first) { img.src = fsrc ? fsrc.src : E.sourceFrom(src, w, h); setAlpha(img, dec); }
       if (GL && !first) setProxy(img); else { const c = smallCanvas(src, w, h, 320), x = c.getContext('2d', { willReadFrequently: true }); img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); }
       img.hist = [{ label: 'Opened', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
       await libAdd(img, f);
@@ -2675,6 +2695,7 @@ async function openFiles(files) {
       n++;
       if (isRaw && dec.preview && !many) toast('Opened the camera\'s built-in preview of this RAW file: its sensor data could not be developed here', 4200);
       else if (isRaw && !many) toast('Developed the ' + ((dec.exif && dec.exif.raw) || 'RAW') + ' file' + (dec.exif && dec.exif.model ? ' from the ' + [dec.exif.make, dec.exif.model].filter(Boolean).join(' ').replace(/^(\S+) \1/i, '$1') : '') + (scaled || dec.size && dec.size[0] > w ? ', working at ' + w + ' × ' + h : ''), 3200);
+      else if (svg && !many) toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + (img.origW > w ? ', working at ' + w + ' × ' + h : ''), 3200);
       else if (dec.profile && !many) toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
       else if (scaled && !many) toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
     } catch (e) { console.warn(e); toast('Could not decode ' + (f.name || 'that image')); }
@@ -2703,7 +2724,7 @@ function closeImage(img, quiet) {
     if (!quiet) renderStrip(); return;
   }
   if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex);
+  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
@@ -3396,7 +3417,7 @@ function drawView() {
   const ov = fxu.glow ? -fxu.glow : S.touchOv ? pulse : S.paintOv ? 0.45 : (S.overlay && showOverlayNow()) || S.flash ? 1 : 0, ovCol = S.touchOv ? [1, 0.97, 0.9] : S.paintOv ? (S.paint.mode === 'light' ? [1, 0.82, 0.5] : [0.4, 0.55, 1]) : null;
   const bk = fxu.breath || 1, rb = bk === 1 ? r : [r[0] - r[2] * (bk - 1) / 2, r[1] - r[3] * (bk - 1) / 2, r[2] * bk, r[3] * bk];
   const ovMode = !ovCol && ov > 0 && S.overlay ? ({ bw: 1, edge: 2 })[S.ovMode] || 0 : 0;
-  const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
+  const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, alpha: !!(S.cur && S.cur.alphaTex), nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
     mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, left: cs ? snapPipe : null, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
   const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
@@ -3474,9 +3495,9 @@ function runThumbJob() {
   if (!GL) { const r = cpuRender(img, p, w, h, false); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } cv.getContext('2d').drawImage(r.after, 0, 0); return; }
   if (img === S.cur) syncMasks(img, p);
   renderWith(thumbPipe, img, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1 });
-  const px = E.readFinal(thumbPipe);
+  const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img, 'checks');
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-  const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+  const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
   cv.getContext('2d').putImageData(id, 0, 0);
   lutKey = ''; if (j.kind === 'look') lookThumbDone(j.look); else { inviteThumbs(); if (img === S.cur) refreshTemplateTiles(); }
 }
@@ -3664,16 +3685,16 @@ async function libLoad(img) {
   if (img.src || img.bitmap) return true;
   const blob = await libOriginal(img); if (!blob) { if (!img.lib.fsrc) toast('The original of ' + img.name + ' is missing from this device'); return false; }
   try {
-    const dec = await decodeOriginal(blob, SRC_MAX), bmp = dec.bmp, fsrc = GL ? sourceOfDecoded(dec, SRC_MAX) : null;
+    const dec = await decodeOriginal(blob, SRC_MAX, svgOpts(img)), bmp = dec.bmp, fsrc = GL ? sourceOfDecoded(dec, SRC_MAX) : null;
     if (fsrc) { img.w = fsrc.w; img.h = fsrc.h; img.bitmap = bmp; img.src = fsrc.src; img.trans = null; setProxy(img); return true; }
     let w = bmp.width, h = bmp.height, src = bmp;
     if (Math.max(w, h) > SRC_MAX) { const k = SRC_MAX / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h)); }
-    img.w = w; img.h = h; img.bitmap = src; if (GL) img.src = E.sourceFrom(src, w, h); img.trans = null; setProxy(img); return true;
+    img.w = w; img.h = h; img.bitmap = src; if (GL) { img.src = E.sourceFrom(src, w, h); setAlpha(img, dec); } img.trans = null; setProxy(img); return true;
   } catch (e) { console.warn(e); toast('Could not decode ' + img.name); return false; }
 }
 function libUnload(img) {
   const i = S.imgs.indexOf(img); if (i >= 0) S.imgs.splice(i, 1);
-  freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
+  freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex); if (img.bitmap && img.bitmap.close) img.bitmap.close();
   img.src = null; img.bitmap = null; img.proxy = null;
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
@@ -3717,9 +3738,9 @@ async function libCanvas(img, p, long) {
   if (GL) {
     let src = img.src;
     if (!src) { if (!img.lib.thumb0) return null; const b = await createImageBitmap(img.lib.thumb0); src = tmp = E.sourceFrom(b, b.width, b.height); b.close && b.close(); }
-    const proxy = { w: img.w, h: img.h, src, stats: img.stats };
+    const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : null };
     renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
-    const px = E.readFinal(thumbPipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, 'checks');
     cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
     if (tmp) E.freeTex(tmp.tex); lutKey = ''; invalidate(1);
   } else if (img.bitmap) { cv = cpuRender(img, p, w, h, false).after; }
@@ -4510,8 +4531,8 @@ const isRawName = n => RAW_RX.test(n || '');
 // a file is RAW by its name, or (for a stored original without one) by its first bytes
 async function isRawFile(b) {
   if (!b) return false; if (b.name && isRawName(b.name)) return true;
-  if (b.name && /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?)$/i.test(b.name)) return false;
-  if (b.type && /^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif|tiff)/.test(b.type)) return false;
+  if (b.name && /\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?|svg)$/i.test(b.name)) return false;
+  if (b.type && /^image\/(jpeg|png|webp|gif|avif|bmp|heic|heif|tiff|svg)/.test(b.type)) return false;
   try { const u = await headBytes(b, 65536), s = String.fromCharCode(...u.subarray(0, 16));
     if (u[0] === 0xFF && u[1] === 0xD8 || plainTiff(u)) return false;
     return /^(II\*\0|MM\0\*|IIRO|IIU\0|IIRS|FUJIFILM|FOVb|\0MRM)/.test(s) || /^....ftypcrx/.test(s);
@@ -4683,11 +4704,50 @@ function sourceOfDecoded(dec, lim) {
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
 // TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
 async function decodeOriginal(file, long, o) {
+  if (await isSvgFile(file)) return splitAlpha(await decodeSvg(file, long, o), long, o);
   if (await isRawFile(file)) return decodeRaw(file, long, o);
   if (await isTiffFile(file)) return decodeFormat('tiff', file, long, o);
   let bmp; try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) {
     try { bmp = await createImageBitmap(file); } catch (e2) { if (await isHeifFile(file)) return decodeFormat('heif', file, long, o); throw e2; } }
-  return { bmp, exif: null, preview: false };
+  return splitAlpha({ bmp, exif: null, preview: false }, long, o, await mayHaveAlpha(file));
+}
+// A transparent picture (PNG, WebP, GIF, AVIF, SVG) is edited as its colours matted on black, which is what the develop
+// passes expect, with its alpha beside it (dec.alpha: one byte a pixel, at the bitmap's size, which is then at most long).
+// The geometry pass carries the alpha, the view shows it over grey checks, and PNG and WebP exports keep it. Layers
+// (o.alpha) and thumbnails (o.thumb) keep the bitmap as it is.
+async function mayHaveAlpha(b) {
+  if (b.type && /^image\/(png|webp|gif|avif|svg)/.test(b.type) || b.name && /\.(png|webp|gif|avif|svg)$/i.test(b.name)) return true;
+  const u = await headBytes(b, 16), s = String.fromCharCode(...u);
+  return s.startsWith('\x89PNG') || s.startsWith('GIF8') || s.startsWith('RIFF') && s.slice(8, 12) === 'WEBP' || /^....ftypavi/.test(s);
+}
+async function splitAlpha(dec, long, o, may) {
+  if (o && (o.alpha || o.thumb) || may === false || !dec.bmp) return dec;
+  const b = dec.bmp, k = Math.min(1, long / Math.max(b.width, b.height)), w = Math.max(1, Math.round(b.width * k)), h = Math.max(1, Math.round(b.height * k));
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, a = new Uint8Array(w * h); let clear = true;
+  for (let i = 0; i < a.length; i++) { const v = d[i * 4 + 3]; a[i] = v; if (v < 255) clear = false; }
+  if (clear) { c.width = c.height = 0; return dec; }   // opaque after all
+  x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+  const bmp = await createImageBitmap(c); c.width = c.height = 0; if (b.close) b.close();
+  return Object.assign({}, dec, { bmp, alpha: { data: a, w, h } });
+}
+// give img the alpha of what decodeOriginal returned (or none)
+function setAlpha(img, dec) { freeAlpha(img); if (GL && dec && dec.alpha) img.alphaTex = E.alphaFrom(dec.alpha); }
+function freeAlpha(img) { if (img.alphaTex) { E.freeTex(img.alphaTex.tex); img.alphaTex = null; } }
+// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
+// straight colours and the alpha (PNG, WebP), 'checks' puts the picture over grey checks as the view does (thumbnails,
+// Look previews), anything else over white
+function applyCov(px, pipe, img, mode) {
+  if (!img.alphaTex) { for (let i = 3; i < px.length; i += 4) px[i] = 255; return px; }
+  const a = E.readCov(pipe), W = pipe.w, sq = Math.max(4, Math.round(Math.max(pipe.w, pipe.h) / 24));
+  for (let i = 0, j = 0; j < a.length; i += 4, j++) {
+    const v = a[j]; if (v === 255) { px[i + 3] = 255; continue; }
+    const bg = mode === 'checks' ? ((Math.floor((j % W) / sq) + Math.floor(Math.floor(j / W) / sq)) % 2 ? 153 : 204) : 255;
+    for (let c = 0; c < 3; c++) { const u = v ? Math.min(255, px[i + c] * 255 / v) : 0; px[i + c] = mode === true ? u : Math.round((u * v + bg * (255 - v)) / 255); }
+    px[i + 3] = mode === true ? v : 255;
+  }
+  return px;
 }
 // ============================================================================
 // TIFF and HEIF/HEIC (with their colour profiles, see js/formats.js). TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,
@@ -4697,6 +4757,68 @@ async function decodeOriginal(file, long, o) {
 // js/formats-worker.js, or on the page if workers are blocked.
 // ============================================================================
 const TIFF_RX = /\.tiff?$/i, HEIF_RX = /\.(heic|heif|hif)$/i;
+// ---- SVG ---------------------------------------------------------------------------------------------------------------
+// A vector picture is drawn by the browser through an image element (which runs no scripts and fetches nothing, so an
+// SVG that links to outside images or fonts shows without them), at whatever size it is needed, so it stays sharp. It has
+// no pixels of its own: its size as a photo is SVG_LONG px on the long edge (or the size it names, if larger), or the
+// size chosen when it was opened (o.svgLong, which callers take from img.origW). It keeps its transparency (splitAlpha).
+const SVG_RX = /\.svg$/i, SVG_LONG = 4000, SVG_UNITS = { '': 1, px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, ex: 8 };
+const svgMax = () => Math.min(E.maxTex || 4096, 8192);
+async function isSvgFile(b) {
+  if (!b) return false; if (b.type === 'image/svg+xml' || b.name && SVG_RX.test(b.name)) return true;
+  if (b.type && !/xml|text|octet-stream/.test(b.type) || b.name && /\.[a-z0-9]{2,5}$/i.test(b.name)) return false;
+  const s = new TextDecoder().decode(await headBytes(b, 4096)).replace(/^\uFEFF/, '');
+  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!DOCTYPE[^>]*>\s*)*<svg[\s>]/i.test(s);
+}
+// the parsed file and its size in CSS px: width and height (in any absolute unit), else from the viewBox
+async function svgDoc(file) {
+  const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml'), root = doc.documentElement;
+  if (!root || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('not a readable SVG');
+  const vb = (root.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number), hasVB = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+  const len = a => { const m = /^\s*([\d.]+(?:e[-+]?\d+)?)\s*([a-z]*)\s*$/i.exec(root.getAttribute(a) || ''), k = m && SVG_UNITS[m[2].toLowerCase()]; return k && +m[1] > 0 ? +m[1] * k : 0; };
+  let w = len('width'), h = len('height');
+  if (hasVB) { const ar = vb[2] / vb[3]; if (w && !h) h = w / ar; else if (h && !w) w = h * ar; else if (!w && !h) { w = vb[2]; h = vb[3]; } }
+  if (!(w > 0 && h > 0)) { w = 300; h = 150; }   // what browsers use for an SVG that gives no size at all
+  if (!hasVB) root.setAttribute('viewBox', '0 0 ' + w + ' ' + h);   // so it scales with the width and height set below
+  return { doc, root, w, h };
+}
+// its size as a photo, [w, h], for a long edge of svgLong (or the default)
+function svgSize(d, svgLong) {
+  const L = Math.max(16, Math.min(svgMax(), Math.round(svgLong || Math.max(SVG_LONG, d.w, d.h)))), k = L / Math.max(d.w, d.h);
+  return [Math.max(1, Math.round(d.w * k)), Math.max(1, Math.round(d.h * k))];
+}
+async function decodeSvg(file, long, o) {
+  o = o || {}; const d = await svgDoc(file), size = svgSize(d, o.svgLong);
+  const k = Math.min(1, long / Math.max(size[0], size[1])), w = Math.max(1, Math.round(size[0] * k)), h = Math.max(1, Math.round(size[1] * k));
+  d.root.setAttribute('width', w); d.root.setAttribute('height', h);
+  const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(d.doc)], { type: 'image/svg+xml' }));
+  try {
+    const im = new Image(); im.src = url; await im.decode();
+    const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
+    x.drawImage(im, 0, 0, w, h);
+    const bmp = await createImageBitmap(c); c.width = c.height = 0;
+    return { bmp, exif: null, preview: false, size, svg: true };
+  } finally { URL.revokeObjectURL(url); }
+}
+// an SVG photo decodes at the size it was opened at (other formats ignore this)
+const svgOpts = img => img && img.origW ? { svgLong: Math.max(img.origW, img.origH || 0) } : null;
+// asks the size to open an SVG at, as its long edge in px; resolves 0 if the dialog is closed
+async function svgSizeDialog(f) {
+  const d = await svgDoc(f), max = svgMax(), def = Math.max(...svgSize(d));
+  return new Promise(res => {
+    let done = false; const fin = v => { if (done) return; done = true; mo.disconnect(); res(v); };
+    const b = el('div'), inp = el('input', 'tin'); inp.type = 'number'; inp.min = 16; inp.max = max; inp.step = 1; inp.value = def; inp.id = 'svg-long'; inp.setAttribute('aria-label', 'Long edge in pixels');
+    const val = () => Math.max(16, Math.min(max, Math.round(+inp.value || def))), sz = el('p', 'note num');
+    const upd = () => { const [w, h] = svgSize(d, val()); sz.textContent = w + ' × ' + h + ' px'; };
+    const ch = el('div', 'lchips'); [1000, 2000, 4000, 6000, 8000].filter(v => v <= max).forEach(v => { const c = el('button', 'lchip', v + ' px'); c.type = 'button'; c.onclick = () => { inp.value = v; upd(); }; ch.appendChild(c); });
+    b.append(el('p', 'note', 'A vector picture has no pixels of its own. Choose the size to draw it at, as its long edge: it stays sharp up to that size, and exports at it.'), ch, inp, sz);
+    const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Open'); go.type = 'button'; go.id = 'svg-go';
+    const ok = () => { const v = val(); fin(v); closeDialog(); };
+    go.onclick = ok; ft.appendChild(go); inp.oninput = upd; inp.onkeydown = e => { if (e.key === 'Enter') ok(); }; upd();
+    const dl = openDialog('Open ' + (f.name || 'the SVG') + ' at', b, ft); inp.focus(); inp.select();
+    const mo = new MutationObserver(() => { if (!dl.isConnected) fin(0); }); mo.observe(appEl, { childList: true });
+  });
+}
 const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
 const IDENT_CURVE = (() => { const c = new Float32Array(256); for (let i = 0; i < 256; i++) c[i] = RAW_CR[0] + (RAW_CR[1] - RAW_CR[0]) * i / 255; return c; })();
 async function headBytes(b, n) { try { return new Uint8Array(await b.slice(0, n).arrayBuffer()); } catch (e) { return new Uint8Array(0); } }
@@ -6081,12 +6203,14 @@ function loadLayer(key) {
   })();
   return ent.loading;
 }
-async function layerSource(blob) {
+// long: the long edge to decode at, LAYER_MAX unless an export asks for an SVG layer larger (svgLayersAt); an SVG keeps its transparency
+async function layerSource(blob, long) {
   if (!GL) throw new Error('needs WebGL2');
-  const dec = await decodeOriginal(blob, LAYER_MAX), fsrc = sourceOfDecoded(dec, LAYER_MAX);
+  const lim = long || LAYER_MAX, svg = await isSvgFile(blob);
+  const dec = await decodeOriginal(blob, lim, svg ? { alpha: true, svgLong: lim } : null), fsrc = sourceOfDecoded(dec, lim);
   if (fsrc) { if (dec.bmp && dec.bmp.close) dec.bmp.close(); return fsrc.src; }
   const bmp = dec.bmp; let w = bmp.width, h = bmp.height, src = bmp;
-  if (Math.max(w, h) > LAYER_MAX) { src = smallCanvas(bmp, w, h, LAYER_MAX); w = src.width; h = src.height; }
+  if (Math.max(w, h) > lim) { src = smallCanvas(bmp, w, h, lim); w = src.width; h = src.height; }
   const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close(); return t;
 }
 // at most eight decoded layers stay on the GPU; the least recently drawn that the open photo does not use go first
@@ -6094,6 +6218,20 @@ function trimLayerTex() {
   const used = new Set(S.cur ? S.cur.P.layers.map(l => l.src) : []), ready = [...layerTexes].filter(([k, e]) => e.src && !used.has(k)).sort((a, b) => a[1].t - b[1].t);
   let n = [...layerTexes.values()].filter(e => e.src).length;
   for (const [k, e] of ready) { if (n <= 8) break; E.freeTex(e.src.tex); layerTexes.delete(k); n--; }
+}
+// An export draws each SVG layer again at the size it covers there (layers otherwise stop at LAYER_MAX), so a logo or
+// watermark stays sharp. s: output px per working-copy px. Gives blob key -> texture, for renderWith's o.layerTex.
+async function svgLayersAt(img, p, s) {
+  const want = new Map(), out = new Map(); if (!GL) return out;
+  for (const L of p.layers || []) {
+    if (!L.on || L.opacity <= 0) continue; const e = layerTexes.get(L.src); if (!e || !e.src) continue;
+    const px = Math.ceil(Math.max(...VL.size(L, img.w / img.h)) * img.h * s);
+    if (px > Math.max(e.src.w, e.src.h) * 1.05) want.set(L.src, Math.max(want.get(L.src) || 0, Math.min(svgMax(), px)));
+  }
+  for (const [key, px] of want) {
+    try { const blob = await dbGet('blobs', key); if (blob && await isSvgFile(blob)) out.set(key, await layerSource(blob, px)); } catch (e) { console.warn('svg layer', e); }
+  }
+  return out;
 }
 async function layersReady(p) { await Promise.all((p.layers || []).filter(l => l.on).map(l => { layerTex(l); const e = layerTexes.get(l.src); return e && e.loading; })); }
 const selLayer = () => P.layers.find(l => l.id === S.layerSel) || P.layers[P.layers.length - 1] || null;
@@ -7746,7 +7884,7 @@ async function openCarousel() {
 // cannot keep a live link to it, so it says so and offers Re-link. Either way: list first, thumbnails in a queue,
 // originals decoded only when a photo is opened; thousands of files without freezing; RAW listed as unsupported.
 const FOLD = { roots: [], files: new Map(), handles: new Map(), q: [], pumping: false, sideT: new Map() };
-const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif)$/i, RAW_EXT = RAW_RX, SIDE_EXT = '.' + APP_SLUG + '.json', OLD_SIDES = ['.brightloom.json', '.lumens.json'];   // sidecars written under the old names are still read
+const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif|svg)$/i, RAW_EXT = RAW_RX, SIDE_EXT = '.' + APP_SLUG + '.json', OLD_SIDES = ['.brightloom.json', '.lumens.json'];   // sidecars written under the old names are still read
 const fkey = (root, path) => root + '/' + path;
 // what this view can do: the live link needs showDirectoryPicker and a top-level (or permitted) frame
 function folderSupport() {
@@ -7883,7 +8021,7 @@ function folderPump() {
 async function folderThumb(img) {
   if (S.lib.indexOf(img) < 0 || img.lib.thumb0) return; const f = await folderFile(img.lib.fsrc, true); if (!f) return;
   const isRaw = RAW_EXT.test(f.name); let b, dec = null;
-  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
+  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name) || SVG_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
   // a RAW's size is its developed size, not its preview's
   const big = dec && dec.size; img.w = img.origW = big ? big[0] : b.width; img.h = img.origH = big ? big[1] : b.height; const c = smallCanvas(b, b.width, b.height, 360); if (b.close) b.close();
   img.lib.thumb0 = await blobOf(c, 0.84); img.lib.pending = false; img.lib.stale = false;
@@ -8544,22 +8682,25 @@ function fullOutSize(img, p) { const [ow, oh] = outSize(img, (p || P).geo), k = 
 async function originalSource(img) {
   if (!GL || !img.dbid || !(img.origW > img.w)) return null;
   const blob = img.lib ? await libOriginal(img) : null; if (!blob) return null;
-  let bmp, dec; try { dec = await decodeOriginal(blob, E.maxTex || 4096); bmp = dec.bmp; } catch (e) { return null; }
+  let bmp, dec; try { dec = await decodeOriginal(blob, E.maxTex || 4096, svgOpts(img)); bmp = dec.bmp; } catch (e) { return null; }
   const fsrc = sourceOfDecoded(dec, E.maxTex || 4096); if (fsrc) { if (bmp.close) bmp.close(); return fsrc.src; }
   let w = bmp.width, h = bmp.height, src = bmp; const lim = E.maxTex || 4096;
   if (Math.max(w, h) > lim) { const k = lim / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h)); }
   const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close();
+  if (dec.alpha && img.alphaTex) t.alpha = E.alphaFrom(dec.alpha);   // a transparent original's alpha at the same size
   return t;
 }
 // render p at w x h through the full pipeline, in overlapping tiles; returns a 2-D canvas
-async function renderTiled(img, p, w, h, sharp, onProgress) {
+// keepAlpha: a transparent picture keeps its alpha (PNG, WebP); otherwise it is put on white
+async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
   if (!GL) return cpuRender(img, p, w, h, false).after;
   const [ow] = outSize(img, p.geo), long = Math.max(w, h);
   const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
   const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
   // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
-  const srcImg = big ? Object.assign({}, img, { src: big, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
+  const srcImg = big ? Object.assign({}, img, { src: big, alphaTex: big.alpha || img.alphaTex, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
   await impulseReady(srcImg, p); await layersReady(p);
+  const sharpL = await svgLayersAt(img, p, s), lt = sharpL.size ? L => sharpL.get(L.src) || layerTex(L) : undefined;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
@@ -8571,13 +8712,14 @@ async function renderTiled(img, p, w, h, sharp, onProgress) {
     for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
       const x0 = one ? 0 : tx * T, y0 = one ? 0 : ty * T, tw = one ? w : Math.min(T, w - x0), th = one ? h : Math.min(T, h - y0);
       const rx = Math.max(0, x0 - M), ry = Math.max(0, y0 - M), rw = Math.min(w, x0 + tw + M) - rx, rh = Math.min(h, y0 + th + M) - ry;
-      renderWith(pipe, srcImg, p, rw, rh, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0, tile: [rx / w, ry / h, rw / w, rh / h], longPx: long });
-      const px = E.readFinal(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
+      renderWith(pipe, srcImg, p, rw, rh, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0, tile: [rx / w, ry / h, rw / w, rh / h], longPx: long, layerTex: lt });
+      if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
+      const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
       x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); } lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); for (const t of sharpL.values()) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); if (big.alpha) E.freeTex(big.alpha.tex); } lastPipeKey = ''; lutKey = ''; }
   return cv;
 }
 
@@ -8709,7 +8851,7 @@ async function renderExport(o) {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920, [fw, fh] = fullOutSize(img, P), s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
     w = Math.max(8, Math.round(fw * s)); h = Math.max(8, Math.round(fh * s)); }
   if (pair) { const lim = Math.min(E.maxTex || 4096, 4096) / Math.max(w, h); if (lim < 1) { w = Math.round(w * lim); h = Math.round(h * lim); } }
-  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress);
+  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920;
     if (P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
@@ -9151,6 +9293,7 @@ async function fileFacts(blob, name) {
     else if (s4(4) === 'ftyp') f.fmt = /avi[fs]/.test(String.fromCharCode(...u.subarray(8, 40))) ? 'AVIF' : 'HEIF';
     else if (s4(0) === 'GIF8') { f.fmt = 'GIF'; f.bits = 8; f.ch = 3; }
     else if (u[0] === 0x42 && u[1] === 0x4D) f.fmt = 'BMP';
+    else if (/<svg[\s>]/i.test(new TextDecoder().decode(u.subarray(0, 4096)))) { f.fmt = 'SVG (vector)'; f.bits = 8; f.ch = 4; }
   } catch (e) {}
   if (RAW_RX.test('.' + f.ext)) { f.fmt = f.ext.toUpperCase() + ' (camera RAW)'; f.bits = 0; f.ch = 0; f.dpi = 0; }
   if (!f.fmt && f.ext) f.fmt = f.ext.toUpperCase();
@@ -9481,7 +9624,7 @@ async function focusSharp(img) {
   let src = null;
   try {
     const blob = img.lib ? await libOriginal(img) : null;
-    if (blob && (await isRawFile(blob) || await isTiffFile(blob) || await isHeifFile(blob))) { const b = (await decodeOriginal(blob, 1200, { thumb: true })).bmp; src = smallCanvas(b, b.width, b.height, Math.min(1200, Math.max(b.width, b.height))); if (b.close) b.close(); }
+    if (blob && (await isSvgFile(blob) || await isRawFile(blob) || await isTiffFile(blob) || await isHeifFile(blob))) { const b = (await decodeOriginal(blob, 1200, { thumb: true })).bmp; src = smallCanvas(b, b.width, b.height, Math.min(1200, Math.max(b.width, b.height))); if (b.close) b.close(); }
     else if (blob) { const W = img.origW || img.w, H = img.origH || img.h, s = Math.min(1, 1200 / Math.max(W, H)); try { src = await createImageBitmap(blob, { resizeWidth: Math.max(16, Math.round(W * s)), resizeHeight: Math.max(16, Math.round(H * s)), resizeQuality: 'high', imageOrientation: 'from-image' }); } catch (e) { src = await createImageBitmap(blob); } }
     else if (img.bitmap) src = img.bitmap;
   } catch (e) { src = null; }
@@ -10059,7 +10202,7 @@ function small2D() { if (!r2d) return null; const c = small2D.c || (small2D.c = 
 // ============================================================================
 function wire() {
   $('#b-open').onclick = () => $('#file').click();
-  $('#file').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f); });
+  $('#file').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, { ask: true }); });
   appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => { b.onclick = () => setTool(S.tool === b.dataset.tool ? 'view' : b.dataset.tool); });
   syncers.push(() => appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool)));
   $('#b-split').onclick = () => setSplit(!S.splitOn); $('#b-clip').onclick = () => setClip(S.clip ? 0 : 3);
@@ -10093,9 +10236,9 @@ function wire() {
   window.addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#drop').hidden = true; const dt = e.dataTransfer; if (!dt) return;
     // a dropped folder: read its entries now (they are only valid during the event), then walk them
     const dirs = [], loose = []; try { for (const it of [...(dt.items || [])]) { if (it.kind !== 'file') continue; const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); if (en && en.isDirectory) dirs.push(en); else { const f = it.getAsFile && it.getAsFile(); if (f) loose.push(f); } } } catch (err) {}
-    if (dirs.length) { if (!libVisible()) openLibrary(); linkDropped(dirs); if (loose.length) openFiles(loose); return; }
-    const f = loose.length ? loose : [...(dt.files || [])]; if (f.length) openFiles(f); });
-  window.addEventListener('paste', e => { const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) { const tx = e.clipboardData && e.clipboardData.getData('text'); if (tx) return; } const fs = e.clipboardData ? [...e.clipboardData.files].filter(f => /^image\//.test(f.type)) : []; if (fs.length) { e.preventDefault(); openFiles(fs); } });
+    if (dirs.length) { if (!libVisible()) openLibrary(); linkDropped(dirs); if (loose.length) openFiles(loose, { ask: true }); return; }
+    const f = loose.length ? loose : [...(dt.files || [])]; if (f.length) openFiles(f, { ask: true }); });
+  window.addEventListener('paste', e => { const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) { const tx = e.clipboardData && e.clipboardData.getData('text'); if (tx) return; } const fs = e.clipboardData ? [...e.clipboardData.files].filter(f => /^image\//.test(f.type)) : []; if (fs.length) { e.preventDefault(); openFiles(fs, { ask: true }); } });
   // ask box
   const ai = $('#ask-in');
   ai.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); askClaude(ai.value); } if (e.key === 'Escape') { ai.blur(); if (S.claudeOpen) toggleClaude(false); } });

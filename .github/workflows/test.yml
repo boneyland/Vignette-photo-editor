@@ -74,6 +74,9 @@ jobs:
       - name: TIFF and HEIC formats
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}
+      - name: SVG
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/svg-e2e.mjs ${{ matrix.browser }}
       - name: Image layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/layers-e2e.mjs ${{ matrix.browser }}

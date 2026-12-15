@@ -102,7 +102,8 @@ vec3 blend(int m,vec3 b,vec3 s){
 void main(){
   vec4 b0=rd(uBase,vUv); vec3 c=b0.rgb; vec2 s=suv(vUv);
   vec2 q=(s-uLC)*vec2(uSrcAspect,1.); q=vec2(uLR.x*q.x+uLR.y*q.y,-uLR.y*q.x+uLR.x*q.y); vec2 lu=q/uLS+.5; if(uFlip>.5) lu.x=1.-lu.x;
-  float a=uOpac*b0.a*step(0.,lu.x)*step(lu.x,1.)*step(0.,lu.y)*step(lu.y,1.);
+  float ins=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.);   // inside the frame; b0.a is also less where a transparent photo is
+  float a=uOpac*ins*step(0.,lu.x)*step(lu.x,1.)*step(0.,lu.y)*step(lu.y,1.);
   vec4 L=a>0.?texture(uLay,clamp(lu,0.,1.)):vec4(0.); a*=L.a;
   if(a>0.&&uMH>=0) a*=clamp(groupW(s,c),0.,1.);
   if(a<=0.){ o=vec4(ST(c),b0.a); return; }
@@ -110,7 +111,8 @@ void main(){
   vec3 S=toSRGB(l); S=clamp((S-.5)*(1.+uAdj.y)+.5,0.,1.); S=clamp(mix(vec3(lum(S)),S,1.+uAdj.z),0.,1.);
   vec3 B=toSRGB(c);
   vec3 r=toLin(clamp(blend(uMode,B,S),0.,1.));
-  o=vec4(ST(mix(c,r,a)),b0.a);
+  r=mix(toLin(S),r,b0.a);   // where the photo is transparent the layer shows as it is, as over nothing
+  o=vec4(ST(mix(c,r,a)),b0.a+a*(1.-b0.a));
 }`;
   // run the layer passes of u.layers over src (the geometry pass's target) into the pipe's own targets; returns the result
   function passes(E, p, u, src, MAXM) {
