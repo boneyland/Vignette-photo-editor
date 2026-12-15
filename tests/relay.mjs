@@ -4,6 +4,7 @@
 import WebSocket from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import crypto from 'node:crypto';
 import { createRelay } from '../relay/server.mjs';
 
 const TOKEN = 'test-token/with+base64=chars0123', ORIGIN = 'https://vignette.example';
@@ -21,11 +22,11 @@ const TOOLS = [
   { name: 'slow', description: 'never answers', inputSchema: { type: 'object', properties: {} } }
 ];
 // a stand-in editor tab: answers invoke with an echo of the call
-function tab({ token = TOKEN, origin = ORIGIN, tools = TOOLS, title = 'Vignette' } = {}) {
+function tab({ token = TOKEN, session, origin = ORIGIN, tools = TOOLS, title = 'Vignette', at = base } = {}) {
   return new Promise(resolve => {
-    const ws = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin } });
+    const ws = new WebSocket(at.replace('http', 'ws') + '/page', { headers: { origin } });
     const t = { ws, msgs: [], closed: null, calls: [] };
-    ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', token, tabId: 'x', title, url: origin + '/', tools })));
+    ws.on('open', () => ws.send(JSON.stringify(session ? { type: 'hello', session, tabId: 'x', title, url: origin + '/', tools } : { type: 'hello', token, tabId: 'x', title, url: origin + '/', tools })));
     ws.on('message', d => {
       const m = JSON.parse(String(d)); t.msgs.push(m);
       if (m.type === 'hello/accepted' || m.type === 'hello/rejected') resolve(t);
@@ -150,6 +151,179 @@ try {
   const t0 = Date.now(), names = (await listing).tools.map(t => t.name);
   check('after a cold start tools/list waits for the tab and lists its tools', names.includes('set_adjustments') && Date.now() - t0 < 3000, names.join());
   ws.close(); await c.close(); await cold.close();
+} catch (e) { console.error(e); failures++; }
+
+// OAuth (relay/oauth.mjs): what a custom connector in the Claude apps does, signed in with RELAY_TOKEN on the consent page
+const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+const form = o => ({ method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o).toString(), redirect: 'manual' });
+const jpost = o => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(o) });
+const requestField = html => (/name="request" value="([^"]+)"/.exec(html) || [])[1];
+const pkce = () => { const v = crypto.randomBytes(32).toString('base64url'); return { v, c: crypto.createHash('sha256').update(v).digest('base64url') }; };
+const listRaw = (url, bearer) => fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', authorization: 'Bearer ' + bearer }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+// register, open the consent page and approve it; returns what the client holds after the redirect
+async function signIn(obase, { redirect = CALLBACK, token = TOKEN } = {}) {
+  const reg = await (await fetch(obase + '/oauth/register', jpost({ redirect_uris: [redirect], client_name: 'Claude', token_endpoint_auth_method: 'none' }))).json();
+  const { v, c } = pkce();
+  const page = await fetch(obase + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: redirect, code_challenge: c, code_challenge_method: 'S256', state: 'st8' }));
+  const res = await fetch(obase + '/oauth/authorize', form({ request: requestField(await page.text()), code: token, action: 'approve' }));
+  const loc = res.headers.get('location') ? new URL(res.headers.get('location')) : null;
+  return { clientId: reg.client_id, verifier: v, redirect, status: res.status, loc, code: loc && loc.searchParams.get('code') };
+}
+const exchange = (obase, s, extra) => fetch(obase + '/oauth/token', form({ grant_type: 'authorization_code', code: s.code, redirect_uri: s.redirect, client_id: s.clientId, code_verifier: s.verifier, ...extra }));
+try {
+  const o = createRelay({ token: TOKEN, waitTabMs: 0 });
+  await new Promise(r => o.server.listen(0, '127.0.0.1', r));
+  const obase = 'http://127.0.0.1:' + o.server.address().port;
+  let r = await fetch(obase + '/mcp', jpost({}));
+  const wa = r.headers.get('www-authenticate') || '';
+  check('oauth: /mcp without credentials answers 401 with resource_metadata', r.status === 401 && wa.includes('resource_metadata="' + obase + '/.well-known/oauth-protected-resource/mcp"'), wa);
+  const prm = await (await fetch(obase + '/.well-known/oauth-protected-resource/mcp')).json();
+  check('oauth: protected resource metadata names /mcp and this server', prm.resource === obase + '/mcp' && prm.authorization_servers[0] === obase, JSON.stringify(prm));
+  const asm = await (await fetch(obase + '/.well-known/oauth-authorization-server')).json();
+  check('oauth: server metadata offers DCR and S256 PKCE for public clients', asm.issuer === obase && asm.registration_endpoint && asm.code_challenge_methods_supported.join() === 'S256' && asm.token_endpoint_auth_methods_supported.join() === 'none', JSON.stringify(asm));
+
+  // the full flow with the MCP SDK's own OAuth client
+  const store = {};
+  const provider = {
+    get redirectUrl() { return CALLBACK; },
+    get clientMetadata() { return { client_name: 'Claude', redirect_uris: [CALLBACK], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' }; },
+    state: () => 'sdk-state',
+    clientInformation: () => store.client, saveClientInformation: c => { store.client = c; },
+    tokens: () => store.tokens, saveTokens: t => { store.tokens = t; },
+    redirectToAuthorization: u => { store.authUrl = u; },
+    saveCodeVerifier: v => { store.verifier = v; }, codeVerifier: () => store.verifier
+  };
+  const c1 = new Client({ name: 'test', version: '1' });
+  const tr1 = new StreamableHTTPClientTransport(new URL(obase + '/mcp'), { authProvider: provider });
+  let threw = null; try { await c1.connect(tr1); } catch (e) { threw = e; }
+  check('oauth: the SDK client registers and is sent to the consent page', threw && store.client && store.authUrl && store.authUrl.href.startsWith(obase + '/oauth/authorize'), threw && threw.message);
+  const page = await fetch(store.authUrl);
+  const html = await page.text();
+  check('oauth: the consent page shows where it returns to and asks for the token', page.status === 200 && html.includes('claude.ai') && html.includes('name="code"') && /frame-ancestors 'none'/.test(page.headers.get('content-security-policy')), page.status);
+  r = await fetch(obase + '/oauth/authorize', form({ request: requestField(html), code: 'not-the-token-at-all', action: 'approve' }));
+  check('oauth: a wrong relay token on the consent page is refused', r.status === 401 && !r.headers.get('location') && (await r.text()).includes('does not match'), r.status);
+  r = await fetch(obase + '/oauth/authorize', form({ request: requestField(html), code: TOKEN, action: 'approve' }));
+  const back = new URL(r.headers.get('location') || 'http://x/');
+  check('oauth: the right token redirects back with a code and the state', r.status === 303 && back.origin + back.pathname === CALLBACK && back.searchParams.get('code') && back.searchParams.get('state') === 'sdk-state' && back.searchParams.get('iss') === obase, r.headers.get('location'));
+  await tr1.finishAuth(back.searchParams.get('code'));
+  check('oauth: the SDK exchanges the code for tokens', store.tokens && store.tokens.access_token && store.tokens.refresh_token && store.tokens.token_type === 'Bearer', JSON.stringify(store.tokens));
+  const c2 = new Client({ name: 'test', version: '1' });
+  await c2.connect(new StreamableHTTPClientTransport(new URL(obase + '/mcp'), { authProvider: provider }));
+  r = await c2.callTool({ name: 'relay_status', arguments: {} });
+  check('oauth: the signed-in client calls tools', JSON.parse(textOf(r)).connected === false, textOf(r));
+  await c2.close();
+  r = await fetch(obase + '/oauth/token', form({ grant_type: 'authorization_code', code: back.searchParams.get('code'), redirect_uri: CALLBACK, client_id: store.client.client_id, code_verifier: store.verifier }));
+  check('oauth: a code works only once', r.status === 400 && (await r.json()).error === 'invalid_grant', r.status);
+
+  // refresh tokens rotate
+  r = await fetch(obase + '/oauth/token', form({ grant_type: 'refresh_token', refresh_token: store.tokens.refresh_token, client_id: store.client.client_id }));
+  const fresh = await r.json();
+  check('oauth: a refresh token gives new tokens', r.status === 200 && fresh.access_token && fresh.refresh_token !== store.tokens.refresh_token, JSON.stringify(fresh));
+  check('oauth: the refreshed access token works', (await listRaw(obase + '/mcp', fresh.access_token)).status === 200);
+  r = await fetch(obase + '/oauth/token', form({ grant_type: 'refresh_token', refresh_token: store.tokens.refresh_token, client_id: store.client.client_id }));
+  check('oauth: a used refresh token is refused with invalid_grant', r.status === 400 && (await r.json()).error === 'invalid_grant', r.status);
+  r = await fetch(obase + '/oauth/token', form({ grant_type: 'refresh_token', refresh_token: fresh.refresh_token, client_id: 'v1.bogus.bogus' }));
+  check('oauth: an unknown client is invalid_client (so the app registers again)', r.status === 401 && (await r.json()).error === 'invalid_client', r.status);
+
+  // tokens that must not work
+  const forged = fresh.access_token.slice(0, -4) + (fresh.access_token.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+  r = await listRaw(obase + '/mcp', forged);
+  check('oauth: a tampered access token is refused with invalid_token', r.status === 401 && /error="invalid_token"/.test(r.headers.get('www-authenticate')), r.status);
+  check('oauth: a refresh token is not an access token', (await listRaw(obase + '/mcp', fresh.refresh_token)).status === 401);
+  check('oauth: an access token is not accepted in the /mcp/<token> path', (await fetch(obase + '/mcp/' + encodeURIComponent(fresh.access_token), jpost({}))).status === 401);
+  check('oauth: the relay token still works as a bearer', (await listRaw(obase + '/mcp', TOKEN)).status === 200);
+
+  // PKCE, deny, redirect checks
+  let s = await signIn(obase);
+  r = await exchange(obase, s, { code_verifier: pkce().v });
+  check('oauth: a wrong PKCE verifier is refused', r.status === 400 && (await r.json()).error === 'invalid_grant', r.status);
+  s = await signIn(obase);
+  r = await exchange(obase, s, { redirect_uri: 'https://claude.ai/other' });
+  check('oauth: a different redirect_uri at the token endpoint is refused', r.status === 400, r.status);
+  const reg = await (await fetch(obase + '/oauth/register', jpost({ redirect_uris: [CALLBACK] }))).json();
+  r = await fetch(obase + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: 'https://evil.example/cb', code_challenge: pkce().c, code_challenge_method: 'S256' }));
+  check('oauth: an unregistered redirect_uri gets an error page, not a redirect', r.status === 400 && !r.headers.get('location'), r.status);
+  r = await fetch(obase + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: CALLBACK }), { redirect: 'manual' });
+  check('oauth: an authorisation request without PKCE is sent back with invalid_request', r.status === 302 && new URL(r.headers.get('location')).searchParams.get('error') === 'invalid_request', r.headers.get('location'));
+  r = await fetch(obase + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg.client_id, redirect_uri: CALLBACK, code_challenge: pkce().c, code_challenge_method: 'S256', state: 'd' }));
+  r = await fetch(obase + '/oauth/authorize', form({ request: requestField(await r.text()), action: 'deny' }));
+  check('oauth: deny goes back with access_denied', r.status === 303 && new URL(r.headers.get('location')).searchParams.get('error') === 'access_denied', r.headers.get('location'));
+  r = await fetch(obase + '/oauth/register', jpost({ redirect_uris: ['http://evil.example/cb'] }));
+  check('oauth: plain http redirects off this machine cannot be registered', r.status === 400 && (await r.json()).error === 'invalid_redirect_uri', r.status);
+  s = await signIn(obase, { redirect: 'http://127.0.0.1/callback' });
+  check('oauth: a loopback redirect is registered', !!s.code, s.status);
+  const reg2 = await (await fetch(obase + '/oauth/register', jpost({ redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'] }))).json();
+  r = await fetch(obase + '/oauth/authorize?' + new URLSearchParams({ response_type: 'code', client_id: reg2.client_id, redirect_uri: 'http://localhost:53682/callback', code_challenge: pkce().c, code_challenge_method: 'S256' }));
+  check('oauth: a loopback redirect matches on any port, with a warning', r.status === 200 && (await r.text()).includes('on this computer'), r.status);
+
+  // private sessions: every tab gets its own, and an agent signed in with a tab's code reaches only that tab
+  const sess = () => crypto.randomBytes(32).toString('base64url');
+  const SA = sess(), SB = sess();
+  const ta = await tab({ session: SA, title: 'alice', at: obase }), tb = await tab({ session: SB, title: 'bob', at: obase });
+  const acc = t => t.msgs.find(m => m.type === 'hello/accepted') || {};
+  check('sessions: a tab with no token gets a private session and a pairing code', acc(ta).session === 'private' && /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(acc(ta).code), JSON.stringify(ta.msgs) + ta.closed);
+  check('sessions: two tabs both stay connected, with different codes', ta.closed === null && tb.closed === null && acc(ta).code !== acc(tb).code);
+  s = await signIn(obase, { token: acc(ta).code.toLowerCase().replace('-', ' ') });
+  check('sessions: the tab\'s code on the consent page signs in (any case, spaces)', !!s.code, s.status);
+  await wait(50);
+  const newCodeMsg = ta.msgs.find(m => m.type === 'code');
+  check('sessions: the tab is told an agent connected, and gets a new code', ta.msgs.some(m => m.type === 'authorized' && m.client === 'Claude') && newCodeMsg && newCodeMsg.code !== acc(ta).code, JSON.stringify(ta.msgs.slice(-2)));
+  const ra = await signIn(obase, { token: acc(ta).code });
+  check('sessions: a used code no longer works', !ra.code && ra.status === 401, ra.status);
+  const alice = await (await exchange(obase, s)).json();
+  const ca = await agent(obase + '/mcp', { authorization: 'Bearer ' + alice.access_token });
+  r = await ca.callTool({ name: 'get_photo_state', arguments: {} });
+  check('sessions: the agent drives its own tab', JSON.parse(textOf(r)).title === 'alice' && ta.calls.length === 1 && tb.calls.length === 0, textOf(r));
+  r = await ca.callTool({ name: 'relay_status', arguments: {} });
+  check('sessions: relay_status describes its own tab', JSON.parse(textOf(r)).connected === true && JSON.parse(textOf(r)).title === 'alice', textOf(r));
+  const owner = await agent(obase + '/mcp', { authorization: 'Bearer ' + TOKEN });
+  r = await owner.callTool({ name: 'relay_status', arguments: {} });
+  check('sessions: the relay token does not reach private tabs', JSON.parse(textOf(r)).connected === false, textOf(r));
+  // the tab reloads (same secret): the agent's token still reaches it
+  ta.ws.close(); await wait(50);
+  r = await ca.callTool({ name: 'get_photo_state', arguments: {} });
+  check('sessions: with its tab gone the agent is told so', r.isError && /No Vignette tab/.test(textOf(r)), textOf(r));
+  const ta2 = await tab({ session: SA, title: 'alice-again', at: obase });
+  r = await ca.callTool({ name: 'get_photo_state', arguments: {} });
+  check('sessions: after a reload the same agent reaches the tab again', JSON.parse(textOf(r)).title === 'alice-again', textOf(r));
+  const ta3 = await tab({ session: SA, title: 'alice-new-tab', at: obase });
+  await wait(50);
+  check('sessions: a second tab of the same session takes over', ta2.msgs.some(m => m.type === 'replaced') && tb.closed === null);
+  r = await fetch(obase + '/oauth/authorize', form({ request: 'x', code: acc(tb).code, action: 'approve' }));
+  check('sessions: a code needs a valid sign-in request', r.status === 400, r.status);
+  const noSess = await tab({ token: '', at: obase });
+  check('sessions: a hello with neither session nor token is rejected', noSess.msgs.some(m => m.type === 'hello/rejected'), JSON.stringify(noSess.msgs));
+  tb.ws.close(); await wait(50);
+  const rb = await signIn(obase, { token: acc(tb).code });
+  check('sessions: a closed tab\'s code no longer works', !rb.code, rb.status);
+  // guessing codes: 10 wrong ones a minute per address, then even a right one waits, so guessing gets no answer
+  const tc = await tab({ session: sess(), title: 'carol', at: obase });
+  let st = 0;
+  for (let i = 0; i < 12; i++) st = (await signIn(obase, { token: 'ZZZZ-ZZZ' + 'ABCDEFGHJKLM'[i] })).status;
+  check('sessions: guessing codes is rate limited', st === 429, st);
+  const rc = await signIn(obase, { token: acc(tc).code });
+  check('sessions: and while limited a right code gets no answer either', !rc.code && rc.status === 429, rc.status);
+  tc.ws.close();
+  ta3.ws.close(); await ca.close(); await owner.close();
+  await o.close();
+
+  // nothing is kept between restarts: a token from one process works in the next, unless the secret changes
+  const P = 'https://relay.example';
+  const o1 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P });
+  await new Promise(r => o1.server.listen(0, '127.0.0.1', r));
+  const b1 = 'http://127.0.0.1:' + o1.server.address().port;
+  s = await signIn(b1);
+  const toks = await (await exchange(b1, s)).json();
+  check('oauth: tokens name the public address as their resource', !!toks.access_token && (await listRaw(b1 + '/mcp', toks.access_token)).status === 200);
+  await o1.close();
+  const o2 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P });
+  await new Promise(r => o2.server.listen(0, '127.0.0.1', r));
+  check('oauth: an access token still works after a restart', (await listRaw('http://127.0.0.1:' + o2.server.address().port + '/mcp', toks.access_token)).status === 200);
+  await o2.close();
+  const o3 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P, oauthSecret: 'a-new-oauth-secret-0123456789' });
+  await new Promise(r => o3.server.listen(0, '127.0.0.1', r));
+  check('oauth: changing OAUTH_SECRET signs every client out', (await listRaw('http://127.0.0.1:' + o3.server.address().port + '/mcp', toks.access_token)).status === 401);
+  await o3.close();
 } catch (e) { console.error(e); failures++; }
 console.log(failures ? failures + ' failed' : 'all passed');
 process.exit(failures ? 1 : 0);

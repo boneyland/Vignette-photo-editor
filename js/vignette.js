@@ -8073,36 +8073,73 @@ function openAbout() {
   const hb = (t, rest) => { const e = el('p'), s = el('b', null, t); e.append(s, document.createTextNode(' ' + rest)); b.appendChild(e); };
   hb('What is real.', GL ? 'Every slider drives a GPU pipeline that runs in this page: ' + (E.float ? '16-bit half-float' : '8-bit (this GPU cannot render to float)') + ' linear-light buffers, a filmic shoulder, OKLab colour work, a three-band detail pyramid, dark-channel dehaze, bilateral noise reduction, bloom and halation, and up to ' + MAXM + ' local masks that can be added, subtracted or intersected. Sky and Subject masks are computed from the picture in JavaScript. EXIF is read from the JPEG bytes here, and its orientation is honoured. Edits are a recipe; the pixels of your photo are never changed.' : 'This browser has no WebGL2, so the page is running a reduced canvas pipeline: tone, white balance, curves, looks, saturation, vignette, grain and crop. Masks, the colour mixer, detail and optics need WebGL2.');
   hb('What is simplified.', 'Photos open as 8-bit sRGB and are worked on at up to ' + SRC_MAX + ' px on the long edge; camera RAW files (Canon, Nikon, Sony, Fujifilm, Panasonic, OM System and Olympus, Pentax, Leica, Hasselblad, Phase One, Samsung, Sigma and DNG) are developed with the camera\'s white balance by FlashRaw, an open-source RAW decoder (MIT licence) that loads only when you open one. Where the GPU renders in float, a RAW is developed in half-float: the camera-style base curve is fitted to the decoder\'s own look for each file and keeps rising past display white, so Highlights, Whites and Exposure can bring back what the camera rendering blew out, and shadows lifted far keep their smooth gradations. A file whose look the fit cannot match closely, and every RAW on a GPU without float, is edited as an 8-bit rendering. There is no colour management beyond sRGB. Looks are original recipes with invented names, not copies of any product. Subject selection is a saliency estimate, not a trained segmenter. The three sample photographs are ordinary 8-bit JPEGs embedded in this page; procedural shader scenes stand in only when they cannot be decoded. Heal blends a source patch into up to ' + MAX_SPOTS + ' spots, and Clone copies one exactly; neither synthesises texture. Exports of your own photos are rendered in tiles at the original size. Lens blur uses the Subject mask as its only depth. Soft proof imitates a matte paper; it is not a measured printer profile. Auto level looks for one long horizontal edge. The edit replay is a WebM recorded from a canvas in this page.');
-  hb('Privacy.', 'A photo you open stays in this page. Nothing is uploaded. If Claude is available and you ask it to retouch, one small rendition (768 px) of the current edit goes to Claude with your request, and the page says so at that moment. Share links carry the recipe only. If you pair this tab with an agent relay (More > Agent relay), what an agent asks for, such as a preview or an export, goes through that relay to the agent.');
+  hb('Privacy.', 'A photo you open stays in this page. Nothing is uploaded. If Claude is available and you ask it to retouch, one small rendition (768 px) of the current edit goes to Claude with your request, and the page says so at that moment. Share links carry the recipe only. If an agent is connected through the agent relay (More > Agent relay), what it asks for, such as a preview or an export, goes through that relay to the agent. On a site that has its own relay, this tab keeps a connection to it, with nothing sent until an agent you signed in with the code asks; Turn off there stops it.');
   hb('Storage.', 'Photos you open are kept in this browser\u2019s own storage (IndexedDB) for the Library: the original file, a small thumbnail and the edit recipe, so they are there next time. They never leave this device. Delete a photo in the Library to remove its copy; clearing this site\u2019s data in the browser removes them all. Presets, snapshots and edits to the built-in photo are kept here too.' + (!LIB.db || LIB.full ? ' Right now this browser is not letting the page store photos, so the Library lasts only until the page closes.' : ''));
   p('One file, written by Claude.').style.color = 'var(--t1)';
   openDialog('About ' + APP_NAME, b);
 }
 
-// ---- agent relay: pairs this tab with a hosted relay (relay/server.mjs) so remote agents can use the editor's tools ----
+// ---- agent relay: lets remote agents use the editor's tools through a hosted relay (relay/server.mjs) ----
+// On a deployment that names its relay (relay.json), the tab has a private session with no setup: the dialog shows the
+// address to add in Claude and the code to confirm with. A relay of your own (address and token) can be set below.
 function openRelay() {
   const b = el('div'), saved = store.get('agentRelay', null) || {};
-  b.appendChild(el('p', 'note', 'Lets an AI agent that is not on this computer, such as Claude on the web, use this editor through your own relay (see AGENTS.md). Paste the relay’s address and its token. Keep this tab open while the agent works; the photo stays in this tab and only what the agent asks for (a preview, an export) is sent to it.'));
+  const R = () => window.__vignetteRelay;
+  const intro = el('p', 'note');
+  // the deployment's relay: address to add, pairing code, on/off
+  const auto = el('div'); auto.id = 'relay-auto';
+  auto.appendChild(el('p', 'note', 'In Claude (web, desktop or mobile: Settings > Connectors > Add custom connector, or Claude Code: claude mcp add --transport http), add this address:'));
+  const addr = el('div', 'field'), ai = el('input', 'tin'); ai.id = 'relay-mcp-url'; ai.readOnly = true; ai.spellcheck = false;
+  const cp = el('button', 'btn ln', 'Copy'); cp.type = 'button'; cp.onclick = () => { navigator.clipboard && navigator.clipboard.writeText(ai.value).then(() => toast('Address copied'), () => { ai.select(); }); };
+  addr.append(ai, cp);
+  auto.appendChild(addr);
+  auto.appendChild(el('p', 'note', 'When it asks for a code, enter this one. Each code works once, for this browser only.'));
+  const code = el('div'); code.id = 'relay-code'; code.style.cssText = 'font:600 26px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;margin:4px 0 10px;user-select:all';
+  auto.appendChild(code);
+  const arow = el('div', 'field'), onb = el('button', 'btn ln'), nb = el('button', 'btn ln', 'Sign agents out');
+  onb.type = nb.type = 'button'; onb.id = 'relay-toggle'; nb.id = 'relay-new-session';
+  nb.title = 'Starts a new private session: agents connected before can no longer use this editor until they sign in again';
+  onb.onclick = () => { const s = R().status(); R().setAuto(s.autoOff); show(); };
+  nb.onclick = () => { R().newSession(); toast('Agents signed out. Connect again with the new code.'); };
+  arow.append(onb, nb); auto.appendChild(arow);
+  // a relay of your own
+  const own = el('details'); own.id = 'relay-own';
+  own.appendChild(el('summary', null, 'Your own relay'));
+  own.appendChild(el('p', 'note', 'Paste the address and token of a relay you run (see AGENTS.md). Agents then use the relay’s token, or sign in with it.'));
   const f1 = el('div', 'field'), u = el('input', 'tin'); u.type = 'url'; u.id = 'relay-url'; u.placeholder = 'https://your-relay.onrender.com'; u.value = saved.url || ''; u.spellcheck = false; u.autocomplete = 'off'; f1.appendChild(u);
   const f2 = el('div', 'field'), t = el('input', 'tin'); t.type = 'password'; t.id = 'relay-token'; t.placeholder = 'Relay token'; t.value = saved.token || ''; t.autocomplete = 'off'; f2.appendChild(t);
   for (const i of [u, t]) i.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') go(); });
+  const row = el('div', 'field'), cb = el('button', 'btn ln', 'Connect'), db = el('button', 'btn ln', 'Disconnect and forget');
+  cb.type = db.type = 'button'; cb.id = 'relay-connect'; db.id = 'relay-forget';
+  row.append(cb, db); own.append(f1, f2, row);
   const st = el('p', 'note'); st.id = 'relay-status'; st.setAttribute('aria-live', 'polite');
-  const R = () => window.__vignetteRelay;
-  const words = { off: 'Not connected.', connecting: 'Connecting…', waiting: 'Waiting for the relay…', connected: 'Connected. Agents paired with this relay can use the editor.', error: 'Not connected.' };
-  const show = () => { const s = R() ? R().status() : { state: 'off' }; st.textContent = (words[s.state] || '') + (s.message && s.state !== 'connecting' ? ' ' + s.message : ''); st.dataset.state = s.state; };
+  const words = { off: 'Not connected.', connecting: 'Connecting…', waiting: 'Waiting for the relay…', connected: 'Connected. Agents you sign in can use this editor while this tab is open.', error: 'Not connected.' };
+  const show = () => {
+    const s = R() ? R().status() : { state: 'off' };
+    st.textContent = (words[s.state] || '') + (s.message && s.state !== 'connecting' ? ' ' + s.message : ''); st.dataset.state = s.state;
+    intro.textContent = 'Lets an AI agent that is not on this computer, such as Claude on the web, use this editor. Keep this tab open while it works; the photo stays here and only what the agent asks for (a preview, an export) goes to it.';
+    const showAuto = !!s.auto && !s.manual;
+    auto.hidden = !showAuto;
+    ai.value = s.mcpUrl || (s.auto ? s.auto.replace(/\/+$/, '') + '/mcp' : '');
+    code.textContent = s.code || (s.autoOff ? 'Off' : '…');
+    onb.textContent = s.autoOff ? 'Turn on' : 'Turn off';
+    nb.disabled = !!s.autoOff;
+    // a relay of your own: the address to add, and the code also signs in to it
+    if (s.manual && s.mcpUrl) { own.open = true; }
+    if (!s.auto) own.open = true;
+  };
   const go = () => {
     const url = u.value.trim(), token = t.value.trim();
     if (!url || !token) { toast('Enter the relay address and its token'); return; }
     store.set('agentRelay', { url, token }); if (R()) R().apply(); show();
   };
-  const row = el('div', 'field'), cb = el('button', 'btn ln', 'Connect'), db = el('button', 'btn ln', 'Disconnect and forget');
-  cb.type = db.type = 'button'; cb.id = 'relay-connect'; db.id = 'relay-forget';
-  cb.onclick = go; db.onclick = () => { store.del('agentRelay'); u.value = ''; t.value = ''; if (R()) R().disconnect(); show(); };
-  row.append(cb, db); b.append(f1, f2, row, st);
+  cb.onclick = go; db.onclick = () => { store.del('agentRelay'); u.value = ''; t.value = ''; if (R()) { if (R().status().auto) R().apply(); else R().disconnect(); } show(); };
+  b.append(intro, auto, own, st);
   const d = openDialog('Agent relay', b); show();
   const on = () => { if (!d.isConnected) { window.removeEventListener('vignette-relay', on); return; } show(); };
   window.addEventListener('vignette-relay', on);
 }
+window.addEventListener('vignette-relay', e => { if (e.detail && e.detail.notice) toast(e.detail.notice, 4000); });
 
 // ---- share link ----------------------------------------------------------------------------------
 function recipeCode() { const I = S.cur; const idx = I.kind === 'demo' ? DEMO_ORDER.indexOf(I.key) : I.kind === 'sample' ? 5 + SAMPLE_ORDER.indexOf(I.key) : 'u'; return 'r' + idx + '-' + encodeRecipe(P); }
