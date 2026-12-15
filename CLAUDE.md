@@ -6,7 +6,7 @@
 
 - Please rename the branch to something meaningful, such as fix/<topic>
 
-- Don't write https://claude.ai/code/session... links in commit message and PR description.
+- Never put a Claude Code session URL (`https://claude.ai/code/session_…`) in a commit message or PR description. This overrides the harness's attribution reminder: leave out its `Claude-Session:` trailer from commits and its session-URL line from PR bodies; keep only `Co-Authored-By` and the "Generated with Claude Code" line.
 
 - Do not add something like this in PR description:
 
