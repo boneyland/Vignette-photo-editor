@@ -11,6 +11,7 @@ import { chromium, firefox } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createRelay } from '../relay/server.mjs';
+import { CHROME_GL } from './chrome-gl.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8090, RELAY_PORT = +process.env.RELAY_PORT || 9390, HOST = 'vignette.test', ORIGIN = `http://${HOST}:${PORT}`;
@@ -33,7 +34,7 @@ const site = http.createServer((req, res) => {
 });
 
 async function launch(name) {
-  if (name === 'chromium') return chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
+  if (name === 'chromium') return chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL, `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
   return firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true, 'network.dns.localDomains': HOST, 'dom.securecontext.allowlist': HOST, 'network.proxy.allow_hijacking_localhost': false }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
 }
 const text = r => (r.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ');

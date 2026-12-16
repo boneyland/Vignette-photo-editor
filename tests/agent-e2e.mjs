@@ -21,6 +21,7 @@ fs.mkdirSync(PHOTOS + '/formats'); for (const f of ['rgb16-zip-be.tif', 'rgb-los
 fs.mkdirSync(PHOTOS + '/samples'); const SAMPLES = fs.readdirSync(APP + '/samples').filter(f => /\.jpe?g$/i.test(f)); for (const f of SAMPLES) fs.copyFileSync(APP + '/samples/' + f, PHOTOS + '/samples/' + f);
 // a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
 import zlib from 'node:zlib';
+import { CHROME_GL } from './chrome-gl.mjs';
 // an uncompressed 16-bit RGB TIFF, little-endian (rgb: 8-bit bytes, each scaled to 16 bits)
 function tiff16(w, h, rgb) {
   const n = 12, ifd = 8, ext = ifd + 2 + n * 12 + 4, bps = ext, data = bps + 6, out = Buffer.alloc(data + w * h * 6);
@@ -128,19 +129,19 @@ const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
 let current = '';
-// SOFTWARE_GL=1 (CI: no GPU, Chromium on SwiftShader, Firefox on llvmpipe) tolerates the image-quality checks listed in
+// SOFTWARE_GL=1 (CI: no GPU, Chromium and Firefox on Mesa llvmpipe, see chrome-gl.mjs) tolerates the image-quality checks listed in
 // tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run
 const KNOWN = process.env.SOFTWARE_GL ? fs.readFileSync(new URL('software-gl-known-failures.txt', import.meta.url), 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) : [];
 const isKnown = full => KNOWN.some(k => full.startsWith(k));
 const check = (name, ok, info) => { const full = current + ': ' + name, known = !ok && isKnown(full); results.push({ name: full, ok: ok || known, known });
   console.log((ok ? 'PASS ' : known ? 'KNOWN FAIL (software GL) ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
 
-// WebGL2 without a GPU: Chromium uses SwiftShader. Headless Firefox needs a GPU (or Mesa render node) for WebGL;
+// WebGL2 without a GPU: Chromium uses SwiftShader, or llvmpipe with SOFTWARE_GL=1 (tests/chrome-gl.mjs). Headless Firefox needs a GPU (or Mesa render node) for WebGL;
 // on a machine without one, run headed under a virtual display: HEADED=1 xvfb-run -a npm test
 const HEADED = !!process.env.HEADED;
 const FF_PREFS = { 'webgl.force-enabled': true };
 async function launch(name) {
-  if (name === 'chromium') return chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  if (name === 'chromium') return chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] });
   return firefox.launch({ headless: !HEADED, firefoxUserPrefs: FF_PREFS, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
 }
 

@@ -1,5 +1,5 @@
 # Checks in tests/agent-e2e.mjs that fail on a machine without a GPU (GitHub's runners, containers): Chromium renders
-# WebGL2 with SwiftShader, Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
+# WebGL2 with SwiftShader (with Mesa llvmpipe when SOFTWARE_GL=1, tests/chrome-gl.mjs), Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
 # in .github/workflows/test.yml) a failure here prints as KNOWN FAIL and does not fail the run; every other check must
 # pass. One per line, "browser: start of the check name". Remove a line once it passes in CI.
 
