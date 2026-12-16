@@ -1,6 +1,6 @@
 # Migrating `js/vignette.js` to native ES modules
 
-Status: **not started** · Last updated: 2026-12-16
+Status: **Phase 0 done, Phase 1 not started** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
 
 Track progress in the tables below: tick the box and fill in the PR when a step merges. Update "Status" and "Last updated" above in the same PR.
 
@@ -23,6 +23,7 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 4. No circular imports. If a move would create one, move the shared piece into a lower module first.
 5. Run before merging: `npm run test:chromium` and `npm run test:firefox` (`HEADED=1 xvfb-run -a` without a GPU), plus the quick checks (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`), plus any suite named in the step. CI must be green.
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
+   Also: when a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
 7. Update `AGENTS.md` (Files section) in the same PR as each extraction.
 8. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Only the plan itself (this file) is docs-only and goes straight to `main`.
 
@@ -46,10 +47,40 @@ The shared editor state (`P`, `S`, `img`, the GL context, `store`) is the hard p
 
 | Done | Step | Notes | PR |
 |---|---|---|---|
-| [ ] | 0.1 List every top-level binding in `vignette.js` and which section reads or writes it (a table in this doc or `audits/`). Mark the reassigned ones. | Needed to design `state.js`. | |
-| [ ] | 0.2 List every `window.*` global read or written across `js/`, `agent/` and `tests/`. | The page and tests use some. | |
-| [ ] | 0.3 Make `serve.mjs`, the Render build and `sw.js` serve `.js` module files with a correct JavaScript MIME type and the COOP/COEP headers. Confirm modules and module workers load. | Probably nothing to change. Verify. | |
-| [ ] | 0.4 Decide the folder layout (`js/gpu/`, `js/core/`, `js/app/`, `js/ui/`) and record it here. | Layout above is a proposal. | |
+| [x] | 0.1 List every top-level binding in `vignette.js` and which section reads or writes it. Mark the reassigned ones. | Done: [inventory](es-modules-inventory.md). 978 bindings, 31 reassigned, sections form one big cycle. | this PR |
+| [x] | 0.2 List every `window.*` global read or written across `js/`, `agent/` and `tests/`. | Done: [inventory](es-modules-inventory.md). `__app` (8 test files) and `__vignetteAgent` (13) are the contracts. | this PR |
+| [x] | 0.3 Make `serve.mjs`, the Render build and `sw.js` serve `.js` module files correctly. Confirm modules and module workers load. | Nothing to change. A probe worked in Chromium and Firefox, including `crossOriginIsolated` in the module worker. | this PR |
+| [x] | 0.4 Decide the folder layout and record it here. | Decided below ("Folder layout"). | this PR |
+
+#### What Phase 0 found
+
+1. **The sections are not layered today.** Nearly every section uses every other (one cycle of 23 sections). Each extraction has to move a few helpers down first. The plan below is reordered for that: helpers and state before the GPU engine and the model.
+2. **31 bindings are reassigned** (`P`, `lutKey`, `uploaded`, `lastPipeKey`, `maskSeq`, `reduceMotion` and others). They go on a state object. `P` must always be read as `state.P`.
+3. **Three node tests read `js/vignette.js` as text** (`test:impulse`, `test:descreen`, `test:auto`) and two `eval` the stack scripts (`test:stack`, `test:superres`). They must be repointed in the PR that moves what they read.
+4. **The impulse and descreen worker is built from `Function.toString()`.** Those functions must stay self-contained when moved.
+5. **`window.__app` and `window.__vignetteAgent` are the test and agent contracts.** Keep them until the end, and build them from imports.
+6. **Classic workers use `importScripts`.** Each must become a module worker in the same PR as its scripts. Both browsers support module workers.
+
+#### Folder layout
+
+```
+js/
+  main.js              entry module: imports, wire(), boot
+  core/                no DOM at import time where possible
+    util.js            clamp, lerp, el, $, icon, sub
+    state.js           S, P, E, GL, store and the reassigned lets
+    model.js           recipe, looks, colour maths
+    analysis.js        masks, horizon, heal sources, EXIF
+    demo.js            built-in photographs and their 2D fallback
+  gpu/
+    shaders.js         GLSL sources
+    engine.js          Engine(): targets, programs, passes
+  app/                 library, stacking, raw, formats, export, actions, tools
+  ui/                  components, panels, simple mode, interactions, dialogs
+  layers.js stack.js superres.js formats.js pwa.js and the workers stay where they are
+```
+
+Folders are a guide, not a rule: move a file if a step shows it fits better elsewhere, and record it in the Log.
 
 ### Phase 1: bridge, state and leaf modules
 
@@ -58,14 +89,15 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 | Done | Step | Approx. lines (now) | PR |
 |---|---|---|---|
 | [ ] | 1.1 Switch `index.html` to a module entry (`main.js`) that still loads the legacy IIFE. Check load order against `layers.js`, `agent/vignette-webmcp.js` and `pwa.js`, since module scripts are deferred. | n/a | |
-| [ ] | 1.2 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, the `FS_*` strings). Mostly data. | 5–1259 (part) | |
-| [ ] | 1.3 `gpu/engine.js`: render targets, programs, passes. | 5–1259 (rest) | |
-| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `paintDemo2D`). | 1260–1574, 10281–10343 | |
-| [ ] | 1.5 `core/model.js`: recipe, looks and colour maths shared with the shaders (pure functions first). | 1575–2411 | |
-| [ ] | 1.6 `core/analysis.js`: masks, horizon, heal sources, EXIF on the proxy. | 2412–2530 | |
-| [ ] | 1.7 `core/state.js`: `P`, `S`, `img`, `store` and other shared state, with the importing sites updated. | part of 2531–3575 | |
+| [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | n/a | |
+| [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | 5–1259 (part) | |
+| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step. | 1260–1574 | |
+| [ ] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P`. Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | part of 2531–3575 | |
+| [ ] | 1.6 `gpu/engine.js`: `Engine()`; the `E` instance and `GL` go to `state.js`. Needs `clamp`, `sub`, `P` from 1.2 and 1.5. | 5–1259 (rest) | |
+| [ ] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | 1575–2411 | |
+| [ ] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | 2412–2530 | |
 
-Checkpoint after 1.7: if no cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule.
+Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule. Keep `window.__app` and `window.__vignetteAgent` working throughout.
 
 ### Phase 2: data and decoding
 
@@ -129,3 +161,4 @@ Checkpoint after 1.7: if no cycles were needed and the diffs stayed mechanical, 
 | Date | Note |
 |---|---|
 | 2026-12-16 | Plan written. Line counts come from the section headers in `js/vignette.js` at commit `ee7851e`. |
+| 2026-12-16 | Phase 0 done (inventory, globals, serving probe, layout). Finding: sections form one dependency cycle, so Phase 1 is reordered (util, shaders, demo, state, engine, model, analysis). Line ranges are from commit `5b202f3`. |
