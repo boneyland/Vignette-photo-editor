@@ -1,6 +1,6 @@
 # Migrating `js/vignette.js` to native ES modules
 
-Status: **not started** · Last updated: 2026-12-16
+Status: **Phase 0 done, Phase 1 not started** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
 
 Track progress in the tables below: tick the box and fill in the PR when a step merges. Update "Status" and "Last updated" above in the same PR.
 
@@ -17,14 +17,15 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 
 ## Rules for every step
 
-1. One module (or a small group) per PR. Move code without changing it. No refactors, renames or fixes in the same PR.
+1. One module (or a small group) per PR. Move code without changing it. No refactors, renames or fixes in the same PR. One exception: turning a reassigned binding into a state property (`P` to `state.P`, `lutKey` to `state.lutKey` and so on, step 1.5) is a rename by necessity. Do it with a script that skips local bindings of the same name and GLSL text (`\bP\b` matches 444 times in `vignette.js`, not all of them the editor's `P`), commit the script's output on its own, and put the script in the PR description so the reviewer can rerun it.
 2. Explicit `import`/`export`. No new `window.*` globals. The existing ones (`window.VignetteLayers`, anything `agent/vignette-webmcp.js` reads) stay until their last user is migrated.
 3. Add every new file to `sw.js` `PRECACHE` and make sure the `render.yaml` static build copies it (`test:pwa` and `test:render-build` fail when one is missing).
 4. No circular imports. If a move would create one, move the shared piece into a lower module first.
 5. Run before merging: `npm run test:chromium` and `npm run test:firefox` (`HEADED=1 xvfb-run -a` without a GPU), plus the quick checks (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`), plus any suite named in the step. CI must be green.
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
-7. Update `AGENTS.md` (Files section) in the same PR as each extraction.
-8. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Only the plan itself (this file) is docs-only and goes straight to `main`.
+7. When a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
+8. Update `AGENTS.md` (Files section) in the same PR as each extraction.
+9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
 
 ## Layering
 
@@ -38,7 +39,7 @@ main.js (boot, wire)
               └ gpu/   shaders, engine, pure maths
 ```
 
-The shared editor state (`P`, `S`, `img`, the GL context, `store`) is the hard part. It moves first, into `core/state.js`, as exported objects that other modules mutate in place. Do not use `export let` for values that get reassigned, because importers cannot assign to them. Wrap reassigned values in an object (`state.img = …`).
+The shared editor state (`P`, `S`, `img`, `store`) is the hard part. It moves first, into `core/state.js`, as exported objects that other modules mutate in place. Do not use `export let` for values that get reassigned, because importers cannot assign to them. Wrap reassigned values in an object (`state.img = …`). The GPU engine instance (`E`, `GL`) is not part of it: see step 1.6.
 
 ## Phases
 
@@ -46,10 +47,40 @@ The shared editor state (`P`, `S`, `img`, the GL context, `store`) is the hard p
 
 | Done | Step | Notes | PR |
 |---|---|---|---|
-| [ ] | 0.1 List every top-level binding in `vignette.js` and which section reads or writes it (a table in this doc or `audits/`). Mark the reassigned ones. | Needed to design `state.js`. | |
-| [ ] | 0.2 List every `window.*` global read or written across `js/`, `agent/` and `tests/`. | The page and tests use some. | |
-| [ ] | 0.3 Make `serve.mjs`, the Render build and `sw.js` serve `.js` module files with a correct JavaScript MIME type and the COOP/COEP headers. Confirm modules and module workers load. | Probably nothing to change. Verify. | |
-| [ ] | 0.4 Decide the folder layout (`js/gpu/`, `js/core/`, `js/app/`, `js/ui/`) and record it here. | Layout above is a proposal. | |
+| [x] | 0.1 List every top-level binding in `vignette.js` and which section reads or writes it. Mark the reassigned ones. | Done: [inventory](es-modules-inventory.md). 978 bindings, 31 reassigned, sections form one big cycle. | #21 |
+| [x] | 0.2 List every `window.*` global read or written across `js/`, `agent/` and `tests/`. | Done: [inventory](es-modules-inventory.md). `__app` (8 test files) and `__vignetteAgent` (13) are the contracts. | #21 |
+| [x] | 0.3 Make `serve.mjs`, the Render build and `sw.js` serve `.js` module files correctly. Confirm modules and module workers load. | Nothing to change. A probe worked in Chromium and Firefox, including `crossOriginIsolated` in the module worker. | #21 |
+| [x] | 0.4 Decide the folder layout and record it here. | Decided below ("Folder layout"). | #21 |
+
+#### What Phase 0 found
+
+1. **The sections are not layered today.** Nearly every section uses every other (one cycle of 23 sections). Each extraction has to move a few helpers down first. The plan below is reordered for that: helpers and state before the GPU engine and the model.
+2. **31 bindings are reassigned** (`P`, `lutKey`, `uploaded`, `lastPipeKey`, `maskSeq`, `reduceMotion` and others). They go on a state object. `P` must always be read as `state.P`.
+3. **Three node tests read `js/vignette.js` as text** (`test:impulse`, `test:descreen`, `test:auto`) and two `eval` the stack scripts (`test:stack`, `test:superres`). They must be repointed in the PR that moves what they read.
+4. **The impulse and descreen worker is built from `Function.toString()`.** Those functions must stay self-contained when moved.
+5. **`window.__app` and `window.__vignetteAgent` are the test and agent contracts.** Keep them until the end, and build them from imports.
+6. **Classic workers use `importScripts`.** Each must become a module worker in the same PR as its scripts. Both browsers support module workers.
+
+#### Folder layout
+
+```
+js/
+  main.js              entry module: imports, wire(), boot
+  core/                no DOM at import time where possible
+    util.js            clamp, lerp, el, $, icon, sub
+    state.js           S, P, store and the reassigned lets
+    model.js           recipe, looks, colour maths
+    analysis.js        masks, horizon, heal sources, EXIF
+    demo.js            built-in photographs
+  gpu/
+    shaders.js         GLSL sources
+    engine.js          Engine(): targets, programs, passes
+  app/                 gl.js (the E instance), render, history, library, stacking, raw, formats, export, actions, tools, 2D fallback
+  ui/                  components, panels, simple mode, interactions, dialogs
+  layers.js stack.js superres.js formats.js pwa.js and the workers stay where they are
+```
+
+Folders are a guide, not a rule: move a file if a step shows it fits better elsewhere, and record it in the Log.
 
 ### Phase 1: bridge, state and leaf modules
 
@@ -57,26 +88,29 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 
 | Done | Step | Approx. lines (now) | PR |
 |---|---|---|---|
-| [ ] | 1.1 Switch `index.html` to a module entry (`main.js`) that still loads the legacy IIFE. Check load order against `layers.js`, `agent/vignette-webmcp.js` and `pwa.js`, since module scripts are deferred. | n/a | |
-| [ ] | 1.2 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, the `FS_*` strings). Mostly data. | 5–1259 (part) | |
-| [ ] | 1.3 `gpu/engine.js`: render targets, programs, passes. | 5–1259 (rest) | |
-| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `paintDemo2D`). | 1260–1574, 10281–10343 | |
-| [ ] | 1.5 `core/model.js`: recipe, looks and colour maths shared with the shaders (pure functions first). | 1575–2411 | |
-| [ ] | 1.6 `core/analysis.js`: masks, horizon, heal sources, EXIF on the proxy. | 2412–2530 | |
-| [ ] | 1.7 `core/state.js`: `P`, `S`, `img`, `store` and other shared state, with the importing sites updated. | part of 2531–3575 | |
+| [ ] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | n/a | |
+| [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | n/a | |
+| [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | 5–1259 (part) | |
+| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | 1260–1574 | |
+| [ ] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P` (scripted rename, see rule 1). Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | part of 2531–3575 | |
+| [ ] | 1.6 `gpu/engine.js`: `Engine()` only. It must not import `state.js`: that would point `gpu/` up at `core/`, and becomes a cycle as soon as something that `state.js` imports also needs the engine. Pass `P`, or the values the engine reads from it, as arguments. The instance (`E = Engine(glc, FORCE)`, `GL = E.ok`) goes to `app/gl.js`, which reads the `#gl` canvas at load, so it does not belong in `core/`. Needs `clamp` and `sub` from 1.2. | 5–1259 (rest) | |
+| [ ] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | 1575–2411 | |
+| [ ] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | 2412–2530 | |
 
-Checkpoint after 1.7: if no cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule.
+Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule. Keep `window.__app` and `window.__vignetteAgent` working throughout.
 
 ### Phase 2: data and decoding
 
 | Done | Step | Approx. lines (now) | Extra suite | PR |
 |---|---|---|---|---|
-| [ ] | 2.1 `app/library.js`: IndexedDB, blob store, thumbnails. | 3576–4216 | `test:library`, `test:library-select` | |
-| [ ] | 2.2 `app/stacking.js`: `stackPhotos()` glue (the worker stays a classic or module worker; decide in 0.3). | 4217–4522 | `test:stack-e2e`, `test:superres-e2e` | |
-| [ ] | 2.3 `app/raw.js`: camera RAW decoding glue. | 4523–4756 | e2e | |
-| [ ] | 2.4 `app/formats.js`: TIFF, HEIF and SVG decode (`decodeOriginal()`). | 4757–4894 | `test:formats`, `test:svg` | |
-| [ ] | 2.5 `app/export.js`: tiled export, encoders. | 8815–9121 | e2e, `test:svg` | |
-| [ ] | 2.6 Convert `layers.js`, `formats.js`, `stack.js`, `superres.js` and the workers to modules (drop `window.VignetteLayers`). | n/a | `test:layers`, `test:vector-layers`, `test:formats`, `test:stack-e2e` | |
+| [ ] | 2.1 `app/render.js` and `app/history.js`: the rest of the app core section once state has moved (render scheduling, tweens, thumbnails, history, the impulse and descreen pool). Keep the pool's functions self-contained (rule 7). | 2531–3575 (rest) | `test:impulse`, `test:descreen` | |
+| [ ] | 2.2 `app/library.js`: IndexedDB, blob store, thumbnails. | 3576–4216 | `test:library`, `test:library-select` | |
+| [ ] | 2.3 `app/stacking.js`: `stackPhotos()` glue (leave `stack-worker.js` as it is: it becomes a module worker in 2.7, with `stack.js` and `superres.js`). | 4217–4522 | `test:stack-e2e`, `test:superres-e2e` | |
+| [ ] | 2.4 `app/raw.js`: camera RAW decoding glue. | 4523–4756 | e2e | |
+| [ ] | 2.5 `app/formats.js`: TIFF, HEIF and SVG decode (`decodeOriginal()`). | 4757–4894 | `test:formats`, `test:svg` | |
+| [ ] | 2.6 `app/export.js`: tiled export, encoders. | 8815–9121 | e2e, `test:svg` | |
+| [ ] | 2.7 Convert `layers.js`, `formats.js`, `stack.js`, `superres.js` and the workers to modules (drop `window.VignetteLayers`). | n/a | `test:layers`, `test:vector-layers`, `test:formats`, `test:stack-e2e` | |
+| [ ] | 2.8 `app/fallback2d.js`: the canvas 2D fallback (`paintDemo2D` and the rest of its section). | 10281–10343 | e2e | |
 
 ### Phase 3: UI and features
 
@@ -129,3 +163,5 @@ Checkpoint after 1.7: if no cycles were needed and the diffs stayed mechanical, 
 | Date | Note |
 |---|---|
 | 2026-12-16 | Plan written. Line counts come from the section headers in `js/vignette.js` at commit `ee7851e`. |
+| 2026-12-16 | Phase 0 done (inventory, globals, serving probe, layout). Finding: sections form one dependency cycle, so Phase 1 is reordered (util, shaders, demo, state, engine, model, analysis). Line ranges are from commit `5b202f3`. |
+| 2026-12-16 | Review of Phase 0: `E` and `GL` moved out of `state.js` (a cycle with the engine), 1.1 now says `vignette.js` becomes a module, rule 1 allows the scripted `state.P` rename, and steps added for the rest of app core (2.1) and the 2D fallback (2.8). Phase 2 renumbered. |
