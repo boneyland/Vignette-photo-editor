@@ -120,8 +120,8 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 | [x] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | Sonnet | 1260–1574 | #23 |
 | [x] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P` (scripted rename, see rule 1). Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | Opus | part of 2531–3575 | #24 |
 | [x] | 1.6 `gpu/engine.js`: `Engine()` only. It must not import `state.js`: that would point `gpu/` up at `core/`, and becomes a cycle as soon as something that `state.js` imports also needs the engine. Pass `P`, or the values the engine reads from it, as arguments. The instance (`E = Engine(glc, FORCE)`, `GL = E.ok`) goes to `app/gl.js`, which reads the `#gl` canvas at load, so it does not belong in `core/`. Needs `clamp` and `sub` from 1.2. | Opus | 5–1259 (rest) | #24 |
-| [x] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | Split | 1575–2411 | PR |
-| [x] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | Sonnet | 2412–2530 | PR |
+| [x] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | Split | 1575–2411 | #26 |
+| [x] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | Sonnet | 2412–2530 | #26 |
 
 Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule. Keep `window.__app` and `window.__vignetteAgent` working throughout.
 
