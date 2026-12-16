@@ -22,9 +22,9 @@ const TOOLS = [
   { name: 'slow', description: 'never answers', inputSchema: { type: 'object', properties: {} } }
 ];
 // a stand-in editor tab: answers invoke with an echo of the call
-function tab({ token = TOKEN, session, origin = ORIGIN, tools = TOOLS, title = 'Vignette', at = base } = {}) {
+function tab({ token = TOKEN, session, origin = ORIGIN, tools = TOOLS, title = 'Vignette', at = base, xff } = {}) {
   return new Promise(resolve => {
-    const ws = new WebSocket(at.replace('http', 'ws') + '/page', { headers: { origin } });
+    const ws = new WebSocket(at.replace('http', 'ws') + '/page', { headers: { origin, ...(xff ? { 'x-forwarded-for': xff } : {}) } });
     const t = { ws, msgs: [], closed: null, calls: [] };
     ws.on('open', () => ws.send(JSON.stringify(session ? { type: 'hello', session, tabId: 'x', title, url: origin + '/', tools } : { type: 'hello', token, tabId: 'x', title, url: origin + '/', tools })));
     ws.on('message', d => {
@@ -151,7 +151,7 @@ try {
 
   // sockets that never say hello are few at a time
   const idle = [];
-  for (let i = 0; i < 16; i++) { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } }); w.on('error', () => {}); idle.push(new Promise(res => { w.on('open', () => res(w)); w.on('unexpected-response', () => res(null)); })); }
+  for (let i = 0; i < 16; i++) { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN, 'x-forwarded-for': '198.51.100.' + i } }); w.on('error', () => {}); idle.push(new Promise(res => { w.on('open', () => res(w)); w.on('unexpected-response', () => res(null)); })); }
   const opened = (await Promise.all(idle)).filter(Boolean);
   const extra = await tab();
   check('pending sockets past the limit are refused', extra.closed === 503, extra.closed);
@@ -160,6 +160,39 @@ try {
   const again = await tab({ title: 'after-pending' });
   check('and accepted again once they go', again.msgs.some(m => m.type === 'hello/accepted'));
   again.ws.close();
+
+  // one address may not hold the pending slots of everyone else: three at a time
+  const mine = [];
+  const openIdle = xff => new Promise(res => { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN, 'x-forwarded-for': xff } }); w.on('error', () => {}); w.on('open', () => res(w)); w.on('unexpected-response', (rq, rs) => res(rs.statusCode)); });
+  for (let i = 0; i < 3; i++) mine.push(await openIdle('203.0.113.50'));
+  check('pending sockets: one address gets three', mine.every(w => typeof w !== 'number'));
+  check('pending sockets: a fourth from it is refused with 429', (await openIdle('203.0.113.50')) === 429);
+  const other = await openIdle('203.0.113.51');
+  check('pending sockets: another address is not affected', typeof other !== 'number');
+  for (const w of [...mine, other]) if (typeof w !== 'number') w.terminate();
+  await wait(100);
+
+  // before its hello is accepted a socket may send only a small frame; after, previews and exports of any size
+  const big = await new Promise(res => { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } }); w.on('error', () => {}); w.on('open', () => w.send(JSON.stringify({ type: 'hello', session: crypto.randomBytes(24).toString('hex'), tools: [], pad: 'x'.repeat(3 * 1024 * 1024) }))); w.on('close', code => res(code)); });
+  check('a hello frame over 2 MB closes the socket (1009)', big === 1009, big);
+  const fat = await tab({ session: crypto.randomBytes(24).toString('hex') });
+  const pongs = () => fat.msgs.filter(m => m.type === 'pong').length;
+  fat.ws.send(JSON.stringify({ type: 'ping', pad: 'x'.repeat(5 * 1024 * 1024) })); await wait(500);
+  check('an accepted tab may send a 5 MB frame', pongs() === 1 && fat.closed === null, pongs() + ' ' + fat.closed);
+  fat.ws.close();
+
+  // the tool list is bounded: descriptions are cut, a tool with a huge schema is dropped
+  const bigTools = [{ name: 'ok', description: 'd'.repeat(30000), inputSchema: { type: 'object', properties: {} } }, { name: 'huge', description: 'x', inputSchema: { type: 'object', properties: { a: { description: 'y'.repeat(100000) } } } }, { name: 'small', description: 'small', inputSchema: { type: 'object', properties: {} } }];
+  const bt = await tab({ tools: bigTools });
+  const bc = await agent(base + '/mcp/' + encodeURIComponent(TOKEN)), bl = (await bc.listTools()).tools;
+  check('tool list: a long description is cut to 8000 characters', bl.find(t => t.name === 'ok')?.description.length === 8000, bl.find(t => t.name === 'ok')?.description.length);
+  check('tool list: a tool whose schema is over 64 KB is dropped, the rest stay', !bl.some(t => t.name === 'huge') && bl.some(t => t.name === 'small'), bl.map(t => t.name).join());
+  await bc.close(); bt.ws.close(); await wait(100);
+
+  // private-session hellos are limited per address, so a reconnect loop cannot churn sessions
+  let rate = null;
+  for (let i = 0; i < 32 && !rate; i++) { const t = await tab({ session: crypto.randomBytes(24).toString('hex'), xff: '203.0.113.77' }); const rj = t.msgs.find(m => m.type === 'hello/rejected'); if (rj) rate = rj.reason; t.ws.close(); await wait(10); }
+  check('hellos: more than 30 a minute from one address are refused', rate === 'rate', rate);
 
   await a.close(); await b.close();
 } catch (e) { console.error(e); failures++; }
