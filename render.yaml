@@ -5,8 +5,10 @@ services:
   - type: web
     runtime: static
     name: vignette-photo-editor
-    # relay.json names the relay, so every visitor's tab gets a private session on it with no setup
-    buildCommand: rm -rf public && mkdir public && cp -R index.html manifest.webmanifest sw.js thumb.png icons css js agent lib samples public/ && if [ -n "$RELAY_URL" ]; then printf '{"url":"%s"}\n' "$RELAY_URL" > public/relay.json; fi
+    # relay.json names the relay, so every visitor's tab gets a private session on it with no setup. RELAY_URL goes into
+    # JSON as it is, so the build stops if it holds anything but address characters. tests/render-build.mjs runs this
+    # command and checks every file the page loads is copied: add a new top-level file or folder here.
+    buildCommand: rm -rf public && mkdir public && cp -R index.html manifest.webmanifest sw.js thumb.png icons css js agent lib samples public/ && case "$RELAY_URL" in *[!A-Za-z0-9:/._~-]*) echo "RELAY_URL must be a plain address" >&2; exit 1;; esac && if [ -n "$RELAY_URL" ]; then printf '{"url":"%s"}\n' "$RELAY_URL" > public/relay.json; fi
     envVars:
       - key: RELAY_URL       # the relay's public address; empty: tabs connect only to a relay set by hand
         value: https://vignette-relay.onrender.com
@@ -28,13 +30,16 @@ services:
       - path: /*
         name: Cache-Control
         value: no-cache
+      # the next two (and only these) are not sent by serve.mjs: the hosted site is meant to be embedded nowhere
       - path: /*
         name: Content-Security-Policy
         value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
       - path: /*
         name: Referrer-Policy
         value: no-referrer
-    # each pull request gets a temporary deployment, linked on the PR; a Blueprint without this turns them off
+    # each pull request gets a temporary deployment, linked on the PR; a Blueprint without this turns them off. A preview
+    # is a new address (https://vignette-photo-editor-pr-N.onrender.com) that the production relay's ALLOWED_ORIGINS does
+    # not name, so a preview's editor shows the page but cannot pair an agent with it; add its address there to try that.
     previews:
       generation: automatic
   # the relay: editor tabs over wss://<host>/page, agents over https://<host>/mcp (OAuth, or the token)
@@ -54,4 +59,5 @@ services:
       - key: ALLOWED_ORIGINS   # the static site's address, e.g. https://vignette-photo-editor.onrender.com (comma separated)
         sync: false
       # optional: OAUTH_SECRET signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign
-      # every agent out. PUBLIC_URL overrides the address OAuth clients see (default: RENDER_EXTERNAL_URL).
+      # every agent out. PUBLIC_URL overrides the address OAuth clients see (default: RENDER_EXTERNAL_URL); set it when the relay
+      # has a custom domain, or OAuth metadata and tokens will name the onrender.com address.
