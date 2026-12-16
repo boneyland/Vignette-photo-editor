@@ -100,7 +100,7 @@ function oriUV(o, x, y) { switch (o) { case 2: return [1 - x, y]; case 3: return
 // The curve is per channel, one curve for all three (that model matches the developer's look to about 2 levels in
 // 8-bit on Canon, Nikon and Sony files). Half the samples fit it, the other half check it: a file whose look the
 // curve cannot reproduce closely is not given the float path at all, so the look of a RAW never changes.
-function fitRawCurve(ref, lin, o) {
+export function fitRawCurve(ref, lin, o) {
   const RW = ref.width, RH = ref.height, LW = lin.width, LH = lin.height, rd = ref.data, ld = lin.data, ch = lin.channels || 3;
   const block = Math.max(LW, LH) > Math.max(RW, RH) * 1.5 ? 2 : 1;
   const [a, b] = RAW_CR, bw = (b - a) / RAW_BINS, bins = Array.from({ length: RAW_BINS }, () => []), clipX = [], check = [];

@@ -8,7 +8,7 @@ import { glc, E, GL } from './app/gl.js';
 import { screenEst, descreenRows, screenFor } from './app/cleanup.js';
 import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncers, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, impulseReady, freeImpulse, freeStripes, deblockSrc, freeDeblock, HDR_KEYS, HDR_ONE_CLICK, hdrOpts, freeTone, sourceFor, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, queueThumb, queueLooks, bindRender } from './app/render.js';
 import { LABELS, labelCol, uid, libOpenDB, libTx, dbPut, dbGet, dbDel, dbAll, libMeta, imgFromRec, libSave, smallCanvas, blobOf, libAdd, libDirty, libQueue, libCanvas, bindLibrary } from './app/library.js';
-import { RAW_RX, isRawName, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, headBytes } from './app/raw.js';
+import { RAW_RX, isRawName, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, fitRawCurve, headBytes } from './app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, applyCov, TIFF_RX, HEIF_RX, SVG_RX, isSvgFile, svgDoc, svgSize, svgMax, svgOpts, isTiffFile, isHeifFile } from './app/formats.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, baseFor, freeBase, bindStacking } from './app/stacking.js';
 import { commit, afterChange, dropReward, setP, goHist, undo, redo, persist, fmtVal, bindHistory } from './app/history.js';
