@@ -1,6 +1,6 @@
 # Migrating `js/vignette.js` to native ES modules
 
-Status: **Phase 1 in progress (1.1 done)** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
+Status: **Phase 1 in progress (1.1–1.4 done)** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
 
 Track progress in the tables below: tick the box and fill in the PR when a step merges. Update "Status" and "Last updated" above in the same PR.
 
@@ -115,9 +115,9 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 | Done | Step | Model | Approx. lines (now) | PR |
 |---|---|---|---|---|
 | [x] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | Opus | n/a | #22 |
-| [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | Sonnet | n/a | |
-| [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | Sonnet | 5–1259 (part) | |
-| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | Sonnet | 1260–1574 | |
+| [x] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | Sonnet | n/a | |
+| [x] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | Sonnet | 5–1259 (part) | |
+| [x] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | Sonnet | 1260–1574 | |
 | [ ] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P` (scripted rename, see rule 1). Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | Opus | part of 2531–3575 | |
 | [ ] | 1.6 `gpu/engine.js`: `Engine()` only. It must not import `state.js`: that would point `gpu/` up at `core/`, and becomes a cycle as soon as something that `state.js` imports also needs the engine. Pass `P`, or the values the engine reads from it, as arguments. The instance (`E = Engine(glc, FORCE)`, `GL = E.ok`) goes to `app/gl.js`, which reads the `#gl` canvas at load, so it does not belong in `core/`. Needs `clamp` and `sub` from 1.2. | Opus | 5–1259 (rest) | |
 | [ ] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | Split | 1575–2411 | |
@@ -194,3 +194,4 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | 2026-12-16 | 1.1 done: `js/main.js` imports `vignette.js` as a module. Kept the `--toph` snippet in place (only the Library overlay uses it, with a 44px fallback). |
 | 2026-12-16 | Added the Model column and "Models and how to run a step": Sonnet for mechanical moves, Opus for state, engine, workers and the agent contract, Split (Opus cut list and review, Sonnet sub-agent edit) for the large moves with judgment calls. |
 | 2026-12-16 | Worktrees go in `.worktrees/` (a probe there could read, write and run node tests in the sandbox, but not `git add`). Added the sub-agent brief checklist. |
+| 2026-12-16 | 1.2–1.4 done in one PR (three commits): `core/util.js`, `gpu/shaders.js`, `core/demo.js`. The shader sources interpolate `MAXM`, `LUT_N`, `FILM_W` and `PIVOT`, so those (and `MASK_RES`) moved to a new leaf `core/constants.js`, which `shaders.js` imports; `STRIPE_TILE` and `LLF_K` are exported from `shaders.js`. `DEMO_COMMON` stays private to `demo.js`. `test:auto` now reads `util.js` and `constants.js` as well as `vignette.js`. Imports sit at the top of `vignette.js`, outside the IIFE, because `import` cannot appear inside it. |
