@@ -42,6 +42,9 @@ export const state = {
   showBusy: undefined,
   CV: undefined,
   r2d: undefined,
+  raf: undefined,
+  snapKey: undefined,
+  stampGen: undefined,
 };
 // the photo library (IndexedDB), camera RAW decoder and format worker, and the last export and Claude request
 export const LIB = { db: null, full: false, memRecs: new Map(), memBlobs: new Map(), memLooks: new Map(), memFolders: new Map(), note: '', ready: null, saveT: new Map(), jobs: [], pumping: false };

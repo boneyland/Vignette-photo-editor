@@ -31,7 +31,7 @@ state.P = newP();
 const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
 state.uploaded = [];           // raster refs currently in each GPU mask layer
 let slowN = 0, lastFrameTs = 0;
-state.dirtyStage = 3; let raf = 0, scopeDirty = false, lastScope = 0, lastRenderMs = 0;
+state.dirtyStage = 3; state.raf = 0; let scopeDirty = false, lastScope = 0, lastRenderMs = 0;
 const syncers = [];
 const syncAll = () => { for (const f of syncers) f(); };
 const cropMode = () => S.tool === 'crop';
@@ -199,7 +199,7 @@ function selectImage(img) {
   endIntro(); demoPlaceholder(img);
   if (S.tool !== 'view') setTool('view');
   attachPhotoLooks(img);
-  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
+  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; state.snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
   state.maskSeq = Math.max(state.maskSeq, ...state.P.masks.map(m => m.id + 1), 1);
   syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
@@ -212,7 +212,7 @@ function selectImage(img) {
 const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 function invalidate(stage) { state.dirtyStage = Math.min(state.dirtyStage, stage == null ? 1 : stage); schedule(); }
-function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
+function schedule() { if (!state.raf) state.raf = requestAnimationFrame(frame); }
 const viewSize = () => [viewEl.clientWidth, viewEl.clientHeight];
 function fullOut() { return outSize(S.cur, state.P.geo, cropMode()); }
 function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, state.P.frame); }
@@ -792,13 +792,13 @@ function renderWith(pipe, img, p, w, h, stage, o) {
   const base = deblockSrc(img, p), src = toneSrc(img, p, base);
   E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
 }
-state.lastPipeKey = ''; let snapKey = '', snapSeq = 0;
+state.lastPipeKey = ''; state.snapKey = ''; let snapSeq = 0;
 // what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
-const rasterIds = new WeakMap(); let rasterSeq = 0, stampGen = 0, layerMaskKey = '';
+const rasterIds = new WeakMap(); state.stampGen = 0; let rasterSeq = 0, layerMaskKey = '';
 const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
 function layerMaskState(p) {
   if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = window.VignetteLayers.maskIndices(p.masks); if (!ix.size) return '';
-  return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), stampGen]);
+  return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), state.stampGen]);
 }
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
 function cmpSnapP() {
@@ -809,8 +809,8 @@ function cmpSnapP() {
   return Object.assign({}, c.snap.P, { geo: state.P.geo });
 }
 function compareSnap(snap) {
-  if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); }
-  else { S.cmpSnap = { snap, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; state.snapKey = ''; if (S.splitOn) setSplit(false); }
+  else { S.cmpSnap = { snap, seq: ++snapSeq }; state.snapKey = ''; if (!S.splitOn) setSplit(true); }
   renderSnaps(); invalidate(0);
 }
 function renderMain(stage) {
@@ -824,10 +824,10 @@ function renderMain(stage) {
   if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
   const sp = cmpSnapP();
   // the base shot of a super-resolution: the current edit, so it renders whenever After does
-  if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === snapKey ? stage : 0;
-    syncMasks(img, state.P); renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); snapKey = sk; stage = Math.min(stage, st); }
+  if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === state.snapKey ? stage : 0;
+    syncMasks(img, state.P); renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.snapKey = sk; stage = Math.min(stage, st); }
   else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, state.P.geo]);
-    if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; snapKey = sk; stage = 0; } }
+    if (sk !== state.snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; state.snapKey = sk; stage = 0; } }
   syncMasks(img, state.P);
   { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
   const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
@@ -839,7 +839,7 @@ function renderMain(stage) {
 const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 let viewGen = 0;
 function frame(ts) {
-  raf = 0; if (document.hidden || !S.cur) return;
+  state.raf = 0; if (document.hidden || !S.cur) return;
   const [vw, vh] = viewSize(), dpr = DPR();
   const cw = Math.max(2, Math.round(vw * dpr)), ch = Math.max(2, Math.round(vh * dpr));
   if (glc.width !== cw || glc.height !== ch) { glc.width = cw; glc.height = ch; ovc.width = cw; ovc.height = ch; state.dirtyStage = Math.min(state.dirtyStage, 2); if (GL && mainPipe.w) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0; } }
@@ -881,7 +881,7 @@ function drawView() {
   const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, alpha: !!(S.cur && S.cur.alphaTex), nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
     mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, left: cs ? snapPipe : null, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
-  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
+  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? state.snapKey : 0 })]);
   if (vkey !== drawView.key) { drawView.key = vkey; E.view(mainPipe, vr4, vo); }
   if (vo.ovMode === 2 && !state.reduceMotion) { clearTimeout(drawView.ant); drawView.ant = setTimeout(schedule, 60); }   // the marching edge marches
   const zt = S.zoom == null ? 'Fit' : Math.round(curZoom() * DPR() * 100) + '%'; const zv = $('#zoomv'); if (zv.textContent !== zt) zv.textContent = zt;
@@ -1813,7 +1813,7 @@ function baseFor(img) {
     c.getContext('2d').putImageData(new ImageData(up, img.w, img.h), 0, 0);
     if (S.baseCmp !== me) return;
     me.b = makeImage({ name: img.lib.base.name, kind: 'base', w: img.w, h: img.h, origW: img.origW, origH: img.origH, stats: img.stats, exif: img.exif, bitmap: c, src: E.sourceFrom(c, img.w, img.h) });
-    snapKey = ''; invalidate(0);
+    state.snapKey = ''; invalidate(0);
   })().catch(e => { console.warn(e); if (S.baseCmp === me) { toast('Could not show the base photo: ' + e.message, 4000); compareBase(false); } });
   return null;
 }
@@ -1824,8 +1824,8 @@ function freeBase() {
 // compare a super-resolution with its base shot (enlarged by bicubic) in the split view, the current edit on both
 function compareBase(on) {
   const now = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn); if (on == null) on = !now;
-  if (!on) { if (S.cmpSnap && S.cmpSnap.base) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); } }
-  else if (S.cur && S.cur.lib && S.cur.lib.base && GL) { S.cmpSnap = { base: true, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  if (!on) { if (S.cmpSnap && S.cmpSnap.base) { S.cmpSnap = null; state.snapKey = ''; if (S.splitOn) setSplit(false); } }
+  else if (S.cur && S.cur.lib && S.cur.lib.base && GL) { S.cmpSnap = { base: true, seq: ++snapSeq }; state.snapKey = ''; if (!S.splitOn) setSplit(true); }
   renderSnaps(); invalidate(0);
 }
 function stackSummary(r) {
@@ -3982,7 +3982,7 @@ const zoom100 = (cx, cy) => setZoom(1 / DPR(), cx, cy, true);
 // ---- brush ---------------------------------------------------------------------------------------------
 function brushRadiusSrc() { return S.brush.size / 100 * Math.max(S.cur.w, S.cur.h) * 0.25; }
 function stamp(m, layer, s) {
-  stampGen++;
+  state.stampGen++;
   const img = S.cur, rp = brushRadiusSrc(), rx = rp / img.w * MASK_RES, ry = rp / img.h * MASK_RES, cx = s[0] * MASK_RES, cy = s[1] * MASK_RES;
   const x0 = clamp(Math.floor(cx - rx - 1), 0, MASK_RES - 1), x1 = clamp(Math.ceil(cx + rx + 1), 0, MASK_RES - 1), y0 = clamp(Math.floor(cy - ry - 1), 0, MASK_RES - 1), y1 = clamp(Math.ceil(cy + ry + 1), 0, MASK_RES - 1);
   if (x1 < x0 || y1 < y0 || cx < -rx || cy < -ry || cx > MASK_RES + rx || cy > MASK_RES + ry) return;
@@ -4209,7 +4209,7 @@ $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
 { let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
 let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
-function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; snapKey = ''; renderSnaps(); } schedule(); }
+function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
 function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
   if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
 function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
@@ -7898,7 +7898,7 @@ window.__app = {
   set(k, v) { state.P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
   renderExport, openFiles, raw: () => RAW, formats: () => FMT, decodeOriginal, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, autoParams, skyMask, subjectMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
   pixel(u, v) { if (!GL) { if (!state.r2d) return null; const c = state.r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
-  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !raf) res(true); else setTimeout(t, 60); }; t(); }); },
+  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !state.raf) res(true); else setTimeout(t, 60); }; t(); }); },
   intro() { startIntro(); },
   force(m) { if (m) store.set('force', m); else store.del('force'); },
   exportTile(n) { state.EXPORT_TILE = n; },
@@ -7926,6 +7926,6 @@ window.__vignetteAgent = {
   // the Before and After frames of the view as rendered (RGBA, w x h), for tests
   beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; },
   // the snapshot compared in the split (its frame as rendered) and the current frame, for tests
-  snapCompare() { if (!GL || !mainPipe.fin || !cmpSnapP()) return null; snapKey = ''; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name }; }
+  snapCompare() { if (!GL || !mainPipe.fin || !cmpSnapP()) return null; state.snapKey = ''; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name }; }
 };
 })();
