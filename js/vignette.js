@@ -4,6 +4,7 @@ import {
   GLSL_COMMON, VS, VS_VIEW, FS_GEOM, FS_NR, FS_DEBAND, FS_CNR, FS_DEBLOCK, FS_SRCFIX, FS_MOIRE, GLSL_ENCU, STRIPE_TILE, FS_STRIPE_EST, FS_STRIPE_APPLY, LLF_K, GLSL_LLF, FS_LLF_DOWN0, FS_LLF_DOWN, FS_LLF_TOP, FS_LLF_COLLAPSE, FS_LLF_OUT, FS_GAUSS, FS_DOWN, FS_BRIGHT, FS_UP, FS_DEV, FS_FIN, FS_VIEW, FS_RAWDEV, FS_SRCDELTA, FS_COVA, FS_COPY
 } from './gpu/shaders.js';
 import { clamp, lerp, $, el, icon, sub } from './core/util.js';
+import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
 (() => { 'use strict';
@@ -1500,18 +1501,6 @@ function exifLine(x) { // "Camera · lens · 1/250 s · f/2.8 · ISO 400 · 35 m
 // ============================================================================
 const APP_NAME = 'Vignette';                     // the one place the name lives (build.sh puts it in <title> too)
 const APP_SLUG = APP_NAME.toLowerCase();           // file names people see (exports, zips)
-// where this browser keeps settings and the library: still under the round 5-13 name, so renaming the app never
-// moves anyone's photos, linked folders or saved looks (nobody sees these keys)
-const STORE_SLUG = 'lumens';
-const OLD_SLUG = 'safelight';                      // the round 1-5 name: settings, the library and share links made under it still load
-// settings move to the new prefix on first use; a key under the old prefix is copied once, then the old copy is left alone
-(function migrateStore() { try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf(OLD_SLUG + '.') === 0) ks.push(k); }
-  for (const k of ks) { const n = STORE_SLUG + k.slice(OLD_SLUG.length); if (localStorage.getItem(n) == null) localStorage.setItem(n, localStorage.getItem(k)); localStorage.removeItem(k); } } catch (e) {} })();
-const store = {
-  get(k, d) { try { const v = localStorage.getItem(STORE_SLUG + '.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(STORE_SLUG + '.' + k, JSON.stringify(v)); } catch (e) {} },
-  del(k) { try { localStorage.removeItem(STORE_SLUG + '.' + k); } catch (e) {} }
-};
 const FORCE = store.get('force', null);           // test hook: '2d' or '8bit'
 const glc = $('#gl'), ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
 const E = Engine(glc, FORCE);
@@ -1528,12 +1517,6 @@ const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 const PROXY_MAX = coarse ? 1280 : 1680;
 
-const S = {
-  imgs: [], cur: null, tool: 'view', splitOn: false, split: 0.5, cmpSnap: null, before: false, clip: false, overlay: true,
-  zoom: null, pan: [0, 0], sel: -1, scope: 'hist', draft: false, clipboard: null, presets: store.get('presets', []),
-  sample: null, downloads: null, brush: { size: 12, feather: 60, flow: 70, erase: false, snap: store.get('brushSnap', false) }, ovMode: store.get('ovMode', 'red'), intro: null, busy: 0, hsl: 0, curveCh: 'rgb',
-  closed: new Set()          // photos you closed with the filmstrip's ×: left out of the strip until you open them again
-};
 let P = newP();
 const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
 let uploaded = [];           // raster refs currently in each GPU mask layer
@@ -2547,7 +2530,6 @@ function endIntro() { if (!S.intro) return; S.intro = null; S.splitOn = false; $
 // memory for this visit and says so.
 // ============================================================================
 const LAST_PHOTO = store.get('lastPhoto', null);   // read before boot selects a built-in photo
-const LIB = { db: null, full: false, memRecs: new Map(), memBlobs: new Map(), memLooks: new Map(), memFolders: new Map(), note: '', ready: null, saveT: new Map(), jobs: [], pumping: false };
 S.lib = [];
 const LABELS = [['', 'None'], ['red', '#d8584c'], ['amber', '#d9a441'], ['green', '#5fae6a'], ['blue', '#5a8fe0'], ['purple', '#9d74d6']];
 const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
@@ -3498,7 +3480,6 @@ function cullFlash(txt) {
 // ============================================================================
 const RAW_RX = /\.(cr2|cr3|crw|nef|nrw|arw|srf|sr2|arq|dng|raf|orf|ori|rw2|rwl|pef|srw|x3f|3fr|fff|iiq|mos|erf|kdc|dcr|dcs|mrw|mef|gpr|raw)$/i;
 const RAW_ACCEPT = '.cr2,.cr3,.crw,.nef,.nrw,.arw,.srf,.sr2,.dng,.raf,.orf,.rw2,.rwl,.pef,.srw,.x3f,.3fr,.fff,.iiq,.mos,.erf,.kdc,.dcr,.mrw,.mef,.gpr';
-const RAW = { lib: null, how: '', err: '' };
 const isRawName = n => RAW_RX.test(n || '');
 // a file is RAW by its name, or (for a stored original without one) by its first bytes
 async function isRawFile(b) {
@@ -3791,7 +3772,6 @@ async function svgSizeDialog(f) {
     const mo = new MutationObserver(() => { if (!dl.isConnected) fin(0); }); mo.observe(appEl, { childList: true });
   });
 }
-const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
 const IDENT_CURVE = (() => { const c = new Float32Array(256); for (let i = 0; i < 256; i++) c[i] = RAW_CR[0] + (RAW_CR[1] - RAW_CR[0]) * i / 255; return c; })();
 async function headBytes(b, n) { try { return new Uint8Array(await b.slice(0, n).arrayBuffer()); } catch (e) { return new Uint8Array(0); } }
 // a TIFF that is a picture, not a TIFF-based RAW: judged by its first IFD
@@ -7383,7 +7363,6 @@ function composePair(after, before, layout, mark) {
 const fileBase = () => S.cur.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo';
 const fmtBytes = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 // ---- Claude as retoucher -----------------------------------------------------------------------------
-const __last = { export: null, ask: null };
 const ASK_SUG = ['Faded 70s postcard', 'Moody blue hour', 'Clean and bright', 'Surprise me'];
 const ASK_SUG_FOR = { portrait: ['Soft, warm skin', 'Quiet, soft portrait', 'Let the red blouse sing', 'Surprise me'], skyline: ['Make the yellow cab pop', 'Golden afternoon light', 'Moody city film', 'Surprise me'],
   waterfall: ['Richer greens, hold the water', 'Moody rainforest', 'Bright and airy', 'Surprise me'],
