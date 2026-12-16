@@ -17,6 +17,8 @@ import crypto from 'node:crypto';
 
 const CODE_S = 300, ACCESS_S = 3600, REFRESH_S = 30 * 86400, REQUEST_S = 600;
 const MAX_FORM = 64 * 1024, MAX_USED = 20000;
+const MAX_CLIENT_ID = 2000;   // the signed client id travels inside every request, code and token, which open() limits to 8192
+const MAX_STATE = 500, MAX_SCOPE = 100, MAX_REGISTER = 60;   // MAX_REGISTER: registrations a minute from one address
 const SCOPE = 'vignette';
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
 
@@ -51,6 +53,13 @@ export function createOAuth({ relayToken, secret, confirm, publicUrl, limiter, l
   };
   const sweep = setInterval(() => { const t = now(); for (const [k, e] of used) if (e < t) used.delete(k); }, 600000);
   sweep.unref();
+
+  const regs = new Map();   // address -> { n, t }: registrations in the last minute
+  const registerOk = ip => {
+    const t = Date.now(); let r = regs.get(ip);
+    if (!r || t - r.t > 60000) { if (!r && regs.size >= 10000) regs.delete(regs.keys().next().value); r = { n: 0, t }; regs.set(ip, r); }
+    return ++r.n <= MAX_REGISTER;
+  };
 
   const fixed = publicUrl ? String(publicUrl).replace(/\/+$/, '') : '';
   const baseFor = req => fixed || ((String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http') + '://' + (req.headers.host || 'localhost'));
@@ -143,6 +152,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
 
     if (p === '/oauth/register') {
       if (req.method !== 'POST') { json(res, 405, { error: 'method not allowed' }, { allow: 'POST' }); return true; }
+      if (!registerOk(limiter.clientIp(req))) { oauthError(res, 429, 'slow_down', 'too many registrations from this address; wait a minute'); return true; }
       const b = await readParams(req);
       const uris = b.redirect_uris;
       if (!Array.isArray(uris) || !uris.length || uris.length > 10 || !uris.every(u => typeof u === 'string' && u.length <= 2000 && redirectOk(u))) {
@@ -153,6 +163,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       const name = typeof b.client_name === 'string' ? b.client_name.slice(0, 100) : '';
       const iat = now();
       const client_id = sign({ t: 'client', r: uris, n: name, iat });
+      if (client_id.length > MAX_CLIENT_ID) { oauthError(res, 400, 'invalid_redirect_uri', 'the redirect_uris are too long in all'); return true; }
       log('oauth: registered client ' + JSON.stringify(name) + ' for ' + uris.map(u => new URL(u).host).join(', '));
       json(res, 201, { client_id, client_id_issued_at: iat, client_name: name || undefined, redirect_uris: uris, grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none', scope: SCOPE });
       return true;
@@ -164,12 +175,15 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       const redirectUri = q.get('redirect_uri') || (client.r.length === 1 ? client.r[0] : '');
       if (!redirectUri || !redirectMatches(client.r, redirectUri)) { errorPage(res, 400, 'This redirect address was not registered by the client.'); return true; }
       const back = (error, description) => { res.writeHead(302, { location: withParams(redirectUri, { error, error_description: description, state: q.get('state'), iss: base }), 'cache-control': 'no-store' }); res.end(); return true; };
+      if (redirectUri.length > 2000) { errorPage(res, 400, 'This redirect address is too long.'); return true; }
+      if ((q.get('state') || '').length > MAX_STATE) return back('invalid_request', 'state is longer than ' + MAX_STATE + ' characters');
+      if ((q.get('scope') || '').length > MAX_SCOPE) return back('invalid_request', 'scope is longer than ' + MAX_SCOPE + ' characters');
       if (q.get('response_type') !== 'code') return back('unsupported_response_type', 'only response_type=code is supported');
       const challenge = q.get('code_challenge') || '';
       if (q.get('code_challenge_method') !== 'S256' || !/^[\w-]{43,128}$/.test(challenge)) return back('invalid_request', 'PKCE with code_challenge_method=S256 is required');
       const resource = q.get('resource');
       if (resource && resource.replace(/\/+$/, '') !== base + '/mcp') return back('invalid_target', 'this server only issues tokens for ' + base + '/mcp');
-      const request = sign({ t: 'request', c: q.get('client_id'), ru: redirectUri, cc: challenge, st: q.get('state') || '', sc: q.get('scope') || SCOPE, exp: now() + REQUEST_S });
+      const request = sign({ t: 'request', c: q.get('client_id'), ru: redirectUri, ex: q.get('redirect_uri') ? 1 : 0, cc: challenge, st: q.get('state') || '', sc: q.get('scope') || SCOPE, exp: now() + REQUEST_S });
       consentPage(res, { client, redirectUri, request });
       return true;
     }
@@ -189,7 +203,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       }
       ok.notify(client.n || 'An agent');
       log('oauth: approved ' + JSON.stringify(client.n || '') + ' for a ' + (ok.sid === 'owner' ? 'owner' : 'private') + ' session, returning to ' + new URL(r.ru).host);
-      return go({ code: sign({ t: 'code', c: r.c, ru: r.ru, cc: r.cc, sc: r.sc, sid: ok.sid, aud: base + '/mcp', exp: now() + CODE_S, im: Date.now(), j: b64u(crypto.randomBytes(12)) }) });
+      return go({ code: sign({ t: 'code', c: r.c, ru: r.ru, ex: r.ex, cc: r.cc, sc: r.sc, sid: ok.sid, aud: base + '/mcp', exp: now() + CODE_S, im: Date.now(), j: b64u(crypto.randomBytes(12)) }) });
     }
 
     if (p === '/oauth/token') {
@@ -201,7 +215,8 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
         const c = open(b.code, 'code');
         if (!c || c.c !== clientId) { oauthError(res, 400, 'invalid_grant', 'the code is invalid or has expired'); return true; }
         if (!(c.im >= startedMs)) { oauthError(res, 400, 'invalid_grant', 'the relay restarted since this code was issued; sign in again'); return true; }
-        if (b.redirect_uri !== c.ru) { oauthError(res, 400, 'invalid_grant', 'redirect_uri does not match'); return true; }
+        // required (and equal) only if the authorisation request had one (RFC 6749 4.1.3); a given one must always match
+        if (c.ex ? b.redirect_uri !== c.ru : b.redirect_uri && b.redirect_uri !== c.ru) { oauthError(res, 400, 'invalid_grant', 'redirect_uri does not match'); return true; }
         const v = typeof b.code_verifier === 'string' ? b.code_verifier : '';
         if (!/^[A-Za-z0-9._~-]{43,128}$/.test(v) || b64u(crypto.createHash('sha256').update(v).digest()) !== c.cc) { oauthError(res, 400, 'invalid_grant', 'code_verifier does not match'); return true; }
         if (b.resource && String(b.resource).replace(/\/+$/, '') !== c.aud) { oauthError(res, 400, 'invalid_target'); return true; }
