@@ -2,39 +2,33 @@ import { DEMO, DEMO_ORDER } from './core/demo.js';
 import { MAXM, MASK_RES, LUT_N, PIVOT } from './core/constants.js';
 import { clamp, lerp, $, el, icon, sub } from './core/util.js';
 import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
-import { bindModel, ASPECTS, DEF, DEVELOP_KEYS, FRAME_ASPECTS, FRAME_STYLES, HSL_BANDS, HSL_HUES, I3, LOOKS, MASK_ADJ, MASK_TYPES, MAX_SPOTS, MOODS, NAMES, TEXT_FONTS, aspectValue, autoParams, b62dec, b62enc, boxBlur, buildLut, buildUniforms, cloneP, computeStats, cpuReadable, cropInside, decodeRecipe, effective, encodeRecipe, film, finishMask, fitCrop, frameSize, geoMatrix, guided, hueCss, invFilm, isIdentCurve, keepLargest, lookById, m3ap, m3inv, moodOf, newAdj, newMask, newP, oklab, outSize, paramCurve, printLevels, printPeaks, printRange, printTone, rangeOf, recipeDiff, sanitizeMask, sanitizeRecipe, skinMask, splineEval, statsImg, subjectMask, toLin, toSRGB, upsampleMask, wbFromColor, wbGain } from './core/model.js';
+import { bindModel, ASPECTS, DEF, DEVELOP_KEYS, FRAME_ASPECTS, FRAME_STYLES, HSL_BANDS, HSL_HUES, I3, LOOKS, MASK_ADJ, MASK_TYPES, MAX_SPOTS, MOODS, NAMES, TEXT_FONTS, aspectValue, autoParams, b62dec, b62enc, boxBlur, buildLut, cloneP, computeStats, cropInside, decodeRecipe, effective, encodeRecipe, film, finishMask, fitCrop, frameSize, geoMatrix, hueCss, invFilm, isIdentCurve, keepLargest, lookById, m3ap, m3inv, moodOf, newAdj, newMask, newP, oklab, outSize, paramCurve, printLevels, printPeaks, printRange, printTone, rangeOf, recipeDiff, sanitizeMask, sanitizeRecipe, skinMask, splineEval, statsImg, subjectMask, toLin, toSRGB, upsampleMask, wbFromColor, wbGain } from './core/model.js';
 import { skyMask, findHorizon, healSource, readExif, exifLine } from './core/analysis.js';
 import { glc, E, GL } from './app/gl.js';
+import { screenEst, descreenRows, screenFor } from './app/cleanup.js';
+import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncers, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, impulseReady, freeImpulse, freeStripes, deblockSrc, freeDeblock, HDR_KEYS, HDR_ONE_CLICK, hdrOpts, freeTone, sourceFor, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, queueThumb, queueLooks, bindRender } from './app/render.js';
+import { commit, afterChange, dropReward, setP, goHist, undo, redo, persist, fmtVal, bindHistory } from './app/history.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
 (() => { 'use strict';
 bindModel({ E, GL, layerTex, screenFor });
+bindRender({ busy, frame, baseFor, freeBase, frameLayout, render2D });
 // ============================================================================
 // App core: state, photos, render scheduling, history, thumbnails, scopes.
 // ============================================================================
 const APP_NAME = 'Vignette';                     // the one place the name lives (build.sh puts it in <title> too)
 const APP_SLUG = APP_NAME.toLowerCase();           // file names people see (exports, zips)
-const ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
-const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:500px)');   // a phone held sideways is still a phone
-const isPhone = () => phoneMQ.matches;
-const coarse = matchMedia('(pointer:coarse)').matches;
 const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
 // ?instant=1 in the address, the set_instant agent tool or the OS's reduced-motion setting; a hidden tab is instant while an agent works
 state.instantMode = REDUCE_MOTION0 || /^(1|true|on|yes)?$/i.test(new URLSearchParams(location.search).get('instant') ?? 'no');
 state.reduceMotion = state.instantMode;
-const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
-const PROXY_MAX = coarse ? 1280 : 1680;
 
 state.P = newP();
-const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
 state.uploaded = [];           // raster refs currently in each GPU mask layer
 let slowN = 0, lastFrameTs = 0;
-state.dirtyStage = 3; let raf = 0, scopeDirty = false, lastScope = 0, lastRenderMs = 0;
-const syncers = [];
-const syncAll = () => { for (const f of syncers) f(); };
-const cropMode = () => S.tool === 'crop';
+state.dirtyStage = 3; state.raf = 0; let scopeDirty = false, lastScope = 0;
 
 function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms || 2200); }
 function busy(on, label, frac) { const b = $('#busy'); if (on) { b.hidden = false; $('#busy-t').textContent = label || 'Rendering'; $('#busy-b').style.width = Math.round((frac || 0) * 100) + '%'; } else b.hidden = true; }
@@ -79,6 +73,8 @@ const SAMPLE_META = {
   camera: { name: 'Camera', about: 'flash-lit portrait of a person in a grey suit jacket hiding their face behind a cream compact film camera with a red lens ring, white wall' } };
 // a sample whose photo was swapped gets a new storage name, so a recipe saved for the old photo is not laid on the new one
 const SAMPLE_REV = { skyline: '.nyc2', beach: '.v2' }, sampleStore = key => 'img2.' + key + (SAMPLE_REV[key] || '');
+// here, not with bindRender at the top: sampleStore is a const, so it cannot be handed over before this line
+bindHistory({ toast, sampleStore, libSave, libDirty, syncModDots, renderHistory, hideInvite, syncCta });
 // who took each sample (from Robert's Unsplash file names); the two older ones are credited to Unsplash until their names are known
 const SAMPLE_BY = { skyline: 'Getty Images', beach: 'Luigi Comba', camera: 'Natalia Blauth' };
 const sampleCredit = key => SAMPLE_BY[key] ? 'Photo by ' + SAMPLE_BY[key] + ' on Unsplash' : 'Photo from Unsplash';
@@ -199,7 +195,7 @@ function selectImage(img) {
   endIntro(); demoPlaceholder(img);
   if (S.tool !== 'view') setTool('view');
   attachPhotoLooks(img);
-  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
+  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; state.snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
   state.maskSeq = Math.max(state.maskSeq, ...state.P.masks.map(m => m.id + 1), 1);
   syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
@@ -208,638 +204,15 @@ function selectImage(img) {
   ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) showAsk(true);
 }
 
-// ---- render scheduling ----------------------------------------------------------------
-const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
-const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
-function invalidate(stage) { state.dirtyStage = Math.min(state.dirtyStage, stage == null ? 1 : stage); schedule(); }
-function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
-const viewSize = () => [viewEl.clientWidth, viewEl.clientHeight];
-function fullOut() { return outSize(S.cur, state.P.geo, cropMode()); }
-function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, state.P.frame); }
-function fitZoom() { const [vw, vh] = viewSize(), [ow, oh] = fullOut(), L = framedLayout(), W = L ? L.W : ow, H = L ? L.H : oh, pad = cropMode() ? (isPhone() ? 22 : 44) : L ? (isPhone() ? 14 : 34) : (isPhone() ? (appEl.dataset.mode === 'simple' ? 0 : 8) : 26); return Math.min((vw - pad * 2) / W, (vh - pad * 2) / H); }
-const curZoom = () => S.zoom == null ? fitZoom() : S.zoom;
-function viewRect() { // image rectangle in CSS px inside #view
-  const [vw, vh] = viewSize(), [ow, oh] = fullOut(), z = curZoom(), w = ow * z, h = oh * z, L = framedLayout();
-  // on a phone in Simple the top bar floats over the photo: a wide photo that has room is centred in the space below the bar
-  const oy = isPhone() && appEl.dataset.mode === 'simple' && S.zoom == null && vh - (L ? L.H * z : h) >= 56 ? 28 : 0;
-  if (L) { const W = L.W * z, H = L.H * z, x0 = (vw - W) / 2 + S.pan[0], y0 = (vh - H) / 2 + S.pan[1] + oy; return [Math.round(x0 + L.x * z), Math.round(y0 + L.y * z), w, h]; }
-  return [Math.round((vw - w) / 2 + S.pan[0]), Math.round((vh - h) / 2 + S.pan[1] + oy), w, h];
-}
-function clampPan() {
-  const [vw, vh] = viewSize(), [ow, oh] = fullOut(), z = curZoom(), mx = Math.max(0, (ow * z - vw) / 2 + 40), my = Math.max(0, (oh * z - vh) / 2 + 40);
-  S.pan[0] = clamp(S.pan[0], -mx, mx); S.pan[1] = clamp(S.pan[1], -my, my);
-}
-function previewSize() {
-  const [ow, oh] = fullOut(), full = Math.max(ow, oh), shown = full * curZoom() * DPR();
-  const fitShown = full * fitZoom() * DPR();
-  // three working sizes only, so zooming never thrashes the render targets: fit, proxy, full
-  let long = S.zoom == null || shown <= fitShown * 1.05 ? clamp(fitShown, 360, PROXY_MAX) : shown <= PROXY_MAX * 1.1 ? PROXY_MAX : full;
-  if (S.draft && long > PROXY_MAX) long = PROXY_MAX;
-  long = Math.min(full, Math.ceil(long / 16) * 16);
-  if (!S.cur.full) long = Math.min(long, Math.max(S.cur.src.w, S.cur.src.h) * 2);
-  const s = long / full; return [Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s];
-}
-function syncMasks(img, p) {
-  for (let i = 0; i < Math.min(MAXM, p.masks.length); i++) { const r = p.masks[i].raster; if (r && state.uploaded[i] !== r) { E.setMaskLayer(i, r); state.uploaded[i] = r; } }
-}
-// dehaze transmission: dark channel of the source against its airlight, refined by a guided filter so it
-// follows edges (the land under a hazy sky keeps its own, high transmission), at about 480 px
-function ensureTrans(img) {
-  if (!GL || !img.src || E.lost) return;
-  if (!img.trans) {
-    const long = 480, sc = long / Math.max(img.w, img.h), w = Math.max(16, Math.round(img.w * sc)), h = Math.max(16, Math.round(img.h * sc));
-    const px = E.readSource(img.src, w, h), n = w * h, A = (img.stats && img.stats.air) || [0.9, 0.9, 0.9];
-    const dk = new Float32Array(n), Y = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const r = toLin(px[i * 4] / 255), g = toLin(px[i * 4 + 1] / 255), b = toLin(px[i * 4 + 2] / 255); dk[i] = Math.min(r / A[0], g / A[1], b / A[2]); Y[i] = Math.sqrt(0.2126 * r + 0.7152 * g + 0.0722 * b); }
-    const R = 4, mn = new Float32Array(n), m2 = new Float32Array(n);   // min filter, separable
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 9; for (let k = -R; k <= R; k++) v = Math.min(v, dk[y * w + clamp(x + k, 0, w - 1)]); mn[y * w + x] = v; }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 9; for (let k = -R; k <= R; k++) v = Math.min(v, mn[clamp(y + k, 0, h - 1) * w + x]); m2[y * w + x] = 1 - 0.92 * clamp(v, 0, 1); }
-    const t = guided(Y, m2, w, h, 10, 0.0015), out = new Uint8Array(n);
-    for (let i = 0; i < n; i++) out[i] = Math.round(clamp(t[i], 0.05, 1) * 255);
-    img.trans = { k: ++transSeq, data: out, w, h };
-  }
-  const key = img.id + ':' + img.trans.k; if (E.transFor !== key) E.setTrans(img.trans.data, img.trans.w, img.trans.h, key);
-}
-let transSeq = 0;
-const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || (lookById(p.look).adj || {}).dehaze;
-// Impulse (salt-and-pepper / random-valued) noise removal: a local median + MAD detector, then only the flagged
-// pixels are restored from the median of their clean neighbours (the window grows when it has none).
-// After "Impulse noise removal via local statistical analysis and vectorized matrix processing" (Frontiers in
-// Applied Mathematics and Statistics, 2026), detection path C (MAD). Self-contained: it also runs in a worker.
-// px: RGBA bytes, changed in place. k: threshold in robust sigmas (1.4826 * MAD). R: window radius, 1 (3x3) or 2 (5x5).
-// Only rows r0..r1 are restored (a strip with a halo, for parallel workers). Returns the number of pixels restored.
-function impulseDenoise(px, w, h, k, R, r0, r1) {
-  if (r0 == null) { r0 = 0; r1 = h; }
-  const n = w * h, side = 2 * R + 1, cap = side * side;
-  const flag = new Uint8Array(n);
-  const v = new Int32Array(cap), d = new Int32Array(cap);
-  const S0 = 4;                       // sigma floor in 8-bit levels: flat areas measure MAD 0
-  // the median of a[0..m) (lower middle when m is even), by Wirth's selection; reorders a
-  const med = (a, m) => {
-    const kk = (m - 1) >> 1; let l = 0, r = m - 1;
-    while (l < r) {
-      const x = a[kk]; let i = l, j = r;
-      do { while (a[i] < x) i++; while (x < a[j]) j--; if (i <= j) { const t = a[i]; a[i] = a[j]; a[j] = t; i++; j--; } } while (i <= j);
-      if (j < kk) l = i; if (kk < i) r = j;
-    }
-    return a[kk];
-  };
-  const xs = new Int32Array(w + 2 * R), ys = new Int32Array(h + 2 * R);   // clamped coordinates, offset by R
-  for (let i = -R; i < w + R; i++) xs[i + R] = (i < 0 ? 0 : i >= w ? w - 1 : i) * 4;
-  for (let i = -R; i < h + R; i++) ys[i + R] = (i < 0 ? 0 : i >= h ? h - 1 : i) * w * 4;
-  const xs2 = new Int32Array(w + 4), ys2 = new Int32Array(h + 4);
-  for (let i = -2; i < w + 2; i++) xs2[i + 2] = (i < 0 ? 0 : i >= w ? w - 1 : i) * 4;
-  for (let i = -2; i < h + 2; i++) ys2[i + 2] = (i < 0 ? 0 : i >= h ? h - 1 : i) * w * 4;
-  const w4 = w * 4, kExt = 0.5 * k, QT = Math.max(3, Math.round(k * 1.5));
-  // 1. detection, channel by channel; a pixel is noise when any of its channels is
-  for (let c = 0; c < 3; c++) {
-    for (let y = 0; y < h; y++) {
-      const row = y * w * 4;
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x; if (flag[i]) continue;
-        const cx = px[row + x * 4 + c], ext = cx === 0 || cx === 255;
-        // quick accept: at least two of the 4 nearest neighbours agree with the centre; an impulse rarely has even one
-        if (!ext) {
-          const o = row + x * 4 + c, inner = x > 0 && x < w - 1 && y > 0 && y < h - 1;
-          let t = (inner ? px[o - 4] : px[row + xs[x - 1 + R] + c]) - cx, a = (t <= QT && t >= -QT) ? 1 : 0;
-          t = (inner ? px[o + 4] : px[row + xs[x + 1 + R] + c]) - cx; if (t <= QT && t >= -QT) a++;
-          t = (inner ? px[o - w4] : px[ys[y - 1 + R] + x * 4 + c]) - cx; if (t <= QT && t >= -QT) a++;
-          if (a < 2) { t = (inner ? px[o + w4] : px[ys[y + 1 + R] + x * 4 + c]) - cx; if (t <= QT && t >= -QT) a++; }
-          if (a >= 2) continue;
-        }
-        // statistics from the window's non-extreme values: salt and pepper must not drag the median
-        let m = 0, same = 0;
-        if (ext) {                                       // a clipped area (blown sky, black shadow), not an impulse?
-          for (let dy = -2; dy <= 2; dy++) { const ro = ys2[y + dy + 2]; for (let dx = -2; dx <= 2; dx++) if ((dx || dy) && px[ro + xs2[x + dx + 2] + c] === cx) same++; }
-          if (same >= 12) continue;
-        }
-        for (let dy = -R; dy <= R; dy++) {
-          const ro = ys[y + dy + R];
-          for (let dx = -R; dx <= R; dx++) {
-            const t = px[ro + xs[x + dx + R] + c];
-            if (t !== 0 && t !== 255) v[m++] = t;
-          }
-        }
-        if (ext) {
-          if (!m) { flag[i] = 1; continue; }
-        } else if (m < 3) continue;                     // too little to judge
-        const md = med(v, m), dev = cx > md ? cx - md : md - cx, kt = ext ? kExt : k;
-        if (dev <= kt * S0) continue;                   // within the floor: never noise
-        for (let j = 0; j < m; j++) { const t = v[j] - md; d[j] = t < 0 ? -t : t; }
-        let s = 1.4826 * med(d, m); if (s < S0) s = S0;
-        if (dev > kt * s) flag[i] = 1;
-      }
-    }
-  }
-  // 2. restoration: each flagged pixel takes the per-channel median of its unflagged neighbours
-  const RMAX = 6, big = new Int32Array((2 * RMAX + 1) ** 2), gb = new Int32Array((2 * RMAX + 1) ** 2), bb = new Int32Array((2 * RMAX + 1) ** 2);
-  const out = new Uint8Array((r1 - r0) * w * 3), fixed = new Int32Array((r1 - r0) * w); let nf = 0;
-  for (let y = r0; y < r1; y++) for (let x = 0; x < w; x++) {
-    const i = y * w + x; if (!flag[i]) continue;
-    for (let r = R; r <= RMAX; r++) {
-      let m = 0;
-      const y0 = y - r < 0 ? 0 : y - r, y1 = y + r >= h ? h - 1 : y + r, x0 = x - r < 0 ? 0 : x - r, x1 = x + r >= w ? w - 1 : x + r;
-      for (let yy = y0; yy <= y1; yy++) for (let xx = x0; xx <= x1; xx++) {
-        const j = yy * w + xx; if (flag[j]) continue;
-        const o = j * 4; big[m] = px[o]; gb[m] = px[o + 1]; bb[m] = px[o + 2]; m++;
-      }
-      if (m) { out[nf * 3] = med(big, m); out[nf * 3 + 1] = med(gb, m); out[nf * 3 + 2] = med(bb, m); fixed[nf++] = i; break; }
-    }
-  }
-  for (let f = 0; f < nf; f++) { const o = fixed[f] * 4; px[o] = out[f * 3]; px[o + 1] = out[f * 3 + 1]; px[o + 2] = out[f * 3 + 2]; }
-  return nf;
-}
-// ---- descreen: a printed halftone screen (the dot grid of a magazine, book or newspaper picture) and the moiré it makes
-// when scanned or shown smaller, removed in the frequency domain. The screen is a lattice of sharp peaks in the spectrum
-// (its two base frequencies, their harmonics and sums, folded back when the scan undersamples it); the picture's own
-// content is spread out. In overlapping tiles, only those peaks are pulled down to the level of the spectrum around them,
-// so text, edges and detail at every other frequency stay as they are. Self-contained: these also run in workers.
-// a 2-D FFT of N x N complex values (N a power of two), in place on re and im, row-major; inv: the unscaled inverse.
-// Butterflies run on whole rows (a constant twiddle along each, which is fast), then the arrays are transposed and it is
-// done again. So the spectrum comes out transposed: bin (a, b) is at a * N + b, a across and b down. The inverse takes it
-// that way and gives the picture back the right way round
-function dsFFT(N) {
-  const L = Math.round(Math.log2(N)), rev = new Uint32Array(N), cs = new Float64Array(N / 2), sn = new Float64Array(N / 2);
-  for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < L; b++) r |= ((i >> b) & 1) << (L - 1 - b); rev[i] = r; }
-  for (let i = 0; i < N / 2; i++) { cs[i] = Math.cos(2 * Math.PI * i / N); sn[i] = -Math.sin(2 * Math.PI * i / N); }
-  const cols = (re, im, inv) => {   // a 1-D FFT down every column at once: radix-2 stages taken two at a time
-    for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) for (let x = 0, a = i * N, b = j * N; x < N; x++, a++, b++) { let t = re[a]; re[a] = re[b]; re[b] = t; t = im[a]; im[a] = im[b]; im[b] = t; } }
-    let s = 1;
-    if (L & 1) { for (let a = 0; a < N; a += 2) { const oa = a * N, ob = oa + N; for (let x = 0; x < N; x++) { const p = ob + x, q = oa + x, xr = re[p], xi = im[p]; re[p] = re[q] - xr; im[p] = im[q] - xi; re[q] += xr; im[q] += xi; } } s = 2; }
-    const sg = inv ? -1 : 1;
-    for (; s < N; s <<= 2) { const t1 = N / (2 * s), t2 = N / (4 * s);
-      for (let j = 0; j < s; j++) { const w1r = cs[j * t1], w1i = sg * sn[j * t1], w2r = cs[j * t2], w2i = sg * sn[j * t2], w3r = sg * w2i, w3i = -sg * w2r;   // w3 = w2 times -i (forward) or +i (inverse)
-        for (let k = j; k < N; k += 4 * s) { const o0 = k * N, o1 = (k + s) * N, o2 = (k + 2 * s) * N, o3 = (k + 3 * s) * N;
-          for (let x = 0; x < N; x++) {
-            const a0r = re[o0 + x], a0i = im[o0 + x], b1r = re[o1 + x], b1i = im[o1 + x], a2r = re[o2 + x], a2i = im[o2 + x], b3r = re[o3 + x], b3i = im[o3 + x];
-            const m1r = b1r * w1r - b1i * w1i, m1i = b1r * w1i + b1i * w1r, m3r = b3r * w1r - b3i * w1i, m3i = b3r * w1i + b3i * w1r;
-            const y0r = a0r + m1r, y0i = a0i + m1i, y1r = a0r - m1r, y1i = a0i - m1i, y2r = a2r + m3r, y2i = a2i + m3i, y3r = a2r - m3r, y3i = a2i - m3i;
-            const n2r = y2r * w2r - y2i * w2i, n2i = y2r * w2i + y2i * w2r, n3r = y3r * w3r - y3i * w3i, n3i = y3r * w3i + y3i * w3r;
-            re[o0 + x] = y0r + n2r; im[o0 + x] = y0i + n2i; re[o2 + x] = y0r - n2r; im[o2 + x] = y0i - n2i;
-            re[o1 + x] = y1r + n3r; im[o1 + x] = y1i + n3i; re[o3 + x] = y1r - n3r; im[o3 + x] = y1i - n3i; } } } }
-  };
-  const B = Math.min(16, N), tr = a => { for (let by = 0; by < N; by += B) for (let bx = by; bx < N; bx += B) for (let y = by; y < by + B; y++) for (let x = bx === by ? y + 1 : bx; x < bx + B; x++) { const p = y * N + x, q = x * N + y, t = a[p]; a[p] = a[q]; a[q] = t; } };
-  return (re, im, inv) => { cols(re, im, inv); tr(re); tr(im); cols(re, im, inv); };
-}
-// one tile's spectrum: red + i green in (ar, ai), blue in (br, bi), each channel less its mean when demean, times a
-// periodic Hann window (which sums to 1 over tiles half a tile apart). Rows and columns outside the image are mirrored.
-// px holds rows oy.. of a w x H image (RGBA bytes)
-function dsLoad(px, w, H, oy, x0, y0, N, win, ar, ai, br, bi, demean) {
-  const m = [0, 0, 0];
-  for (let y = 0; y < N; y++) { let yy = y0 + y; yy = yy < 0 ? -yy - 1 : yy >= H ? 2 * H - yy - 1 : yy; const ro = (yy - oy) * w;
-    for (let x = 0; x < N; x++) { let xx = x0 + x; xx = xx < 0 ? -xx - 1 : xx >= w ? 2 * w - xx - 1 : xx; const k = (ro + xx) * 4, i = y * N + x;
-      ar[i] = px[k]; ai[i] = px[k + 1]; br[i] = px[k + 2]; bi[i] = 0; } }
-  if (demean) { const n = N * N; for (let i = 0; i < n; i++) { m[0] += ar[i]; m[1] += ai[i]; m[2] += br[i]; } m[0] /= n; m[1] /= n; m[2] /= n; }
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, g = win[y] * win[x]; ar[i] = (ar[i] - m[0]) * g; ai[i] = (ai[i] - m[1]) * g; br[i] = (br[i] - m[2]) * g; }
-  return m;
-}
-function dsWin(N) { return Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)); }   // periodic Hann
-// the rows a strip r0..r1 of the filter reads: its tiles start at -N/2 + k N/2, and a tile that hangs past the top or
-// bottom edge reads the rows mirrored back in, as far in as it hangs over (a thin last strip's tiles reach well above it)
-function dsSpan(r0, r1, N, H) {
-  const S = N / 2, k0 = Math.floor((r0 - S) / S) + 1, k1 = Math.ceil((r1 + S) / S) - 1, lo = -S + k0 * S, hi = -S + k1 * S + N;
-  return [Math.max(0, Math.min(lo, 2 * H - hi)), Math.min(H, Math.max(hi, -lo)), k0, k1];
-}
-// the summed power of the three channels at bin i (and its mirror j = -i): the red-green pair is untangled from the packed spectrum
-function dsPow(ar, ai, br, bi, i, j) { return (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
-// Detection, on up to 64 tiles of the full-size image. A peak in a tile stands 10 times above the spectrum around it;
-// the screen's peaks sit at the same place in most tiles with picture in them (flat paper has none), a picture's texture
-// only in some. And a screen is a 2-D lattice of dots, not sine waves: two peaks off the axes and not in line, and a
-// third off the axes at their sum, difference or double (folded back past the sampling rate when the scan undersamples
-// the screen), with no peak halfway (then the lattice is finer and lies on the axes: lines of type, a table, a tiled
-// floor). The 8-pixel JPEG grid's peaks are left out when grid is set. Returns { N, peaks: [[u, v], ...] in cycles per
-// tile, one of each mirrored pair, strongest first, share (of the tiles with picture that show the strongest), pitch
-// (of the screen, in pixels), tiles } or null
-function screenEst(px, w, h, grid) {
-  // tiles of 256, or of 128 when the picture holds fewer than 6 of those (a scan shrunk for the web); in a small
-  // picture they overlap by half, so that enough of them can agree
-  let N = Math.min(w, h) >= 384 ? 256 : Math.min(w, h) >= 128 ? 128 : 0; if (!N) return null;
-  if (N === 256 && Math.floor(w / N) * Math.floor(h / N) < 6) N = 128;
-  const S = Math.floor(w / N) * Math.floor(h / N) < 6 ? N / 2 : N, nx = Math.floor((w - N) / S) + 1, ny = Math.floor((h - N) / S) + 1, all = nx * ny, want = Math.min(all, 64), fft = dsFFT(N), win = dsWin(N), n2 = N * N;
-  const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), lp = new Float64Array(n2), I = new Float64Array((N + 1) * (N + 1));
-  const votes = new Float32Array(n2), prom = new Float32Array(n2), mark = new Int32Array(n2).fill(-1), lo = new Uint32Array(n2), hi = new Uint32Array(n2), rmin = N / 32, R = 4, H0 = N / 2;
-  const at = (u, v) => ((v % N + N) % N) * N + (u % N + N) % N;
-  let tiles = 0;
-  for (let t = 0; t < want; t++) { const q = Math.floor((t + 0.5) * all / want), tx = q % nx, ty = (q / nx) | 0;
-    dsLoad(px, w, h, 0, tx * S, ty * S, N, win, ar, ai, br, bi, true);
-    let e = 0; for (let i = 0; i < n2; i++) e += ar[i] * ar[i] + ai[i] * ai[i] + br[i] * br[i];
-    if (e / n2 / 3 < 4 * 0.375) continue;   // flat (paper, sky): an sd under about 2 levels, once windowed
-    fft(ar, ai, false); fft(br, bi, false);
-    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const i = y * N + x, j = ((N - y) % N) * N + (N - x) % N; lp[i] = Math.log(dsPow(ar, ai, br, bi, i, j) + 1e-6); }
-    // the spectrum around each bin: the mean log power over a 9 x 9 square (wrapped) less the 3 x 3 at its centre
-    for (let y = 0; y < N; y++) { let s = 0; for (let x = 0; x < N; x++) { s += lp[y * N + x]; I[(y + 1) * (N + 1) + x + 1] = I[y * (N + 1) + x + 1] + s; } }
-    const rect = (xa, ya, xb, yb) => I[(yb + 1) * (N + 1) + xb + 1] - I[ya * (N + 1) + xb + 1] - I[(yb + 1) * (N + 1) + xa] + I[ya * (N + 1) + xa];
-    const box = (x0, y0, x1, y1) => { let s = 0;   // inclusive, wrapped
-      for (const [ya, yb] of y0 < 0 ? [[y0 + N, N - 1], [0, y1]] : y1 >= N ? [[y0, N - 1], [0, y1 - N]] : [[y0, y1]])
-        for (const [xa, xb] of x0 < 0 ? [[x0 + N, N - 1], [0, x1]] : x1 >= N ? [[x0, N - 1], [0, x1 - N]] : [[x0, x1]]) s += rect(xa, ya, xb, yb);
-      return s; };
-    tiles++;
-    for (let v = 0; v <= H0; v++) for (let u = -H0 + 1; u <= H0; u++) { if ((v === 0 && u <= 0) || u * u + v * v < rmin * rmin) continue;
-      const x = (u + N) % N, i = v * N + x, c = lp[i]; let mx = true;
-      for (let dy = -1; dy <= 1 && mx; dy++) for (let dx = -1; dx <= 1; dx++) if ((dx || dy) && lp[at(u + dx, v + dy)] > c) { mx = false; break; }
-      if (!mx) continue;
-      const p = c - (box(x - R, v - R, x + R, v + R) - box(x - 1, v - 1, x + 1, v + 1)) / ((2 * R + 1) ** 2 - 9);
-      if (p > Math.log(10)) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const k = at(u + dx, v + dy); if (mark[k] !== t) { mark[k] = t; votes[k]++; if (tiles - 1 < 32) lo[k] |= 1 << (tiles - 1); else hi[k] |= 1 << (tiles - 33); } if (!dx && !dy) prom[k] += p; } } }
-  if (tiles < 3) return null;
-  // the peaks most tiles agree on (within a bin), centred on their prominence
-  const need = Math.max(3, Math.ceil(0.1 * tiles)), cand = [];
-  for (let v = 0; v <= H0; v++) for (let u = -H0 + 1; u <= H0; u++) { if ((v === 0 && u <= 0) || u * u + v * v < rmin * rmin) continue;
-    const s = votes[at(u, v)]; if (s < need) continue; let mx = true, cu = 0, cv = 0, cw = 0;
-    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const k = at(u + dx, v + dy), s2 = votes[k];
-      if ((dx || dy) && (s2 > s || (s2 === s && prom[k] > prom[at(u, v)]))) mx = false; cu += prom[k] * (u + dx); cv += prom[k] * (v + dy); cw += prom[k]; }
-    if (!mx || !cw) continue;
-    const g = grid && [u, v].every(a => { const m = Math.abs(a) % (N / 8); return m <= 1 || m >= N / 8 - 1; });
-    if (!g) cand.push({ u: cu / cw, v: cv / cw, s: s / tiles, p: cw, lo: lo[at(u, v)], hi: hi[at(u, v)] }); }
-  if (cand.length < 3) return null;
-  cand.sort((a, b) => b.p - a.p); cand.length = Math.min(cand.length, 1200);
-  // the lattice: a frequency folded into [-N/2, N/2) on both axes, as sampling does, and into the half plane
-  const fold = (u, v) => { u = ((u + H0) % N + N) % N - H0; v = ((v + H0) % N + N) % N - H0; return v < 0 || (v === 0 && u < 0) ? [-u, -v] : [u, v]; };
-  const near = (f, c, tol = 1.6) => Math.hypot(f[0] - c.u, f[1] - c.v) <= tol || (Math.abs(f[1]) < tol + 1 && Math.hypot(-f[0] - c.u, -f[1] - c.v) <= tol);
-  const has = (f, list, but) => list.some(c => !but.includes(c) && near(f, c));
-  const axis = c => Math.abs(c.u) <= 1.5 || Math.abs(c.v) <= 1.5, off = cand.filter(c => !axis(c)), top = [];
-  // the strongest overall, and the strongest where they show (so a small picture on a page of type counts too)
-  for (const list of [off, off.slice().sort((a, b) => b.p / b.s - a.p / a.s)]) { let n = 0;
-    for (const c of list) { if (n >= 16) break; if (!top.some(d => Math.hypot(d.u - c.u, d.v - c.v) < 2.5)) top.push(c); n++; } }
-  // a screen: a square lattice of dots, so two of the strongest peaks off the axes at the same distance and at right
-  // angles (its base), with two more at their sum, difference or doubles, and none stronger halfway (then the lattice is
-  // finer: lines of type, a table, a tiled floor). Each of the up to four screens of a colour print gives a base
-  const pc = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
-  const with_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.8 * (pc(c.lo) + pc(c.hi));
-  const in_ = (b0, c) => (pc(c.lo & b0.lo) + pc(c.hi & b0.hi)) >= 0.6 * (pc(b0.lo) + pc(b0.hi));
-  const fund = [], lone = [], bare = c => c.s >= 0.7 && c.p / c.s / tiles >= Math.log(40);   // lone: pairs short only of their mates
-  for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++) { const a = top[i], b = top[j], ra = Math.hypot(a.u, a.v), rb = Math.hypot(b.u, b.v);
-    if (Math.abs(ra - rb) > 0.02 * Math.max(ra, rb) + 1 || Math.abs(a.u * b.u + a.v * b.v) / ra / rb > 0.06) continue;   // not the same pitch at right angles
-    // a point of a lattice that lies on the axes (type set in a grid, a table): its projections on the axes are peaks too,
-    // and about as strong (a screen folded back by a resize has weaker ones there, where its folded harmonics land)
-    if ([a, b].some(c => [fold(c.u, 0), fold(0, c.v)].every(f => has(f, cand.filter(d => axis(d) && with_(c, d) && d.p / d.s >= 0.5 * c.p / c.s), [])))) continue;
-    const strong = cand.filter(c => c.p / c.s >= 0.5 * Math.min(a.p / a.s, b.p / b.s) && in_(a, c));
-    if (has(fold((a.u + b.u) / 2, (a.v + b.v) / 2), strong, [a, b]) || has(fold((a.u - b.u) / 2, (a.v - b.v) / 2), strong, [a, b])) continue;
-    const mates = cand.filter(c => in_(a, c));
-    if ([fold(a.u + b.u, a.v + b.v), fold(a.u - b.u, a.v - b.v), fold(2 * a.u, 2 * a.v), fold(2 * b.u, 2 * b.v)].filter(f => has(f, mates, [a, b])).length < 2) { if (bare(a) && bare(b)) lone.push([a, b]); continue; }
-    for (const c of [a, b]) if (!fund.includes(c)) fund.push(c); }
-  // a print in colour has up to four screens, each at its own angle. Making the scan smaller can wipe out the screens'
-  // harmonics, sums and doubles (the check above), but not their base frequencies. A texture rarely makes two such
-  // square lattices at different angles over most of the frame: so two or more pairs, at angles 5 degrees or more
-  // apart, with no peak in common, all four peaks in 70% of the tiles with picture and 40 times above the spectrum
-  // around them on average, are screens too
-  if (!fund.length) { const pick = [], ang = c => ((Math.atan2(c.v, c.u) * 180 / Math.PI) % 90 + 90) % 90, apart = (x, y) => { const d = Math.abs(x - y); return Math.min(d, 90 - d) >= 5; };
-    for (const [a, b] of lone) if (!pick.some(([c, d]) => c === a || c === b || d === a || d === b || !apart(ang(c), ang(a)))) pick.push([a, b]);
-    if (pick.length >= 2) for (const [a, b] of pick) fund.push(a, b); }
-  if (!fund.length) return null;
-  // the peaks to remove: those that show in the same tiles as the screen's strongest (at least 80% of theirs do), so the
-  // screen's harmonics and sums, and not a texture elsewhere, nor lines of type beside the picture
-  const b0 = fund[0], with0 = c => with_(b0, c);
-  const keep = cand.filter(with0).sort((a, b) => b.p / b.s - a.p / a.s), pr = c => [+c.u.toFixed(2), +c.v.toFixed(2)];
-  return { N, peaks: keep.map(pr), fund: fund.map(pr), share: +b0.s.toFixed(3), pitch: +(N / Math.hypot(b0.u, b0.v)).toFixed(2), tiles };
-}
-// a (2r+1) square box mean of a, in place (t: scratch), edges clamped
-function dsBox(a, t, N, r) {
-  for (let y = 0; y < N; y++) { const o = y * N; let s = 0; for (let x = -r; x <= r; x++) s += a[o + Math.min(N - 1, Math.max(0, x))];
-    for (let x = 0; x < N; x++) { t[o + x] = s / (2 * r + 1); s += a[o + Math.min(N - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; } }
-  for (let x = 0; x < N; x++) { let s = 0; for (let y = -r; y <= r; y++) s += t[Math.min(N - 1, Math.max(0, y)) * N + x];
-    for (let y = 0; y < N; y++) { a[y * N + x] = s / (2 * r + 1); s += t[Math.min(N - 1, y + r + 1) * N + x] - t[Math.max(0, y - r) * N + x]; } }
-}
-// the bins the filter may touch: within r of a peak or its mirror, away from the picture's own broad shapes
-function dsMask(N, peaks, r) {
-  const m = new Uint8Array(N * N), E = Math.ceil(r);
-  for (const [pu, pv] of peaks) for (let dv = -E; dv <= E; dv++) for (let du = -E; du <= E; du++) {
-    const u = Math.round(pu) + du, v = Math.round(pv) + dv; if (Math.hypot(u - pu, v - pv) > r || u * u + v * v < (N / 40) ** 2) continue;
-    const x = ((u % N) + N) % N, y = ((v % N) + N) % N; m[y * N + x] = 1; m[((N - y) % N) * N + (N - x) % N] = 1; }
-  return m;
-}
-// the filter, on rows r0..r1 of a w x H image whose rows oy.. are in px (RGBA bytes; those rows are changed in place),
-// px reaching the rows dsSpan gives. Tiles of N, half a tile apart, Hann windowed (so they sum to 1). The picture's own
-// spectrum near a bin is the mean power of the bins around it that are not near a screen peak. A tile in which the
-// screen's main peaks do not stand 20 times above that (paper, type, a picture that is not screened) is left as it is.
-// In the others, the bins near the strongest 48 peaks up to a little past the screen's frequency f0 (the moiré, the
-// screens' own frequencies) that stand more than twice above it are pulled down to that: all the way at strength s = 1,
-// half way (in log power) at 0.5; and above 0.8 f0, where a halftone holds no picture, only more of the screen, a
-// smooth roll-off (f0 = 0: none, for a screen the scan undersamples). Returns the number of tiles changed
-// sRGB to linear light and back, on the scale 0..255, carried on past both ends (so that one undoes the other)
-// (tables over 0..256 in steps of 1/16, read with linear interpolation; the formula past them)
-function dsLinF(v) { const c = v / 255; return c <= 0.04045 ? v / 12.92 : 255 * ((c + 0.055) / 1.055) ** 2.4; }
-function dsEncF(l) { const c = l / 255; return c <= 0.0031308 ? l * 12.92 : 255 * (1.055 * c ** (1 / 2.4) - 0.055); }
-function dsTab(f) { const t = new Float64Array(4098); for (let i = 0; i < 4098; i++) t[i] = f(i / 16); return t; }
-function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
-  const Rb = f0 > 0 ? Math.ceil(N / f0) : 3, TL = dsTab(dsLinF), TE = dsTab(dsEncF);
-  const fft = dsFFT(N), win = dsWin(N), n2 = N * N, S = N / 2, [, , k0, k1] = dsSpan(r0, r1, N, H);
-  const ar = new Float64Array(n2), ai = new Float64Array(n2), br = new Float64Array(n2), bi = new Float64Array(n2), P = new Float64Array(n2);
-  const cr = new Float64Array(n2), ci = new Float64Array(n2), e = new Float64Array(n2), e2 = new Float64Array(n2), w2 = new Float64Array(n2), sc2 = new Float64Array(n2), ar0 = new Float64Array(n2), ai0 = new Float64Array(n2), br0 = new Float64Array(n2), bi0 = new Float64Array(n2);
-  const acc = new Float32Array((r1 - r0) * w * 3);
-  const lpOn = f0 > 0, mask = dsMask(N, peaks.filter(([a, b]) => !lpOn || Math.hypot(a, b) < 1.25 * f0).slice(0, lpOn ? 48 : 96), 1.5 + 2 * s), bins = []; for (let i = 0; i < n2; i++) if (mask[i]) bins.push(i);
-  const R = 8, M = N + 2 * R + 1, IQ = new Float64Array(M * M), IM = new Float64Array(M * M), wrap = Int32Array.from({ length: M }, (_, x) => ((x - R) % N + N) % N);
-  const fr = a => a < N / 2 ? a : a - N, mir = Int32Array.from({ length: n2 }, (_, i) => ((N - ((i / N) | 0)) % N) * N + (N - i % N) % N);
-  // the ring the screen's own peaks lie in, searched in each tile too: peaks the page as a whole was too busy to show.
-  // A screen the scan or a resize undersampled (f0 = 0) is folded all over the spectrum: then all of it but the
-  // lowest frequencies (the picture's own broad shapes)
-  const ring = [], hit = new Uint8Array(n2), D = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]], RA = f0 > 0 ? 0.6 * f0 : N / 16, RB = f0 > 0 ? 1.25 * f0 : N;
-  for (let i = 0; i < n2; i++) { const y = (i / N) | 0, x = i % N, r = Math.hypot(fr(y), fr(x));
-    if (r >= RA && r <= RB) ring.push(i, ...D.map(([dx, dy]) => ((y + dy + N) % N) * N + (x + dx + N) % N)); }
-  const lpI = [], lpG = []; if (f0 > 0) { const ra = 0.7 * f0, wd = 0.25 * f0;
-    for (let i = 0; i < n2; i++) { const r = Math.hypot(fr((i / N) | 0), fr(i % N)); if (r > ra) { lpI.push(i); lpG.push(1 - s * (1 - Math.exp(-(((r - ra) / wd) ** 2)))); } } }
-  const key = fund.concat(peaks.filter(([u, v]) => Math.abs(u) > 1.5 && Math.abs(v) > 1.5).slice(0, 16));   // the screens' own frequencies and their strongest kin
-  const main = key.map(([u, v]) => ((Math.round(v) % N + N) % N) * N + (Math.round(u) % N + N) % N);
-  const fm = dsMask(N, key, 2.5), fbins = []; for (let i = 0; i < n2; i++) if (fm[i]) fbins.push(i);
-  let changedTiles = 0;
-  for (let ky = k0; ky <= k1; ky++) { const ys = -S + ky * S;
-    for (let xs = -S; xs < w; xs += S) {
-      dsLoad(px, w, H, oy, xs, ys, N, win, ar, ai, br, bi, false);
-      let m0 = 0, m1 = 0; for (let i = 0; i < n2; i += 7) { const v = ar[i] + ai[i] + br[i]; m0 += v; m1 += v * v; }
-      const cnt = Math.ceil(n2 / 7), flat = m1 / cnt - (m0 / cnt) ** 2 < 9 * 2.5;   // a sd under about 1.5 levels per channel: paper
-      let changed = false;
-      if (!flat && bins.length) {
-        fft(ar, ai, false); fft(br, bi, false); ar0.set(ar); ai0.set(ai); br0.set(br); bi0.set(bi);
-        for (let i = 0; i < n2; i++) { const j = mir[i]; P[i] = (ar[i] * ar[i] + ai[i] * ai[i] + ar[j] * ar[j] + ai[j] * ai[j]) / 2 + br[i] * br[i] + bi[i] * bi[i]; }
-        // the unmasked power near each bin: integral images over the spectrum wrapped R bins past each edge
-        for (let y = 0; y < M - 1; y++) { let q = 0, c = 0; const sy = wrap[y] * N;
-          for (let x = 0; x < M - 1; x++) { const i = sy + wrap[x]; if (!mask[i]) { q += P[i]; c++; } const o = (y + 1) * M + x + 1; IQ[o] = IQ[o - M] + q; IM[o] = IM[o - M] + c; } }
-        const box = (I, a, b, r) => { const y0 = a + R - r, y1 = a + R + r + 1, x0 = b + R - r, x1 = b + R + r + 1; return I[y1 * M + x1] - I[y0 * M + x1] - I[y1 * M + x0] + I[y0 * M + x0]; };
-        const near = i => { const a = (i / N) | 0, b = i % N; let c = box(IM, a, b, 4); if (c >= 16) return box(IQ, a, b, 4) / c; c = box(IM, a, b, R); return c >= 16 ? box(IQ, a, b, R) / c : -1; };
-        let on = false; for (const i of main) { const bg = near(i); if (bg > 0 && P[i] > 20 * bg) { on = true; break; } }
-        if (on) for (const i of bins) { const bg = 2 * near(i); if (bg <= 0 || P[i] <= bg) continue;
-          const g = Math.pow(bg / P[i], s / 2); ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; changed = true; }
-        if (on && ring.length) { const extra = [];
-          for (let q = 0; q < ring.length; q += 9) { const i = ring[q]; if (mask[i]) continue; const p = P[i]; let mx = true; for (let d = 1; d < 9; d++) if (P[ring[q + d]] > p) { mx = false; break; }
-            if (!mx) continue; const bg = near(i); if (bg > 0 && p > 20 * bg) for (let d = 0; d < 9; d++) { const k = ring[q + d]; if (!mask[k] && !hit[k]) { hit[k] = 1; extra.push(k); } } }
-          for (const i of extra) { hit[i] = 0; const bg = 2 * near(i); if (bg <= 0 || P[i] <= bg) continue;
-            const g = Math.pow(bg / P[i], s / 2); ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; changed = true; } }
-        // above the screen's own frequency a halftone carries no picture, only more of the screen: a smooth roll-off there
-        if (on && lpI.length) { for (let k = 0; k < lpI.length; k++) { const i = lpI[k], g = lpG[k]; ar[i] *= g; ai[i] *= g; br[i] *= g; bi[i] *= g; } changed = true; }
-        if (changed) {
-          // where the screen is: the local strength of its own frequencies (red + green + blue), so type or a picture
-          // beside it in the same tile is left as it was. cr, ci: those bins of the spectrum as it came, the rest 0
-          cr.fill(0); ci.fill(0);
-          for (const i of fbins) { const j = mir[i], rr = (ar0[i] + ar0[j]) / 2, ri = (ai0[i] - ai0[j]) / 2, gr = (ai0[i] + ai0[j]) / 2, gi = (ar0[j] - ar0[i]) / 2; cr[i] = rr + gr + br0[i]; ci[i] = ri + gi + bi0[i]; }
-          fft(ar, ai, true); fft(br, bi, true); fft(cr, ci, true); changedTiles++;
-          dsLoad(px, w, H, oy, xs, ys, N, win, P, e2, w2, e, false);   // P, e2, w2: the windowed tile as it was
-          for (let i = 0; i < n2; i++) { const g = win[(i / N) | 0] * win[i % N], v = cr[i] / n2; e[i] = v * v / Math.max(g * g, 0.02); }
-          dsBox(e, sc2, N, 8);
-          for (let i = 0; i < n2; i++) { const t = Math.min(1, Math.max(0, (Math.sqrt(e[i]) - 8) / 16)), m = t * t * (3 - 2 * t), k = 1 - m;
-            ar[i] = m * ar[i] / n2 + k * P[i]; ai[i] = m * ai[i] / n2 + k * e2[i]; br[i] = m * br[i] / n2 + k * w2[i]; e[i] = m; }
-          // the light kept: smoothing a dot pattern in stored (gamma-encoded) values darkens it, as a pattern's tone is the
-          // light its dots and paper reflect together. So in linear light the local mean (over about a screen period) is
-          // brought back to the original's; where nothing was removed nothing changes
-          let mm = 0; for (let i = 0; i < n2; i++) if (e[i] > mm) mm = e[i];
-          if (mm > 0.01) for (const [o, f] of [[P, ar], [e2, ai], [w2, br]]) {
-            for (let i = 0; i < n2; i++) { if (!(e[i] > 0)) { ar0[i] = 0; continue; } const g = Math.max(1e-3, win[(i / N) | 0] * win[i % N]); let v = f[i] / g, l;
-              if (v >= 0 && v < 256) { const x = v * 16, j = x | 0; l = TL[j] + (x - j) * (TL[j + 1] - TL[j]); } else l = dsLinF(v); ai0[i] = l;
-              v = o[i] / g; if (v >= 0 && v < 256) { const x = v * 16, j = x | 0; ar0[i] = TL[j] + (x - j) * (TL[j + 1] - TL[j]) - l; } else ar0[i] = dsLinF(v) - l; }
-            dsBox(ar0, sc2, N, Rb);
-            for (let i = 0; i < n2; i++) { const m = e[i]; if (!(m > 0)) continue; const g = win[(i / N) | 0] * win[i % N], wt = m * Math.min(1, g / 0.1), gg = Math.max(1e-3, g); if (!(wt > 0)) continue;
-              const l = ai0[i] + wt * ar0[i]; let v; if (l >= 0 && l < 256) { const x = l * 16, j = x | 0; v = TE[j] + (x - j) * (TE[j + 1] - TE[j]); } else v = dsEncF(l); f[i] = v * gg; } }
-        }
-        else dsLoad(px, w, H, oy, xs, ys, N, win, ar, ai, br, bi, false);   // nothing to remove: the windowed tile as it was
-      }
-      const sc = 1;
-      for (let y = Math.max(0, r0 - ys); y < Math.min(N, r1 - ys); y++) { const o = (ys + y - r0) * w;
-        for (let x = Math.max(0, -xs); x < Math.min(N, w - xs); x++) { const i = y * N + x, k = (o + xs + x) * 3; acc[k] += ar[i] * sc; acc[k + 1] += ai[i] * sc; acc[k + 2] += br[i] * sc; } } } }
-  for (let y = r0; y < r1; y++) for (let x = 0; x < w; x++) { const k = ((y - r0) * w + x) * 3, o = ((y - oy) * w + x) * 4;
-    for (let c = 0; c < 3; c++) { const v = Math.round(acc[k + c]); px[o + c] = v < 0 ? 0 : v > 255 ? 255 : v; } }
-  return changedTiles;
-}
-// ---- impulse noise (salt and pepper, dead and hot pixels) ------------------------------
-// Made on the CPU, in workers (one strip each), once per setting, and kept on the photo as a cleaned source.
-// strength 1..100 sets the detector threshold (7 robust sigmas down to 2); window 3 or 5 is the detection window.
-const impulseOpts = p => !(p.impulse > 0) ? null : { k: +(7 - 5 * Math.min(100, p.impulse) / 100).toFixed(2), R: p.impulseWin === 5 ? 2 : 1 };
-const IMP_HALO = 8;   // rows a strip needs around it: restoration looks up to 6 rows away, at flags that look 2 further
-const IMP = { pool: null, failed: false };
-function impulsePool() {
-  if (IMP.pool || IMP.failed) return IMP.pool;
-  try {
-    const code = [impulseDenoise, dsFFT, dsLoad, dsWin, dsSpan, dsBox, dsMask, dsLinF, dsEncF, dsTab, descreenRows].map(f => f.toString()).join('\n') + '\nonmessage = e => { const d = e.data, px = new Uint8Array(d.buf); const n = d.op === "ds" ? descreenRows(px, d.w, d.H, d.oy, d.r0, d.r1, d.N, d.peaks, d.fund, d.s, d.f0) : impulseDenoise(px, d.w, d.h, d.k, d.R, d.r0, d.r1); postMessage({ id: d.id, buf: d.buf, n }, [d.buf]); };';
-    const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-    const n = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-    IMP.pool = Array.from({ length: n }, () => new Worker(url)); IMP.seq = 0;
-  } catch (e) { IMP.failed = true; IMP.pool = null; }
-  return IMP.pool;
-}
-// cleans RGBA bytes in place; resolves the number of pixels restored. In workers, one strip of rows each, with the
-// IMP_HALO rows around it that it reads. Every strip is worked on its own copy, and px is written only once all are
-// done: a strip reads the rows of the strips beside it as they were. If a worker fails, the pool is stopped, and the
-// strips not yet back are done here one at a time, so no strip is cleaned twice
-async function impulseRun(px, w, h, k, R) {
-  const pool = h >= 256 ? impulsePool() : null;
-  if (!pool) return impulseDenoise(px, w, h, k, R);
-  const rows = Math.ceil(h / pool.length), row = w * 4, strips = [];
-  for (let y0 = 0; y0 < h; y0 += rows) strips.push([y0, Math.min(h, y0 + rows)]);
-  const span = (y0, y1) => [Math.max(0, y0 - IMP_HALO), Math.min(h, y1 + IMP_HALO)];
-  const here = (y0, y1) => { const [a, b] = span(y0, y1), q = px.slice(a * row, b * row); return { buf: q.buffer, a, n: impulseDenoise(q, w, b - a, k, R, y0 - a, y1 - a) }; };
-  const stops = []; let dead = false;
-  const kill = () => { if (dead) return; dead = true; IMP.failed = true; if (IMP.pool) IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; stops.forEach(f => f()); };
-  const jobs = strips.map(([y0, y1], j) => new Promise(res => {   // null: the strip is to be done here
-    const wk = pool[j], [a, b] = span(y0, y1), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
-    const off = () => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); };
-    const on = e => { if (e.data.id !== id) return; off(); res({ buf: e.data.buf, a, n: e.data.n }); };
-    const err = () => { off(); res(null); kill(); };
-    stops.push(() => { off(); res(null); });
-    wk.addEventListener('message', on); wk.addEventListener('error', err);
-    try { wk.postMessage({ id, buf, w, h: b - a, k, R, r0: y0 - a, r1: y1 - a }, [buf]); } catch (e) { err(); }
-  }));
-  const out = await Promise.all(jobs);
-  for (let j = 0; j < strips.length; j++) if (!out[j]) out[j] = here(...strips[j]);
-  strips.forEach(([y0, y1], j) => px.set(new Uint8Array(out[j].buf, (y0 - out[j].a) * row, (y1 - y0) * row), y0 * row));
-  return out.reduce((n, r) => n + r.n, 0);
-}
-// descreen in workers, one strip of rows each (on multiples of half a tile, with the rows around it that its tiles
-// read); resolves the number of tiles changed. o: the screen (screenEst) with s (strength 0..1) and f0 (roll-off, bins).
-// Every strip is worked on its own copy, and px is written only once all are done: a strip reads the rows of the strips
-// beside it as they were. If a worker fails, the pool is stopped, and the strips not yet back are done here one at a
-// time, so the main thread holds one strip's working memory, not the whole frame's
-async function descreenRun(px, w, h, o) {
-  const pool = h >= 512 && w * h >= 1e6 ? impulsePool() : null, S = o.N / 2, row = w * 4;
-  if (!pool) return descreenRows(px, w, h, 0, 0, h, o.N, o.peaks, o.fund, o.s, o.f0);
-  const rows = Math.ceil(h / pool.length / S) * S, strips = []; for (let r0 = 0; r0 < h; r0 += rows) strips.push([r0, Math.min(h, r0 + rows)]);
-  const here = (r0, r1) => { const [a, b] = dsSpan(r0, r1, o.N, h), q = px.slice(a * row, b * row); return { buf: q.buffer, a, n: descreenRows(q, w, h, a, r0, r1, o.N, o.peaks, o.fund, o.s, o.f0) }; };
-  const stops = []; let dead = false;
-  const kill = () => { if (dead) return; dead = true; IMP.failed = true; if (IMP.pool) IMP.pool.forEach(wk => wk.terminate()); IMP.pool = null; stops.forEach(f => f()); };
-  const jobs = strips.map(([r0, r1], j) => new Promise(res => {   // null: the strip is to be done here
-    const wk = pool[j], [a, b] = dsSpan(r0, r1, o.N, h), id = ++IMP.seq, buf = px.slice(a * row, b * row).buffer;
-    const off = () => { wk.removeEventListener('message', on); wk.removeEventListener('error', err); };
-    const on = e => { if (e.data.id !== id) return; off(); res({ buf: e.data.buf, a, n: e.data.n }); };
-    const err = () => { off(); res(null); kill(); };
-    stops.push(() => { off(); res(null); });
-    wk.addEventListener('message', on); wk.addEventListener('error', err);
-    try { wk.postMessage({ op: 'ds', id, buf, w, H: h, oy: a, r0, r1, N: o.N, peaks: o.peaks, fund: o.fund, s: o.s, f0: o.f0 }, [buf]); } catch (e) { err(); }
-  }));
-  const out = await Promise.all(jobs);
-  for (let j = 0; j < strips.length; j++) if (!out[j]) out[j] = here(...strips[j]);
-  strips.forEach(([r0, r1], j) => px.set(new Uint8Array(out[j].buf, (r0 - out[j].a) * row, (r1 - r0) * row), r0 * row));
-  return out.reduce((n, r) => n + r.n, 0);
-}
-// the halftone screen of a source, found once per source (Auto's statistics find it for the working copy). The 8-pixel
-// JPEG grid is only where the file was saved: at its own size, not after a resize
-function screenFor(img, src, px, w, h) {
-  const c = img.scr; if (c && c.src === src) return c.r;
-  let r = null; try { r = screenEst(px, w, h, !src.hdr && Math.abs((img.origW || img.w) - w) <= 1); } catch (e) { console.warn('halftone detection failed', e); }
-  img.scr = { src, r }; return r;
-}
-// the screen's own frequency, where the roll-off starts; none when the scan undersamples the screen (under 2.6 px: what
-// lies above it is folded back over the picture) or for a coarse one (over 12 px, a poster seen close)
-const screenF0 = r => r.pitch >= 2.6 && r.pitch <= 12 ? r.N / r.pitch : 0;
-const descreenOpts = p => !(p.descreen > 0) ? null : { s: +(Math.min(100, p.descreen) / 100).toFixed(2) };
-// the CPU clean-ups of the source, as one job: descreen, then impulse noise
-const cpuOpts = p => { const im = impulseOpts(p), ds = descreenOpts(p); return im || ds ? { key: (im ? impulseKey(im) : '-') + '|' + (ds ? ds.s : '-'), im, ds } : null; };
-const impulseKey = o => o.k + ':' + o.R;
-const impulseUsable = img => GL && img && img.id && cpuReadable(img.src) && !E.lost;
-const impulseDone = (img, key) => img.imp && img.imp.src === img.src && img.imp.key === key;
-// one job at a time per photo; a slider drag asks many times and only the latest setting is made next
-async function impulsePump(img) {
-  const q = img.impQ; if (q.busy) return; q.busy = true;
-  try {
-    while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
-      const { key, im, ds } = q.want, src = img.src, w = src.w, h = src.h;
-      const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
-      const px = E.readSource(src, w, h), px0 = src.hdr ? px.slice() : null, t0 = performance.now();
-      let n = 0, dsr = null;
-      try {
-        if (ds) { const sc = screenFor(img, src, px, w, h), t1 = performance.now();
-          dsr = sc ? { tiles: await descreenRun(px, w, h, Object.assign({ s: ds.s, f0: screenF0(sc) }, sc)), pitch: sc.pitch, screens: sc.fund.length / 2, ms: 0 } : { none: true };
-          dsr.ms = Math.round(performance.now() - t1); }
-        if (im) n = await impulseRun(px, w, h, im.k, im.R);
-      } finally { if (show) busy(false); }
-      const ms = Math.round(performance.now() - t0);
-      if (img.src !== src || E.lost) continue;
-      // a float source keeps its own pixels, and takes only what the clean-up changed
-      const out = px0 ? E.sourceDelta(src, px0, px) : E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
-      if (img.imp) E.freeTex(img.imp.out.tex);
-      img.imp = { src, key, out, n, ds: dsr, w, h, ms };
-      if (S.cur === img) invalidate(0);
-      q.waiters.splice(0).forEach(r => r());
-    }
-  } catch (e) { console.warn('source clean-up (descreen, impulse noise) failed', e); q.want = null; }
-  finally { q.busy = false; q.waiters.splice(0).forEach(r => r()); }
-}
-const impQ = img => img.impQ || (img.impQ = { busy: false, want: null, waiters: [] });
-function impulseAsk(img, o) {
-  const q = impQ(img);
-  q.want = o; impulsePump(img);
-}
-// the photo's source with impulse noise removed when the setting asks for it; until the worker is done, the last result
-// made from this source (or the photo itself), and the view renders again when it lands
-function impulseSrc(img, p) {
-  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return img && img.src;
-  const key = o.key; if (impulseDone(img, key)) return img.imp.out;
-  impulseAsk(img, o);
-  return img.imp && img.imp.src === img.src ? img.imp.out : img.src;
-}
-// resolves once the source for p is ready (export, previews and agent tools wait for it); returns img.imp or null
-async function impulseReady(img, p) {
-  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return null;
-  const key = o.key;
-  for (let tries = 0; tries < 4 && !impulseDone(img, key); tries++) {
-    await new Promise(r => { impQ(img).waiters.push(r); impulseAsk(img, o); });
-  }
-  return impulseDone(img, key) ? img.imp : null;
-}
-function freeImpulse(img) { if (img && img.imp) { if (GL) E.freeTex(img.imp.out.tex); img.imp = null; } if (img && img.impQ) img.impQ.want = null; }
-// the source the pipeline starts from: the photo itself, or its cleaned copy (impulse noise, JPEG blocks and ringing, sharpening halos),
-// made once per setting and kept on the photo
-// stripes and banding (row and column offsets), on the source; made once per setting and kept on the photo
-const stripeOpts = p => !(p.stripes > 0) ? null : { T: (2 + 16 * Math.pow(Math.min(100, p.stripes) / 100, 2)) / 255, rows: p.stripeDir !== 2, cols: p.stripeDir !== 1 };
-function stripeSrc(img, p, base) {
-  const o = stripeOpts(p);
-  if (!o || !GL || !E.float || !img || !img.id || !base || E.lost) return base;
-  const key = o.T.toFixed(5) + ':' + o.rows + ':' + o.cols, d = img.stp;
-  if (d && d.src === base && d.key === key) return d.out;
-  if (d) freeStripes(img);
-  const t0 = performance.now(), out = E.destripe(base, o);
-  img.stp = { src: base, key, out, ms: Math.round(performance.now() - t0) }; return out;
-}
-function freeStripes(img) { if (img && img.stp) { if (GL && img.stp.out !== img.stp.src) E.freeTex(img.stp.out.tex); img.stp = null; } }
-function deblockSrc(img, p) {
-  const base = stripeSrc(img, p, impulseSrc(img, p));
-  if (!GL || !img || !img.id || !img.src || img.src.hdr || base.hdr) return base;
-  const B = 8 * img.w / (img.origW || img.w);
-  const blk = B >= 4 && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0;   // shrunk so far that the blocks are gone: nothing to do
-  const halo = p.halo > 0 ? Math.round(p.halo) / 100 : 0;
-  if (!blk && !halo) return base;
-  const key = blk + ':' + halo, d = img.dbk;
-  if (d && d.src === base && d.key === key) return d.out;
-  if (d) E.freeTex(d.out.tex);
-  img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
-}
-function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
-// the HDR look (fast local Laplacian tone mapping), last of the source passes: on the cleaned source, made once per setting
-const HDR_KEYS = ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor'];
-const HDR_ONE_CLICK = { hdr: 65, hdrDetail: 30, hdrBright: 0, hdrContrast: 10, hdrColor: 15 };
-const hdrOpts = p => !p.hdr ? null : { a: (p.hdr || 0) / 100, detail: (p.hdrDetail || 0) / 100, bright: (p.hdrBright || 0) / 100, contrast: (p.hdrContrast || 0) / 100, color: (p.hdrColor || 0) / 100 };
-// A photo rendered through a stand-in with no id (Library thumbnails, compare and Sync previews of photos not open) gets
-// its own uncached result, which renderWith frees after the render.
-function toneSrc(img, p, base) {
-  const o = hdrOpts(p);
-  if (!o || !GL || !E.float || !img || !base || E.lost) { if (img && img.tmo) freeTone(img); return base; }
-  if (!img.id) return E.toneMap(base, o);
-  const key = HDR_KEYS.map(k => p[k] || 0).join(':'), d = img.tmo;
-  if (d && d.src === base && d.key === key) return d.out;
-  if (d) freeTone(img);
-  const out = E.toneMap(base, o);
-  img.tmo = { src: base, key, out }; return out;
-}
-function freeTone(img) { if (img && img.tmo) { if (GL && img.tmo.out !== img.tmo.src) E.freeTex(img.tmo.out.tex); img.tmo = null; } }
-// every source pass, in order: impulse noise and descreen, stripes, JPEG blocks and halos, then the HDR look
-const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
-// true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
-// at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
-const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
-  'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
-function devIdentity(p, e) {
-  return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && !(p.layers || []).some(l => l.on) && p.hsl.every(b => !b[0] && !b[1] && !b[2])
-    && ['sh', 'mid', 'hi'].every(k => !p.grade[k][1] && !p.grade[k][2]) && ['rgb', 'r', 'g', 'b'].every(k => JSON.stringify(p.curve[k]) === '[[0,0],[1,1]]');
-}
-function renderWith(pipe, img, p, w, h, stage, o) {
-  if (GL && needsTrans(p)) ensureTrans(img);
-  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src; u.ident = !u.outSharp && devIdentity(p, u._e);
-  const base = deblockSrc(img, p), src = toneSrc(img, p, base);
-  E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
-}
-state.lastPipeKey = ''; let snapKey = '', snapSeq = 0;
-// what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
-const rasterIds = new WeakMap(); let rasterSeq = 0, stampGen = 0, layerMaskKey = '';
-const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
-function layerMaskState(p) {
-  if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = window.VignetteLayers.maskIndices(p.masks); if (!ix.size) return '';
-  return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), stampGen]);
-}
-// the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
-function cmpSnapP() {
-  const c = S.cmpSnap, I = S.cur;
-  if (!c || !I || !S.splitOn) return null;
-  if (c.base) return S.baseCmp && S.baseCmp.for === I && S.baseCmp.b ? state.P : null;
-  if (I.snaps.indexOf(c.snap) < 0) return null;
-  return Object.assign({}, c.snap.P, { geo: state.P.geo });
-}
+state.lastPipeKey = ''; state.snapKey = ''; let snapSeq = 0;
 function compareSnap(snap) {
-  if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); }
-  else { S.cmpSnap = { snap, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; state.snapKey = ''; if (S.splitOn) setSplit(false); }
+  else { S.cmpSnap = { snap, seq: ++snapSeq }; state.snapKey = ''; if (!S.splitOn) setSplit(true); }
   renderSnaps(); invalidate(0);
 }
-function renderMain(stage) {
-  const img = S.cur; if (!img) return;
-  if (!GL) { render2D(); return; }
-  const [w, h, s] = previewSize();
-  const key = img.id + ':' + img.src.w + ':' + cropMode();
-  if (key !== state.lastPipeKey) { stage = 0; state.lastPipeKey = key; }
-  // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
-  // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
-  if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
-  const sp = cmpSnapP();
-  // the base shot of a super-resolution: the current edit, so it renders whenever After does
-  if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === snapKey ? stage : 0;
-    syncMasks(img, state.P); renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); snapKey = sk; stage = Math.min(stage, st); }
-  else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, state.P.geo]);
-    if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; snapKey = sk; stage = 0; } }
-  syncMasks(img, state.P);
-  { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
-  const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
-  const sc = S.scrub, pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
-  renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
-  if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
-  lastRenderMs = performance.now() - t0;
-}
-const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 let viewGen = 0;
 function frame(ts) {
-  raf = 0; if (document.hidden || !S.cur) return;
+  state.raf = 0; if (document.hidden || !S.cur) return;
   const [vw, vh] = viewSize(), dpr = DPR();
   const cw = Math.max(2, Math.round(vw * dpr)), ch = Math.max(2, Math.round(vh * dpr));
   if (glc.width !== cw || glc.height !== ch) { glc.width = cw; glc.height = ch; ovc.width = cw; ovc.height = ch; state.dirtyStage = Math.min(state.dirtyStage, 2); if (GL && mainPipe.w) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0; } }
@@ -881,71 +254,13 @@ function drawView() {
   const vo = { split, clip: S.clip === true ? 3 : S.clip || 0, overlay: ov, ovCol, ovMode, ovT: ovMode === 2 ? Math.round(performance.now() / 50) % 1000 / 20 : 0, proof: S.proof, alpha: !!(S.cur && S.cur.alphaTex), nearest: z / pz > 2.5, minify: z / pz < 0.6, bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
     mixB: S.scrub && S.scrub.b !== S.scrub.a ? S.scrub.t : 0, pipeB, left: cs ? snapPipe : null, wipe: wipeUniform(), devIn: fxu.devIn, shim: fxu.shim };
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
-  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
+  const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? state.snapKey : 0 })]);
   if (vkey !== drawView.key) { drawView.key = vkey; E.view(mainPipe, vr4, vo); }
   if (vo.ovMode === 2 && !state.reduceMotion) { clearTimeout(drawView.ant); drawView.ant = setTimeout(schedule, 60); }   // the marching edge marches
   const zt = S.zoom == null ? 'Fit' : Math.round(curZoom() * DPR() * 100) + '%'; const zv = $('#zoomv'); if (zv.textContent !== zt) zv.textContent = zt;
 }
 
-// ---- history ---------------------------------------------------------------------------
-function commit(label, key) {
-  const I = S.cur; if (!I) return;
-  const top = I.hist[I.hi], now = Date.now();
-  if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) { top.P = cloneP(state.P); top.label = label; top.t = now; }
-  else { I.hist.length = I.hi + 1; I.hist.push({ label, P: cloneP(state.P), t: now, key }); if (I.hist.length > 80) I.hist.shift(); I.hi = I.hist.length - 1; }
-  afterChange();
-}
-// Undo and Redo say which history step they would take back or put back
-function syncUndoTips() {
-  const I = S.cur, u = $('#b-undo'), r = $('#b-redo'); if (!u || !r) return;
-  const nm = s => { s = String(s || 'edit'); return s.length > 48 ? s.slice(0, 47) + '…' : s; };
-  const ut = I && I.hi > 0 && I.hist[I.hi] ? 'Undo: ' + nm(I.hist[I.hi].label) : 'Nothing to undo';
-  const rt = I && I.hi < I.hist.length - 1 && I.hist[I.hi + 1] ? 'Redo: ' + nm(I.hist[I.hi + 1].label) : 'Nothing to redo';
-  const set = (b, t, k) => { const v = t + '  ' + k; if (b.dataset.tip !== v) { b.dataset.tip = v; b.setAttribute('aria-label', t); } };
-  set(u, ut, 'Ctrl Z'); set(r, rt, 'Ctrl Shift Z');
-}
-syncers.push(syncUndoTips);
-function afterChange() { syncUndoTips(); renderHistory(); persist(); queueThumb(S.cur); syncModDots(); if (!S.intro) hideInvite(true); dropReward(); syncCta(); }
-function dropReward() { const r = $('#reward'); if (r) r.remove(); }
-function setP(np) { const I = S.cur; I.P = state.P = np; S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1); syncAll(); invalidate(0); }
-function goHist(i) { const I = S.cur; if (i < 0 || i >= I.hist.length || i === I.hi) return; cancelTweens(); I.hi = i; setP(cloneP(I.hist[i].P)); afterChange(); }
-const undo = () => { if (S.cur.hi > 0) { goHist(S.cur.hi - 1); toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100); } };
-const redo = () => { if (S.cur.hi < S.cur.hist.length - 1) { goHist(S.cur.hi + 1); toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100); } };
-function persist() {
-  const I = S.cur; if (I && I.dbid) { libSave(I); libDirty(I); return; } if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
-  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, { P: recipeDiff(state.P), snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })) });
-}
-const fmtVal = (k, v) => { const d = rangeOf(k)[3]; const s = d ? v.toFixed(d) : String(Math.round(v)); return (v > 0 && rangeOf(k)[0] < 0 ? '+' : '') + s; };
 
-// ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
-state.tweens = [];
-function tweenTo(target, ms) { // target: partial recipe of numeric leaves; resolves when done
-  cancelTweens(true);
-  if (state.reduceMotion) ms = 0;
-  const items = [];
-  // the HDR look is a full-size source pass, made once per setting: its keys jump to their value instead of tweening
-  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v && !(dst === state.P && HDR_KEYS.includes(k))) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
-  walk(state.P, state.P, target);
-  return new Promise(res => {
-    if (!items.length || !ms) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(0); res(); return; }
-    state.tweens.push({ items, t0: 0, ms, res }); schedule();
-  });
-}
-function stepTweens(ts) {
-  if (!state.tweens.length) return false;
-  for (const tw of state.tweens) {
-    if (!tw.t0) tw.t0 = ts; const t = clamp((ts - tw.t0) / tw.ms, 0, 1), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    for (const it of tw.items) it.o[it.k] = t >= 1 ? it.b : it.a + (it.b - it.a) * e;
-    if (t >= 1) { tw.done = true; tw.res(); }
-  }
-  state.tweens = state.tweens.filter(t => !t.done); syncAll(); state.dirtyStage = 0; return state.tweens.length > 0;
-}
-function cancelTweens(finish) { for (const tw of state.tweens) { if (finish) for (const it of tw.items) it.o[it.k] = it.b; tw.res(); } state.tweens = []; }
-
-// ---- thumbnails (filmstrip and looks) through the same pipeline ---------------------------
-state.thumbJobs = [];
-function queueThumb(img) { if (!img) return; state.thumbJobs = state.thumbJobs.filter(j => !(j.kind === 'strip' && j.img === img)); state.thumbJobs.push({ kind: 'strip', img }); schedule(); }
-function queueLooks() { state.thumbJobs = state.thumbJobs.filter(j => j.kind !== 'look'); for (const L of LOOKS) if (!L.legacy) state.thumbJobs.push({ kind: 'look', look: L.id }); schedule(); }
 function runThumbJob() {
   const j = state.thumbJobs.shift(); if (!j) return;
   const img = j.kind === 'strip' ? j.img : S.cur; if (!img || S.imgs.indexOf(img) < 0) return; if (GL && img.kind === 'demo') demoPlaceholder(img); if (GL ? !img.src : !img.bitmap) return;
@@ -1813,7 +1128,7 @@ function baseFor(img) {
     c.getContext('2d').putImageData(new ImageData(up, img.w, img.h), 0, 0);
     if (S.baseCmp !== me) return;
     me.b = makeImage({ name: img.lib.base.name, kind: 'base', w: img.w, h: img.h, origW: img.origW, origH: img.origH, stats: img.stats, exif: img.exif, bitmap: c, src: E.sourceFrom(c, img.w, img.h) });
-    snapKey = ''; invalidate(0);
+    state.snapKey = ''; invalidate(0);
   })().catch(e => { console.warn(e); if (S.baseCmp === me) { toast('Could not show the base photo: ' + e.message, 4000); compareBase(false); } });
   return null;
 }
@@ -1824,8 +1139,8 @@ function freeBase() {
 // compare a super-resolution with its base shot (enlarged by bicubic) in the split view, the current edit on both
 function compareBase(on) {
   const now = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn); if (on == null) on = !now;
-  if (!on) { if (S.cmpSnap && S.cmpSnap.base) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); } }
-  else if (S.cur && S.cur.lib && S.cur.lib.base && GL) { S.cmpSnap = { base: true, seq: ++snapSeq }; snapKey = ''; if (!S.splitOn) setSplit(true); }
+  if (!on) { if (S.cmpSnap && S.cmpSnap.base) { S.cmpSnap = null; state.snapKey = ''; if (S.splitOn) setSplit(false); } }
+  else if (S.cur && S.cur.lib && S.cur.lib.base && GL) { S.cmpSnap = { base: true, seq: ++snapSeq }; state.snapKey = ''; if (!S.splitOn) setSplit(true); }
   renderSnaps(); invalidate(0);
 }
 function stackSummary(r) {
@@ -3982,7 +3297,7 @@ const zoom100 = (cx, cy) => setZoom(1 / DPR(), cx, cy, true);
 // ---- brush ---------------------------------------------------------------------------------------------
 function brushRadiusSrc() { return S.brush.size / 100 * Math.max(S.cur.w, S.cur.h) * 0.25; }
 function stamp(m, layer, s) {
-  stampGen++;
+  state.stampGen++;
   const img = S.cur, rp = brushRadiusSrc(), rx = rp / img.w * MASK_RES, ry = rp / img.h * MASK_RES, cx = s[0] * MASK_RES, cy = s[1] * MASK_RES;
   const x0 = clamp(Math.floor(cx - rx - 1), 0, MASK_RES - 1), x1 = clamp(Math.ceil(cx + rx + 1), 0, MASK_RES - 1), y0 = clamp(Math.floor(cy - ry - 1), 0, MASK_RES - 1), y1 = clamp(Math.ceil(cy + ry + 1), 0, MASK_RES - 1);
   if (x1 < x0 || y1 < y0 || cx < -rx || cy < -ry || cx > MASK_RES + rx || cy > MASK_RES + ry) return;
@@ -4209,7 +3524,7 @@ $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
 { let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
 let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
-function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; snapKey = ''; renderSnaps(); } schedule(); }
+function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
 function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
   if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
 function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
@@ -7898,7 +7213,7 @@ window.__app = {
   set(k, v) { state.P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
   renderExport, openFiles, raw: () => RAW, formats: () => FMT, decodeOriginal, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, autoParams, skyMask, subjectMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
   pixel(u, v) { if (!GL) { if (!state.r2d) return null; const c = state.r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
-  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !raf) res(true); else setTimeout(t, 60); }; t(); }); },
+  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !state.raf) res(true); else setTimeout(t, 60); }; t(); }); },
   intro() { startIntro(); },
   force(m) { if (m) store.set('force', m); else store.del('force'); },
   exportTile(n) { state.EXPORT_TILE = n; },
@@ -7926,6 +7241,6 @@ window.__vignetteAgent = {
   // the Before and After frames of the view as rendered (RGBA, w x h), for tests
   beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; },
   // the snapshot compared in the split (its frame as rendered) and the current frame, for tests
-  snapCompare() { if (!GL || !mainPipe.fin || !cmpSnapP()) return null; snapKey = ''; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name }; }
+  snapCompare() { if (!GL || !mainPipe.fin || !cmpSnapP()) return null; state.snapKey = ''; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name }; }
 };
 })();

@@ -1,11 +1,11 @@
-// Descreen (the editor's own screenEst and descreenRows, taken from js/vignette.js) on synthetic scans of printed pictures:
+// Descreen (the editor's own screenEst and descreenRows, taken from js/app/cleanup.js) on synthetic scans of printed pictures:
 // it must find the halftone screen (one screen or four, resolved or undersampled, a whole picture or a picture on a page
 // of type) and measure its pitch, find none on photo prints, type, tables or textures, remove the screen, leave the
 // type beside it as it was, and give the same result in strips (as the workers run it) as in one piece. Speed is shown.
 // usage: npm run test:descreen   (node only, no browser)
 import fs from 'node:fs';
-const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
-const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js'); process.exit(1); } return js.slice(a, b); };
+const js = fs.readFileSync(new URL('../js/app/cleanup.js', import.meta.url), 'utf8');
+const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/app/cleanup.js'); process.exit(1); } return js.slice(a, b); };
 const one = name => { const a = js.indexOf('function ' + name + '('); if (a < 0) { console.error(name + ' not found'); process.exit(1); } return js.slice(a, js.indexOf('\n', a) + 1); };
 // descreenRun as the editor runs it, with a stand-in for the worker pool (setPool)
 const { screenEst, descreenRows, dsSpan, descreenRun, setPool } = new Function(grab('dsFFT') + grab('dsLoad') + one('dsWin') + grab('dsSpan') + one('dsPow') + grab('screenEst') + grab('dsBox') + grab('dsMask') + one('dsLinF') + one('dsEncF') + one('dsTab') + grab('descreenRows') +
