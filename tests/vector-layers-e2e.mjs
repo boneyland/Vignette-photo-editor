@@ -141,7 +141,9 @@ async function run(name) {
     await page.evaluate(() => document.querySelectorAll('#layer-list .li')[0].click());
     const vis = await page.evaluate(() => ({ text: !document.querySelector('#layer-text').closest('[hidden]'), val: document.querySelector('#layer-text').value }));
     check('selecting the text layer shows its text to edit', vis.text && vis.val === 'Hi', JSON.stringify(vis));
-    await page.fill('#layer-text', 'Hello\nworld'); await page.evaluate(() => document.querySelector('#layer-text').blur());   // as a click elsewhere: the change lands in History
+    // typed, not fill(): over WebDriver BiDi a stock Firefox does not count fill() as an edit, so blur fires no change event
+    await page.click('#layer-text'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('Hello\nworld');
+    await page.evaluate(() => document.querySelector('#layer-text').blur());   // as a click elsewhere: the change lands in History
     await page.evaluate(() => { const s = document.querySelector('#layer-font'); s.value = 'mono'; s.dispatchEvent(new Event('change')); });
     x = await call('get_photo_state'); j = jp(x.t);
     check('the panel edits text and typeface', j && j.layers[2].text === 'Hello\nworld' && j.layers[2].font === 'mono' && j.layers[2].name === 'Hello', JSON.stringify(j && j.layers[2]));
