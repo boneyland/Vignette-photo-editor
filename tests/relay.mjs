@@ -315,9 +315,14 @@ try {
   s = await signIn(b1);
   const toks = await (await exchange(b1, s)).json();
   check('oauth: tokens name the public address as their resource', !!toks.access_token && (await listRaw(b1 + '/mcp', toks.access_token)).status === 200);
+  const early = await signIn(b1), usedBefore = await signIn(b1);
+  check('restart: a code is accepted by the process that issued it', (await exchange(b1, usedBefore)).status === 200);
   await o1.close();
   const o2 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P });
   await new Promise(r => o2.server.listen(0, '127.0.0.1', r));
+  const re = await exchange('http://127.0.0.1:' + o2.server.address().port, usedBefore);
+  check('restart: a code used before the restart cannot be replayed after it', re.status === 400 && (await re.json()).error === 'invalid_grant');
+  check('restart: nor can one issued but unused before it (sign in again)', (await exchange('http://127.0.0.1:' + o2.server.address().port, early)).status === 400);
   check('oauth: an access token still works after a restart', (await listRaw('http://127.0.0.1:' + o2.server.address().port + '/mcp', toks.access_token)).status === 200);
   await o2.close();
   const o3 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P, oauthSecret: 'a-new-oauth-secret-0123456789' });
