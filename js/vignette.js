@@ -13,7 +13,6 @@ import { commit, afterChange, dropReward, setP, goHist, undo, redo, persist, fmt
 (() => { 'use strict';
 bindModel({ E, GL, layerTex, screenFor });
 bindRender({ busy, frame, baseFor, freeBase, frameLayout, render2D });
-bindHistory({ toast, sampleStore, libSave, libDirty, syncModDots, renderHistory, hideInvite, syncCta });
 // ============================================================================
 // App core: state, photos, render scheduling, history, thumbnails, scopes.
 // ============================================================================
@@ -74,6 +73,8 @@ const SAMPLE_META = {
   camera: { name: 'Camera', about: 'flash-lit portrait of a person in a grey suit jacket hiding their face behind a cream compact film camera with a red lens ring, white wall' } };
 // a sample whose photo was swapped gets a new storage name, so a recipe saved for the old photo is not laid on the new one
 const SAMPLE_REV = { skyline: '.nyc2', beach: '.v2' }, sampleStore = key => 'img2.' + key + (SAMPLE_REV[key] || '');
+// here, not with bindRender at the top: sampleStore is a const, so it cannot be handed over before this line
+bindHistory({ toast, sampleStore, libSave, libDirty, syncModDots, renderHistory, hideInvite, syncCta });
 // who took each sample (from Robert's Unsplash file names); the two older ones are credited to Unsplash until their names are known
 const SAMPLE_BY = { skyline: 'Getty Images', beach: 'Luigi Comba', camera: 'Natalia Blauth' };
 const sampleCredit = key => SAMPLE_BY[key] ? 'Photo by ' + SAMPLE_BY[key] + ' on Unsplash' : 'Photo from Unsplash';
