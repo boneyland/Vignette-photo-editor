@@ -13,7 +13,7 @@ const CACHE = 'vignette-app';
 const PRECACHE = [
   './', 'index.html', 'manifest.webmanifest', 'thumb.png',
   'css/vignette.css',
-  'js/main.js', 'js/core/util.js', 'js/core/constants.js', 'js/gpu/shaders.js', 'js/core/demo.js', 'js/core/state.js', 'js/core/model.js', 'js/core/analysis.js', 'js/gpu/engine.js', 'js/app/gl.js', 'js/app/cleanup.js', 'js/app/render.js', 'js/app/history.js', 'js/app/library.js', 'js/app/stacking.js', 'js/app/raw.js', 'js/vignette.js', 'js/layers.js', 'js/stack.js', 'js/stack-worker.js', 'js/superres.js', 'js/formats.js', 'js/formats-worker.js', 'js/pwa.js',
+  'js/main.js', 'js/core/util.js', 'js/core/constants.js', 'js/gpu/shaders.js', 'js/core/demo.js', 'js/core/state.js', 'js/core/model.js', 'js/core/analysis.js', 'js/gpu/engine.js', 'js/app/gl.js', 'js/app/cleanup.js', 'js/app/render.js', 'js/app/history.js', 'js/app/library.js', 'js/app/stacking.js', 'js/app/raw.js', 'js/app/formats.js', 'js/vignette.js', 'js/layers.js', 'js/stack.js', 'js/stack-worker.js', 'js/superres.js', 'js/formats.js', 'js/formats-worker.js', 'js/pwa.js',
   'agent/vignette-webmcp.js',
   'lib/fonts/fonts.css',
   'lib/fonts/Archivo-normal-800-latin-ext.woff2', 'lib/fonts/Archivo-normal-800-latin.woff2',
