@@ -8,8 +8,9 @@ import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith } from './render.js';
 
 // handed over by bindLibrary(), because app/ cannot import what lives above it
-let toast = null, syncLibNote = null, makeImage = null, sidecarQueue = null, libTile = null, applyCov = null, cpuRender = null;
-export function bindLibrary(o) { ({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov, cpuRender } = o); }
+import { cpuRender } from './fallback2d.js';
+let toast = null, syncLibNote = null, makeImage = null, sidecarQueue = null, libTile = null, applyCov = null;
+export function bindLibrary(o) { ({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov } = o); }
 
 export const LABELS = [['', 'None'], ['red', '#d8584c'], ['amber', '#d9a441'], ['green', '#5fae6a'], ['blue', '#5a8fe0'], ['purple', '#9d74d6']];
 export const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
