@@ -25,7 +25,7 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
 7. When a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
 8. Update `AGENTS.md` (Files section) in the same PR as each extraction.
-9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
+9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
 
 ## Models and how to run a step
 
@@ -34,12 +34,24 @@ The Model column in each phase table says which model a step needs:
 - **Sonnet**: a mechanical move. Start the session on Sonnet 5.5 (`/model sonnet`) and let it do the whole step: worktree, move, tests, PR.
 - **Opus**: the step needs design decisions or a change that tests may not catch (the state rename, the engine interface, the workers, the agent contract). Run the whole step on Opus.
 - **Split**: Opus plans and reviews, a Sonnet sub-agent does the edit. Start the session on Opus and say "use a Sonnet sub-agent for the edit". Then:
-  1. Opus creates the worktree and branch, reads the code as it is now, and writes the **cut list**: the names that move, the names that are passed in instead of imported (and from where), the import and export lines, the tests to repoint, and anything that must stay self-contained. The cut list goes in the PR description.
-  2. Opus spawns the Sonnet sub-agent with a complete brief: the worktree path, the cut list, the rules above and which quick checks to run. The sub-agent starts with no context, so the brief must stand on its own.
+  1. Opus creates the worktree (`.worktrees/esm-<module>`) and branch, runs `npm install` in it, reads the code as it is now, and writes the **cut list**: the names that move, the names that are passed in instead of imported (and from where), the import and export lines, the tests to repoint, and anything that must stay self-contained. The cut list goes in the PR description.
+  2. Opus spawns the Sonnet sub-agent with a complete brief (see "Sub-agent brief" below). The sub-agent starts with no context, so the brief must stand on its own.
   3. The sub-agent moves the code, updates `sw.js`, `AGENTS.md` and the repointed tests, and runs the quick checks only (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`). It does not run browser suites, so only one browser runs at a time.
   4. Opus reviews the diff against the cut list (every moved line unchanged, no names left behind, no new globals, no cycles), runs the browser suites itself, then commits and opens the PR.
 
 Write a cut list only when its step starts, from the code at that point: each extraction changes line numbers and which names depend on which, so one written ahead goes stale. A model may be changed for a step when the code shows it is easier or harder than expected; note why in the Log.
+
+### Sub-agent brief
+
+Every brief for a Split step's sub-agent contains all of these:
+
+1. **Where:** the worktree's absolute path. Work only there; never touch the main checkout.
+2. **What:** the cut list, word for word as in the PR description.
+3. **Rules:** move without changing (rule 1), explicit imports and exports and no new `window.*` globals (rule 2), add new files to `sw.js` `PRECACHE` (rule 3), no circular imports (rule 4), repoint tests that read moved functions and keep the worker's `toString()` functions self-contained (rule 7), update `AGENTS.md` (rule 8). Anything the cut list does not cover: stop and ask in the report, do not decide.
+4. **Checks to run:** `npm run test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`, plus a `node --check` on each new or changed `.js` file. No browser suites: Opus runs those after, so only one browser runs at a time.
+5. **Git:** read-only only (`git status`, `git diff`). Never `git add`, `git commit`, `git stash`, `git push`, `git worktree` or `gh`: Opus does those. In the sandbox the worktree's index is read-only anyway.
+6. **Sandbox:** inside `.worktrees/` the sandboxed Bash tool can read, write and run the checks. If a check still fails with `Operation not permitted`, `Read-only file system` or a missing file that exists, rerun that command with the sandbox disabled, once; this does not extend to the git and `gh` commands in item 5. Do not give up on a check, skip it or call it passed without its output.
+7. **Report:** the files changed, every name moved (and any in the cut list that were not), each check's result with its last lines of output, and anything blocked or unclear. Report failures as failures.
 
 ## Layering
 
@@ -181,3 +193,4 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | 2026-12-16 | Review of Phase 0: `E` and `GL` moved out of `state.js` (a cycle with the engine), 1.1 now says `vignette.js` becomes a module, rule 1 allows the scripted `state.P` rename, and steps added for the rest of app core (2.1) and the 2D fallback (2.8). Phase 2 renumbered. |
 | 2026-12-16 | 1.1 done: `js/main.js` imports `vignette.js` as a module. Kept the `--toph` snippet in place (only the Library overlay uses it, with a 44px fallback). |
 | 2026-12-16 | Added the Model column and "Models and how to run a step": Sonnet for mechanical moves, Opus for state, engine, workers and the agent contract, Split (Opus cut list and review, Sonnet sub-agent edit) for the large moves with judgment calls. |
+| 2026-12-16 | Worktrees go in `.worktrees/` (a probe there could read, write and run node tests in the sandbox, but not `git add`). Added the sub-agent brief checklist. |
