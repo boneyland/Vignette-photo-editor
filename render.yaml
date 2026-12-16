@@ -58,6 +58,9 @@ services:
         generateValue: true
       - key: ALLOWED_ORIGINS   # the static site's address, e.g. https://vignette-photo-editor.onrender.com (comma separated)
         sync: false
+      # TRUST_PROXY_HOPS (default 1 on Render) is how many proxies in front of the relay add an X-Forwarded-For entry; the
+      # per-address limits use the entry that many places from the end. If unrelated visitors are limited together (they share an
+      # address), the proxy chain is longer than this: raise it.
       # optional: OAUTH_SECRET signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign
       # every agent out. PUBLIC_URL overrides the address OAuth clients see (default: RENDER_EXTERNAL_URL); set it when the relay
       # has a custom domain, or OAuth metadata and tokens will name the onrender.com address.
