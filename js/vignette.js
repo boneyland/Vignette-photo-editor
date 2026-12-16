@@ -1,3 +1,4 @@
+import { clamp, lerp, $, el, icon, sub } from './core/util.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
 (() => { 'use strict';
@@ -1575,11 +1576,6 @@ const DEMO_ORDER = ['ridge', 'bust', 'still'];
 // Model: the edit recipe, looks, colour maths shared with the shaders,
 // geometry, curves, image statistics, automatic masks, share links.
 // ============================================================================
-const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
-const lerp = (a, b, t) => a + (b - a) * t;
-const $ = s => document.querySelector(s);
-const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
-const icon = n => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'i'); const u = document.createElementNS('http://www.w3.org/2000/svg', 'use'); u.setAttribute('href', '#i-' + n); s.appendChild(u); return s; };
 
 const HSL_BANDS = ['Red', 'Orange', 'Yellow', 'Green', 'Aqua', 'Blue', 'Purple', 'Magenta'];
 const HSL_HUES = [28, 58, 100, 142, 196, 256, 304, 340];   // OKLab hue centres, same table as the shader
@@ -4983,7 +4979,6 @@ function seg(items, get, set) { // items: [[value,label]]
   const sync = () => bs.forEach(([v, b]) => b.classList.toggle('on', v === get())); syncers.push(sync); sync(); return s;
 }
 function ibtn(ic, tip, fn) { const b = el('button', 'ib'); b.type = 'button'; b.appendChild(icon(ic)); b.title = tip; b.setAttribute('aria-label', tip); b.onclick = e => { e.stopPropagation(); fn(e); }; return b; }
-function sub(t) { const d = el('div', 'sub'); d.append(el('span', null, t), el('i', 'ln')); return d; }
 
 // ---- sections ---------------------------------------------------------------------------
 const SEC = {};
