@@ -9,7 +9,10 @@
 // Nothing is kept on disk and nothing needs to survive a restart (Render sleeps and redeploys): client ids,
 // authorisation codes and tokens are signed with a key derived from OAUTH_SECRET, or from RELAY_TOKEN when that is
 // not set. Changing that secret revokes every client and token at once. Codes and refresh tokens are single use,
-// remembered in memory for as long as this process runs.
+// remembered in memory for as long as this process runs. So a restart (Render sleeps and redeploys) forgets which
+// were used: an authorisation code from before the restart is therefore refused (it lives five minutes; the user
+// just signs in again), but a refresh token used before the restart can be used once more until it expires after
+// 30 days. Nothing signed can tell, and keeping a store would need a disk; AGENTS.md says so.
 import crypto from 'node:crypto';
 
 const CODE_S = 300, ACCESS_S = 3600, REFRESH_S = 30 * 86400, REQUEST_S = 600;
@@ -23,6 +26,7 @@ const now = () => Math.floor(Date.now() / 1000);
 
 export function createOAuth({ relayToken, secret, confirm, publicUrl, limiter, log = () => {} }) {
   const key = crypto.createHmac('sha256', secret || relayToken).update('vignette-relay oauth v1').digest();
+  const startedMs = Date.now();   // codes issued before this process started could have been used already
   const sign = payload => { const p = b64u(JSON.stringify(payload)); return 'v1.' + p + '.' + b64u(crypto.createHmac('sha256', key).update('v1.' + p).digest()); };
   // a signed value of the given type that has not expired, or null
   function open(s, type, allowExpired) {
@@ -39,7 +43,10 @@ export function createOAuth({ relayToken, secret, confirm, publicUrl, limiter, l
   const used = new Map();
   const useOnce = (id, exp) => {
     if (used.has(id)) return false;
-    if (used.size >= MAX_USED) used.delete(used.keys().next().value);
+    if (used.size >= MAX_USED) {   // full: forget what has expired first, and only then the oldest
+      const t = now(); for (const [k, e] of used) if (e < t) used.delete(k);
+      if (used.size >= MAX_USED) used.delete(used.keys().next().value);
+    }
     used.set(id, exp); return true;
   };
   const sweep = setInterval(() => { const t = now(); for (const [k, e] of used) if (e < t) used.delete(k); }, 600000);
@@ -182,7 +189,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       }
       ok.notify(client.n || 'An agent');
       log('oauth: approved ' + JSON.stringify(client.n || '') + ' for a ' + (ok.sid === 'owner' ? 'owner' : 'private') + ' session, returning to ' + new URL(r.ru).host);
-      return go({ code: sign({ t: 'code', c: r.c, ru: r.ru, cc: r.cc, sc: r.sc, sid: ok.sid, aud: base + '/mcp', exp: now() + CODE_S, j: b64u(crypto.randomBytes(12)) }) });
+      return go({ code: sign({ t: 'code', c: r.c, ru: r.ru, cc: r.cc, sc: r.sc, sid: ok.sid, aud: base + '/mcp', exp: now() + CODE_S, im: Date.now(), j: b64u(crypto.randomBytes(12)) }) });
     }
 
     if (p === '/oauth/token') {
@@ -193,6 +200,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
       if (b.grant_type === 'authorization_code') {
         const c = open(b.code, 'code');
         if (!c || c.c !== clientId) { oauthError(res, 400, 'invalid_grant', 'the code is invalid or has expired'); return true; }
+        if (!(c.im >= startedMs)) { oauthError(res, 400, 'invalid_grant', 'the relay restarted since this code was issued; sign in again'); return true; }
         if (b.redirect_uri !== c.ru) { oauthError(res, 400, 'invalid_grant', 'redirect_uri does not match'); return true; }
         const v = typeof b.code_verifier === 'string' ? b.code_verifier : '';
         if (!/^[A-Za-z0-9._~-]{43,128}$/.test(v) || b64u(crypto.createHash('sha256').update(v).digest()) !== c.cc) { oauthError(res, 400, 'invalid_grant', 'code_verifier does not match'); return true; }
