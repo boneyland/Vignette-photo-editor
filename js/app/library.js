@@ -1,0 +1,153 @@
+// The library's storage: IndexedDB (photos, originals, saved looks, folders), the records, and the grid thumbnails.
+// The grid itself, and opening and decoding a photo, stay in vignette.js until the UI moves.
+import { clamp } from '../core/util.js';
+import { MAXM, MASK_RES } from '../core/constants.js';
+import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
+import { cloneP, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
+import { E, GL } from './gl.js';
+import { thumbPipe, invalidate, renderWith } from './render.js';
+
+// handed over by bindLibrary(), because app/ cannot import what lives above it
+let toast = null, syncLibNote = null, makeImage = null, sidecarQueue = null, libTile = null, applyCov = null, cpuRender = null;
+export function bindLibrary(o) { ({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov, cpuRender } = o); }
+
+export const LABELS = [['', 'None'], ['red', '#d8584c'], ['amber', '#d9a441'], ['green', '#5fae6a'], ['blue', '#5a8fe0'], ['purple', '#9d74d6']];
+export const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
+export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+export function libOpenDB() {
+  return new Promise(res => {
+    let r, done = false, fresh = false; const fin = v => { if (!done) { done = true; res(v); } };
+    try { r = indexedDB.open(STORE_SLUG + '-library', 3); } catch (e) { fin(null); return; }
+    r.onupgradeneeded = e => { fresh = !e.oldVersion; const d = r.result; if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' }); if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs'); if (!d.objectStoreNames.contains('looks')) d.createObjectStore('looks', { keyPath: 'id' }); if (!d.objectStoreNames.contains('folders')) d.createObjectStore('folders', { keyPath: 'id' }); };
+    r.onsuccess = () => { const db = r.result; if (!fresh) { fin(db); return; } libMigrate(db).then(() => fin(db), () => fin(db)); };
+    r.onerror = () => fin(null); r.onblocked = () => fin(null);
+    setTimeout(() => fin(null), 8000);
+  });
+}
+// a library made under the old name: copy its photos and originals into the new database once, so a returning viewer keeps everything.
+// The old database is opened without being created (an upgrade from version 0 is aborted) and is left in place.
+function libMigrate(db) {
+  return new Promise(res => {
+    let o; try { o = indexedDB.open(OLD_SLUG + '-library'); } catch (e) { res(0); return; }
+    o.onupgradeneeded = () => { try { o.transaction.abort(); } catch (e) {} };
+    o.onerror = () => res(0); o.onblocked = () => res(0);
+    o.onsuccess = () => {
+      const od = o.result; const names = ['photos', 'blobs'].filter(n => od.objectStoreNames.contains(n));
+      if (!names.length) { od.close(); res(0); return; }
+      const rt = od.transaction(names, 'readonly'), got = {};
+      for (const nm of names) { const st = rt.objectStore(nm); got[nm] = {}; st.getAll().onsuccess = ev => { got[nm].v = ev.target.result; }; st.getAllKeys().onsuccess = ev => { got[nm].k = ev.target.result; }; }
+      rt.onerror = rt.onabort = () => { od.close(); res(0); };
+      rt.oncomplete = () => { od.close(); let n = 0;
+        try { const wt = db.transaction(names, 'readwrite');
+          for (const nm of names) { const dst = wt.objectStore(nm), g = got[nm]; (g.v || []).forEach((v, i) => { nm === 'photos' ? dst.put(v) : dst.put(v, g.k[i]); n++; }); }
+          wt.oncomplete = () => { __last.libMigrated = n; res(n); }; wt.onerror = wt.onabort = () => res(0); } catch (e) { res(0); } };
+    };
+  });
+}
+export function libTx(store, mode, fn) {
+  return new Promise((res, rej) => {
+    let out; try { const tx = LIB.db.transaction(store, mode), rq = fn(tx.objectStore(store)); if (rq) rq.onsuccess = () => { out = rq.result; }; tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('aborted')); }
+    catch (e) { rej(e); }
+  });
+}
+function libFail(e) {
+  if (LIB.full) return; LIB.full = true;
+  const quota = e && (e.name === 'QuotaExceededError' || /quota/i.test(String(e.message || '')));
+  LIB.note = quota ? 'Storage for this page is full: new photos and edits are kept until you close the page. Delete a few photos to make room.' : 'This browser is not letting the page store photos: they are kept until you close the page.';
+  toast(LIB.note, 5200); syncLibNote();
+}
+const memOf = store => store === 'blobs' ? LIB.memBlobs : store === 'looks' ? LIB.memLooks : store === 'folders' ? LIB.memFolders : LIB.memRecs;
+export async function dbPut(store, val, key) {
+  if (LIB.db && !LIB.full) { try { await libTx(store, 'readwrite', st => key == null ? st.put(val) : st.put(val, key)); return true; } catch (e) { console.warn('library write', e); libFail(e); } }
+  memOf(store).set(key == null ? val.id : key, val); return false;
+}
+export async function dbGet(store, key) {
+  const m = memOf(store); if (m.has(key)) return m.get(key);
+  if (!LIB.db) return null; try { return await libTx(store, 'readonly', st => st.get(key)); } catch (e) { return null; }
+}
+export async function dbDel(store, key) { memOf(store).delete(key); if (!LIB.db) return; try { await libTx(store, 'readwrite', st => st.delete(key)); } catch (e) {} }
+export async function dbAll() { if (!LIB.db) return []; try { return await libTx('photos', 'readonly', st => st.getAll()); } catch (e) { return []; } }
+export async function libUsage() { try { const e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; return e && e.quota ? e : null; } catch (e) { return null; } }
+
+// ---- records ---------------------------------------------------------------------------------------
+export function libMeta(o) { return Object.assign({ rating: 0, flag: 0, label: '', albums: [], added: Date.now(), blob: null, vcOf: null, thumb: null, thumb0: null, stale: true, url: null, url0: null }, o); }
+function recOf(img) {
+  const m = img.lib;
+  return { id: img.dbid, name: img.name, w: img.w, h: img.h, origW: img.origW || img.w, origH: img.origH || img.h, exif: img.exif || null, stats: img.stats || null,
+    rating: m.rating, flag: m.flag, label: m.label, albums: m.albums.slice(0, 20), added: m.added, blob: m.blob, vcOf: m.vcOf, thumb: m.thumb, thumb0: m.thumb0,
+    fsrc: m.fsrc || null, missing: !!m.missing, base: m.base || null, P: cloneP(img.P), snaps: img.snaps.map(s => ({ name: s.name, P: cloneP(s.P) })), v: 3 };
+}
+// a recipe kept in this browser's library: the masks come back with their painted and detected pixels, brush masks included
+// (a link or a sidecar cannot carry those, so sanitizeRecipe leaves brush masks out)
+function restoreP(raw) {
+  const p = sanitizeRecipe(raw); if (!raw || !Array.isArray(raw.masks)) return p;
+  const px = r => r instanceof Uint8Array && r.length === MASK_RES * MASK_RES;
+  p.masks = [];
+  for (const s of raw.masks.slice(0, MAXM)) { const m = sanitizeMask(s, true); if (!m) continue;
+    if (px(s.raster)) m.raster = s.raster; else if (m.type === 'brush') m.raster = new Uint8Array(MASK_RES * MASK_RES);
+    if (px(s.base)) m.base = s.base; if (s.refined) m.refined = true; for (const k of ['edgeShift', 'edgeFeather']) if (Number.isFinite(s[k])) m[k] = s[k];
+    p.masks.push(m); }
+  return p;
+}
+export function imgFromRec(r) {
+  const img = makeImage({ name: String(r.name || 'Photo').slice(0, 80), kind: 'user', w: r.w, h: r.h, origW: r.origW, origH: r.origH, exif: r.exif, stats: r.stats });
+  img.dbid = r.id; img.P = restoreP(r.P); img.snaps = Array.isArray(r.snaps) ? r.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: restoreP(s.P) })) : [];
+  img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
+  img.lib = libMeta({ rating: clamp(r.rating | 0, 0, 5), flag: clamp(r.flag | 0, -1, 1), label: LABELS.some(l => l[0] === r.label) ? r.label : '', albums: Array.isArray(r.albums) ? r.albums.map(String) : [], added: r.added || Date.now(), blob: r.fsrc ? null : (r.blob || r.id), fsrc: r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string' ? { root: r.fsrc.root, path: r.fsrc.path } : null, missing: !!r.missing, pending: !!r.fsrc && !r.thumb0, vcOf: r.vcOf || null, thumb: r.thumb || null, thumb0: r.thumb0 || null, stale: !r.thumb,
+    base: r.base && r.base.w > 0 && r.base.h > 0 && r.base.scale > 1 ? { w: r.base.w, h: r.base.h, scale: r.base.scale, name: String(r.base.name || '').slice(0, 80) } : null });
+  return img;
+}
+export function libSave(img, now) {
+  if (!img || !img.dbid) return;
+  clearTimeout(LIB.saveT.get(img.dbid));
+  const go = () => { LIB.saveT.delete(img.dbid); if (img.lib.fsrc) sidecarQueue(img); return dbPut('photos', recOf(img)); };
+  if (now) return go(); LIB.saveT.set(img.dbid, setTimeout(go, 600));
+}
+export const smallCanvas = (src, sw, sh, long) => { const s = long / Math.max(sw, sh), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(sw * s)); c.height = Math.max(8, Math.round(sh * s)); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; };
+export const blobOf = (cv, q) => new Promise(res => { try { cv.toBlob(b => res(b), 'image/jpeg', q || 0.86); } catch (e) { res(null); } });
+
+// called by openFiles for every new photo: store the original and make it a library record
+export async function libAdd(img, file) {
+  img.dbid = uid(); img.lib = libMeta({ blob: img.dbid });
+  const t0 = smallCanvas(img.bitmap, img.w, img.h, 360); img.lib.thumb0 = await blobOf(t0, 0.84);
+  await dbPut('blobs', file, img.dbid);
+  S.lib.unshift(img); await libSave(img, true); libDirty(img);
+}
+export function libDirty(img) { if (!img || !img.lib) return; img.lib.stale = true; if (LIB.el && !LIB.el.hidden) libQueue(img); }
+
+// ---- grid thumbnails: rendered through the same pipeline, from the stored small original when the photo is not open ----
+export function libQueue(img) { if (LIB.jobs.indexOf(img) < 0) LIB.jobs.push(img); libPump(); }
+function libPump() {
+  if (LIB.pumping) return; LIB.pumping = true;
+  const step = async () => {
+    const img = LIB.jobs.shift(); if (!img) { LIB.pumping = false; return; }
+    try { await libRenderThumb(img); } catch (e) { console.warn('thumb', e); }
+    requestAnimationFrame(() => setTimeout(step, 0));
+  };
+  requestAnimationFrame(step);
+}
+// any library photo through the pipeline with any recipe, at a small size (thumbnails, set previews)
+export async function libCanvas(img, p, long) {
+  const [ow, oh] = outSize(img, p.geo), s = long / Math.max(ow, oh), w = Math.max(8, Math.round(ow * s)), h = Math.max(8, Math.round(oh * s));
+  let cv = null, tmp = null;
+  if (GL) {
+    let src = img.src;
+    if (!src) { if (!img.lib.thumb0) return null; const b = await createImageBitmap(img.lib.thumb0); src = tmp = E.sourceFrom(b, b.width, b.height); b.close && b.close(); }
+    const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : null };
+    renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
+    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, 'checks');
+    cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
+    if (tmp) E.freeTex(tmp.tex); state.lutKey = ''; invalidate(1);
+  } else if (img.bitmap) { cv = cpuRender(img, p, w, h, false).after; }
+  else if (img.lib.thumb0) { const b = await createImageBitmap(img.lib.thumb0); cv = smallCanvas(b, b.width, b.height, long); }
+  return cv;
+}
+async function libRenderThumb(img) {
+  if (!img.lib || S.lib.indexOf(img) < 0) return;
+  const cv = await libCanvas(img, img.P, 360);
+  if (!cv) return;
+  img.lib.thumb = await blobOf(cv, 0.86); img.lib.stale = false;
+  if (img.lib.url) URL.revokeObjectURL(img.lib.url); img.lib.url = null;
+  libSave(img); libTile(img);
+}
