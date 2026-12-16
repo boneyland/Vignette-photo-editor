@@ -13,7 +13,7 @@ const CACHE = 'vignette-app';
 const PRECACHE = [
   './', 'index.html', 'manifest.webmanifest', 'thumb.png',
   'css/vignette.css',
-  'js/vignette.js', 'js/layers.js', 'js/stack.js', 'js/stack-worker.js', 'js/superres.js', 'js/formats.js', 'js/formats-worker.js', 'js/pwa.js',
+  'js/main.js', 'js/vignette.js', 'js/layers.js', 'js/stack.js', 'js/stack-worker.js', 'js/superres.js', 'js/formats.js', 'js/formats-worker.js', 'js/pwa.js',
   'agent/vignette-webmcp.js',
   'lib/fonts/fonts.css',
   'lib/fonts/Archivo-normal-800-latin-ext.woff2', 'lib/fonts/Archivo-normal-800-latin.woff2',

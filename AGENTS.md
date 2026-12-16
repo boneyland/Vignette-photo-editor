@@ -14,7 +14,7 @@ remote MCP client (Claude web/desktop/mobile, Claude Code) ── HTTPS /mcp (OA
 
 ## Files
 
-- `index.html` markup, `css/vignette.css` styles, `js/vignette.js` the editor. The editing tools (shared by the in-app Claude panel and agents) are in `makeTools()` there.
+- `index.html` markup, `css/vignette.css` styles, `js/main.js` the entry module (loaded with `type="module"`, so it runs deferred, after the classic scripts `js/layers.js`, `agent/vignette-webmcp.js` and `js/pwa.js`), `js/vignette.js` the editor, imported by `main.js` and being split into modules (`docs/es-modules-migration.md`). The editing tools (shared by the in-app Claude panel and agents) are in `makeTools()` there.
 - `agent/vignette-webmcp.js` registers those tools over WebMCP, plus the file tools `list_photos`, `open_photo`, `add_layer`, `stack_photos`, `get_preview`, `export_photo`.
 - `serve.mjs` local server (no dependencies, `--help` for flags).
 - `relay/server.mjs` the hosted relay (own `package.json`: `@modelcontextprotocol/sdk` and `ws`): sessions, pairing codes, forwarding. `relay/oauth.mjs` its OAuth 2.1 server (metadata, dynamic client registration, PKCE, signed stateless tokens). The page side is in `agent/vignette-webmcp.js` (its protocol is described there; it reads `relay.json` and keeps its session secret in `lumens.relaySession`); the Agent relay dialog is `openRelay()` in `js/vignette.js` and keeps a hand-set `{ url, token }` in localStorage (`lumens.agentRelay`).

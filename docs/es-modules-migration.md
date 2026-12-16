@@ -1,6 +1,6 @@
 # Migrating `js/vignette.js` to native ES modules
 
-Status: **Phase 0 done, Phase 1 not started** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
+Status: **Phase 1 in progress (1.1 done)** · Last updated: 2026-12-16 · Data: [es-modules-inventory.md](es-modules-inventory.md)
 
 Track progress in the tables below: tick the box and fill in the PR when a step merges. Update "Status" and "Last updated" above in the same PR.
 
@@ -88,7 +88,7 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 
 | Done | Step | Approx. lines (now) | PR |
 |---|---|---|---|
-| [ ] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | n/a | |
+| [x] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | n/a | #22 |
 | [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | n/a | |
 | [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | 5–1259 (part) | |
 | [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | 1260–1574 | |
@@ -165,3 +165,4 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | 2026-12-16 | Plan written. Line counts come from the section headers in `js/vignette.js` at commit `ee7851e`. |
 | 2026-12-16 | Phase 0 done (inventory, globals, serving probe, layout). Finding: sections form one dependency cycle, so Phase 1 is reordered (util, shaders, demo, state, engine, model, analysis). Line ranges are from commit `5b202f3`. |
 | 2026-12-16 | Review of Phase 0: `E` and `GL` moved out of `state.js` (a cycle with the engine), 1.1 now says `vignette.js` becomes a module, rule 1 allows the scripted `state.P` rename, and steps added for the rest of app core (2.1) and the 2D fallback (2.8). Phase 2 renumbered. |
+| 2026-12-16 | 1.1 done: `js/main.js` imports `vignette.js` as a module. Kept the `--toph` snippet in place (only the Library overlay uses it, with a 44px fallback). |
