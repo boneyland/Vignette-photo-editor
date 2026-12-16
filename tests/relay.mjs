@@ -12,7 +12,7 @@ let failures = 0;
 const check = (name, ok, info) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok || info == null ? '' : '  ' + info)); if (!ok) failures++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], callTimeoutMs: 1500, waitTabMs: 300 });
+const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], trustProxyHops: 1, callTimeoutMs: 1500, waitTabMs: 300 });
 await new Promise(r => relay.server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + relay.server.address().port;
 
@@ -121,6 +121,33 @@ try {
   last = 0;
   for (let i = 0; i < 12; i++) last = (await fetch(base + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.0.' + i + ', 203.0.113.9' }, body: '{}' })).status;
   check('a spoofed X-Forwarded-For does not get round the limit', last === 429, last);
+
+  // the address: the connection's own unless proxies are trusted, then the entry that many places from the end
+  const wrongTo = async (url, xff) => { let st = 0; for (let i = 0; i < 12; i++) st = (await fetch(url + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': xff(i) }, body: '{}' })).status; return st; };
+  const direct = createRelay({ token: TOKEN, waitTabMs: 0 });
+  await new Promise(r => direct.server.listen(0, '127.0.0.1', r));
+  check('address: with no trusted proxy X-Forwarded-For is ignored', await wrongTo('http://127.0.0.1:' + direct.server.address().port, i => '10.0.0.' + i) === 429);
+  await direct.close();
+  const two = createRelay({ token: TOKEN, waitTabMs: 0, trustProxyHops: 2 });
+  await new Promise(r => two.server.listen(0, '127.0.0.1', r));
+  const b2 = 'http://127.0.0.1:' + two.server.address().port;
+  check('address: with two trusted proxies the second from last is the client (same one: limited)', await wrongTo(b2, i => '10.0.0.' + i + ', 203.0.113.9, 198.51.100.1') === 429);
+  check('address: with two trusted proxies a different second from last is a different client', await wrongTo(b2, i => '1.1.1.1, 10.0.0.' + (i + 100) + ', 198.51.100.1') === 401);
+  await two.close();
+
+  // an expired but properly signed access token is told to refresh, and does not count as a wrong token
+  const PU = 'https://relay.example', ex = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: PU });
+  await new Promise(r => ex.server.listen(0, '127.0.0.1', r));
+  const bx = 'http://127.0.0.1:' + ex.server.address().port;
+  const okey = crypto.createHmac('sha256', TOKEN).update('vignette-relay oauth v1').digest();
+  const b64 = b => Buffer.from(b).toString('base64url');
+  const pl = b64(JSON.stringify({ t: 'access', c: 'x', sid: 'owner', aud: PU + '/mcp', exp: Math.floor(Date.now() / 1000) - 10, j: 'j' }));
+  const old = 'v1.' + pl + '.' + b64(crypto.createHmac('sha256', okey).update('v1.' + pl).digest());
+  const post = auth => fetch(bx + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + auth }, body: '{}' });
+  let er; for (let i = 0; i < 15; i++) er = await post(old);
+  check('expired access token: 401 with invalid_token however often, never 429', er.status === 401 && /invalid_token/.test(er.headers.get('www-authenticate') || ''), er.status);
+  check('expired access token: and a wrong token from the same address is still 401, not blocked', (await post('nope')).status === 401);
+  await ex.close();
 
   // sockets that never say hello are few at a time
   const idle = [];

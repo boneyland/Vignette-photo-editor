@@ -11,7 +11,8 @@
 // One tab per session: a newer tab replaces the older one. The relay keeps no photos and no state on disk.
 //
 // node relay/server.mjs [--port 10000] [--host 127.0.0.1, or 0.0.0.0 on Render]
-//   env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT, PUBLIC_URL (or Render's RENDER_EXTERNAL_URL), OAUTH_SECRET (optional)
+//   env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT, PUBLIC_URL (or Render's RENDER_EXTERNAL_URL), OAUTH_SECRET (optional),
+//   TRUST_PROXY_HOPS (proxies in front of the relay whose X-Forwarded-For entries count; default 1 on Render, else 0)
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -31,7 +32,7 @@ const WAIT_TAB_MS = 15000;              // tools/list with no tab yet (cold star
 const MAX_PAGES = 2000, MAX_PER_IP = 20; // connected editor tabs, in all and from one address (private sessions)
 const SESSION_IDLE_MS = 6 * 3600 * 1000; // a session whose tab has been away this long is forgotten (until it returns)
 
-export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, publicUrl, oauthSecret, log = () => {} } = {}) {
+export function createRelay({ token, allowedOrigins = [], trustProxyHops = 0, callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, publicUrl, oauthSecret, log = () => {} } = {}) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('RELAY_TOKEN must be set to a secret of at least 16 characters');
   const digest = s => crypto.createHash('sha256').update(String(s)).digest();
   const want = digest(token);
@@ -40,9 +41,14 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
 
   // failed pairing attempts, per client address: 10 a minute, then wrong tokens are refused with 429 until the minute
   // is up. The right token is always accepted, so a spoofed address can never lock out the real agent or tab.
-  // The address is the last X-Forwarded-For entry, the one the host's proxy added (earlier ones are client-supplied).
+  // The address is the connection's own, unless trustProxyHops proxies sit in front of the relay: then it is the
+  // X-Forwarded-For entry that many places from the end (1 = the last, the one the host's proxy added; the entries
+  // before are client-supplied). With no trusted proxy the header is ignored, so it cannot be used to dodge the limit.
   const fails = new Map();
-  const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean).pop() || req.socket.remoteAddress || '?';
+  const clientIp = req => {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    return (trustProxyHops > 0 && fwd.length >= trustProxyHops ? fwd[fwd.length - trustProxyHops] : '') || req.socket.remoteAddress || '?';
+  };
   const blocked = ip => { const f = fails.get(ip); if (!f) return false; if (Date.now() - f.t > 60000) { fails.delete(ip); return false; } return f.n >= 10; };
   const failed = ip => {
     const f = fails.get(ip);
@@ -171,6 +177,8 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
       if (!sid) {
         // no credentials at all is how an OAuth client starts (it reads the challenge), so only wrong ones count
         if (!given) return json(res, 401, { error: 'sign in with OAuth, or send the relay token' }, { 'www-authenticate': oauth.challenge(req) });
+        // a properly signed access token that has only expired is not an attack: tell the client to refresh, uncounted
+        if (!m[1] && given.startsWith('v1.') && oauth.accessExpired(given)) return json(res, 401, { error: 'the access token has expired; refresh it' }, { 'www-authenticate': oauth.challenge(req, 'invalid_token') });
         if (blocked(ip)) return json(res, 429, { error: 'too many attempts; wait a minute' });
         failed(ip);
         return json(res, 401, { error: 'missing or wrong relay token, or an expired access token' }, { 'www-authenticate': m[1] ? 'Bearer realm="vignette-relay"' : oauth.challenge(req, 'invalid_token') }); }
@@ -261,11 +269,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const argv = process.argv.slice(2);
   const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 127.0.0.1 (0.0.0.0 on Render)]\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated).\n  PUBLIC_URL=https://your-relay.example is the address OAuth clients see (Render: RENDER_EXTERNAL_URL is used).\n  OAUTH_SECRET=<secret> signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign every client out. See AGENTS.md.');
+    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 127.0.0.1 (0.0.0.0 on Render)]\n  TRUST_PROXY_HOPS=<n> counts the proxies in front of the relay (default 1 on Render, else 0: X-Forwarded-For is ignored).\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated).\n  PUBLIC_URL=https://your-relay.example is the address OAuth clients see (Render: RENDER_EXTERNAL_URL is used).\n  OAUTH_SECRET=<secret> signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign every client out. See AGENTS.md.');
     process.exit(0);
   }
   let relay;
-  try { relay = createRelay({ token: process.env.RELAY_TOKEN, allowedOrigins: String(process.env.ALLOWED_ORIGINS || '').split(','), publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL, oauthSecret: process.env.OAUTH_SECRET || undefined, log: s => console.log(new Date().toISOString() + ' ' + s) }); }
+  try { relay = createRelay({ token: process.env.RELAY_TOKEN, allowedOrigins: String(process.env.ALLOWED_ORIGINS || '').split(','), trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER ? 1 : 0)) || 0, publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL, oauthSecret: process.env.OAUTH_SECRET || undefined, log: s => console.log(new Date().toISOString() + ' ' + s) }); }
   catch (e) { console.error(e.message); process.exit(1); }
   // on Render (which sets RENDER) listen on every interface; elsewhere only on this machine unless --host says otherwise
   const port = Number(opt('port', process.env.PORT || 10000)), host = opt('host', process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1'));

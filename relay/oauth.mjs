@@ -25,14 +25,14 @@ export function createOAuth({ relayToken, secret, confirm, publicUrl, limiter, l
   const key = crypto.createHmac('sha256', secret || relayToken).update('vignette-relay oauth v1').digest();
   const sign = payload => { const p = b64u(JSON.stringify(payload)); return 'v1.' + p + '.' + b64u(crypto.createHmac('sha256', key).update('v1.' + p).digest()); };
   // a signed value of the given type that has not expired, or null
-  function open(s, type) {
+  function open(s, type, allowExpired) {
     if (typeof s !== 'string' || s.length > 8192) return null;
     const m = /^v1\.([\w-]+)\.([\w-]+)$/.exec(s);
     if (!m) return null;
     const want = crypto.createHmac('sha256', key).update('v1.' + m[1]).digest(), got = Buffer.from(m[2], 'base64url');
     if (got.length !== want.length || !crypto.timingSafeEqual(got, want)) return null;
     let p; try { p = JSON.parse(Buffer.from(m[1], 'base64url').toString('utf8')); } catch { return null; }
-    if (!p || p.t !== type || (p.exp && p.exp < now())) return null;
+    if (!p || p.t !== type || (p.exp && p.exp < now() && !allowExpired)) return null;
     return p;
   }
   // single-use codes and refresh tokens: id -> expiry
@@ -215,7 +215,9 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
 
   // the session an access token this relay issued for its /mcp on this host was granted, or null
   const accessSession = (s, req) => { const t = open(s, 'access'); return t && t.aud === resourceFor(req) && typeof t.sid === 'string' ? t.sid : null; };
+  // true for an access token this relay signed that has expired (a client should refresh it, not be counted as an attacker)
+  const accessExpired = s => { const t = open(s, 'access', true); return !!t && t.exp < now(); };
   const challenge = (req, error) => 'Bearer realm="vignette-relay", resource_metadata="' + metadataUrl(req) + '", scope="' + SCOPE + '"' + (error ? ', error="' + error + '"' : '');
 
-  return { handle, accessSession, challenge, close: () => clearInterval(sweep) };
+  return { handle, accessSession, accessExpired, challenge, close: () => clearInterval(sweep) };
 }
