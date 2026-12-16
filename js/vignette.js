@@ -1,549 +1,11 @@
 import { DEMO, DEMO_ORDER } from './core/demo.js';
 import { MAXM, MASK_RES, LUT_N, FILM_W, PIVOT } from './core/constants.js';
-import {
-  GLSL_COMMON, VS, VS_VIEW, FS_GEOM, FS_NR, FS_DEBAND, FS_CNR, FS_DEBLOCK, FS_SRCFIX, FS_MOIRE, GLSL_ENCU, STRIPE_TILE, FS_STRIPE_EST, FS_STRIPE_APPLY, LLF_K, GLSL_LLF, FS_LLF_DOWN0, FS_LLF_DOWN, FS_LLF_TOP, FS_LLF_COLLAPSE, FS_LLF_OUT, FS_GAUSS, FS_DOWN, FS_BRIGHT, FS_UP, FS_DEV, FS_FIN, FS_VIEW, FS_RAWDEV, FS_SRCDELTA, FS_COVA, FS_COPY
-} from './gpu/shaders.js';
 import { clamp, lerp, $, el, icon, sub } from './core/util.js';
+import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
+import { glc, E, GL } from './app/gl.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
 (() => { 'use strict';
-// ============================================================================
-// GPU engine: non-destructive develop pipeline on half-float render targets.
-// Convention: texture v=0 is the TOP image row in every offscreen pass, so
-// readPixels row 0 is the top row. Only the on-screen view pass flips.
-// ============================================================================
-
-
-function Engine(canvas, force) {
-  const E = { ok: false, mode: '2d', float: false, lost: false };
-  if (force === '2d') return E;
-  let gl = null;
-  try { gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' }); } catch (e) {}
-  if (!gl) return E;
-  E.gl = gl;
-  const progs = {};
-  let vao, hdrDefs = '';
-  const MAXTEX = gl.getParameter(gl.MAX_TEXTURE_SIZE);
-  E.maxTex = MAXTEX;
-
-  function sh(type, src) {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const m = gl.getShaderInfoLog(s); console.error('shader compile', m, src.split('\n').slice(0, 4).join('\n')); throw new Error('shader: ' + m); }
-    return s;
-  }
-  function prog(fs, vs, raw) {
-    const p = gl.createProgram();
-    const src = raw ? fs : '#version 300 es\nprecision highp float;precision highp sampler2DArray;\n' + hdrDefs + 'in vec2 vUv; out vec4 o;\n' + GLSL_COMMON + fs;
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs || VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, src));
-    gl.bindAttribLocation(p, 0, 'aPos'); gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
-    const P = { p, u: {} };
-    P.loc = n => (n in P.u) ? P.u[n] : (P.u[n] = gl.getUniformLocation(p, n));
-    return P;
-  }
-  E.prog = prog;
-  let cur = null;
-  function use(P) { if (cur !== P) { gl.useProgram(P.p); cur = P; } return P; }
-  const U = {
-    f: (n, v) => gl.uniform1f(cur.loc(n), v), i: (n, v) => gl.uniform1i(cur.loc(n), v),
-    v2: (n, a, b) => gl.uniform2f(cur.loc(n), a, b), v3: (n, v) => gl.uniform3f(cur.loc(n), v[0], v[1], v[2]),
-    v4: (n, v) => gl.uniform4f(cur.loc(n), v[0], v[1], v[2], v[3]),
-    m3: (n, m) => gl.uniformMatrix3fv(cur.loc(n), false, m),
-    a3: (n, a) => gl.uniform3fv(cur.loc(n), a), a4: (n, a) => gl.uniform4fv(cur.loc(n), a),
-    t: (n, unit, tex, target) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(target || gl.TEXTURE_2D, tex); gl.uniform1i(cur.loc(n), unit); }
-  };
-  E.use = use; E.U = U;
-
-  function tex2d(w, h, ifmt, fmt, type, filter, data) {
-    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data || null);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    return t;
-  }
-  function target(w, h, kind) {
-    w = Math.max(1, w | 0); h = Math.max(1, h | 0);
-    const fl = kind === 'f' && E.float;
-    const ifmt = kind === 's' ? gl.SRGB8_ALPHA8 : fl ? gl.RGBA16F : gl.RGBA8;
-    const tex = tex2d(w, h, ifmt, gl.RGBA, fl ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
-    const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    return { tex, fbo, w, h, ok };
-  }
-  function freeTarget(t) { if (t) { gl.deleteTexture(t.tex); gl.deleteFramebuffer(t.fbo); } }
-  E.target = target; E.freeTarget = freeTarget;
-  function bind(t) { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? t.fbo : null); if (t) gl.viewport(0, 0, t.w, t.h); }
-  function draw() { gl.drawArrays(gl.TRIANGLES, 0, 3); }
-  E.bind = bind; E.draw = draw;
-
-  function init() {
-    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    // float render-target support, tested by actually completing a framebuffer
-    E.float = false;
-    if (force !== '8bit') {
-      gl.getExtension('EXT_color_buffer_float'); gl.getExtension('EXT_color_buffer_half_float');
-      const probe = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, probe);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
-      const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, probe, 0);
-      E.float = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(f); gl.deleteTexture(probe);
-      while (gl.getError()) {}
-    }
-    hdrDefs = E.float ? '' : '#define ENC8\n';
-    E.mode = E.float ? 'gl16' : 'gl8';
-    cur = null;
-    progs.geom = prog(FS_GEOM); progs.nr = prog(FS_NR); progs.deband = prog(FS_DEBAND); progs.cnr = prog(FS_CNR); progs.deblock = prog(FS_DEBLOCK); progs.srcfix = prog(FS_SRCFIX); progs.down = prog(FS_DOWN); progs.bright = prog(FS_BRIGHT);
-    progs.up = prog(FS_UP); progs.dev = prog(FS_DEV); progs.fin = prog(FS_FIN); progs.view = prog(FS_VIEW, VS_VIEW); progs.copy = prog(FS_COPY); progs.cova = prog(FS_COVA); progs.rawdev = prog(FS_RAWDEV); progs.gauss = prog(FS_GAUSS); progs.srcdelta = prog(FS_SRCDELTA);
-    progs.moire = prog(FS_MOIRE); progs.stest = prog(FS_STRIPE_EST); progs.sapply = prog(FS_STRIPE_APPLY);
-    progs.llf0 = prog(FS_LLF_DOWN0); progs.llfd = prog(FS_LLF_DOWN); progs.llft = prog(FS_LLF_TOP); progs.llfc = prog(FS_LLF_COLLAPSE); progs.llfo = prog(FS_LLF_OUT);
-    E.transTex = tex2d(4, 4, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR); E.transFor = null;
-    // LUT: row 0 user curves, row 1 look curves
-    E.lut = tex2d(LUT_N, 2, E.float ? gl.RGBA16F : gl.RGBA8, gl.RGBA, E.float ? gl.FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
-    E.maskTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D_ARRAY, E.maskTex);
-    gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.R8, MASK_RES, MASK_RES, MAXM, 0, gl.RED, gl.UNSIGNED_BYTE, null);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    E.small = target(320, 214, '8');
-    E.ok = true;
-  }
-  try { init(); } catch (e) { console.warn('GL init failed, using canvas fallback', e); E.ok = false; E.mode = '2d'; return E; }
-  E.reinit = init;
-
-  // ---- sources ------------------------------------------------------------
-  E.sourceFrom = function (bmp, w, h) {
-    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, bmp);
-    srcParams(); return { tex: t, w, h };
-  };
-  // RAW: rgb = Uint16Array of half floats (3 per pixel, scene-linear), sw x sh; curve = Float32Array(256) of log2
-  // display values over log2 of each channel value in [range[0], range[1]]; developed into a w x h float source
-  E.sourceFromRaw = function (rgb, sw, sh, curve, range, w, h, orient) {
-    if (!E.float) return null;
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    const rt = tex2d(sw, sh, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, gl.LINEAR, rgb);
-    const ct = tex2d(256, 1, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, curve);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
-    const T = target(w, h, 'f'); use(progs.rawdev); bind(T);
-    U.t('uRaw', 0, rt); U.t('uCurve', 1, ct); U.v2('uCR', range[0], range[1]); U.v2('uRPx', 1 / sw, 1 / sh); U.f('uTaps', Math.max(sw, sh) > Math.max(w, h) * 1.25 ? 1 : 0); U.i('uOri', orient || 1); draw();
-    gl.deleteTexture(rt); gl.deleteTexture(ct);
-    gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
-    return { tex: T.tex, w, h, hdr: true };
-  };
-  function srcParams() {
-    gl.generateMipmap(gl.TEXTURE_2D);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    aniso(ANISO);
-  }
-  // anisotropic filtering of the bound source texture (keeps oblique downscales sharp when straightening)
-  const ANISO = 4;
-  function aniso(n) { const af = gl.getExtension('EXT_texture_filter_anisotropic'); if (af) gl.texParameterf(gl.TEXTURE_2D, af.TEXTURE_MAX_ANISOTROPY_EXT, n); }
-  // a cleaned copy of a source texture: JPEG blocks (across vertical, then horizontal block edges), then ringing and halos
-  // o: { block, B (block size in px), ring, halo, k (ring scale) }, amounts 0..1
-  E.cleanSrc = function (src, o) {
-    const w = src.w, h = src.h, kind = E.float ? 'f' : 's', made = []; let tex = src.tex;
-    const next = () => { const T = target(w, h, kind); made.push(T); bind(T); return T; };
-    if (o.block > 0) {
-      use(progs.deblock); next(); U.t('uSrc', 0, tex); U.v2('uDir', 1, 0); U.f('uB', o.B); U.f('uAmt', o.block); U.v2('uSize', w, h); draw(); tex = made[made.length - 1].tex;
-      next(); U.t('uSrc', 0, tex); U.v2('uDir', 0, 1); U.f('uB', o.B); U.f('uAmt', o.block); U.v2('uSize', w, h); draw(); tex = made[made.length - 1].tex;
-    }
-    if (o.ring > 0 || o.halo > 0) { use(progs.srcfix); next(); U.t('uSrc', 0, tex); U.v2('uSize', w, h); U.f('uRing', o.ring); U.f('uHalo', o.halo); U.f('uK', o.k || 1); draw(); }
-    if (!made.length) return src;
-    const last = made.pop(); made.forEach(freeTarget);
-    gl.bindTexture(gl.TEXTURE_2D, last.tex); srcParams(); gl.deleteFramebuffer(last.fbo);
-    return { tex: last.tex, w, h };
-  };
-  E.freeTex = t => { if (t) gl.deleteTexture(t); };
-  // a float source changed by what a CPU clean-up did to its readback: a, b are w x h sRGB RGBA bytes as read
-  // (E.readSource) and as cleaned. Returns a new float source; src is kept (Before shows it)
-  E.sourceDelta = function (src, a, b) {
-    const w = src.w, h = src.h; gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
-    const ta = tex2d(w, h, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, a), tb = tex2d(w, h, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.NEAREST, b);
-    const T = target(w, h, 'f'); use(progs.srcdelta); bind(T); U.t('uSrc', 0, src.tex); U.t('uA', 1, ta); U.t('uB', 2, tb); draw();
-    gl.deleteTexture(ta); gl.deleteTexture(tb);
-    gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
-    return { tex: T.tex, w, h, hdr: src.hdr, fmt: src.fmt };
-  };
-  // Render a procedural scene (a fragment shader that writes linear light) into an sRGB texture, in strips
-  // so a slow GPU never blocks the page. Resolves {tex,w,h}.
-  const demoProgs = {};
-  E.renderScene = function (key, fs, w, h, sync, onProgress) {
-    let P = demoProgs[key]; if (!P) P = demoProgs[key] = prog(fs);
-    const T = target(w, h, E.float ? 'f' : 's');   // half-float keeps the highlights the shader wrote above display white
-    const step = (y0, y1) => {
-      use(P); bind(T); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, y0, w, y1 - y0);
-      U.v2('uRes', w, h); draw(); gl.disable(gl.SCISSOR_TEST);
-    };
-    const finish = () => { gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo); return { tex: T.tex, w, h }; };
-    if (sync) { step(0, h); return finish(); }
-    return new Promise(res => {
-      let y = 0, rows = 24;
-      const tick = () => {
-        if (E.lost) return;
-        const t0 = performance.now(); let n = 0;
-        while (y < h && performance.now() - t0 < 14) {
-          const y1 = Math.min(h, y + rows); const s0 = performance.now();
-          step(y, y1); gl.finish(); const dt = performance.now() - s0; y = y1; n++;
-          rows = Math.max(4, Math.min(h, Math.round(rows * (dt > 10 ? 0.5 : dt < 3 ? 2 : 1))));
-        }
-        onProgress && onProgress(y / h);
-        if (y < h) requestAnimationFrame(tick); else res(finish());
-      };
-      requestAnimationFrame(tick);
-    });
-  };
-  // small sRGB readback of a source texture (stats, masks, eyedropper, thumbnails)
-  E.readSource = function (src, w, h) {
-    const T = target(w, h, '8'); use(progs.copy); bind(T); U.t('uT', 0, src.tex); U.f('uEnc', 1);
-    // exact texels: some drivers (Mesa, which Firefox uses on Linux) blur with anisotropic filtering even at 1:1
-    aniso(1); draw(); aniso(ANISO);
-    const px = new Uint8Array(w * h * 4); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    freeTarget(T); return px;
-  };
-
-  // ---- pipeline targets ---------------------------------------------------
-  E.pipe = function () { return { w: 0, h: 0, D: [], B: [], Uc: [] }; };
-  E.freePipe = function (p) {
-    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LY0, p.LY1].forEach(freeTarget); freeTarget(p.LMl); p.LY0 = p.LY1 = null;
-    [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget); p.S1 = p.S2 = null; if (!p.shared) p.D.forEach(freeTarget); p.B.forEach(freeTarget); p.Uc.forEach(freeTarget); (p.G || []).forEach(freeTarget);
-    p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.dev = p.fin = null; p.D = []; p.B = []; p.Uc = []; p.G = []; p.w = p.h = 0; p.shared = false; p.devOk = p.Gok = false; p.base = null;
-  };
-  function ensure(p, w, h) {
-    if (p.w === w && p.h === h && !p.shared) return false;
-    E.freePipe(p); p.w = w; p.h = h;
-    p.L0 = target(w, h, 'f'); p.dev = target(w, h, 'f'); p.fin = target(w, h, '8');
-    let cw = w, ch = h;
-    for (let i = 0; i < 7; i++) { cw = Math.ceil(cw / 2); ch = Math.ceil(ch / 2); p.D.push(target(cw, ch, 'f')); if (Math.min(cw, ch) <= 6) break; }
-    return true;
-  }
-  // a pipe that borrows another pipe's geometry pass and pyramid (the second look while scrubbing)
-  function ensureShared(p, sh) {
-    if (!(p.shared && p.w === sh.w && p.h === sh.h)) { E.freePipe(p); p.w = sh.w; p.h = sh.h; p.dev = target(p.w, p.h, 'f'); p.fin = target(p.w, p.h, '8'); p.shared = true; }
-    p.L0 = sh.L0; p.base = sh.base; p.D = sh.D;
-  }
-  function ensureBloom(p) {
-    if (p.B.length) return;
-    let cw = p.w, ch = p.h;
-    for (let i = 0; i < 6; i++) { cw = Math.ceil(cw / 2); ch = Math.ceil(ch / 2); p.B.push(target(cw, ch, 'f')); p.Uc.push(target(cw, ch, 'f')); if (Math.min(cw, ch) <= 8) break; }
-  }
-  function ensureG(p) { // blur pyramid of the developed frame: diffusion, glow, tilt-shift and motion blur
-    if (!p.G) p.G = [];
-    if (!p.G.length) { let cw = p.w, ch = p.h; for (let i = 0; i < 5; i++) { cw = Math.max(1, Math.ceil(cw / 2)); ch = Math.max(1, Math.ceil(ch / 2)); p.G.push(target(cw, ch, 'f')); } }
-    use(progs.down); let prev = p.dev;
-    for (const d of p.G) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
-    p.Gok = true;
-  }
-  E.setLut = function (data) { // Float32Array LUT_N*2*4
-    gl.bindTexture(gl.TEXTURE_2D, E.lut);
-    if (E.float) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_N, 2, gl.RGBA, gl.FLOAT, data);
-    else { const b = new Uint8Array(data.length); for (let i = 0; i < data.length; i++) b[i] = Math.max(0, Math.min(255, Math.round(data[i] * 255))); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_N, 2, gl.RGBA, gl.UNSIGNED_BYTE, b); }
-  };
-  E.setMaskLayer = function (layer, data, x, y, w, h) {
-    gl.bindTexture(gl.TEXTURE_2D_ARRAY, E.maskTex);
-    if (x == null) gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer, MASK_RES, MASK_RES, 1, gl.RED, gl.UNSIGNED_BYTE, data);
-    else {
-      const sub = new Uint8Array(w * h);
-      for (let j = 0; j < h; j++) sub.set(data.subarray((y + j) * MASK_RES + x, (y + j) * MASK_RES + x + w), j * w);
-      gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, x, y, layer, w, h, 1, gl.RED, gl.UNSIGNED_BYTE, sub);
-    }
-  };
-
-  // colour moiré pass into T, from p.base and its pyramid. The windows are in photo pixels (about 8 and 30), so they
-  // keep their true size at any zoom: a level whose taps are 2^(k+1) render pixels apart covers 3 taps each way
-  function moirePass(p, T, u, local) {
-    const sc = Math.max(1e-3, u.scale || 1), lv = s => Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1, s))) - 1));
-    const kA = lv(8 * sc / 3), A = p.D[kA], B = p.D[Math.max(lv(30 * sc / 3), Math.min(p.D.length - 1, kA + 1))];
-    use(progs.moire); bind(T); U.t('uT', 0, p.base.tex); U.t('uA', 1, A.tex); U.t('uB', 2, B.tex);
-    U.v2('uPxA', 1 / A.w, 1 / A.h); U.v2('uPxB', 1 / B.w, 1 / B.h); U.f('uAmt', u.moire || 0); U.f('uLocal', local ? 1 : 0); draw();
-  }
-  // stripes and banding removed from a source texture; o: { T (residual scale, sRGB 0..1), rows, cols }.
-  // Returns { tex, w, h, stats } or the source itself when there is nothing to do (no float targets: the signed
-  // offsets need them). stats: per direction, the rms and largest offset in 8-bit levels and the share of lines moved
-  // by more than half a level.
-  E.destripe = function (src, o) {
-    if (!E.float || !(o.rows || o.cols)) return src;
-    const w = src.w, h = src.h, made = [], stats = {}; let tex = src.tex;
-    const axes = [o.rows ? 0 : -1, o.cols ? 1 : -1].filter(a => a >= 0);
-    const acc = { 0: null, 1: null };
-    for (const span of [1, 1, 4]) for (const ax of axes) {
-      const nt = Math.ceil((ax === 0 ? w : h) / STRIPE_TILE), ow = ax === 0 ? nt : w, oh = ax === 0 ? h : nt;
-      const off = target(ow, oh, 'f');
-      use(progs.stest); bind(off); U.t('uSrc', 0, tex); U.v2('uSize', w, h); U.i('uAxis', ax); U.f('uT', o.T); U.f('uSpan', span); draw();
-      while (gl.getError()) {}
-      const buf = new Float32Array(ow * oh * 4); gl.readPixels(0, 0, ow, oh, gl.RGBA, gl.FLOAT, buf);
-      let offTex = off.tex, hp = null;
-      if (!gl.getError()) {   // the high-pass across lines, then the offsets go back up for the apply pass
-        const lines = ax === 0 ? h : w, at = (l, t) => (ax === 0 ? l * nt + t : t * w + l) * 4, R = 3;
-        hp = new Float32Array(buf.length); const wk = []; for (let k = -2 * R; k <= 2 * R; k++) wk.push(Math.exp(-k * k / (2 * R * R)));
-        for (let t = 0; t < nt; t++) for (let l = 0; l < lines; l++) for (let c = 0; c < 3; c++) {
-          let s = 0, ws = 0; for (let k = -2 * R; k <= 2 * R; k++) { const q = l + k * span; if (q < 0 || q >= lines) continue; const v = buf[at(q, t) + c]; if (v !== v) continue; s += wk[k + 2 * R] * v; ws += wk[k + 2 * R]; }
-          const v = buf[at(l, t) + c]; hp[at(l, t) + c] = v === v && ws ? v - s / ws : 0;
-        }
-        offTex = tex2d(ow, oh, gl.RGBA16F, gl.RGBA, gl.FLOAT, gl.NEAREST, hp);
-        if (!acc[ax]) acc[ax] = new Float32Array(ow * oh * 3);
-        for (let i = 0, n = ow * oh; i < n; i++) for (let c = 0; c < 3; c++) acc[ax][i * 3 + c] += hp[i * 4 + c];
-      }
-      const T = target(w, h, 'f'); made.push(T);
-      use(progs.sapply); bind(T); U.t('uSrc', 0, tex); U.t('uOff', 1, offTex); U.i('uAxis', ax); U.f('uNT', nt); draw();
-      if (offTex !== off.tex) gl.deleteTexture(offTex); freeTarget(off); tex = T.tex;
-    }
-    for (const ax of axes) if (acc[ax]) {   // the total offset of each line, averaged over its tiles and channels
-      const a = acc[ax], nt = Math.ceil((ax === 0 ? w : h) / STRIPE_TILE), lines = ax === 0 ? h : w;
-      let s2 = 0, mx = 0, moved = 0;
-      for (let l = 0; l < lines; l++) {
-        let v = 0; for (let t = 0; t < nt; t++) { const i = (ax === 0 ? l * nt + t : t * w + l) * 3; v += (a[i] + a[i + 1] + a[i + 2]) / 3; }
-        v = v / nt * 255; s2 += v * v; mx = Math.max(mx, Math.abs(v)); if (Math.abs(v) > 0.5) moved++;
-      }
-      stats[ax === 0 ? 'rows' : 'columns'] = { rms_levels: +Math.sqrt(s2 / lines).toFixed(3), max_levels: +mx.toFixed(2), percent_moved: +(moved / lines * 100).toFixed(2) };
-    }
-    const last = made.pop(); made.forEach(freeTarget);
-    gl.bindTexture(gl.TEXTURE_2D, last.tex); srcParams(); gl.deleteFramebuffer(last.fbo);
-    return { tex: last.tex, w, h, hdr: src.hdr, fmt: src.fmt, stats };
-  };
-
-  // HDR look on a source texture (see GLSL_LLF); o: { a (strength 0..1), detail (-1..1), bright, contrast, color (-1..1) }.
-  // Returns a new float source (src is kept: Before shows it) or src itself without float targets.
-  function targetR(w, h, ifmt) {   // one channel, exact texels; RGBA16F where the format cannot be rendered to
-    const tex = tex2d(w, h, ifmt, gl.RED, gl.FLOAT, gl.NEAREST), fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) return { tex, fbo, w, h };
-    gl.deleteTexture(tex); gl.deleteFramebuffer(fbo); return target(w, h, 'f');
-  }
-  E.toneMap = function (src, o) {
-    if (!E.float || E.lost) return src;
-    const t0 = performance.now(), w = src.w, h = src.h, made = [], mk = T => { made.push(T); return T; };
-    const eps = 1 / 1024, lo = Math.log2(eps), hi = Math.log2((src.hdr && !src.fmt ? 64 : 1) + eps), rng = hi - lo;
-    const a = clamp(o.a, 0, 1), d = clamp(o.detail, -1, 1);
-    // the remapping's slope, uBeta + (1 - uBeta + uLam) e^(-u/2) (1 - u) with u = (d/sigma)^2, dips to
-    // uBeta - 0.446 (1 - uBeta + uLam) at u = 3: near or past 0 it flattens or reverses edges about 2 stops tall (a
-    // halo), so the detail boost is capped where the edge compression is strong, keeping that dip at 0.2 uBeta or more
-    // (the one-click look is under the cap)
-    const beta = 1 - 0.7 * a, lam = Math.min(clamp(0.4 * a + 0.8 * d, -0.9, 1.5), 2.8 * beta - 1);
-    const set = () => { U.f('uLo', lo); U.f('uRng', rng); U.f('uEps', eps); U.f('uSig', 1.3 / rng); U.f('uLam', lam); U.f('uBeta', beta); };
-    // the pyramid goes down to about 8 to 16 px on the short side, so its coarsest level covers the same share of the
-    // photo at any size (the working copy and the full-size export agree)
-    const nl = Math.max(1, Math.floor(Math.log2(Math.min(w, h) / 8)));
-    const sz = [[w, h]]; for (let l = 1; l <= nl; l++) { const [pw, ph] = sz[l - 1]; sz.push([Math.ceil(pw / 2), Math.ceil(ph / 2)]); }
-    const G = [null], R = [null];   // per level 1..nl: the input's Gaussian, and the three textures of remapped levels
-    try {
-      for (let l = 1; l <= nl; l++) {
-        const [lw, lh] = sz[l], [pw, ph] = sz[l - 1];
-        G[l] = mk(targetR(lw, lh, gl.R16F)); R[l] = [0, 1, 2].map(() => mk(target(lw, lh, 'f')));
-        if (l === 1) {
-          use(progs.llf0); set(); U.t('uSrc', 0, src.tex); gl.uniform2i(cur.loc('uS'), w, h);
-          bind(G[1]); U.i('uMode', 0); draw();
-          for (let k = 0; k < 3; k++) { bind(R[1][k]); U.i('uMode', 1); U.i('uJ0', k * 4); draw(); }
-        } else {
-          use(progs.llfd); gl.uniform2i(cur.loc('uS'), pw, ph);
-          bind(G[l]); U.t('uT', 0, G[l - 1].tex); draw();
-          for (let k = 0; k < 3; k++) { bind(R[l][k]); U.t('uT', 0, R[l - 1][k].tex); draw(); }
-        }
-      }
-      // the anchor the residual is compressed about and the S-curves turn on: from the coarsest level, halfway between its
-      // mean and its brightest, so a photo that is mostly shadow has its shadows lifted, not only its highlights lowered
-      const [cw, ch] = sz[nl]; let mean = 0.6;
-      bind(G[nl]); while (gl.getError()) {}
-      const buf = new Float32Array(cw * ch * 4); gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.FLOAT, buf);
-      if (!gl.getError()) { let s = 0, mn = 1, mx = 0; for (let i = 0; i < cw * ch; i++) { const v = buf[i * 4]; s += v; mn = Math.min(mn, v); mx = Math.max(mx, v); } mean = 0.5 * s / (cw * ch) + 0.5 * mx; }
-      let D = mk(targetR(cw, ch, gl.R32F));
-      use(progs.llft); bind(D); U.t('uG', 0, G[nl].tex); U.f('uBres', 1 - 0.5 * a); U.f('uMean', mean); draw();
-      for (let l = nl - 1; l >= 1; l--) {
-        const [lw, lh] = sz[l], Dn = mk(targetR(lw, lh, gl.R32F));
-        use(progs.llfc); set(); bind(Dn); gl.uniform2i(cur.loc('uS'), lw, lh); gl.uniform2i(cur.loc('uSc'), sz[l + 1][0], sz[l + 1][1]);
-        for (let k = 0; k < 3; k++) { U.t('uR' + k, k, R[l][k].tex); U.t('uQ' + k, 3 + k, R[l + 1][k].tex); }
-        U.t('uG', 6, G[l].tex); U.t('uD', 7, D.tex); draw(); D = Dn;
-      }
-      const T = target(w, h, 'f');
-      use(progs.llfo); set(); bind(T); gl.uniform2i(cur.loc('uSc'), sz[1][0], sz[1][1]);
-      U.t('uSrc', 0, src.tex); for (let k = 0; k < 3; k++) U.t('uQ' + k, 1 + k, R[1][k].tex); U.t('uD', 4, D.tex);
-      U.f('uA', lo + mean * rng); U.f('uBr', clamp(o.bright, -1, 1)); U.f('uCt', 0.6 * clamp(o.contrast, -1, 1)); U.f('uSat', clamp((1 - 0.15 * a) * (1 + 0.7 * clamp(o.color, -1, 1)), 0, 3));
-      U.f('uTop', src.hdr && !src.fmt ? 1e3 : Math.log2(1 + eps));
-      draw();
-      gl.bindTexture(gl.TEXTURE_2D, T.tex); srcParams(); gl.deleteFramebuffer(T.fbo);
-      return { tex: T.tex, w, h, hdr: src.hdr, fmt: src.fmt, stats: { levels: nl + 1, mean_stops: +(lo + mean * rng).toFixed(2), ms: Math.round(performance.now() - t0) } };
-    } finally { made.forEach(freeTarget); }
-  };
-
-  // ---- the pipeline -------------------------------------------------------
-  // u: uniform bundle from buildUniforms(); stage: 0 = everything, 1 = develop onward, 2 = finish only
-  // share: render the develop and finish passes on top of another pipe's geometry pass (same size)
-  E.render = function (p, src, u, w, h, stage, share) {
-    if (E.lost) return;
-    if (share) { if (!share.base) return; ensureShared(p, share); stage = Math.max(1, stage); if (!p.devOk) stage = 1; }
-    else if (ensure(p, w, h)) stage = 0;
-    w = p.w; h = p.h;
-    const long = Math.max(w, h);
-    if (stage <= 0) p.hdr = !!(src && src.hdr); if (share) p.hdr = !!share.hdr;
-    if (stage <= 0) {
-      use(progs.geom); bind(p.L0); U.t('uSrc', 0, src.tex); U.t('uAlpha', 5, (u.alphaTex || src).tex); U.f('uHasA', u.alphaTex ? 1 : 0); aniso(u.fullW * (u.tile ? u.tile[2] : 1) / w > 1.25 ? ANISO : 1);   // near 1:1, anisotropic filtering only blurs (Mesa)
-      U.m3('uH', u.H); U.f('uCA', u.ca); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v4('uLens', u.lens || [0, 0, 0, 0]); U.f('uOutAsp', u.fullW / u.fullH); U.i('uNS', u.ns || 0); if (u.ns) { U.a4('uSP[0]', u.SP); U.a4('uSS[0]', u.SS); } U.f('uSA', u.srcAspect); draw();
-      // Before: the same framing of the untouched photo, without the source clean-ups (salt and pepper, stripes, JPEG
-      // artefacts, halos) and pixel corrections (heal, fringing, lens vignetting and defringe) the edit made
-      const lz = u.lens || [0, 0, 0, 0], raw = u.rawSrc && u.rawSrc !== src ? u.rawSrc : null;
-      if (!share && (raw || u.ca || u.ns || lz[1] || lz[2] || lz[3])) {
-        if (!p.LB) p.LB = target(w, h, 'f');
-        bind(p.LB); U.t('uSrc', 0, (raw || src).tex); U.f('uCA', 0); U.v4('uLens', [lz[0], 0, 0, 0]); U.i('uNS', 0); draw();
-        p.before = p.LB;
-      } else p.before = p.L0;
-      // and encoded for display exactly as the finished frame is, so both sides are filtered (zoomed in or out) alike
-      if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
-      // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
-      const g0 = u.layers && u.layers.length && !share ? window.VignetteLayers.passes(E, p, u, p.L0, MAXM) : p.L0;
-      p.cov = g0;   // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
-      const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
-      if (nrOn) {
-        if (!p.L1) p.L1 = target(w, h, 'f');
-        use(progs.nr); bind(p.L1); U.t('uT', 0, g0.tex); U.v2('uPx', 1 / w, 1 / h); U.v2('uNR', u.nr[0], u.nr[1]); draw();
-        p.base = p.L1;
-      } else p.base = g0;
-      if (u.deband > 0) {   // gradient banding: the rings reach about 1% to 4% of the frame's long edge
-        if (!p.LDb) p.LDb = target(w, h, 'f');
-        const a = u.deband, R = Math.max(3, (u.longPx || long) * (0.01 + 0.03 * a));
-        use(progs.deband); bind(p.LDb); U.t('uT', 0, p.base.tex); U.v2('uPx', 1 / w, 1 / h); U.f('uR', R); U.f('uTh', (1.4 + 2.6 * a) / 255); U.f('uAmt', Math.min(1, a * 4)); draw();
-        p.base = p.LDb;
-      }
-      use(progs.down); let prev = p.base;
-      for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
-      if ((u.nr[1] > 0 || u.mot > 0) && p.D.length > 2) {   // wide colour noise and brightness mottling, from the pyramid just built; then the pyramid again, from the cleaned frame
-        if (!p.L2) p.L2 = target(w, h, 'f');
-        const LG = u.longPx || long, lv = s => Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1, s))) - 1));
-        const A = p.D[lv(LG * 0.004)], B = p.D[lv(LG * 0.012)], F = p.D[lv(LG * 0.002)], G = p.D[lv(LG * 0.02)];
-        use(progs.cnr); bind(p.L2); U.t('uT', 0, p.base.tex); U.t('uA', 1, A.tex); U.t('uB', 2, B.tex); U.t('uF', 3, F.tex); U.t('uG', 4, G.tex);
-        U.v2('uPxA', 1 / A.w, 1 / A.h); U.v2('uPxB', 1 / B.w, 1 / B.h); U.v2('uPxF2', 1 / F.w, 1 / F.h); U.v2('uPxG', 1 / G.w, 1 / G.h); U.f('uAmt', u.nr[1]); U.f('uMot', u.mot || 0); draw();
-        p.base = p.L2; use(progs.down); prev = p.base;
-        for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
-      }
-      if (u.moire > 0 && p.D.length > 2) {   // colour moiré, from the pyramid just built; then the pyramid again
-        if (!p.LMo) p.LMo = target(w, h, 'f');
-        moirePass(p, p.LMo, u, false);
-        p.base = p.LMo; use(progs.down); prev = p.base;
-        for (const d of p.D) { bind(d); U.t('uT', 0, prev.tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); draw(); prev = d; }
-      }
-    }
-    if (stage <= 1) {
-      const lvl = s => Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1, s))) - 1));
-      const LG = u.longPx || long;   // level choice follows the whole frame, not the tile
-      const f = p.D[lvl(Math.max(1.6, u.sharpRadius * 1.5 * u.scale))], m = p.D[lvl(LG * 0.007)], c = p.D[lvl(LG * 0.035)];
-      const gs = u.sharpSig >= 0.3 && u.sharpOn;
-      if (gs) { // a true gaussian at the sharpening radius
-        if (!p.S1 || p.S1.w !== w || p.S1.h !== h) { freeTarget(p.S1); freeTarget(p.S2); p.S1 = target(w, h, 'f'); p.S2 = target(w, h, 'f'); }
-        use(progs.gauss); bind(p.S1); U.t('uT', 0, p.base.tex); U.v2('uDir', 1 / w, 0); U.f('uSig', u.sharpSig); U.f('uFirst', 1); draw();
-        bind(p.S2); U.t('uT', 0, p.S1.tex); U.v2('uDir', 0, 1 / h); U.f('uSig', u.sharpSig); U.f('uFirst', 0); draw();
-      }
-      if (u.moLocal && p.D.length > 2) { if (!p.LMl) p.LMl = target(w, h, 'f'); moirePass(p, p.LMl, u, true); }   // the copy masks paint in
-      use(progs.dev); bind(p.dev);
-      U.t('uBase', 0, p.base.tex); U.t('uMoT', 8, u.moLocal && p.LMl ? p.LMl.tex : p.base.tex); U.t('uBf', 1, f.tex); U.t('uBm', 2, m.tex); U.t('uBc', 3, c.tex); U.t('uLut', 4, E.lut);
-      U.t('uMaskTex', 5, E.maskTex, gl.TEXTURE_2D_ARRAY);
-      U.t('uSharpB', 6, gs ? p.S2.tex : p.base.tex); U.v2('uSharpD', u.sharpDetail == null ? 0.25 : u.sharpDetail, gs ? 1 : 0);
-      U.t('uTrans', 7, E.transTex); U.f('uHasT', u.hasTrans ? 1 : 0);
-      U.v2('uPxF', 1 / f.w, 1 / f.h); U.v2('uPxM', 1 / m.w, 1 / m.h); U.v2('uPxC', 1 / c.w, 1 / c.h);
-      U.m3('uH', u.H); U.f('uSrcAspect', u.srcAspect); U.f('uHi', p.hdr ? 64 : 1);
-      U.v4('uLight', u.light); U.v3('uWB', u.wb); U.v4('uDetail', u.detail); U.f('uSharpMask', u.sharpMask); U.v3('uAir', u.air);
-      U.v2('uSatVib', u.sat, u.vib); U.a3('uHsl[0]', u.hsl);
-      U.v3('uGrS', u.grS); U.v3('uGrM', u.grM); U.v3('uGrH', u.grH); U.v2('uGrBB', u.grBlend, u.grBal);
-      U.m3('uLookM', u.lookM); U.f('uLookAmt', u.lookAmt); U.v4('uLookMono', u.lookMono); U.f('uLookSat', u.lookSat); U.v3('uLookTS', u.lookTS); U.v3('uLookTH', u.lookTH); U.v3('uLookTM', u.lookTM || [0, 0, 0]);
-      U.i('uNM', u.nm); U.i('uSel', u.sel);
-      U.a4('uMA[0]', u.MA); U.a4('uMB[0]', u.MB); U.a4('uMC[0]', u.MC); U.a4('uM1[0]', u.M1); U.a4('uM2[0]', u.M2); U.a4('uM3[0]', u.M3); U.a4('uM4[0]', u.M4); U.a4('uM5[0]', u.M5);
-      draw(); p.devOk = true; p.Gok = false;
-      p.glow = (u.halation > 0 || u.bloom > 0) && Math.min(w, h) >= 48;
-      if (p.glow) {
-        ensureBloom(p);
-        use(progs.bright); bind(p.B[0]); U.t('uT', 0, p.dev.tex); U.v2('uPx', 1 / w, 1 / h); draw();
-        use(progs.down);
-        for (let i = 1; i < p.B.length; i++) { bind(p.B[i]); U.t('uT', 0, p.B[i - 1].tex); U.v2('uPx', 1 / p.B[i - 1].w, 1 / p.B[i - 1].h); draw(); }
-        use(progs.up); let prev = p.B[p.B.length - 1];
-        for (let i = p.B.length - 2; i >= 0; i--) { bind(p.Uc[i]); U.t('uT', 0, prev.tex); U.t('uAdd', 1, p.B[i].tex); U.v2('uPx', 1 / prev.w, 1 / prev.h); U.f('uMix', 0.62); draw(); prev = p.Uc[i]; }
-      }
-    }
-    // nothing to develop (no edits beyond the framing): the finished frame is the Before frame, made by the same pass,
-    // so the two sides are the same pixels instead of a round trip through the develop maths, a level apart here and there
-    if (u.ident && !share && p.before === p.L0) { use(progs.copy); bind(p.fin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.mip = false; return; }
-    const needG = (u.diffuse > 0 || u.glowFx > 0 || u.tilt[0] > 0 || u.motion[0] > 0) && Math.min(w, h) >= 32;
-    if (needG && !p.Gok) ensureG(p);
-    use(progs.fin); bind(p.fin);
-    U.t('uDev', 0, p.dev.tex);
-    const hi = p.glow ? Math.min(p.B.length - 1, Math.max(0, Math.round(Math.log2(Math.max(2, (u.longPx || long) * 0.006))) - 1)) : 0;
-    U.t('uBloom', 1, p.glow ? p.Uc[Math.min(1, p.Uc.length - 2)].tex : p.dev.tex); U.t('uHal', 2, p.glow ? p.B[hi].tex : p.dev.tex);
-    const G = needG ? p.G : null, pg = new Float32Array(10);
-    for (let i = 0; i < 5; i++) { const t = G ? G[i] : p.dev; U.t('uG' + i, 6 + i, t.tex); pg[i * 2] = 1 / t.w; pg[i * 2 + 1] = 1 / t.h; }
-    gl.uniform2fv(cur.loc('uPG[0]'), pg);
-    U.v2('uPxD', 1 / w, 1 / h); if (p.glow) U.v2('uPxH', 1 / p.B[hi].w, 1 / p.B[hi].h);
-    U.v4('uVig', u.vig); U.f('uAspect', u.tile ? u.fullW / u.fullH : w / h); U.v4('uTile', u.tile || [0, 0, 1, 1]); U.v3('uGrain', u.grain); U.v2('uFull', u.fullW, u.fullH); U.f('uScale', u.scale);
-    U.v2('uGlow', p.glow ? u.halation : 0, p.glow ? u.bloom : 0); U.f('uOutSharp', u.outSharp || 0); U.f('uSeed', u.seed || 0); U.f('uDither', E.float ? 1 : 0.5);
-    U.v4('uDust', u.dust); U.v4('uLeak', u.leak); U.v2('uDiff', G ? u.diffuse : 0, G ? u.glowFx : 0); U.v4('uTilt', G ? u.tilt : [0, 0, 0, 0]); U.v2('uMotion', G ? u.motion[0] : 0, u.motion[1]); U.f('uFxSeed', u.fxSeed);
-    draw();
-    p.mip = false;
-  };
-  E.setTrans = function (data, w, h, key) { gl.bindTexture(gl.TEXTURE_2D, E.transTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, data); E.transFor = key; };
-  // the Before frame, read back like readFinal (tests: an unedited photo must give the same pixels on both sides)
-  E.readBefore = function (p) {
-    if (!p.bfin) return null; bind(p.bfin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
-  };
-  // the coverage of the finished frame (see p.cov), one byte a pixel, rows as readFinal gives them
-  E.readCov = function (p) {
-    const T = target(p.w, p.h, '8'); use(progs.cova); bind(T); U.t('uT', 0, (p.cov || p.L0).tex); draw();
-    const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); freeTarget(T);
-    const a = new Uint8Array(p.w * p.h); for (let i = 0; i < a.length; i++) a[i] = px[i * 4]; return a;
-  };
-  // a transparent original's alpha ({ data: one byte a pixel, w, h }) as a one-channel texture
-  E.alphaFrom = function (al) { return { tex: tex2d(al.w, al.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, al.data), w: al.w, h: al.h }; };
-  E.readFinal = function (p) {
-    bind(p.fin); const px = new Uint8Array(p.w * p.h * 4); gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px;
-  };
-  // downsampled copy of the finished frame for the scopes
-  E.readSmall = function (p) {
-    const T = E.small; use(progs.copy); bind(T);
-    if (!p.mip && (p.w > T.w * 2)) { gl.bindTexture(gl.TEXTURE_2D, p.fin.tex); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); p.mip = true; }
-    gl.bindTexture(gl.TEXTURE_2D, p.fin.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, p.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    U.t('uT', 0, p.fin.tex); U.f('uEnc', 0); draw();
-    if (!E.smallPx) E.smallPx = new Uint8Array(T.w * T.h * 4);
-    gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, E.smallPx);
-    return { px: E.smallPx, w: T.w, h: T.h };
-  };
-  // ---- screen ---------------------------------------------------------------
-  // rect: image rectangle in 0..1 canvas coords (y down). v: {split, clip, overlay, nearest, bg}
-  E.view = function (p, rect, v) {
-    if (E.lost) return;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-    const bg = v.bg; gl.clearColor(bg, bg, bg, 1); gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!p || !p.fin) return;
-    use(progs.view);
-    const filt = t => { gl.bindTexture(gl.TEXTURE_2D, t.fin.tex); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, v.nearest ? gl.NEAREST : gl.LINEAR);
-      if (v.minify && !t.mip) { gl.generateMipmap(gl.TEXTURE_2D); t.mip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, v.minify && t.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); };   // as the Before side below: mipmaps made for the scopes must not soften After alone
-    gl.activeTexture(gl.TEXTURE0); filt(p); gl.uniform1i(cur.loc('uAfter'), 0);
-    const b2 = v.mixB > 0 && v.pipeB && v.pipeB.fin && v.pipeB.w === p.w ? v.pipeB : null;
-    gl.activeTexture(gl.TEXTURE2); if (b2) filt(b2); else gl.bindTexture(gl.TEXTURE_2D, p.fin.tex); gl.uniform1i(cur.loc('uAfter2'), 2);
-    // the before image is display-encoded and filtered exactly like the after image: crisp pixels when zoomed in, the
-    // same mipmaps when zoomed out, so an unedited photo looks the same on both sides (the mipmaps of the linear-light
-    // copy used to average fine specks brighter than the after side did)
-    const bt = (p.bfin || p.fin).tex; U.t('uBefore', 1, bt);
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, v.nearest ? gl.NEAREST : gl.LINEAR);
-    if (v.minify && !p.bmip) { gl.generateMipmap(gl.TEXTURE_2D); p.bmip = true; } gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, v.minify && p.bmip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    // left of the split: a snapshot's finished frame (v.left, rendered at the same size and filtered as After is), else Before
-    const lp = v.left && v.left.fin && v.left.w === p.w && v.left.h === p.h ? v.left : null;
-    gl.activeTexture(gl.TEXTURE3); if (lp) filt(lp); else gl.bindTexture(gl.TEXTURE_2D, bt); gl.uniform1i(cur.loc('uLeft'), 3);
-    const cw = canvas.width, ch = canvas.height; gl.viewport(Math.round(rect[0] * cw), Math.round(ch - (rect[1] + rect[3]) * ch), Math.round(rect[2] * cw), Math.round(rect[3] * ch));
-    U.f('uSplit', v.split); U.f('uClip', v.clip === true ? 3 : +v.clip || 0); U.f('uOverlay', v.overlay || 0); U.f('uProof', v.proof ? 1 : 0); U.f('uDim', v.dim == null ? 1 : v.dim);
-    U.f('uMixB', b2 ? v.mixB : 0); U.v4('uWipe', v.wipe || [0, 0, 0, 0]); U.f('uAsp', p.w / p.h); U.v2('uDevIn', v.devIn == null ? 1 : v.devIn, 3.1); U.f('uShim', v.shim == null ? -9 : v.shim);
-    U.v3('uOvCol', v.ovCol || [0.93, 0.16, 0.13]); U.f('uOvMode', v.ovMode || 0); U.f('uOvT', v.ovT || 0);
-    const cov = v.alpha && p.cov ? p.cov : null; U.t('uCov', 4, (cov || p.fin).tex); U.f('uHasA', cov ? 1 : 0);
-    draw();
-    // the develop passes read the same texture pixel for pixel: give it back its plain linear filtering
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, bt);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  };
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); E.lost = true; E.onlost && E.onlost(); });
-  canvas.addEventListener('webglcontextrestored', () => { E.lost = false; for (const k in demoProgs) delete demoProgs[k]; try { init(); E.onrestored && E.onrestored(); } catch (err) { console.warn(err); } });
-  return E;
-}
 // ============================================================================
 // Model: the edit recipe, looks, colour maths shared with the shaders,
 // geometry, curves, image statistics, automatic masks, share links.
@@ -760,7 +222,7 @@ function moodInto(e, L, m) { const M = moodOf(L).d; for (const k in M) { const r
 
 // ---- LUT: row 0 = whites/blacks + the viewer's curves, row 1 = the look's curves
 const lutBuf = new Float32Array(LUT_N * 2 * 4);
-let lutKey = '';
+state.lutKey = '';
 // the parametric tone curve: four regions bounded by three splits, each a smooth bump (Lightroom's model)
 function paramCurve(P) {
   const a = [P.pcSh, P.pcDa, P.pcLi, P.pcHi].map(v => (v || 0) / 100);
@@ -774,7 +236,7 @@ function buildLut(P, e) {
   const st = S.cur && S.cur.stats, dk = st ? clamp((st.p50 - 0.06) / 0.22, 0.2, 1) : 1;   // night: a faded look keeps its blacks, so it does not turn to grey mud
   const key = JSON.stringify([P.curve, e.whites, e.blacks, e.fade, P.look, dk, P.pcHi, P.pcLi, P.pcDa, P.pcSh, P.pcS1, P.pcS2, P.pcS3]);
   const pc = paramCurve(P);
-  if (key === lutKey) return null; lutKey = key;
+  if (key === state.lutKey) return null; state.lutKey = key;
   const fm = splineEval(P.curve.rgb), fc = [splineEval(P.curve.r), splineEval(P.curve.g), splineEval(P.curve.b)];
   const wh = e.whites / 100, bl = e.blacks / 100, fd = (e.fade || 0) / 100, L = e._look;
   const one = [[0, 0], [1, 1]];
@@ -1286,9 +748,9 @@ function subjectRefine(sm, pl, img) {
 const ZERO_ADJ = { exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 };
 const newAdj = () => ({ exposure: 0, contrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0, temp: 0, tint: 0, hue: 0, saturation: 0, texture: 0, clarity: 0, dehaze: 0, sharpen: 0, noise: 0, moire: 0, blur: 0 });
 const MASK_TYPES = { brush: 'Brush', linear: 'Linear gradient', radial: 'Radial gradient', sky: 'Sky', subject: 'Subject', lum: 'Luminance range', color: 'Colour range' };
-let maskSeq = 1;
+state.maskSeq = 1;
 function newMask(type, extra) {
-  const m = { id: maskSeq++, type, name: MASK_TYPES[type], on: true, invert: false, opacity: 100, adj: newAdj() };
+  const m = { id: state.maskSeq++, type, name: MASK_TYPES[type], on: true, invert: false, opacity: 100, adj: newAdj() };
   if (type === 'linear') { m.p0 = [0.5, 0.2]; m.p1 = [0.5, 0.55]; }
   if (type === 'radial') { m.c = [0.5, 0.5]; m.r = [0.3, 0.3]; m.rot = 0; m.feather = 55; }
   if (type === 'sky' || type === 'subject') m.feather = 15;
@@ -1500,45 +962,24 @@ function exifLine(x) { // "Camera · lens · 1/250 s · f/2.8 · ISO 400 · 35 m
 // ============================================================================
 const APP_NAME = 'Vignette';                     // the one place the name lives (build.sh puts it in <title> too)
 const APP_SLUG = APP_NAME.toLowerCase();           // file names people see (exports, zips)
-// where this browser keeps settings and the library: still under the round 5-13 name, so renaming the app never
-// moves anyone's photos, linked folders or saved looks (nobody sees these keys)
-const STORE_SLUG = 'lumens';
-const OLD_SLUG = 'safelight';                      // the round 1-5 name: settings, the library and share links made under it still load
-// settings move to the new prefix on first use; a key under the old prefix is copied once, then the old copy is left alone
-(function migrateStore() { try { const ks = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.indexOf(OLD_SLUG + '.') === 0) ks.push(k); }
-  for (const k of ks) { const n = STORE_SLUG + k.slice(OLD_SLUG.length); if (localStorage.getItem(n) == null) localStorage.setItem(n, localStorage.getItem(k)); localStorage.removeItem(k); } } catch (e) {} })();
-const store = {
-  get(k, d) { try { const v = localStorage.getItem(STORE_SLUG + '.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem(STORE_SLUG + '.' + k, JSON.stringify(v)); } catch (e) {} },
-  del(k) { try { localStorage.removeItem(STORE_SLUG + '.' + k); } catch (e) {} }
-};
-const FORCE = store.get('force', null);           // test hook: '2d' or '8bit'
-const glc = $('#gl'), ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
-const E = Engine(glc, FORCE);
-const GL = E.ok;
+const ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
 const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:500px)');   // a phone held sideways is still a phone
 const isPhone = () => phoneMQ.matches;
 const coarse = matchMedia('(pointer:coarse)').matches;
 const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
 // ?instant=1 in the address, the set_instant agent tool or the OS's reduced-motion setting; a hidden tab is instant while an agent works
-let instantMode = REDUCE_MOTION0 || /^(1|true|on|yes)?$/i.test(new URLSearchParams(location.search).get('instant') ?? 'no');
-let reduceMotion = instantMode;
+state.instantMode = REDUCE_MOTION0 || /^(1|true|on|yes)?$/i.test(new URLSearchParams(location.search).get('instant') ?? 'no');
+state.reduceMotion = state.instantMode;
 const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 const PROXY_MAX = coarse ? 1280 : 1680;
 
-const S = {
-  imgs: [], cur: null, tool: 'view', splitOn: false, split: 0.5, cmpSnap: null, before: false, clip: false, overlay: true,
-  zoom: null, pan: [0, 0], sel: -1, scope: 'hist', draft: false, clipboard: null, presets: store.get('presets', []),
-  sample: null, downloads: null, brush: { size: 12, feather: 60, flow: 70, erase: false, snap: store.get('brushSnap', false) }, ovMode: store.get('ovMode', 'red'), intro: null, busy: 0, hsl: 0, curveCh: 'rgb',
-  closed: new Set()          // photos you closed with the filmstrip's ×: left out of the strip until you open them again
-};
-let P = newP();
+state.P = newP();
 const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
-let uploaded = [];           // raster refs currently in each GPU mask layer
+state.uploaded = [];           // raster refs currently in each GPU mask layer
 let slowN = 0, lastFrameTs = 0;
-let dirtyStage = 3, raf = 0, scopeDirty = false, lastScope = 0, lastRenderMs = 0;
+state.dirtyStage = 3; let raf = 0, scopeDirty = false, lastScope = 0, lastRenderMs = 0;
 const syncers = [];
 const syncAll = () => { for (const f of syncers) f(); };
 const cropMode = () => S.tool === 'crop';
@@ -1706,8 +1147,8 @@ function selectImage(img) {
   endIntro(); demoPlaceholder(img);
   if (S.tool !== 'view') setTool('view');
   attachPhotoLooks(img);
-  S.closed.delete(img); S.cur = img; P = img.P; S.cmpSnap = null; snapKey = ''; S.sel = P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; uploaded = [];
-  maskSeq = Math.max(maskSeq, ...P.masks.map(m => m.id + 1), 1);
+  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
+  state.maskSeq = Math.max(state.maskSeq, ...state.P.masks.map(m => m.id + 1), 1);
   syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
   if (img.fresh) { img.fresh = false; lightUp(); }
@@ -1718,11 +1159,11 @@ function selectImage(img) {
 // ---- render scheduling ----------------------------------------------------------------
 const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
-function invalidate(stage) { dirtyStage = Math.min(dirtyStage, stage == null ? 1 : stage); schedule(); }
+function invalidate(stage) { state.dirtyStage = Math.min(state.dirtyStage, stage == null ? 1 : stage); schedule(); }
 function schedule() { if (!raf) raf = requestAnimationFrame(frame); }
 const viewSize = () => [viewEl.clientWidth, viewEl.clientHeight];
-function fullOut() { return outSize(S.cur, P.geo, cropMode()); }
-function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, P.frame); }
+function fullOut() { return outSize(S.cur, state.P.geo, cropMode()); }
+function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, state.P.frame); }
 function fitZoom() { const [vw, vh] = viewSize(), [ow, oh] = fullOut(), L = framedLayout(), W = L ? L.W : ow, H = L ? L.H : oh, pad = cropMode() ? (isPhone() ? 22 : 44) : L ? (isPhone() ? 14 : 34) : (isPhone() ? (appEl.dataset.mode === 'simple' ? 0 : 8) : 26); return Math.min((vw - pad * 2) / W, (vh - pad * 2) / H); }
 const curZoom = () => S.zoom == null ? fitZoom() : S.zoom;
 function viewRect() { // image rectangle in CSS px inside #view
@@ -1747,7 +1188,7 @@ function previewSize() {
   const s = long / full; return [Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s];
 }
 function syncMasks(img, p) {
-  for (let i = 0; i < Math.min(MAXM, p.masks.length); i++) { const r = p.masks[i].raster; if (r && uploaded[i] !== r) { E.setMaskLayer(i, r); uploaded[i] = r; } }
+  for (let i = 0; i < Math.min(MAXM, p.masks.length); i++) { const r = p.masks[i].raster; if (r && state.uploaded[i] !== r) { E.setMaskLayer(i, r); state.uploaded[i] = r; } }
 }
 // dehaze transmission: dark channel of the source against its airlight, refined by a guided filter so it
 // follows edges (the land under a hazy sky keeps its own, high transmission), at about 480 px
@@ -2303,7 +1744,7 @@ function renderWith(pipe, img, p, w, h, stage, o) {
   const base = deblockSrc(img, p), src = toneSrc(img, p, base);
   E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
 }
-let lastPipeKey = '', snapKey = '', snapSeq = 0;
+state.lastPipeKey = ''; let snapKey = '', snapSeq = 0;
 // what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
 const rasterIds = new WeakMap(); let rasterSeq = 0, stampGen = 0, layerMaskKey = '';
 const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
@@ -2315,9 +1756,9 @@ function layerMaskState(p) {
 function cmpSnapP() {
   const c = S.cmpSnap, I = S.cur;
   if (!c || !I || !S.splitOn) return null;
-  if (c.base) return S.baseCmp && S.baseCmp.for === I && S.baseCmp.b ? P : null;
+  if (c.base) return S.baseCmp && S.baseCmp.for === I && S.baseCmp.b ? state.P : null;
   if (I.snaps.indexOf(c.snap) < 0) return null;
-  return Object.assign({}, c.snap.P, { geo: P.geo });
+  return Object.assign({}, c.snap.P, { geo: state.P.geo });
 }
 function compareSnap(snap) {
   if (!snap || (S.cmpSnap && S.cmpSnap.snap === snap && S.splitOn)) { S.cmpSnap = null; snapKey = ''; if (S.splitOn) setSplit(false); }
@@ -2329,22 +1770,22 @@ function renderMain(stage) {
   if (!GL) { render2D(); return; }
   const [w, h, s] = previewSize();
   const key = img.id + ':' + img.src.w + ':' + cropMode();
-  if (key !== lastPipeKey) { stage = 0; lastPipeKey = key; }
+  if (key !== state.lastPipeKey) { stage = 0; state.lastPipeKey = key; }
   // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
   // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
   if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
   const sp = cmpSnapP();
   // the base shot of a super-resolution: the current edit, so it renders whenever After does
   if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === snapKey ? stage : 0;
-    syncMasks(img, P); renderWith(snapPipe, S.baseCmp.b, P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); snapKey = sk; stage = Math.min(stage, st); }
-  else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, P.geo]);
-    if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); lutKey = ''; snapKey = sk; stage = 0; } }
-  syncMasks(img, P);
-  { const lk = layerMaskState(P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
+    syncMasks(img, state.P); renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); snapKey = sk; stage = Math.min(stage, st); }
+  else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, state.P.geo]);
+    if (sk !== snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; snapKey = sk; stage = 0; } }
+  syncMasks(img, state.P);
+  { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
   const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
-  const sc = S.scrub, pa = sc ? Object.assign({}, P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : P;
+  const sc = S.scrub, pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
   renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
-  if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
+  if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
   lastRenderMs = performance.now() - t0;
 }
 const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
@@ -2353,29 +1794,29 @@ function frame(ts) {
   raf = 0; if (document.hidden || !S.cur) return;
   const [vw, vh] = viewSize(), dpr = DPR();
   const cw = Math.max(2, Math.round(vw * dpr)), ch = Math.max(2, Math.round(vh * dpr));
-  if (glc.width !== cw || glc.height !== ch) { glc.width = cw; glc.height = ch; ovc.width = cw; ovc.height = ch; dirtyStage = Math.min(dirtyStage, 2); if (GL && mainPipe.w) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) dirtyStage = 0; } }
+  if (glc.width !== cw || glc.height !== ch) { glc.width = cw; glc.height = ch; ovc.width = cw; ovc.height = ch; state.dirtyStage = Math.min(state.dirtyStage, 2); if (GL && mainPipe.w) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0; } }
   let again = stepTweens(ts); const dt = clamp((ts - (frame.lt || ts)) / 1000, 0, 0.05); if (frame.lt && ts - frame.lt < 1500) S.frameMs = (S.frameMs || 16) * 0.7 + (ts - frame.lt) * 0.3; frame.lt = ts; // how long frames really take here
   if (S.intro) again = stepIntro(ts) || again;
   if (stepWipe(dt)) again = true; if (stepInertia(dt)) again = true;
   const fx = stepFx(ts); if (fx.again) again = true; S.fxu = fx;
-  if (dirtyStage < 3) {
-    if (GL) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) dirtyStage = 0; }
-    const tr = performance.now(); S.fstat = { stage: dirtyStage }; renderMain(dirtyStage); viewGen++; dirtyStage = 3; scopeDirty = true; S.fstat.render = Math.round(performance.now() - tr);
+  if (state.dirtyStage < 3) {
+    if (GL) { const [w, h] = previewSize(); if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0; }
+    const tr = performance.now(); S.fstat = { stage: state.dirtyStage }; renderMain(state.dirtyStage); viewGen++; state.dirtyStage = 3; scopeDirty = true; S.fstat.render = Math.round(performance.now() - tr);
     // a slider drag that cannot keep up at full resolution drops to the proxy until release
     if (S.dragging && GL && Math.max(mainPipe.w, mainPipe.h) > PROXY_MAX) { slowN = ts - lastFrameTs > 85 ? slowN + 1 : 0; if (slowN >= 3) { S.draft = true; slowN = 0; } }
     lastFrameTs = ts;
-  } else if (thumbJobs.length) { const tt = performance.now(); runThumbJob(); again = true; S.fstat = { thumb: Math.round(performance.now() - tt) }; }
+  } else if (state.thumbJobs.length) { const tt = performance.now(); runThumbJob(); again = true; S.fstat = { thumb: Math.round(performance.now() - tt) }; }
   const tv = performance.now(); drawView(); drawOverlay(); drawDirect(); drawExtra(); S.fview = Math.round(performance.now() - tv);
   if (S.wipe || S.touch || S.loupe || S.trail) again = true;
   // the scope readback stalls the GPU pipeline, so it runs only while something on screen shows it (histogram, curve,
   // a slider's drag histogram, a picker readout), and less often during a drag on a phone; anything else asks scopeFresh()
-  if (scopeDirty && scopeLive()) { const busy = S.dragging || tweens.length || S.scrub || S.wipe;
+  if (scopeDirty && scopeLive()) { const busy = S.dragging || state.tweens.length || S.scrub || S.wipe;
     if (ts - lastScope > (busy && coarse ? 200 : 110)) { updateScope(); lastScope = ts; scopeDirty = false; } else again = true; }
-  if (again || thumbJobs.length) schedule();
+  if (again || state.thumbJobs.length) schedule();
 }
 function drawView() {
   const r = viewRect(), [vw, vh] = viewSize();
-  const split = S.before && !S.wipe && (reduceMotion || !S.cur) ? 2 : S.splitOn && !S.before ? S.split : -1;
+  const split = S.before && !S.wipe && (state.reduceMotion || !S.cur) ? 2 : S.splitOn && !S.before ? S.split : -1;
   $('#lab-b').hidden = !(S.splitOn || S.before); $('#lab-a').hidden = !S.splitOn || S.before;
   const cs = S.splitOn && !S.before && GL && cmpSnapP() ? S.cmpSnap : null, bs = cs && cs.base && S.cur.lib.base;
   const lb = bs ? 'Base photo, bicubic ' + bs.scale + '×' : cs ? cs.snap.name : 'Before', la = bs ? 'Super-resolution' : cs ? 'Current' : 'After';
@@ -2394,7 +1835,7 @@ function drawView() {
   // the GPU view pass is skipped when nothing it draws has changed (a tool switch or a panel change does not need it)
   const vr4 = [rb[0] / vw, rb[1] / vh, rb[2] / vw, rb[3] / vh], vkey = JSON.stringify([vr4, glc.width, glc.height, viewGen, Object.assign({}, vo, { pipeB: 0, left: cs ? snapKey : 0 })]);
   if (vkey !== drawView.key) { drawView.key = vkey; E.view(mainPipe, vr4, vo); }
-  if (vo.ovMode === 2 && !reduceMotion) { clearTimeout(drawView.ant); drawView.ant = setTimeout(schedule, 60); }   // the marching edge marches
+  if (vo.ovMode === 2 && !state.reduceMotion) { clearTimeout(drawView.ant); drawView.ant = setTimeout(schedule, 60); }   // the marching edge marches
   const zt = S.zoom == null ? 'Fit' : Math.round(curZoom() * DPR() * 100) + '%'; const zv = $('#zoomv'); if (zv.textContent !== zt) zv.textContent = zt;
 }
 
@@ -2402,8 +1843,8 @@ function drawView() {
 function commit(label, key) {
   const I = S.cur; if (!I) return;
   const top = I.hist[I.hi], now = Date.now();
-  if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) { top.P = cloneP(P); top.label = label; top.t = now; }
-  else { I.hist.length = I.hi + 1; I.hist.push({ label, P: cloneP(P), t: now, key }); if (I.hist.length > 80) I.hist.shift(); I.hi = I.hist.length - 1; }
+  if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) { top.P = cloneP(state.P); top.label = label; top.t = now; }
+  else { I.hist.length = I.hi + 1; I.hist.push({ label, P: cloneP(state.P), t: now, key }); if (I.hist.length > 80) I.hist.shift(); I.hi = I.hist.length - 1; }
   afterChange();
 }
 // Undo and Redo say which history step they would take back or put back
@@ -2418,50 +1859,50 @@ function syncUndoTips() {
 syncers.push(syncUndoTips);
 function afterChange() { syncUndoTips(); renderHistory(); persist(); queueThumb(S.cur); syncModDots(); if (!S.intro) hideInvite(true); dropReward(); syncCta(); }
 function dropReward() { const r = $('#reward'); if (r) r.remove(); }
-function setP(np) { const I = S.cur; I.P = P = np; S.sel = clamp(S.sel, P.masks.length ? 0 : -1, P.masks.length - 1); syncAll(); invalidate(0); }
+function setP(np) { const I = S.cur; I.P = state.P = np; S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1); syncAll(); invalidate(0); }
 function goHist(i) { const I = S.cur; if (i < 0 || i >= I.hist.length || i === I.hi) return; cancelTweens(); I.hi = i; setP(cloneP(I.hist[i].P)); afterChange(); }
 const undo = () => { if (S.cur.hi > 0) { goHist(S.cur.hi - 1); toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100); } };
 const redo = () => { if (S.cur.hi < S.cur.hist.length - 1) { goHist(S.cur.hi + 1); toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100); } };
 function persist() {
   const I = S.cur; if (I && I.dbid) { libSave(I); libDirty(I); return; } if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
-  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, { P: recipeDiff(P), snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })) });
+  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, { P: recipeDiff(state.P), snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })) });
 }
 const fmtVal = (k, v) => { const d = rangeOf(k)[3]; const s = d ? v.toFixed(d) : String(Math.round(v)); return (v > 0 && rangeOf(k)[0] < 0 ? '+' : '') + s; };
 
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
-let tweens = [];
+state.tweens = [];
 function tweenTo(target, ms) { // target: partial recipe of numeric leaves; resolves when done
   cancelTweens(true);
-  if (reduceMotion) ms = 0;
+  if (state.reduceMotion) ms = 0;
   const items = [];
   // the HDR look is a full-size source pass, made once per setting: its keys jump to their value instead of tweening
-  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v && !(dst === P && HDR_KEYS.includes(k))) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
-  walk(P, P, target);
+  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v && !(dst === state.P && HDR_KEYS.includes(k))) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
+  walk(state.P, state.P, target);
   return new Promise(res => {
     if (!items.length || !ms) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(0); res(); return; }
-    tweens.push({ items, t0: 0, ms, res }); schedule();
+    state.tweens.push({ items, t0: 0, ms, res }); schedule();
   });
 }
 function stepTweens(ts) {
-  if (!tweens.length) return false;
-  for (const tw of tweens) {
+  if (!state.tweens.length) return false;
+  for (const tw of state.tweens) {
     if (!tw.t0) tw.t0 = ts; const t = clamp((ts - tw.t0) / tw.ms, 0, 1), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
     for (const it of tw.items) it.o[it.k] = t >= 1 ? it.b : it.a + (it.b - it.a) * e;
     if (t >= 1) { tw.done = true; tw.res(); }
   }
-  tweens = tweens.filter(t => !t.done); syncAll(); dirtyStage = 0; return tweens.length > 0;
+  state.tweens = state.tweens.filter(t => !t.done); syncAll(); state.dirtyStage = 0; return state.tweens.length > 0;
 }
-function cancelTweens(finish) { for (const tw of tweens) { if (finish) for (const it of tw.items) it.o[it.k] = it.b; tw.res(); } tweens = []; }
+function cancelTweens(finish) { for (const tw of state.tweens) { if (finish) for (const it of tw.items) it.o[it.k] = it.b; tw.res(); } state.tweens = []; }
 
 // ---- thumbnails (filmstrip and looks) through the same pipeline ---------------------------
-let thumbJobs = [];
-function queueThumb(img) { if (!img) return; thumbJobs = thumbJobs.filter(j => !(j.kind === 'strip' && j.img === img)); thumbJobs.push({ kind: 'strip', img }); schedule(); }
-function queueLooks() { thumbJobs = thumbJobs.filter(j => j.kind !== 'look'); for (const L of LOOKS) if (!L.legacy) thumbJobs.push({ kind: 'look', look: L.id }); schedule(); }
+state.thumbJobs = [];
+function queueThumb(img) { if (!img) return; state.thumbJobs = state.thumbJobs.filter(j => !(j.kind === 'strip' && j.img === img)); state.thumbJobs.push({ kind: 'strip', img }); schedule(); }
+function queueLooks() { state.thumbJobs = state.thumbJobs.filter(j => j.kind !== 'look'); for (const L of LOOKS) if (!L.legacy) state.thumbJobs.push({ kind: 'look', look: L.id }); schedule(); }
 function runThumbJob() {
-  const j = thumbJobs.shift(); if (!j) return;
+  const j = state.thumbJobs.shift(); if (!j) return;
   const img = j.kind === 'strip' ? j.img : S.cur; if (!img || S.imgs.indexOf(img) < 0) return; if (GL && img.kind === 'demo') demoPlaceholder(img); if (GL ? !img.src : !img.bitmap) return;
   let p = img.P, cv;
-  if (j.kind === 'look') { p = cloneP(P); p.look = j.look; p.lookAmt = LOOK_AMT0; cv = lookCanvas[j.look] || (lookCanvas[j.look] = el('canvas')); } else cv = img.thumb;
+  if (j.kind === 'look') { p = cloneP(state.P); p.look = j.look; p.lookAmt = LOOK_AMT0; cv = lookCanvas[j.look] || (lookCanvas[j.look] = el('canvas')); } else cv = img.thumb;
   if (!cv) return;
   const [ow, oh] = outSize(img, p.geo), long = j.kind === 'look' ? 168 : 180, s = long / Math.max(ow, oh), w = Math.max(8, Math.round(ow * s)), h = Math.max(8, Math.round(oh * s));
   if (!GL) { const r = cpuRender(img, p, w, h, false); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; } cv.getContext('2d').drawImage(r.after, 0, 0); return; }
@@ -2471,7 +1912,7 @@ function runThumbJob() {
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
   cv.getContext('2d').putImageData(id, 0, 0);
-  lutKey = ''; if (j.kind === 'look') lookThumbDone(j.look); else { inviteThumbs(); if (img === S.cur) refreshTemplateTiles(); }
+  state.lutKey = ''; if (j.kind === 'look') lookThumbDone(j.look); else { inviteThumbs(); if (img === S.cur) refreshTemplateTiles(); }
 }
 
 // ---- scopes -------------------------------------------------------------------------------
@@ -2534,7 +1975,7 @@ function startIntro() { S.intro = { t0: 0 }; S.splitOn = true; S.split = 1; $('#
 function stepIntro(ts) {
   const I = S.intro; if (!I.t0) I.t0 = ts; const t = (ts - I.t0) / 1000;
   const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-  if (reduceMotion) { S.split = 0.5; if (t > 4) endIntro(); return true; }
+  if (state.reduceMotion) { S.split = 0.5; if (t > 4) endIntro(); return true; }
   if (S.cur && S.cur.upgrading && t < 12) { I.t0 = ts; S.split = 1; return true; }   // hold on the raw until the full-size render is in
   if (t < 1.3) S.split = 1; else if (t < 4.7) S.split = lerp(1, 0, ease((t - 1.3) / 3.4)); else { endIntro(); return false; }
   return true;
@@ -2547,7 +1988,6 @@ function endIntro() { if (!S.intro) return; S.intro = null; S.splitOn = false; $
 // memory for this visit and says so.
 // ============================================================================
 const LAST_PHOTO = store.get('lastPhoto', null);   // read before boot selects a built-in photo
-const LIB = { db: null, full: false, memRecs: new Map(), memBlobs: new Map(), memLooks: new Map(), memFolders: new Map(), note: '', ready: null, saveT: new Map(), jobs: [], pumping: false };
 S.lib = [];
 const LABELS = [['', 'None'], ['red', '#d8584c'], ['amber', '#d9a441'], ['green', '#5fae6a'], ['blue', '#5a8fe0'], ['purple', '#9d74d6']];
 const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
@@ -2714,7 +2154,7 @@ async function libCanvas(img, p, long) {
     renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
     const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, 'checks');
     cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
-    if (tmp) E.freeTex(tmp.tex); lutKey = ''; invalidate(1);
+    if (tmp) E.freeTex(tmp.tex); state.lutKey = ''; invalidate(1);
   } else if (img.bitmap) { cv = cpuRender(img, p, w, h, false).after; }
   else if (img.lib.thumb0) { const b = await createImageBitmap(img.lib.thumb0); cv = smallCanvas(b, b.width, b.height, long); }
   return cv;
@@ -2778,7 +2218,7 @@ function buildLibrary() {
 }
 function libZoomTo(v, instant) {
   LV.size = isPhone() ? clamp(v, 84, 240) : clamp(v, 96, 320); store.set(isPhone() ? 'libSizeM' : 'libSize', Math.round(LV.size)); if (LIB.zoomEl) LIB.zoomEl.value = LV.size;
-  if (instant || reduceMotion) { LV.sizeNow = LV.size; LIB.grid.style.setProperty('--sz', LV.size + 'px'); return; }
+  if (instant || state.reduceMotion) { LV.sizeNow = LV.size; LIB.grid.style.setProperty('--sz', LV.size + 'px'); return; }
   if (LV.zt) return;
   const tick = () => { LV.sizeNow += (LV.size - LV.sizeNow) * 0.32; if (Math.abs(LV.size - LV.sizeNow) < 0.5) LV.sizeNow = LV.size; LIB.grid.style.setProperty('--sz', LV.sizeNow.toFixed(1) + 'px'); LV.zt = LV.sizeNow !== LV.size ? requestAnimationFrame(tick) : 0; };
   LV.zt = requestAnimationFrame(tick);
@@ -3090,12 +2530,12 @@ function refPicker(list, get, set, max) {
 }
 function applySync(src, targets, groups, label) {
   label = label || 'Synced from ' + src.name;
-  const sp = src === S.cur ? P : src.P; let n = 0;
+  const sp = src === S.cur ? state.P : src.P; let n = 0;
   for (const img of targets) {
     if (img === src) continue;
-    const t = img === S.cur ? P : img.P;
+    const t = img === S.cur ? state.P : img.P;
     for (const g of SYNC_GROUPS) if (groups.indexOf(g[0]) >= 0) for (const k of g[2]) {
-      if (k === 'masks') { t.masks = t.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: maskSeq++ }))).slice(0, MAXM); }
+      if (k === 'masks') { t.masks = t.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: state.maskSeq++ }))).slice(0, MAXM); }
       else t[k] = typeof sp[k] === 'object' ? JSON.parse(JSON.stringify(sp[k])) : sp[k];
     }
     if (img === S.cur) { syncAll(); invalidate(0); commit(label); } else { img.hist.push({ label, P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; }
@@ -3111,7 +2551,7 @@ function libSyncDialog(list, srcIn) {
   b.appendChild(head);
   if (list.length > 1) { b.appendChild(el('p', 'note', 'The settings come from the highlighted photo. Tap another to use it instead.')); b.appendChild(refPicker(list, () => src, img => libSyncDialog(list, img))); }
   const grid = el('div', 'lgroups');
-  const diff = recipeDiff(src === S.cur ? P : src.P);
+  const diff = recipeDiff(src === S.cur ? state.P : src.P);
   for (const [id, name, keys] of SYNC_GROUPS) {
     const lab = el('label', 'lgrp'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on.has(id); cb.dataset.g = id; cb.onchange = () => { if (cb.checked) on.add(id); else on.delete(id); };
     const used = keys.some(k => k in diff); lab.append(cb, el('span', null, name), el('i', null, used ? 'set' : 'default')); lab.classList.toggle('used', used); grid.appendChild(lab);
@@ -3133,9 +2573,9 @@ async function libStats(img) {
   img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); return img.stats;
 }
 async function matchLook(src, targets) {
-  const ss = await libStats(src); if (!ss) return 0; const a0 = autoParams(ss), sp = src === S.cur ? P : src.P; let n = 0;
+  const ss = await libStats(src); if (!ss) return 0; const a0 = autoParams(ss), sp = src === S.cur ? state.P : src.P; let n = 0;
   for (const img of targets) {
-    if (img === src) continue; const st = await libStats(img); if (!st) continue; const a1 = autoParams(st), t = img === S.cur ? P : img.P;
+    if (img === src) continue; const st = await libStats(img); if (!st) continue; const a1 = autoParams(st), t = img === S.cur ? state.P : img.P;
     for (const k of DEVELOP_KEYS) t[k] = typeof sp[k] === 'object' ? JSON.parse(JSON.stringify(sp[k])) : sp[k];
     for (const k of ['exposure', 'temp', 'tint']) t[k] = clamp(Math.round((a1[k] + (sp[k] - a0[k])) * 100) / 100, rangeOf(k)[0], rangeOf(k)[1]);
     for (const k of ['whites', 'blacks', 'shadows', 'highlights']) t[k] = clamp(Math.round(a1[k] + (sp[k] - a0[k])), rangeOf(k)[0], rangeOf(k)[1]);
@@ -3154,7 +2594,7 @@ function libMatchDialog(list) {
 }
 // quick develop: relative nudges and a look, straight from the grid
 function libQuick(list, fn, label) {
-  for (const img of list) { const t = img === S.cur ? P : img.P; fn(t, img); if (img === S.cur) { syncAll(); invalidate(0); commit(label); } else { img.hist.push({ label, P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libSave(img); libDirty(img); }
+  for (const img of list) { const t = img === S.cur ? state.P : img.P; fn(t, img); if (img === S.cur) { syncAll(); invalidate(0); commit(label); } else { img.hist.push({ label, P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libSave(img); libDirty(img); }
 }
 function libQuickDialog(list) {
   const b = el('div', 'lquick');
@@ -3175,7 +2615,7 @@ function libQuickDialog(list) {
 function libVirtualCopy(list) {
   for (const src of list) {
     const img = makeImage({ name: src.name + ' (copy)', kind: 'user', w: src.w, h: src.h, origW: src.origW, origH: src.origH, exif: src.exif, stats: src.stats });
-    img.dbid = uid(); img.P = cloneP(src === S.cur ? P : src.P); img.hist = [{ label: 'Virtual copy of ' + src.name, P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
+    img.dbid = uid(); img.P = cloneP(src === S.cur ? state.P : src.P); img.hist = [{ label: 'Virtual copy of ' + src.name, P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
     img.lib = libMeta({ blob: src.lib.blob, vcOf: src.dbid, thumb0: src.lib.thumb0, thumb: src.lib.thumb, label: src.lib.label, albums: src.lib.albums.slice(), added: src.lib.added + 1, stale: false });
     S.lib.splice(S.lib.indexOf(src), 0, img); libSave(img, true);
   }
@@ -3398,10 +2838,10 @@ async function libDelete(list) {
 // render any photo of the library through the full pipeline, at a size: used by batch export and templates
 async function withPhoto(img, fn) {
   const ok = await libLoad(img); if (!ok) return null;
-  const keepCur = S.cur, keepP = P, opened = S.imgs.indexOf(img) >= 0;
-  S.cur = img; P = img === keepCur ? keepP : img.P; uploaded = [];
+  const keepCur = S.cur, keepP = state.P, opened = S.imgs.indexOf(img) >= 0;
+  S.cur = img; state.P = img === keepCur ? keepP : img.P; state.uploaded = [];
   try { return await fn(img); }
-  finally { S.cur = keepCur; P = keepP; uploaded = []; lastPipeKey = ''; lutKey = ''; if (!opened && img !== keepCur) libUnload(img); invalidate(0); }
+  finally { S.cur = keepCur; state.P = keepP; state.uploaded = []; state.lastPipeKey = ''; state.lutKey = ''; if (!opened && img !== keepCur) libUnload(img); invalidate(0); }
 }
 function libExportDialog(list) {
   const b = el('div'), msg = el('span', 'msg'); const o = { long: 2048, fmt: 'jpg', q: 88 };
@@ -3498,7 +2938,6 @@ function cullFlash(txt) {
 // ============================================================================
 const RAW_RX = /\.(cr2|cr3|crw|nef|nrw|arw|srf|sr2|arq|dng|raf|orf|ori|rw2|rwl|pef|srw|x3f|3fr|fff|iiq|mos|erf|kdc|dcr|dcs|mrw|mef|gpr|raw)$/i;
 const RAW_ACCEPT = '.cr2,.cr3,.crw,.nef,.nrw,.arw,.srf,.sr2,.dng,.raf,.orf,.rw2,.rwl,.pef,.srw,.x3f,.3fr,.fff,.iiq,.mos,.erf,.kdc,.dcr,.mrw,.mef,.gpr';
-const RAW = { lib: null, how: '', err: '' };
 const isRawName = n => RAW_RX.test(n || '');
 // a file is RAW by its name, or (for a stored original without one) by its first bytes
 async function isRawFile(b) {
@@ -3791,7 +3230,6 @@ async function svgSizeDialog(f) {
     const mo = new MutationObserver(() => { if (!dl.isConnected) fin(0); }); mo.observe(appEl, { childList: true });
   });
 }
-const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
 const IDENT_CURVE = (() => { const c = new Float32Array(256); for (let i = 0; i < 256; i++) c[i] = RAW_CR[0] + (RAW_CR[1] - RAW_CR[0]) * i / 255; return c; })();
 async function headBytes(b, n) { try { return new Uint8Array(await b.slice(0, n).arrayBuffer()); } catch (e) { return new Uint8Array(0); } }
 // a TIFF that is a picture, not a TIFF-based RAW: judged by its first IFD
@@ -3888,7 +3326,7 @@ function slider(o) {
   }
   function springReset() {
     const v0 = o.get(); if (v0 == null || Math.abs(v0 - def) < step / 2) return;
-    o.start && o.start(); const t0 = performance.now(), D = reduceMotion ? 0 : 340, c1 = 1.4, c3 = c1 + 1;
+    o.start && o.start(); const t0 = performance.now(), D = state.reduceMotion ? 0 : 340, c1 = 1.4, c3 = c1 + 1;
     const f = now => { const t = D ? Math.min(1, (now - t0) / D) : 1, e = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
       o.set(t >= 1 ? def : clamp(v0 + (def - v0) * e, min, max)); sync();
       if (t < 1) requestAnimationFrame(f); else { o.end && o.end(); commit((o.name || o.label) + ' reset'); root.classList.add('sprung'); setTimeout(() => root.classList.remove('sprung'), 300); } };
@@ -3944,7 +3382,7 @@ const ZONE_W = {
 // slider bound to a top-level recipe value
 function pslider(key, extra) {
   const r = rangeOf(key);
-  return slider(Object.assign({ id: key, zone: key, label: NAMES[key], min: r[0], max: r[1], step: r[2], dec: r[3], def: DEF[key], get: () => P[key], set: v => { P[key] = v; invalidate(stageFor(key)); } }, extra || {}));
+  return slider(Object.assign({ id: key, zone: key, label: NAMES[key], min: r[0], max: r[1], step: r[2], dec: r[3], def: DEF[key], get: () => state.P[key], set: v => { state.P[key] = v; invalidate(stageFor(key)); } }, extra || {}));
 }
 function seg(items, get, set) { // items: [[value,label]]
   const s = el('div', 'seg'); const bs = items.map(([v, l]) => { const b = el('button', null, l); b.type = 'button'; b.onclick = () => { set(v); sync(); }; s.appendChild(b); return [v, b]; });
@@ -3965,9 +3403,9 @@ function section(id, title, o) {
   s.append(h, b); SEC[id] = { el: s, body: b, title: o.short || title, keys: o.keys, home: o.home, glOnly: o.glOnly };
   return b;
 }
-function resetKeys(keys, label) { keys.forEach(k => { P[k] = JSON.parse(JSON.stringify(DEF[k])); }); syncAll(); invalidate(0); commit(label + ' reset'); }
+function resetKeys(keys, label) { keys.forEach(k => { state.P[k] = JSON.parse(JSON.stringify(DEF[k])); }); syncAll(); invalidate(0); commit(label + ' reset'); }
 function syncModDots() {
-  for (const id in SEC) { const s = SEC[id]; if (!s.keys) continue; s.el.classList.toggle('mod', s.keys.some(k => JSON.stringify(P[k]) !== JSON.stringify(DEF[k]))); }
+  for (const id in SEC) { const s = SEC[id]; if (!s.keys) continue; s.el.classList.toggle('mod', s.keys.some(k => JSON.stringify(state.P[k]) !== JSON.stringify(DEF[k]))); }
 }
 syncers.push(syncModDots);
 
@@ -3981,7 +3419,7 @@ function buildDevelop() {
   { const r = el('div', 'row'); r.style.margin = '2px 0 4px';
     const one = el('button', 'chip'); one.type = 'button'; one.id = 'b-hdr'; one.append(icon('sparkle'), el('span', null, 'One-click HDR'));
     one.title = 'Brings detail back into the bright and dark parts of the photo, without halos';
-    one.onclick = () => { Object.assign(P, HDR_ONE_CLICK); syncAll(); invalidate(0); commit('HDR look'); };
+    one.onclick = () => { Object.assign(state.P, HDR_ONE_CLICK); syncAll(); invalidate(0); commit('HDR look'); };
     r.appendChild(one); b.appendChild(r); }
   b.appendChild(pslider('hdr', { label: 'Strength', name: 'HDR strength' }));
   b.appendChild(pslider('hdrDetail', { label: 'Detail' }));
@@ -3993,7 +3431,7 @@ function buildDevelop() {
   const wbRow = el('div', 'row'); wbRow.style.margin = '2px 0 4px';
   const wbB = el('button', 'chip'); wbB.type = 'button'; wbB.append(icon('drop'), el('span', null, 'Pick a neutral')); wbB.onclick = () => setTool(S.tool === 'wb' ? 'view' : 'wb');
   syncers.push(() => wbB.classList.toggle('on', S.tool === 'wb'));
-  const wbA = el('button', 'chip', 'As shot'); wbA.type = 'button'; wbA.onclick = () => { if (P.temp || P.tint) { tweenTo({ temp: 0, tint: 0 }, 250).then(() => commit('White balance as shot')); } };
+  const wbA = el('button', 'chip', 'As shot'); wbA.type = 'button'; wbA.onclick = () => { if (state.P.temp || state.P.tint) { tweenTo({ temp: 0, tint: 0 }, 250).then(() => commit('White balance as shot')); } };
   wbRow.append(wbB, wbA); b.appendChild(wbRow);
   b.appendChild(pslider('temp', { grad: 'linear-gradient(90deg,#3c66b0,#8a8a8a 50%,#c79a3a)' }));
   b.appendChild(pslider('tint', { grad: 'linear-gradient(90deg,#3f9a4c,#8a8a8a 50%,#b44aa6)' }));
@@ -4010,9 +3448,9 @@ function buildDevelop() {
   { const d = pslider('descreen', { label: 'Descreen', name: 'Descreen' }); d.title = 'Scans of printed pictures (magazines, books, newspapers): removes the halftone dot screen and the moiré it makes. Type and photo prints are left as they are'; b.appendChild(d); }
   b.appendChild(pslider('deblock', { label: 'JPEG artefacts', name: 'JPEG clean-up' })); b.appendChild(pslider('halo', { label: 'Halos', name: 'Halo reduction' }));
   b.appendChild(pslider('impulse', { label: 'Salt & pepper', name: 'Impulse noise removal' }));
-  { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => P.impulseWin, v => { if (P.impulseWin === v) return; P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
+  { const r = el('div', 'frow sm'); r.id = 'impulse-win'; r.append(el('span', null, 'Window'), seg([[3, '3×3'], [5, '5×5']], () => state.P.impulseWin, v => { if (state.P.impulseWin === v) return; state.P.impulseWin = v; invalidate(0); commit('Impulse window ' + v + '×' + v); })); r.title = '5×5 removes denser noise, 3×3 keeps finer detail'; b.appendChild(r); }
   b.appendChild(pslider('stripes', { label: 'Stripes', name: 'Stripe and banding removal' }));
-  { const r = el('div', 'frow sm'); r.id = 'stripe-dir'; r.append(el('span', null, 'Lines'), seg([[0, 'Both'], [1, 'Rows'], [2, 'Columns']], () => P.stripeDir, v => { if (P.stripeDir === v) return; P.stripeDir = v; invalidate(0); commit('Stripes: ' + ['rows and columns', 'rows', 'columns'][v]); })); r.title = 'Rows removes horizontal lines, Columns vertical ones'; b.appendChild(r); }
+  { const r = el('div', 'frow sm'); r.id = 'stripe-dir'; r.append(el('span', null, 'Lines'), seg([[0, 'Both'], [1, 'Rows'], [2, 'Columns']], () => state.P.stripeDir, v => { if (state.P.stripeDir === v) return; state.P.stripeDir = v; invalidate(0); commit('Stripes: ' + ['rows and columns', 'rows', 'columns'][v]); })); r.title = 'Rows removes horizontal lines, Columns vertical ones'; b.appendChild(r); }
   { const d = pslider('deband', { label: 'Gradient banding', name: 'Gradient debanding' }); d.title = 'Smooths the visible steps (posterisation) in skies, walls and other smooth gradients. Edges, texture and fine detail are left as they are'; b.appendChild(d); }
 
   b = section('lens', 'Lens corrections', { home: 'r:develop', short: 'Lens', glOnly: true, shut: true, keys: ['lensDist', 'lensVig', 'defringeP', 'defringeG'], reset: () => resetKeys(SEC.lens.keys, 'Lens corrections') });
@@ -4026,11 +3464,11 @@ function buildDevelop() {
   const fx = el('div'); fx.dataset.gl = '1';
   fx.appendChild(sub('Film damage')); ['dust', 'scratches'].forEach(k => fx.appendChild(pslider(k)));
   fx.appendChild(sub('Light leak')); fx.appendChild(pslider('leak', { label: 'Amount', name: 'Light leak' }));
-  const lr = el('div', 'frow sm'); lr.append(el('span', null, 'Shape'), seg(LEAK_NAMES.map((n, i) => [i, n.split(' ')[0]]), () => P.leakType, v => { P.leakType = v; if (!P.leak) P.leak = 60; invalidate(2); syncAll(); commit('Leak: ' + LEAK_NAMES[v]); })); fx.appendChild(lr);
+  const lr = el('div', 'frow sm'); lr.append(el('span', null, 'Shape'), seg(LEAK_NAMES.map((n, i) => [i, n.split(' ')[0]]), () => state.P.leakType, v => { state.P.leakType = v; if (!state.P.leak) state.P.leak = 60; invalidate(2); syncAll(); commit('Leak: ' + LEAK_NAMES[v]); })); fx.appendChild(lr);
   fx.appendChild(pslider('leakRot', { name: 'Leak angle' }));
-  const lm = el('div', 'frow sm'); lm.append(el('span', null, 'Blend'), seg([[0, 'Screen'], [1, 'Add'], [2, 'Soft light']], () => P.leakMode, v => { P.leakMode = v; invalidate(2); commit('Leak blend'); })); fx.appendChild(lm);
+  const lm = el('div', 'frow sm'); lm.append(el('span', null, 'Blend'), seg([[0, 'Screen'], [1, 'Add'], [2, 'Soft light']], () => state.P.leakMode, v => { state.P.leakMode = v; invalidate(2); commit('Leak blend'); })); fx.appendChild(lm);
   fx.appendChild(sub('Blur')); ['tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle'].forEach(k => fx.appendChild(pslider(k)));
-  const vr = el('div', 'frow sm'); const vb = el('button', 'chip'); vb.type = 'button'; vb.append(icon('dice'), el('span', null, 'Vary the dust, leaks and grain')); vb.onclick = () => { P.fxSeed = 1 + Math.floor(Math.random() * 997); invalidate(2); commit('Vary effects'); }; vr.append(el('span'), vb); fx.appendChild(vr);
+  const vr = el('div', 'frow sm'); const vb = el('button', 'chip'); vb.type = 'button'; vb.append(icon('dice'), el('span', null, 'Vary the dust, leaks and grain')); vb.onclick = () => { state.P.fxSeed = 1 + Math.floor(Math.random() * 997); invalidate(2); commit('Vary effects'); }; vr.append(el('span'), vb); fx.appendChild(vr);
   b.appendChild(fx);
   SEC.fx.keys.push('ca', 'halation', 'bloom', 'diffuse', 'glow', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle');
 }
@@ -4048,16 +3486,16 @@ function buildCurve() {
   inI.id = 'curve-in'; inO.id = 'curve-out'; const tg = el('button', 'chip'); tg.type = 'button'; tg.id = 'curve-target'; tg.append(icon('target'), el('span', null, 'Drag on photo'));
   tg.title = 'Drag up or down on the photo: the region of the curve under your finger moves'; tg.onclick = () => { if (S.tool === 'target' && S.targetMode === 'curve') setTool('view'); else { S.targetMode = 'curve'; setTool('target'); hint('Drag up or down on a tone in the photo to move that part of the curve', 3600); } };
   cpt.append(el('span', null, 'In'), inI, el('span', null, 'Out'), inO, el('span', 'sp'), tg); b.appendChild(cpt);
-  const setPt = () => { const p = P.curve[S.curveCh], i = curveSel; if (i < 0 || !p[i]) return; const lo = i === 0 ? 0 : p[i - 1][0] + 0.012, hi = i === p.length - 1 ? 1 : p[i + 1][0] - 0.012;
+  const setPt = () => { const p = state.P.curve[S.curveCh], i = curveSel; if (i < 0 || !p[i]) return; const lo = i === 0 ? 0 : p[i - 1][0] + 0.012, hi = i === p.length - 1 ? 1 : p[i + 1][0] - 0.012;
     const x = clamp((+inI.value || 0) / 255, lo, hi), y = clamp((+inO.value || 0) / 255, 0, 1); p[i] = [x, y]; invalidate(1); drawCurve(); commit('Curve point ' + Math.round(x * 255) + ' / ' + Math.round(y * 255)); };
   for (const n of [inI, inO]) { n.addEventListener('change', setPt); n.addEventListener('keydown', e => e.stopPropagation()); }
-  syncers.push(() => { const p = P.curve[S.curveCh] || [], q = p[curveSel]; inI.disabled = inO.disabled = !q; if (document.activeElement !== inI) inI.value = q ? Math.round(q[0] * 255) : ''; if (document.activeElement !== inO) inO.value = q ? Math.round(q[1] * 255) : ''; tg.classList.toggle('on', S.tool === 'target' && S.targetMode === 'curve'); });
+  syncers.push(() => { const p = state.P.curve[S.curveCh] || [], q = p[curveSel]; inI.disabled = inO.disabled = !q; if (document.activeElement !== inI) inI.value = q ? Math.round(q[0] * 255) : ''; if (document.activeElement !== inO) inO.value = q ? Math.round(q[1] * 255) : ''; tg.classList.toggle('on', S.tool === 'target' && S.targetMode === 'curve'); });
   curveCv.addEventListener('pointerup', () => syncAll());
   // the parametric curve: four regions, three movable splits
   b.appendChild(sub('Parametric'));
-  [['pcHi', 'Highlights'], ['pcLi', 'Lights'], ['pcDa', 'Darks'], ['pcSh', 'Shadows']].forEach(([k, n]) => b.appendChild(pslider(k, { label: n, name: 'Curve ' + n.toLowerCase(), set: v => { P[k] = v; invalidate(1); drawCurve(); } })));
-  [['pcS1', 'Split 1'], ['pcS2', 'Split 2'], ['pcS3', 'Split 3']].forEach(([k, n]) => b.appendChild(pslider(k, { label: n, name: 'Curve ' + n.toLowerCase(), set: v => { P[k] = v; invalidate(1); drawCurve(); } })));
-  const pts = () => P.curve[S.curveCh];
+  [['pcHi', 'Highlights'], ['pcLi', 'Lights'], ['pcDa', 'Darks'], ['pcSh', 'Shadows']].forEach(([k, n]) => b.appendChild(pslider(k, { label: n, name: 'Curve ' + n.toLowerCase(), set: v => { state.P[k] = v; invalidate(1); drawCurve(); } })));
+  [['pcS1', 'Split 1'], ['pcS2', 'Split 2'], ['pcS3', 'Split 3']].forEach(([k, n]) => b.appendChild(pslider(k, { label: n, name: 'Curve ' + n.toLowerCase(), set: v => { state.P[k] = v; invalidate(1); drawCurve(); } })));
+  const pts = () => state.P.curve[S.curveCh];
   const pos = e => { const r = curveCv.getBoundingClientRect(), pad = 8; return [clamp((e.clientX - r.left - pad) / (r.width - pad * 2), 0, 1), clamp(1 - (e.clientY - r.top - pad) / (r.height - pad * 2), 0, 1), r]; };
   const near = (x, y, r) => { let bi = -1, bd = 1e9; pts().forEach((p, i) => { const d = Math.hypot((p[0] - x) * r.width, (p[1] - y) * r.height); if (d < bd) { bd = d; bi = i; } }); return bd < (coarse ? 26 : 13) ? bi : -1; };
   let drag = null, lastTap = 0;
@@ -4092,10 +3530,10 @@ function drawCurve() {
   x.strokeStyle = '#262626'; x.beginPath(); for (let i = 0; i <= 4; i++) { const p = Math.round(pad + w * i / 4) + .5, q = Math.round(pad + h * i / 4) + .5; x.moveTo(p, pad); x.lineTo(p, pad + h); x.moveTo(pad, q); x.lineTo(pad + w, q); } x.stroke();
   x.strokeStyle = '#333'; x.beginPath(); x.moveTo(pad, pad + h); x.lineTo(pad + w, pad); x.stroke();
   const cols = { rgb: '#f0f0f0', r: '#e2564a', g: '#58b368', b: '#5a8fe0' };
-  const pc = paramCurve(P); const plot = (ch, a, lw) => { const f0 = splineEval(P.curve[ch]), f = ch === 'rgb' ? t => f0(pc(t)) : f0; x.strokeStyle = cols[ch]; x.globalAlpha = a; x.lineWidth = lw * d; x.beginPath(); for (let i = 0; i <= 128; i++) { const t = i / 128, y = clamp(f(t), 0, 1); i ? x.lineTo(pad + t * w, pad + h - y * h) : x.moveTo(pad, pad + h - y * h); } x.stroke(); x.globalAlpha = 1; };
-  for (const ch of ['r', 'g', 'b', 'rgb']) if (ch !== S.curveCh && !isIdentCurve(P.curve[ch])) plot(ch, 0.38, 1);
+  const pc = paramCurve(state.P); const plot = (ch, a, lw) => { const f0 = splineEval(state.P.curve[ch]), f = ch === 'rgb' ? t => f0(pc(t)) : f0; x.strokeStyle = cols[ch]; x.globalAlpha = a; x.lineWidth = lw * d; x.beginPath(); for (let i = 0; i <= 128; i++) { const t = i / 128, y = clamp(f(t), 0, 1); i ? x.lineTo(pad + t * w, pad + h - y * h) : x.moveTo(pad, pad + h - y * h); } x.stroke(); x.globalAlpha = 1; };
+  for (const ch of ['r', 'g', 'b', 'rgb']) if (ch !== S.curveCh && !isIdentCurve(state.P.curve[ch])) plot(ch, 0.38, 1);
   plot(S.curveCh, 1, 1.5);
-  P.curve[S.curveCh].forEach((p, i) => { const px = pad + p[0] * w, py = pad + h - p[1] * h, s = (i === curveSel ? 4.5 : 3.5) * d; x.fillStyle = i === curveSel ? '#fff' : '#0a0a0a'; x.strokeStyle = cols[S.curveCh]; x.lineWidth = 1.5 * d; x.beginPath(); x.rect(px - s, py - s, s * 2, s * 2); x.fill(); x.stroke(); });
+  state.P.curve[S.curveCh].forEach((p, i) => { const px = pad + p[0] * w, py = pad + h - p[1] * h, s = (i === curveSel ? 4.5 : 3.5) * d; x.fillStyle = i === curveSel ? '#fff' : '#0a0a0a'; x.strokeStyle = cols[S.curveCh]; x.lineWidth = 1.5 * d; x.beginPath(); x.rect(px - s, py - s, s * 2, s * 2); x.fill(); x.stroke(); });
 }
 
 // ---- colour mixer (HSL per band) --------------------------------------------------------------------
@@ -4114,7 +3552,7 @@ function buildHSL() {
       const h = HSL_HUES[i], pv = HSL_HUES[(i + 7) % 8], nx = HSL_HUES[(i + 1) % 8];
       const grad = S.hsl === 0 ? `linear-gradient(90deg,${hueCss(h - 36)},${hueCss(h)},${hueCss(h + 36)})` : S.hsl === 1 ? `linear-gradient(90deg,#777,${hueCss(h, 0.7, 0.19)})` : `linear-gradient(90deg,${hueCss(h, 0.3, 0.1)},${hueCss(h, 0.9, 0.1)})`;
       const m = S.hsl;
-      const s = slider({ id: 'hsl-' + m + '-' + i, label: name, name: name + ' ' + ['hue', 'saturation', 'luminance'][m], min: -100, max: 100, grad, get: () => P.hsl[i][m], set: v => { P.hsl[i][m] = v; invalidate(1); } });
+      const s = slider({ id: 'hsl-' + m + '-' + i, label: name, name: name + ' ' + ['hue', 'saturation', 'luminance'][m], min: -100, max: 100, grad, get: () => state.P.hsl[i][m], set: v => { state.P.hsl[i][m] = v; invalidate(1); } });
       sls.push(s); list.appendChild(s); s.sync();
     });
   }
@@ -4129,7 +3567,7 @@ function buildGrade() {
   [['sh', 'Shadows'], ['mid', 'Midtones'], ['hi', 'Highlights']].forEach(([z, name]) => {
     const wr = el('div', 'wheel'), cv = el('canvas'), x = cv.getContext('2d');
     wr.append(cv, el('div', 'lb', name));
-    wr.appendChild(slider({ id: 'grade-' + z, label: name + ' luminance', min: -100, max: 100, get: () => P.grade[z][2], set: v => { P.grade[z][2] = v; invalidate(1); } }));
+    wr.appendChild(slider({ id: 'grade-' + z, label: name + ' luminance', min: -100, max: 100, get: () => state.P.grade[z][2], set: v => { state.P.grade[z][2] = v; invalidate(1); } }));
     ws.appendChild(wr);
     const draw = () => {
       const r = cv.getBoundingClientRect(), d = DPR(), W = Math.round(r.width * d); if (!W) return; if (cv.width !== W) { cv.width = W; cv.height = W; }
@@ -4138,21 +3576,21 @@ function buildGrade() {
       x.fillStyle = '#111'; x.beginPath(); x.arc(c, c, R - 4.5 * d, 0, 7); x.fill();
       x.strokeStyle = '#272727'; x.lineWidth = 1; x.beginPath(); x.moveTo(c - R + 6 * d, c); x.lineTo(c + R - 6 * d, c); x.moveTo(c, c - R + 6 * d); x.lineTo(c, c + R - 6 * d); x.stroke();
       x.beginPath(); x.arc(c, c, (R - 6 * d) / 2, 0, 7); x.stroke();
-      const [h, s] = P.grade[z], rr = s / 100 * (R - 9 * d), px = c + Math.cos(h * Math.PI / 180) * rr, py = c - Math.sin(h * Math.PI / 180) * rr;
+      const [h, s] = state.P.grade[z], rr = s / 100 * (R - 9 * d), px = c + Math.cos(h * Math.PI / 180) * rr, py = c - Math.sin(h * Math.PI / 180) * rr;
       if (s > 0) { x.strokeStyle = hueCss(h, 0.7, 0.16); x.lineWidth = 1.5 * d; x.beginPath(); x.moveTo(c, c); x.lineTo(px, py); x.stroke(); }
       x.fillStyle = s > 0 ? hueCss(h, 0.72, 0.05 + s / 100 * 0.14) : '#888'; x.strokeStyle = '#fff'; x.lineWidth = 1.5 * d; x.beginPath(); x.arc(px, py, 4.5 * d, 0, 7); x.fill(); x.stroke();
     };
     wheelDraws.push(draw); syncers.push(draw);
     let drag = false, moved = false, last = 0;
-    const set = e => { const r = cv.getBoundingClientRect(), c = r.width / 2, dx = e.clientX - r.left - c, dy = -(e.clientY - r.top - c), R = c - 11; let h = Math.atan2(dy, dx) * 180 / Math.PI; if (h < 0) h += 360; P.grade[z][0] = Math.round(h); P.grade[z][1] = Math.round(clamp(Math.hypot(dx, dy) / R, 0, 1) * 100); moved = true; invalidate(1); draw(); };
-    cv.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); const now = performance.now(); if (now - last < 320) { P.grade[z][0] = 0; P.grade[z][1] = 0; invalidate(1); draw(); commit(name + ' tint reset'); last = 0; return; } last = now; cv.setPointerCapture(e.pointerId); drag = true; moved = false; set(e); });
+    const set = e => { const r = cv.getBoundingClientRect(), c = r.width / 2, dx = e.clientX - r.left - c, dy = -(e.clientY - r.top - c), R = c - 11; let h = Math.atan2(dy, dx) * 180 / Math.PI; if (h < 0) h += 360; state.P.grade[z][0] = Math.round(h); state.P.grade[z][1] = Math.round(clamp(Math.hypot(dx, dy) / R, 0, 1) * 100); moved = true; invalidate(1); draw(); };
+    cv.addEventListener('pointerdown', e => { if (e.button) return; e.preventDefault(); const now = performance.now(); if (now - last < 320) { state.P.grade[z][0] = 0; state.P.grade[z][1] = 0; invalidate(1); draw(); commit(name + ' tint reset'); last = 0; return; } last = now; cv.setPointerCapture(e.pointerId); drag = true; moved = false; set(e); });
     cv.addEventListener('pointermove', e => { if (drag) set(e); });
     const up = () => { if (drag && moved) commit(name + ' tint'); drag = false; };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   });
   const g2 = el('div'); g2.style.marginTop = '8px';
-  g2.appendChild(slider({ id: 'grade-blend', label: 'Blending', min: 0, max: 100, def: 50, get: () => P.grade.blend, set: v => { P.grade.blend = v; invalidate(1); } }));
-  g2.appendChild(slider({ id: 'grade-balance', label: 'Balance', min: -100, max: 100, get: () => P.grade.balance, set: v => { P.grade.balance = v; invalidate(1); } }));
+  g2.appendChild(slider({ id: 'grade-blend', label: 'Blending', min: 0, max: 100, def: 50, get: () => state.P.grade.blend, set: v => { state.P.grade.blend = v; invalidate(1); } }));
+  g2.appendChild(slider({ id: 'grade-balance', label: 'Balance', min: -100, max: 100, get: () => state.P.grade.balance, set: v => { state.P.grade.balance = v; invalidate(1); } }));
   b.appendChild(g2);
 }
 
@@ -4166,17 +3604,17 @@ function buildLeft() {
   for (const L of LOOKS) { if (L.legacy) continue;
     const t = el('button', 'look'); t.type = 'button'; t.dataset.look = L.id; const cv = el('canvas'); cv.width = 168; cv.height = 112; lookCanvas[L.id] = cv;
     const sp = el('span', null, L.name); sp.appendChild(el('em', null, L.tag)); t.append(cv, sp);
-    t.onclick = () => { if (P.look === L.id) return; P.look = L.id; if (L.id !== 'none') P.lookAmt = L.mine ? 100 : LOOK_AMT0; syncAll(); invalidate(1); commit('Look: ' + L.name); };
+    t.onclick = () => { if (state.P.look === L.id) return; state.P.look = L.id; if (L.id !== 'none') state.P.lookAmt = L.mine ? 100 : LOOK_AMT0; syncAll(); invalidate(1); commit('Look: ' + L.name); };
     grid.appendChild(t);
   }
-  syncers.push(() => grid.querySelectorAll('.look').forEach(t => t.classList.toggle('on', t.dataset.look === P.look)));
+  syncers.push(() => grid.querySelectorAll('.look').forEach(t => t.classList.toggle('on', t.dataset.look === state.P.look)));
   b.appendChild(el('p', 'note', 'Each look is a recipe of adjustments plus a colour response: dye crosstalk, per-channel curves and a split tone. Names are invented.'));
 
   b = section('presets', 'Presets', { home: 'l:presets', plain: true });
   const pl = el('div', 'list'); pl.id = 'preset-list'; b.appendChild(pl);
   const f = el('div', 'field'), pin = el('input'); pin.type = 'text'; pin.id = 'preset-name'; pin.placeholder = 'Name this preset'; pin.maxLength = 40;
   const pb = el('button', 'btn ln', 'Save'); pb.type = 'button';
-  const save = () => { const name = pin.value.trim() || 'Preset ' + (S.presets.length + 1); const d = recipeDiff(P); delete d.geo; delete d.masks; delete d.spots; delete d.frame; delete d.text; S.presets.push({ name, P: d, group: (pgrp.value || '').trim().slice(0, 24) }); store.set('presets', S.presets); pin.value = ''; renderPresets(); toast('Preset saved'); };
+  const save = () => { const name = pin.value.trim() || 'Preset ' + (S.presets.length + 1); const d = recipeDiff(state.P); delete d.geo; delete d.masks; delete d.spots; delete d.frame; delete d.text; S.presets.push({ name, P: d, group: (pgrp.value || '').trim().slice(0, 24) }); store.set('presets', S.presets); pin.value = ''; renderPresets(); toast('Preset saved'); };
   pb.onclick = save; pin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') save(); });
   const nmB = ibtn('sparkle', 'Let Claude name it', () => suggestPresetName(pin)); nmB.dataset.claude = '1'; nmB.hidden = !S.sample; nmB.id = 'preset-ai';
   f.append(pin, nmB, pb); b.appendChild(f);
@@ -4190,13 +3628,13 @@ function buildLeft() {
   b = section('history', 'History', { home: 'l:history', plain: true });
   const hl = el('div', 'list'); hl.id = 'hist-list'; b.appendChild(hl);
   const rr = el('div', 'field'); const rb = el('button', 'btn ln', 'Reset all adjustments'); rb.type = 'button';
-  rb.onclick = () => { const g = P.geo; setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
+  rb.onclick = () => { const g = state.P.geo; setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
 
   b = section('snaps', 'Snapshots', { home: 'l:snaps', plain: true });
   const sl = el('div', 'list'); sl.id = 'snap-list'; b.appendChild(sl);
   const f2 = el('div', 'field'), sin = el('input'); sin.type = 'text'; sin.id = 'snap-name'; sin.placeholder = 'Name this state'; sin.maxLength = 40;
   const sb = el('button', 'btn ln', 'Take'); sb.type = 'button';
-  const take = () => { const I = S.cur; I.snaps.push({ name: sin.value.trim() || 'Snapshot ' + (I.snaps.length + 1), P: cloneP(P) }); sin.value = ''; renderSnaps(); persist(); toast('Snapshot taken'); };
+  const take = () => { const I = S.cur; I.snaps.push({ name: sin.value.trim() || 'Snapshot ' + (I.snaps.length + 1), P: cloneP(state.P) }); sin.value = ''; renderSnaps(); persist(); toast('Snapshot taken'); };
   sb.onclick = take; sin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') take(); });
   f2.append(sin, sb); b.appendChild(f2);
   b.appendChild(el('p', 'note', 'A snapshot keeps the whole edit, masks included. The split button on a snapshot shows it beside the current edit; drag the line to compare.'));
@@ -4209,7 +3647,7 @@ const BUILTIN_PRESETS = [
   { name: 'Teal and amber', P: { contrast: 12, vibrance: 14, hsl: [[0, 0, 0], [-6, 12, 0], [-14, -10, 0], [30, -30, -8], [8, 10, -6], [-12, 6, -8], [0, -30, 0], [0, -20, 0]], grade: { sh: [215, 22, 0], mid: [0, 0, 0], hi: [72, 18, 0], blend: 55, balance: 6 } } }
 ];
 function applyDevelop(d, label) { // replace the develop settings, keep framing and masks, as one undoable step
-  cancelTweens(); const base = newP(); base.geo = JSON.parse(JSON.stringify(P.geo)); base.masks = cloneP(P).masks; base.spots = cloneP(P).spots;
+  cancelTweens(); const base = newP(); base.geo = JSON.parse(JSON.stringify(state.P.geo)); base.masks = cloneP(state.P).masks; base.spots = cloneP(state.P).spots;
   const t = sanitizeRecipe(Object.assign({}, d, { geo: undefined, masks: undefined }), base); t.geo = base.geo; t.masks = base.masks;
   const tgt = {}; for (const k of DEVELOP_KEYS) tgt[k] = t[k];
   return tweenTo(tgt, 420).then(() => { syncAll(); commit(label); });
@@ -4279,7 +3717,7 @@ function renderStrip() {
   }
   const add = el('button', 'th-add'); add.type = 'button'; add.append(icon('plus'), el('span', null, 'Open')); add.onclick = () => $('#file').click(); st.appendChild(add);
   const info = el('div', 'info'); const I = S.cur;
-  if (I) { const [ow, oh] = outSize(I, P.geo); info.append(el('b', null, I.name), el('span', 'num', (I.origW && I.origW > I.w ? Math.round(ow * I.origW / I.w) + ' × ' + Math.round(oh * I.origW / I.w) : ow + ' × ' + oh) + ' px  ·  ' + (I.kind === 'demo' ? 'rendered scene' : I.exif && I.exif.raw ? I.exif.raw + ' RAW, ' + (I.src && I.src.hdr ? 'developed in float' : 'developed to 8-bit') : I.src && I.src.hdr ? '16-bit source' : '8-bit source') + ', ' + (E.mode === 'gl16' ? 'float pipeline' : E.mode === 'gl8' ? '8-bit pipeline' : 'canvas mode'))); }
+  if (I) { const [ow, oh] = outSize(I, state.P.geo); info.append(el('b', null, I.name), el('span', 'num', (I.origW && I.origW > I.w ? Math.round(ow * I.origW / I.w) + ' × ' + Math.round(oh * I.origW / I.w) : ow + ' × ' + oh) + ' px  ·  ' + (I.kind === 'demo' ? 'rendered scene' : I.exif && I.exif.raw ? I.exif.raw + ' RAW, ' + (I.src && I.src.hdr ? 'developed in float' : 'developed to 8-bit') : I.src && I.src.hdr ? '16-bit source' : '8-bit source') + ', ' + (E.mode === 'gl16' ? 'float pipeline' : E.mode === 'gl8' ? '8-bit pipeline' : 'canvas mode'))); }
   if (I) { const xl = exifLine(I.exif); if (xl) info.appendChild(el('span', 'num', xl)); info.onclick = openInfo; info.style.cursor = 'pointer'; info.title = 'Photo info'; }
   st.appendChild(info);
 }
@@ -4323,7 +3761,7 @@ function tabTool(id) {
 function setRightTab(id) { rtab = id; layout(); tabTool(id); }
 function setMobileTab(id) {
   mtab = id; layout(); tabTool(id);
-  const b = $('#mtabs').querySelector('[data-tab="' + id + '"]'); if (b && b.scrollIntoView) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+  const b = $('#mtabs').querySelector('[data-tab="' + id + '"]'); if (b && b.scrollIntoView) b.scrollIntoView({ inline: 'center', block: 'nearest', behavior: state.reduceMotion ? 'auto' : 'smooth' });
 }
 const stripSec = el('section', 'sec'); stripSec.id = 'sec-strip';
 function layout() {
@@ -4439,7 +3877,7 @@ function dial(o) {
   const up = e => {
     if (!drag) return; const moved = drag.moved, v0 = drag.v0; if ((e.timeStamp || performance.now()) - drag.t > Math.max(160 + 2 * (S.frameMs || 0), 3 * (drag.gap || 0))) vel = 0; drag = null; w.classList.remove('fine'); // finger held still, then lifted: no coast (measured against how often this device delivered moves)
     if (!moved) { finish(false); return; }
-    if (Math.abs(vel) * 16 > cfg.tick * 0.6 && !reduceMotion) { // momentum
+    if (Math.abs(vel) * 16 > cfg.tick * 0.6 && !state.reduceMotion) { // momentum
       let last = performance.now();
       const step = ts => { const dt = Math.min(40, ts - last); last = ts; rv += vel * dt; vel *= Math.exp(-dt / 260);
         if (rv <= cfg.min || rv >= cfg.max) vel = 0; setV(rv);
@@ -4449,7 +3887,7 @@ function dial(o) {
   };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   function springTo(target, reset) { // a short ease-out with a little overshoot
-    stopAnim(); const a = cfg.get(), t0 = performance.now(), ms = reduceMotion ? 1 : 260; cfg.start && cfg.start(); S.dragging = true;
+    stopAnim(); const a = cfg.get(), t0 = performance.now(), ms = state.reduceMotion ? 1 : 260; cfg.start && cfg.start(); S.dragging = true;
     if (a === target) { finish(false); return; }
     const step = ts => { const t = clamp((ts - t0) / ms, 0, 1), k = 1 + 2.2 * Math.pow(t - 1, 3) + 1.2 * Math.pow(t - 1, 2); const v = t >= 1 ? target : a + (target - a) * k;
       cfg.set(clamp(q(v), cfg.min, cfg.max)); syncAll(); draw(); if (t < 1) anim = requestAnimationFrame(step); else { anim = 0; sfx('detent'); finish(reset ? (cfg.name || cfg.label) + ' reset' : undefined); } };
@@ -4468,105 +3906,105 @@ function dial(o) {
 function dialCfg(k, extra) {
   const r = rangeOf(k), span = k === 'exposure' ? 4 : r[0] < 0 ? 110 : (r[1] - r[0]) * 0.8;
   const tick = k === 'exposure' ? 0.1 : r[1] - r[0] > 150 ? 2 : 2, major = k === 'exposure' ? 1 : 10;
-  return Object.assign({ label: SNAME[k] || NAMES[k], name: NAMES[k], min: r[0], max: r[1], step: r[2], def: DEF[k], span, tick, major, detents: [DEF[k]], get: () => P[k], set: v => { P[k] = v; invalidate(stageFor(k)); } }, extra || {});
+  return Object.assign({ label: SNAME[k] || NAMES[k], name: NAMES[k], min: r[0], max: r[1], step: r[2], def: DEF[k], span, tick, major, detents: [DEF[k]], get: () => state.P[k], set: v => { state.P[k] = v; invalidate(stageFor(k)); } }, extra || {});
 }
 const SNAME = { exposure: 'Brightness', temp: 'Warmth', lookAmt: 'Intensity', vignette: 'Vignette', ca: 'Fringe', diffuse: 'Soft focus', tilt: 'Tilt-shift', motion: 'Motion', leak: 'Light leak' };
 
 // ---- looks in families ------------------------------------------------------------------------
 const FAMS = ['Classic', 'Warm', 'Cool', 'Faded', 'Cinematic', 'Night', 'Mono'];
 function stripLooks() { const out = [LOOKS[0]]; if (S.cur && S.cur.claudeLooks) out.push(...S.cur.claudeLooks); for (const L of LOOKS) if (L.fam === MY_FAM) out.push(L); for (const f of FAMS) for (const L of LOOKS) if (L.fam === f && !L.legacy && !L.mine) out.push(L); return out; }
-let SL = null;   // the strip's state
-function lookThumbDone(id) { if (!SL) return; const c = SL.cells.find(c => c.L.id === id); if (!c) return; const src = lookCanvas[id], x = c.cv.getContext('2d'); if (!src || !src.width) return;
+state.SL = null;   // the strip's state
+function lookThumbDone(id) { if (!state.SL) return; const c = state.SL.cells.find(c => c.L.id === id); if (!c) return; const src = lookCanvas[id], x = c.cv.getContext('2d'); if (!src || !src.width) return;
   const s = Math.min(src.width, src.height), sx = (src.width - s) / 2, sy = (src.height - s) / 2; x.drawImage(src, sx, sy, s, s, 0, 0, c.cv.width, c.cv.height); }
 const LOOK_AMT0 = 70;   // a new look lands at 70%: visible, not overpowering
 function buildLookPane(host) {
   const pane = el('div', 'spane'); pane.dataset.pane = 'looks';
   const strip = el('div', 'lstrip'), track = el('div', 'ltrack'), mark = el('div', 'lmark');
   track.appendChild(mark); strip.append(track); strip.setAttribute('aria-label', 'Looks: swipe or tap');
-  SL = { pos: 0, cells: [], looks: [], strip, track, mark, anim: 0, CW: 72, labs: [] };
+  state.SL = { pos: 0, cells: [], looks: [], strip, track, mark, anim: 0, CW: 72, labs: [] };
   buildCells();
-  const ib = intensityBar(); SL.amt = ib;
+  const ib = intensityBar(); state.SL.amt = ib;
   pane.append(strip, ib); host.appendChild(pane);
   // scrubbing: the strip follows the finger; the look under the ring blends live on the photo
   let drag = null;
   strip.addEventListener('pointerdown', e => {
     if (e.button > 0 || e.target.closest('.sref,.lfam')) return; e.preventDefault(); strip.setPointerCapture(e.pointerId); stopGlide(); endIntro(); hideInvite(true); nudgeDone();
-    drag = { x: e.clientX, x0: e.clientX, p0: SL.pos, t: e.timeStamp || performance.now(), v: 0, moved: false };
+    drag = { x: e.clientX, x0: e.clientX, p0: state.SL.pos, t: e.timeStamp || performance.now(), v: 0, moved: false };
     startScrub(); strip.classList.add('drag');
   });
   strip.addEventListener('pointermove', e => {
     if (!drag) return; const now = e.timeStamp || performance.now(), dx = e.clientX - drag.x, dt = clamp(now - drag.t, 1, 48);
-    drag.v = drag.v * 0.55 + (-dx / SL.CW / dt) * 0.45; drag.x = e.clientX; drag.t = now; if (Math.abs(e.clientX - drag.x0) > 4) drag.moved = true;
-    if (drag.moved) setPos(SL.pos - dx / SL.CW);
+    drag.v = drag.v * 0.55 + (-dx / state.SL.CW / dt) * 0.45; drag.x = e.clientX; drag.t = now; if (Math.abs(e.clientX - drag.x0) > 4) drag.moved = true;
+    if (drag.moved) setPos(state.SL.pos - dx / state.SL.CW);
   });
   const up = e => {
     if (!drag) return; const d = drag; drag = null; strip.classList.remove('drag');
     if (!d.moved) { const i = cellAt(e.clientX); if (i >= 0) glideTo(i, true); else { S.scrub = null; invalidate(1); } return; }
     if ((e.timeStamp || performance.now()) - d.t > 140) d.v = 0;
-    const target = clamp(Math.round(SL.pos + (reduceMotion ? 0 : d.v * 200)), 0, SL.looks.length - 1); glideTo(target, true, d.v * 1000);
+    const target = clamp(Math.round(state.SL.pos + (state.reduceMotion ? 0 : d.v * 200)), 0, state.SL.looks.length - 1); glideTo(target, true, d.v * 1000);
   };
   strip.addEventListener('pointerup', up); strip.addEventListener('pointercancel', up);
-  strip.addEventListener('wheel', e => { e.preventDefault(); stopGlide(); startScrub(); setPos(SL.pos + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / SL.CW * 0.6); clearTimeout(SL.wt); SL.wt = setTimeout(() => glideTo(Math.round(SL.pos), true), 160); }, { passive: false });
-  strip.tabIndex = 0; strip.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return; e.preventDefault(); e.stopPropagation(); startScrub(); glideTo(clamp(Math.round(SL.pos) + d, 0, SL.looks.length - 1), true); });
+  strip.addEventListener('wheel', e => { e.preventDefault(); stopGlide(); startScrub(); setPos(state.SL.pos + (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) / state.SL.CW * 0.6); clearTimeout(state.SL.wt); state.SL.wt = setTimeout(() => glideTo(Math.round(state.SL.pos), true), 160); }, { passive: false });
+  strip.tabIndex = 0; strip.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return; e.preventDefault(); e.stopPropagation(); startScrub(); glideTo(clamp(Math.round(state.SL.pos) + d, 0, state.SL.looks.length - 1), true); });
   syncers.push(syncStrip); wireVibeDrop(strip);
-  requestAnimationFrame(() => { SL.pos = Math.max(0, SL.looks.findIndex(L => L.id === P.look)); layoutStrip(); });
+  requestAnimationFrame(() => { state.SL.pos = Math.max(0, state.SL.looks.findIndex(L => L.id === state.P.look)); layoutStrip(); });
   return pane;
 }
 // (re)build the cells: Claude's looks for this photo first when there are any, then the families, then "From a photo"
 function buildCells() {
-  const looks = stripLooks(), CW = SL.CW, tr = SL.track;
-  SL.cells.forEach(c => c.el.remove()); SL.labs.forEach(l => l.remove()); if (SL.ref) SL.ref.remove();
-  SL.cells = []; SL.labs = []; SL.looks = looks;
+  const looks = stripLooks(), CW = state.SL.CW, tr = state.SL.track;
+  state.SL.cells.forEach(c => c.el.remove()); state.SL.labs.forEach(l => l.remove()); if (state.SL.ref) state.SL.ref.remove();
+  state.SL.cells = []; state.SL.labs = []; state.SL.looks = looks;
   looks.forEach((L, i) => { const c = el('div', 'lcell'), cv = el('canvas'); cv.width = 112; cv.height = 112; c.style.left = (i * CW) + 'px';
     if (L.mine) c.classList.add('mine');
-    c.append(cv, el('span', null, L.id === 'none' ? 'Original' : L.name)); tr.appendChild(c); SL.cells.push({ el: c, cv, L });
+    c.append(cv, el('span', null, L.id === 'none' ? 'Original' : L.name)); tr.appendChild(c); state.SL.cells.push({ el: c, cv, L });
     const fam = L.fam || '';
-    if (i > 0 && fam !== (looks[i - 1].fam || '')) { const lb = el('button', 'lfam', fam); lb.type = 'button'; lb.style.left = (i * CW) + 'px'; lb.title = fam; const pv = SL.labs[SL.labs.length - 1]; if (pv) pv.style.maxWidth = (i * CW - parseFloat(pv.style.left) - 6) + 'px'; lb.onclick = () => glideTo(i, true); tr.appendChild(lb); SL.labs.push(lb); c.classList.add('sep'); }
+    if (i > 0 && fam !== (looks[i - 1].fam || '')) { const lb = el('button', 'lfam', fam); lb.type = 'button'; lb.style.left = (i * CW) + 'px'; lb.title = fam; const pv = state.SL.labs[state.SL.labs.length - 1]; if (pv) pv.style.maxWidth = (i * CW - parseFloat(pv.style.left) - 6) + 'px'; lb.onclick = () => glideTo(i, true); tr.appendChild(lb); state.SL.labs.push(lb); c.classList.add('sep'); }
     if (lookCanvas[L.id] && lookCanvas[L.id].width) requestAnimationFrame(() => lookThumbDone(L.id)); });
   const rf = el('button', 'sref'); rf.type = 'button'; rf.id = 's-ref'; rf.style.left = (looks.length * CW + 6) + 'px'; rf.append(icon('plus'), el('span', null, 'Match a vibe')); rf.title = 'Make a look from any picture: a film still, a screenshot. You keep it.'; rf.onclick = () => openVibe();
-  tr.appendChild(rf); SL.ref = rf; SL.totalW = looks.length * CW + 6 + 70;
+  tr.appendChild(rf); state.SL.ref = rf; state.SL.totalW = looks.length * CW + 6 + 70;
   layoutStrip();
 }
-function cellAt(clientX) { const r = SL.strip.getBoundingClientRect(), x = clientX - r.left - SL.off; const i = Math.floor(x / SL.CW); return i >= 0 && i < SL.looks.length ? i : -1; }
-function stripOff(pos) { const W = SL.strip.clientWidth || 360, g = 12, CW = SL.CW; return clamp(W / 2 - CW / 2 - pos * CW, Math.min(g, W - g - SL.totalW), g); }
+function cellAt(clientX) { const r = state.SL.strip.getBoundingClientRect(), x = clientX - r.left - state.SL.off; const i = Math.floor(x / state.SL.CW); return i >= 0 && i < state.SL.looks.length ? i : -1; }
+function stripOff(pos) { const W = state.SL.strip.clientWidth || 360, g = 12, CW = state.SL.CW; return clamp(W / 2 - CW / 2 - pos * CW, Math.min(g, W - g - state.SL.totalW), g); }
 function layoutStrip() {
-  if (!SL) return; const CW = SL.CW, off = stripOff(SL.pos); SL.off = off;
-  SL.track.style.transform = 'translate3d(' + off.toFixed(1) + 'px,0,0)';
-  SL.mark.style.transform = 'translate3d(' + (SL.pos * CW + (CW - 62) / 2).toFixed(1) + 'px,' + (-3 * Math.max(0, 1 - Math.abs(SL.pos - Math.round(SL.pos)) * 2)).toFixed(2) + 'px,0)';
-  const near = clamp(Math.round(SL.pos), 0, SL.looks.length - 1);
-  SL.cells.forEach((c, i) => { const d = Math.abs(i - SL.pos), lift = 3 * Math.max(0, 1 - d); c.el.style.transform = lift > 0.01 ? 'translate3d(0,' + (-lift).toFixed(2) + 'px,0)' : ''; c.el.classList.toggle('cur', i === near); });
-  if (SL.amt) SL.amt.sync();
+  if (!state.SL) return; const CW = state.SL.CW, off = stripOff(state.SL.pos); state.SL.off = off;
+  state.SL.track.style.transform = 'translate3d(' + off.toFixed(1) + 'px,0,0)';
+  state.SL.mark.style.transform = 'translate3d(' + (state.SL.pos * CW + (CW - 62) / 2).toFixed(1) + 'px,' + (-3 * Math.max(0, 1 - Math.abs(state.SL.pos - Math.round(state.SL.pos)) * 2)).toFixed(2) + 'px,0)';
+  const near = clamp(Math.round(state.SL.pos), 0, state.SL.looks.length - 1);
+  state.SL.cells.forEach((c, i) => { const d = Math.abs(i - state.SL.pos), lift = 3 * Math.max(0, 1 - d); c.el.style.transform = lift > 0.01 ? 'translate3d(0,' + (-lift).toFixed(2) + 'px,0)' : ''; c.el.classList.toggle('cur', i === near); });
+  if (state.SL.amt) state.SL.amt.sync();
 }
-function syncStrip() { if (!SL || S.scrub || SL.anim) return; if (SL.forImg !== S.cur) { const had = SL.looks.some(L => L.mine), has = !!(S.cur && S.cur.claudeLooks); SL.forImg = S.cur; if (had || has) buildCells(); } const i = Math.max(0, SL.looks.findIndex(L => L.id === P.look)); if (Math.abs(SL.pos - i) > 1e-3) { SL.pos = i; layoutStrip(); } if (SL.amt) SL.amt.sync(); }
+function syncStrip() { if (!state.SL || S.scrub || state.SL.anim) return; if (state.SL.forImg !== S.cur) { const had = state.SL.looks.some(L => L.mine), has = !!(S.cur && S.cur.claudeLooks); state.SL.forImg = S.cur; if (had || has) buildCells(); } const i = Math.max(0, state.SL.looks.findIndex(L => L.id === state.P.look)); if (Math.abs(state.SL.pos - i) > 1e-3) { state.SL.pos = i; layoutStrip(); } if (state.SL.amt) state.SL.amt.sync(); }
 function startScrub() {
-  if (S.scrub) return; const amt = P.look === 'none' ? LOOK_AMT0 : P.lookAmt;
-  S.scrub = { a: P.look, b: P.look, t: 0, amt, from: P.look, ka: null, kb: null }; SL.lastCell = Math.round(SL.pos);
+  if (S.scrub) return; const amt = state.P.look === 'none' ? LOOK_AMT0 : state.P.lookAmt;
+  S.scrub = { a: state.P.look, b: state.P.look, t: 0, amt, from: state.P.look, ka: null, kb: null }; state.SL.lastCell = Math.round(state.SL.pos);
 }
 function setPos(p) {
-  const n = SL.looks.length; p = clamp(p, -0.35, n - 0.65); SL.pos = p; layoutStrip();
-  const pc = clamp(p, 0, n - 1), f = Math.floor(pc), fr = pc - f, a = SL.looks[f].id, b = SL.looks[Math.min(n - 1, f + 1)].id;
+  const n = state.SL.looks.length; p = clamp(p, -0.35, n - 0.65); state.SL.pos = p; layoutStrip();
+  const pc = clamp(p, 0, n - 1), f = Math.floor(pc), fr = pc - f, a = state.SL.looks[f].id, b = state.SL.looks[Math.min(n - 1, f + 1)].id;
   // detents: the blend rests on a whole look near each cell, and moves between them in the middle
   const t = fr < 0.18 ? 0 : fr > 0.82 ? 1 : (fr - 0.18) / 0.64, te = t * t * (3 - 2 * t);
   const sc = S.scrub; if (sc) { if (sc.a !== a || sc.b !== b) { sc.a = a; sc.b = b; invalidate(1); } sc.t = a === b ? 0 : te; }
-  const cell = Math.round(pc); if (cell !== SL.lastCell) { SL.lastCell = cell; sfx('tick', 1); }
-  const near = SL.looks[cell]; lookName(near.id === 'none' ? 'Original' : near.name, near.id === 'none' ? 'no look' : (near.fam || '') + (near.tag ? '  ·  ' + near.tag : ''));
+  const cell = Math.round(pc); if (cell !== state.SL.lastCell) { state.SL.lastCell = cell; sfx('tick', 1); }
+  const near = state.SL.looks[cell]; lookName(near.id === 'none' ? 'Original' : near.name, near.id === 'none' ? 'no look' : (near.fam || '') + (near.tag ? '  ·  ' + near.tag : ''));
   schedule();
 }
-function stopGlide() { if (SL && SL.anim) { cancelAnimationFrame(SL.anim); SL.anim = 0; } }
+function stopGlide() { if (state.SL && state.SL.anim) { cancelAnimationFrame(state.SL.anim); state.SL.anim = 0; } }
 // a critically damped spring (zeta 0.85, settles in about 300 ms), carrying the finger's speed in
 function glideTo(i, apply, v0) {
-  stopGlide(); startScrub(); let x = SL.pos, v = v0 || 0, last = performance.now();
+  stopGlide(); startScrub(); let x = state.SL.pos, v = v0 || 0, last = performance.now();
   const K = 246, C = 26.7;
-  if (reduceMotion) { setPos(i); if (apply) landLook(SL.looks[i]); return; }
+  if (state.reduceMotion) { setPos(i); if (apply) landLook(state.SL.looks[i]); return; }
   const step = ts => { let dt = Math.min(0.034, Math.max(0, (ts - last) / 1000)); last = ts;
     while (dt > 0) { const h = Math.min(dt, 0.008); const a = -K * (x - i) - C * v; v += a * h; x += v * h; dt -= h; }
     setPos(x);
-    if (Math.abs(x - i) > 0.003 || Math.abs(v) > 0.03) SL.anim = requestAnimationFrame(step); else { setPos(i); SL.anim = 0; sfx('snap', 0.8); if (apply) landLook(SL.looks[i]); else { S.scrub = null; invalidate(1); setTimeout(() => lookName(null), 700); } } };
-  SL.anim = requestAnimationFrame(step);
+    if (Math.abs(x - i) > 0.003 || Math.abs(v) > 0.03) state.SL.anim = requestAnimationFrame(step); else { setPos(i); state.SL.anim = 0; sfx('snap', 0.8); if (apply) landLook(state.SL.looks[i]); else { S.scrub = null; invalidate(1); setTimeout(() => lookName(null), 700); } } };
+  state.SL.anim = requestAnimationFrame(step);
 }
 function landLook(L) {
   const sc = S.scrub; S.scrub = null;
-  if (L.id !== P.look) { const wasNone = P.look === 'none'; P.look = L.id; if (L.id !== 'none' && (wasNone || !sc)) P.lookAmt = sc ? sc.amt : LOOK_AMT0; if (L.mine) P.lookAmt = 100; syncAll(); invalidate(1); commit(L.id === 'none' ? 'Look: original' : 'Look: ' + L.name); shimmer(); }
+  if (L.id !== state.P.look) { const wasNone = state.P.look === 'none'; state.P.look = L.id; if (L.id !== 'none' && (wasNone || !sc)) state.P.lookAmt = sc ? sc.amt : LOOK_AMT0; if (L.mine) state.P.lookAmt = 100; syncAll(); invalidate(1); commit(L.id === 'none' ? 'Look: original' : 'Look: ' + L.name); shimmer(); }
   else invalidate(1);
   setTimeout(() => lookName(null), 700);
 }
@@ -4575,23 +4013,23 @@ function intensityBar() {
   const w = el('div', 'ibar'), lb = el('span', null, 'Intensity'), tr = el('div', 'itr'), fill = el('i', 'ifill'), th = el('i', 'ithumb'), v = el('b', 'num');
   tr.append(fill, th); w.append(lb, tr, v); tr.setAttribute('role', 'slider'); tr.setAttribute('aria-label', 'Look intensity'); tr.tabIndex = 0;
   let drag = null, lastTap = 0;
-  const val = () => P.look === 'none' ? 0 : P.lookAmt;
-  w.sync = () => { const a = val(); fill.style.width = a + '%'; th.style.left = a + '%'; v.textContent = Math.round(a) + '%'; tr.setAttribute('aria-valuenow', Math.round(a)); w.classList.toggle('off', P.look === 'none' && !S.scrub); };
-  const setFrom = x => { const r = tr.getBoundingClientRect(); const a = Math.round(clamp((x - r.left) / r.width, 0, 1) * 100); if (a !== P.lookAmt) { P.lookAmt = a; invalidate(1); w.sync(); const m = Math.round(a / 10); if (m !== drag.m) { drag.m = m; sfx('tick', 0.7); } } };
-  tr.addEventListener('pointerdown', e => { if (P.look === 'none' || e.button > 0) return; e.preventDefault(); tr.setPointerCapture(e.pointerId); const now = performance.now();
-    if (now - lastTap < 300) { lastTap = 0; P.lookAmt = LOOK_AMT0; invalidate(1); w.sync(); commit('Look strength ' + LOOK_AMT0 + '%'); sfx('detent'); return; } lastTap = now;
-    drag = { a0: P.lookAmt, m: -1 }; S.dragging = true; setFrom(e.clientX); });
+  const val = () => state.P.look === 'none' ? 0 : state.P.lookAmt;
+  w.sync = () => { const a = val(); fill.style.width = a + '%'; th.style.left = a + '%'; v.textContent = Math.round(a) + '%'; tr.setAttribute('aria-valuenow', Math.round(a)); w.classList.toggle('off', state.P.look === 'none' && !S.scrub); };
+  const setFrom = x => { const r = tr.getBoundingClientRect(); const a = Math.round(clamp((x - r.left) / r.width, 0, 1) * 100); if (a !== state.P.lookAmt) { state.P.lookAmt = a; invalidate(1); w.sync(); const m = Math.round(a / 10); if (m !== drag.m) { drag.m = m; sfx('tick', 0.7); } } };
+  tr.addEventListener('pointerdown', e => { if (state.P.look === 'none' || e.button > 0) return; e.preventDefault(); tr.setPointerCapture(e.pointerId); const now = performance.now();
+    if (now - lastTap < 300) { lastTap = 0; state.P.lookAmt = LOOK_AMT0; invalidate(1); w.sync(); commit('Look strength ' + LOOK_AMT0 + '%'); sfx('detent'); return; } lastTap = now;
+    drag = { a0: state.P.lookAmt, m: -1 }; S.dragging = true; setFrom(e.clientX); });
   tr.addEventListener('pointermove', e => { if (drag) setFrom(e.clientX); });
-  const up = () => { if (!drag) return; const d = drag; drag = null; S.dragging = false; invalidate(0); if (P.lookAmt !== d.a0) commit('Look strength ' + Math.round(P.lookAmt) + '%'); };
+  const up = () => { if (!drag) return; const d = drag; drag = null; S.dragging = false; invalidate(0); if (state.P.lookAmt !== d.a0) commit('Look strength ' + Math.round(state.P.lookAmt) + '%'); };
   tr.addEventListener('pointerup', up); tr.addEventListener('pointercancel', up);
-  tr.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0; if (!d || P.look === 'none') return; e.preventDefault(); e.stopPropagation(); P.lookAmt = clamp(P.lookAmt + d * (e.shiftKey ? 10 : 2), 0, 100); invalidate(1); w.sync(); commit('Look strength ' + Math.round(P.lookAmt) + '%', 'k:amt'); });
+  tr.addEventListener('keydown', e => { const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0; if (!d || state.P.look === 'none') return; e.preventDefault(); e.stopPropagation(); state.P.lookAmt = clamp(state.P.lookAmt + d * (e.shiftKey ? 10 : 2), 0, 100); invalidate(1); w.sync(); commit('Look strength ' + Math.round(state.P.lookAmt) + '%', 'k:amt'); });
   syncers.push(w.sync); return w;
 }
 // the first time, the strip leans 24 px to show it moves
 function nudgeStrip() {
-  if (!SL || reduceMotion || store.get('nudged', false) || appEl.dataset.mode !== 'simple' || S.stool !== 'looks') return;
+  if (!state.SL || state.reduceMotion || store.get('nudged', false) || appEl.dataset.mode !== 'simple' || S.stool !== 'looks') return;
   store.set('nudged', true);
-  try { SL.track.animate([{ translate: '0 0' }, { translate: '-24px 0', offset: 0.5, easing: 'cubic-bezier(.3,1.4,.5,1)' }, { translate: '0 0' }], { duration: 840, delay: 500, easing: 'cubic-bezier(.3,1.4,.5,1)' }); } catch (e) {}
+  try { state.SL.track.animate([{ translate: '0 0' }, { translate: '-24px 0', offset: 0.5, easing: 'cubic-bezier(.3,1.4,.5,1)' }, { translate: '0 0' }], { duration: 840, delay: 500, easing: 'cubic-bezier(.3,1.4,.5,1)' }); } catch (e) {}
 }
 function nudgeDone() { store.set('nudged', true); }
 function lookName(name, sub) { const n = $('#lookname'); if (!name) { n.classList.remove('show'); return; } n.querySelector('b').textContent = name; n.querySelector('span').textContent = sub || ''; n.classList.add('show'); }
@@ -4612,7 +4050,7 @@ function buildSimple() {
   for (const t of ['light', 'color', 'fx']) PANES[t] = buildCtlPane(host, t);
   PANES.crop = buildCropPane(host); PANES.frame = buildFramePane(host);
   STOOLS.forEach(([id, name, ic]) => { const b = el('button', 'stool'); b.type = 'button'; b.dataset.st = id; b.append(icon(ic), el('span', null, name)); b.onclick = () => setSTool(id); bar.appendChild(b); });
-  syncers.push(() => bar.querySelectorAll('.stool').forEach(b => { b.classList.toggle('on', b.dataset.st === S.stool); const ks = STOOL_KEYS[b.dataset.st]; b.classList.toggle('mod', ks.some(k => k === 'look' ? P.look !== 'none' : JSON.stringify(P[k]) !== JSON.stringify(DEF[k]))); }));
+  syncers.push(() => bar.querySelectorAll('.stool').forEach(b => { b.classList.toggle('on', b.dataset.st === S.stool); const ks = STOOL_KEYS[b.dataset.st]; b.classList.toggle('mod', ks.some(k => k === 'look' ? state.P.look !== 'none' : JSON.stringify(state.P[k]) !== JSON.stringify(DEF[k]))); }));
   setSTool('looks', true);
 }
 function paneGhost(old) {
@@ -4626,9 +4064,9 @@ function paneGhost(old) {
 function setSTool(id, quiet) {
   const was = S.stool; S.stool = id;
   // the outgoing pane is hidden at once; a static copy of it fades out over 90 ms so nothing double-exposes
-  const old = was !== id && PANES[was]; if (old && !reduceMotion && old.parentNode) paneGhost(old);
+  const old = was !== id && PANES[was]; if (old && !state.reduceMotion && old.parentNode) paneGhost(old);
   for (const k in PANES) PANES[k].classList.toggle('off', k !== id);
-  if (was !== id && !reduceMotion && PANES[id]) [...PANES[id].children].filter(c => !c.hidden).forEach((c, i) => { try { c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 70 + i * 40, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); } catch (e) {} });   // old pane out in 90 ms, new rows rise in 200 ms, 40 ms apart
+  if (was !== id && !state.reduceMotion && PANES[id]) [...PANES[id].children].filter(c => !c.hidden).forEach((c, i) => { try { c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 70 + i * 40, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); } catch (e) {} });   // old pane out in 90 ms, new rows rise in 200 ms, 40 ms apart
   if (appEl.dataset.mode === 'simple') applySToolMode();
   if (!quiet) { endIntro(); hideInvite(true); }
   syncAll(); requestAnimationFrame(() => { layoutStrip(); PANES[id].querySelectorAll('.dialw').forEach(d => d.draw()); });
@@ -4646,7 +4084,7 @@ function applySToolMode() { // which on-photo tool each Simple tool arms
 function ctlChip(k, ic, onclick, label) {
   const c = el('button', 'cchip'); c.type = 'button'; c.dataset.k = k; const v = el('b');
   c.append(icon(ic), el('span', null, label || SNAME[k] || NAMES[k]), v); c.onclick = onclick;
-  c.sync = () => { if (!(k in DEF)) return; const d = P[k] !== DEF[k]; c.classList.toggle('mod', d); v.textContent = d ? fmtVal(k, P[k]) : ''; };
+  c.sync = () => { if (!(k in DEF)) return; const d = state.P[k] !== DEF[k]; c.classList.toggle('mod', d); v.textContent = d ? fmtVal(k, state.P[k]) : ''; };
   syncers.push(c.sync); return c;
 }
 function buildCtlPane(host, tool) {
@@ -4670,10 +4108,10 @@ function buildCtlPane(host, tool) {
   }
   if (tool === 'fx') {
     const lr = el('div', 'srow'); lr.dataset.for = 'leak';
-    for (let i = 0; i < 6; i++) { const b = el('button', 'lk'); b.type = 'button'; b.title = LEAK_NAMES[i]; b.setAttribute('aria-label', 'Leak: ' + LEAK_NAMES[i]); b.style.background = LEAK_SW[i]; b.onclick = () => { P.leakType = i; if (!P.leak) P.leak = 60; invalidate(2); syncAll(); commit('Leak: ' + LEAK_NAMES[i]); }; lr.appendChild(b); syncers.push(() => b.classList.toggle('on', P.leakType === i && P.leak > 0)); }
-    const rot = el('button', 'chip'); rot.type = 'button'; rot.append(icon('rotr'), el('span', null, 'Turn')); rot.onclick = () => { P.leakRot = (Math.round(P.leakRot / 45) * 45 + 90) % 360; invalidate(2); syncAll(); commit('Leak turned'); };
-    const bl = el('button', 'chip'); bl.type = 'button'; bl.onclick = () => { P.leakMode = (P.leakMode + 1) % 3; invalidate(2); syncAll(); commit('Leak blend ' + ['screen', 'add', 'soft light'][P.leakMode]); }; syncers.push(() => { bl.textContent = ['Screen', 'Add', 'Soft light'][P.leakMode]; });
-    const sd = el('button', 'chip'); sd.type = 'button'; sd.append(icon('dice'), el('span', null, 'Vary')); sd.title = 'Another variation of the leak and dust'; sd.onclick = () => { P.fxSeed = (P.fxSeed * 7 + 131) % 997; invalidate(2); syncAll(); commit('Effects varied'); };
+    for (let i = 0; i < 6; i++) { const b = el('button', 'lk'); b.type = 'button'; b.title = LEAK_NAMES[i]; b.setAttribute('aria-label', 'Leak: ' + LEAK_NAMES[i]); b.style.background = LEAK_SW[i]; b.onclick = () => { state.P.leakType = i; if (!state.P.leak) state.P.leak = 60; invalidate(2); syncAll(); commit('Leak: ' + LEAK_NAMES[i]); }; lr.appendChild(b); syncers.push(() => b.classList.toggle('on', state.P.leakType === i && state.P.leak > 0)); }
+    const rot = el('button', 'chip'); rot.type = 'button'; rot.append(icon('rotr'), el('span', null, 'Turn')); rot.onclick = () => { state.P.leakRot = (Math.round(state.P.leakRot / 45) * 45 + 90) % 360; invalidate(2); syncAll(); commit('Leak turned'); };
+    const bl = el('button', 'chip'); bl.type = 'button'; bl.onclick = () => { state.P.leakMode = (state.P.leakMode + 1) % 3; invalidate(2); syncAll(); commit('Leak blend ' + ['screen', 'add', 'soft light'][state.P.leakMode]); }; syncers.push(() => { bl.textContent = ['Screen', 'Add', 'Soft light'][state.P.leakMode]; });
+    const sd = el('button', 'chip'); sd.type = 'button'; sd.append(icon('dice'), el('span', null, 'Vary')); sd.title = 'Another variation of the leak and dust'; sd.onclick = () => { state.P.fxSeed = (state.P.fxSeed * 7 + 131) % 997; invalidate(2); syncAll(); commit('Effects varied'); };
     lr.append(rot, bl, sd); extra.appendChild(lr);
     const br = el('div', 'srow'); br.dataset.for = 'blur';
     const bseg = seg([['tilt', 'Tilt-shift'], ['motion', 'Motion'], ['bg', 'Background']], () => S.sctl.fx === 'motion' ? 'motion' : S.sctl.fx === 'tilt' ? 'tilt' : 'bg', v => { if (v === 'bg') { blurBackground(); } else pick(v); });
@@ -4696,16 +4134,16 @@ function buildCropPane(host) {
   const pane = el('div', 'spane'); pane.dataset.pane = 'crop';
   const ar = el('div', 'srow');
   for (const [id, name] of [['orig', 'Original'], ['free', 'Free'], ['1:1', '1:1'], ['4:5', '4:5'], ['9:16', '9:16'], ['3:2', '3:2'], ['16:9', '16:9']]) {
-    const c = el('button', 'chip', name); c.type = 'button'; c.onclick = () => { P.geo.aspect = id; S.cropManual = false; if (id !== 'free') P.geo.crop = fitCrop(S.cur, P.geo, maxCrop(S.cur, P.geo)); syncAll(); invalidate(0); commit('Aspect ' + name); };
-    syncers.push(() => c.classList.toggle('on', P.geo.aspect === id)); ar.appendChild(c); }
+    const c = el('button', 'chip', name); c.type = 'button'; c.onclick = () => { state.P.geo.aspect = id; S.cropManual = false; if (id !== 'free') state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo)); syncAll(); invalidate(0); commit('Aspect ' + name); };
+    syncers.push(() => c.classList.toggle('on', state.P.geo.aspect === id)); ar.appendChild(c); }
   let base = null;
-  const st = dial({ label: 'Straighten', name: 'Straighten', min: -45, max: 45, step: 0.1, def: 0, span: 24, tick: 0.5, major: 5, detents: [0], get: () => P.geo.angle, start: () => { base = S.cropManual ? P.geo.crop.slice() : null; }, set: v => { P.geo.angle = v; refitCrop(base); invalidate(0); }, fmt: v => (v > 0 ? '+' : '') + v.toFixed(1) + '°' });
+  const st = dial({ label: 'Straighten', name: 'Straighten', min: -45, max: 45, step: 0.1, def: 0, span: 24, tick: 0.5, major: 5, detents: [0], get: () => state.P.geo.angle, start: () => { base = S.cropManual ? state.P.geo.crop.slice() : null; }, set: v => { state.P.geo.angle = v; refitCrop(base); invalidate(0); }, fmt: v => (v > 0 ? '+' : '') + v.toFixed(1) + '°' });
   const act = el('div', 'srow'); act.style.justifyContent = 'center';
   const b = (ic, label, fn) => { const x = el('button', 'chip'); x.type = 'button'; x.append(icon(ic), el('span', null, label)); x.onclick = fn; act.appendChild(x); };
-  b('rotl', 'Rotate', () => { const g = P.geo; g.rot = (g.rot + 3) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit('Rotate left'); });
-  b('fliph', 'Flip', () => { const g = P.geo; g.flipH = !g.flipH; g.crop[0] = 1 - g.crop[0] - g.crop[2]; g.angle = -g.angle; g.perspH = -g.perspH; syncAll(); invalidate(0); commit('Flip horizontal'); });
+  b('rotl', 'Rotate', () => { const g = state.P.geo; g.rot = (g.rot + 3) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit('Rotate left'); });
+  b('fliph', 'Flip', () => { const g = state.P.geo; g.flipH = !g.flipH; g.crop[0] = 1 - g.crop[0] - g.crop[2]; g.angle = -g.angle; g.perspH = -g.perspH; syncAll(); invalidate(0); commit('Flip horizontal'); });
   b('fit', 'Auto level', autoLevel);
-  b('reset', 'Reset', () => { P.geo = JSON.parse(JSON.stringify(DEF.geo)); S.cropManual = false; syncAll(); invalidate(0); commit('Geometry reset'); });
+  b('reset', 'Reset', () => { state.P.geo = JSON.parse(JSON.stringify(DEF.geo)); S.cropManual = false; syncAll(); invalidate(0); commit('Geometry reset'); });
   pane.append(ar, st, act); host.appendChild(pane); return pane;
 }
 
@@ -4751,7 +4189,7 @@ function heroStart(hero, hcap, hstrip) {
     const id = looks[frames.length], p = Object.assign(cloneP(img.P || newP()), { look: id, lookAmt: 70 });
     // sharp on the screen it is shown on: the hero is filled edge to edge (cover), at the device's pixel density, up to 3000 px
     const [ow, oh] = outSize(img, p.geo), hw = hero.clientWidth || 390, hh = hero.clientHeight || 300, dpr = Math.min(devicePixelRatio || 1, 3);
-    const sc = Math.min(1, 3000 / Math.max(ow, oh), Math.max(hw / ow, hh / oh) * dpr * 1.05, EXPORT_TILE / Math.max(ow, oh));   // one GPU pass: up to the export tile size (1536)
+    const sc = Math.min(1, 3000 / Math.max(ow, oh), Math.max(hw / ow, hh / oh) * dpr * 1.05, state.EXPORT_TILE / Math.max(ow, oh));   // one GPU pass: up to the export tile size (1536)
     let cv = null; try { cv = renderTiledSync(img, p, Math.round(ow * sc), Math.round(oh * sc)); } catch (e) { cv = null; }
     if (!cv) return false;
     cv.className = 'ihf'; hero.insertBefore(cv, hcap); frames.push([cv, lookById(id).name]);
@@ -4764,7 +4202,7 @@ function heroStart(hero, hcap, hstrip) {
     if (!hero.isConnected || $('#invite').hidden) return;
     const img = S.imgs.find(i => i.key === HERO_KEY) || (S.cur && (S.cur.kind === 'sample' || S.cur.kind === 'demo') ? S.cur : S.imgs.find(i => i.kind === 'sample' || i.kind === 'demo'));
     if (!GL || !img || !img.src) { if (++tries < 40) heroStart.t = setTimeout(step, 250); return; }
-    const looks = HERO_LOOKS[img.key] || ['saturday', 'nordlys', 'goldenhr', 'tealhour', 'noir'], n = reduceMotion ? 1 : looks.length;
+    const looks = HERO_LOOKS[img.key] || ['saturday', 'nordlys', 'goldenhr', 'tealhour', 'noir'], n = state.reduceMotion ? 1 : looks.length;
     if (!frames.length) { make(img, looks); heroStart.t = setTimeout(step, 400); return; }
     if (!tiled) { tiled = true; idle(() => { if (hero.isConnected) inviteTiles(); }); heroStart.t = setTimeout(step, 1600); return; }
     if (frames.length < 2 && n > 1) { idle(() => { if (hero.isConnected && frames.length < 2) make(img, looks); }); heroStart.t = setTimeout(step, 900); return; }
@@ -4877,19 +4315,19 @@ function paintText(x, o, P, hitOut) {
   });
 }
 // ---- on screen -------------------------------------------------------------------------------
-let textHits = [];
+state.textHits = [];
 function frameOnScreen() { // the outer paper rect on screen, or null
-  if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(), L = frameLayout(ow, oh, P.frame); if (!L) return null;
+  if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(), L = frameLayout(ow, oh, state.P.frame); if (!L) return null;
   const r = viewRect(), z = r[2] / ow; return { L, o: [r[0] - L.x * z, r[1] - L.y * z, L.W * z, L.H * z], ph: r, k: z };
 }
 function drawFrameOverlay(x) {
-  textHits = []; if (!S.cur || cropMode()) return;
+  state.textHits = []; if (!S.cur || cropMode()) return;
   const f = frameOnScreen();
-  if (f) { paintFrame(x, f.o, f.ph, P.frame, f.L, f.k, { frameNo: S.imgs.indexOf(S.cur) + 11 }, true); }
+  if (f) { paintFrame(x, f.o, f.ph, state.P.frame, f.L, f.k, { frameNo: S.imgs.indexOf(S.cur) + 11 }, true); }
   const o = f ? f.o : viewRect();
-  if (P.frame.date) paintDate(x, viewRect(), P.frame, S.cur);
-  if (P.text.length) { paintText(x, o, P, textHits);
-    if (S.tool === 'frame' && S.textSel >= 0) { const h = textHits.find(t => t.i === S.textSel); if (h) { x.save(); x.setLineDash([4, 3]); x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 1; x.strokeRect(h.r[0] + .5, h.r[1] + .5, h.r[2], h.r[3]); x.restore(); } } }
+  if (state.P.frame.date) paintDate(x, viewRect(), state.P.frame, S.cur);
+  if (state.P.text.length) { paintText(x, o, state.P, state.textHits);
+    if (S.tool === 'frame' && S.textSel >= 0) { const h = state.textHits.find(t => t.i === S.textSel); if (h) { x.save(); x.setLineDash([4, 3]); x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 1; x.strokeRect(h.r[0] + .5, h.r[1] + .5, h.r[2], h.r[3]); x.restore(); } } }
 }
 // ---- export: wrap a rendered photo canvas in its frame and text ---------------------------------------
 async function composeFrame(photo, P, img) {
@@ -4927,38 +4365,38 @@ function buildFramePane(host) {
   for (const T of TPL) { const b = el('button', 'ftile tpl'); b.type = 'button'; b.dataset.tpl = T.id; b.setAttribute('aria-label', 'Template: ' + T.name); b.append(templateTile(T), el('span', null, T.name)); b.onclick = () => { applyTemplate(T); S.fsub = 'style'; syncFrameSub(); }; sr.appendChild(b); }
   sr.appendChild(el('i', 'fsep'));
   for (const [id, name] of FRAME_STYLES) { const b = el('button', 'ftile'); b.type = 'button'; b.title = name; b.setAttribute('aria-label', 'Frame: ' + name); const cv = frameTile(id); b.append(cv, el('span', null, name));
-    b.onclick = () => { P.frame.style = id; if (id !== 'none' && P.frame.size < 2 && id !== 'film') P.frame.size = 5; syncAll(); invalidate(2); commit('Frame: ' + name); S.fsub = id === 'color' ? 'color' : 'style'; syncFrameSub(); }; sr.appendChild(b); syncers.push(() => b.classList.toggle('on', P.frame.style === id && !P.text.length)); }
+    b.onclick = () => { state.P.frame.style = id; if (id !== 'none' && state.P.frame.size < 2 && id !== 'film') state.P.frame.size = 5; syncAll(); invalidate(2); commit('Frame: ' + name); S.fsub = id === 'color' ? 'color' : 'style'; syncFrameSub(); }; sr.appendChild(b); syncers.push(() => b.classList.toggle('on', state.P.frame.style === id && !state.P.text.length)); }
   const fr = el('div', 'srow');
-  for (const [id, name] of FRAME_ASPECTS) { const c = el('button', 'chip', name); c.type = 'button'; c.onclick = () => { P.frame.aspect = id; syncAll(); invalidate(2); commit('Format ' + name); }; syncers.push(() => c.classList.toggle('on', P.frame.aspect === id)); fr.appendChild(c); }
-  const dt = el('button', 'chip'); dt.type = 'button'; dt.append(icon('date'), el('span', null, 'Date')); dt.onclick = () => { P.frame.date = !P.frame.date; syncAll(); schedule(); commit(P.frame.date ? 'Date stamp on' : 'Date stamp off'); }; syncers.push(() => dt.classList.toggle('on', P.frame.date)); fr.appendChild(dt);
-  const tx = el('button', 'chip'); tx.type = 'button'; tx.append(icon('text'), el('span', null, 'Text')); tx.onclick = () => { if (!P.text.length) addText(); else { S.textSel = Math.max(0, S.textSel); } S.fsub = 'text'; syncFrameSub(); syncAll(); schedule(); }; syncers.push(() => tx.classList.toggle('on', S.fsub === 'text')); fr.appendChild(tx);
-  const sz = dial({ label: 'Border', name: 'Border', min: 0, max: 30, step: 0.5, def: 5, span: 24, tick: 0.5, major: 5, detents: [5], get: () => P.frame.size, set: v => { P.frame.size = v; schedule(); }, fmt: v => v.toFixed(1) + '%' });
+  for (const [id, name] of FRAME_ASPECTS) { const c = el('button', 'chip', name); c.type = 'button'; c.onclick = () => { state.P.frame.aspect = id; syncAll(); invalidate(2); commit('Format ' + name); }; syncers.push(() => c.classList.toggle('on', state.P.frame.aspect === id)); fr.appendChild(c); }
+  const dt = el('button', 'chip'); dt.type = 'button'; dt.append(icon('date'), el('span', null, 'Date')); dt.onclick = () => { state.P.frame.date = !state.P.frame.date; syncAll(); schedule(); commit(state.P.frame.date ? 'Date stamp on' : 'Date stamp off'); }; syncers.push(() => dt.classList.toggle('on', state.P.frame.date)); fr.appendChild(dt);
+  const tx = el('button', 'chip'); tx.type = 'button'; tx.append(icon('text'), el('span', null, 'Text')); tx.onclick = () => { if (!state.P.text.length) addText(); else { S.textSel = Math.max(0, S.textSel); } S.fsub = 'text'; syncFrameSub(); syncAll(); schedule(); }; syncers.push(() => tx.classList.toggle('on', S.fsub === 'text')); fr.appendChild(tx);
+  const sz = dial({ label: 'Border', name: 'Border', min: 0, max: 30, step: 0.5, def: 5, span: 24, tick: 0.5, major: 5, detents: [5], get: () => state.P.frame.size, set: v => { state.P.frame.size = v; schedule(); }, fmt: v => v.toFixed(1) + '%' });
   const cr = el('div', 'srow'); cr.style.justifyContent = 'center';
-  FRAME_COLORS.forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', 'Frame colour ' + c); b.onclick = () => { P.frame.color = c; if (P.frame.style !== 'color') P.frame.style = 'color'; syncAll(); schedule(); commit('Frame colour'); }; syncers.push(() => b.classList.toggle('on', P.frame.style === 'color' && P.frame.color === c)); cr.appendChild(b); });
+  FRAME_COLORS.forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', 'Frame colour ' + c); b.onclick = () => { state.P.frame.color = c; if (state.P.frame.style !== 'color') state.P.frame.style = 'color'; syncAll(); schedule(); commit('Frame colour'); }; syncers.push(() => b.classList.toggle('on', state.P.frame.style === 'color' && state.P.frame.color === c)); cr.appendChild(b); });
   // text editor row
   const te = el('div'); const r1 = el('div', 'srow'), inp = el('input', 'tin'); inp.type = 'text'; inp.maxLength = 80; inp.placeholder = 'Your words'; inp.id = 'text-in';
-  inp.addEventListener('input', () => { const t = P.text[S.textSel]; if (t) { t.t = inp.value; schedule(); } }); inp.addEventListener('change', () => commit('Text edited')); inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); });
+  inp.addEventListener('input', () => { const t = state.P.text[S.textSel]; if (t) { t.t = inp.value; schedule(); } }); inp.addEventListener('change', () => commit('Text edited')); inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); });
   const add = el('button', 'chip'); add.type = 'button'; add.appendChild(icon('plus')); add.title = 'Another line of text'; add.setAttribute('aria-label', 'Add text'); add.onclick = () => { addText(); syncFrameSub(); };
-  const del = el('button', 'chip'); del.type = 'button'; del.appendChild(icon('trash')); del.setAttribute('aria-label', 'Delete text'); del.onclick = () => { if (S.textSel >= 0) { P.text.splice(S.textSel, 1); S.textSel = P.text.length - 1; if (S.textSel < 0) S.fsub = 'style'; syncFrameSub(); schedule(); commit('Text removed'); } };
+  const del = el('button', 'chip'); del.type = 'button'; del.appendChild(icon('trash')); del.setAttribute('aria-label', 'Delete text'); del.onclick = () => { if (S.textSel >= 0) { state.P.text.splice(S.textSel, 1); S.textSel = state.P.text.length - 1; if (S.textSel < 0) S.fsub = 'style'; syncFrameSub(); schedule(); commit('Text removed'); } };
   r1.append(inp, add, del);
   const r2 = el('div', 'srow');
-  TEXT_FONTS.forEach(([id, name, css]) => { const b = el('button', 'chip', name); b.type = 'button'; b.style.font = css.replace('{s}', '13').replace(/^italic /, 'italic '); b.onclick = () => { const t = P.text[S.textSel]; if (t) { t.font = id; schedule(); syncAll(); commit('Typeface ' + name); } }; syncers.push(() => b.classList.toggle('on', !!P.text[S.textSel] && P.text[S.textSel].font === id)); r2.appendChild(b); });
-  ['#ffffff', '#111111', '#f1e4c8', '#ff8a3a'].forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.cssText = 'width:24px;height:24px;background:' + c; b.setAttribute('aria-label', 'Text colour ' + c); b.onclick = () => { const t = P.text[S.textSel]; if (t) { t.color = c; schedule(); syncAll(); commit('Text colour'); } }; syncers.push(() => b.classList.toggle('on', !!P.text[S.textSel] && P.text[S.textSel].color === c)); r2.appendChild(b); });
+  TEXT_FONTS.forEach(([id, name, css]) => { const b = el('button', 'chip', name); b.type = 'button'; b.style.font = css.replace('{s}', '13').replace(/^italic /, 'italic '); b.onclick = () => { const t = state.P.text[S.textSel]; if (t) { t.font = id; schedule(); syncAll(); commit('Typeface ' + name); } }; syncers.push(() => b.classList.toggle('on', !!state.P.text[S.textSel] && state.P.text[S.textSel].font === id)); r2.appendChild(b); });
+  ['#ffffff', '#111111', '#f1e4c8', '#ff8a3a'].forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.cssText = 'width:24px;height:24px;background:' + c; b.setAttribute('aria-label', 'Text colour ' + c); b.onclick = () => { const t = state.P.text[S.textSel]; if (t) { t.color = c; schedule(); syncAll(); commit('Text colour'); } }; syncers.push(() => b.classList.toggle('on', !!state.P.text[S.textSel] && state.P.text[S.textSel].color === c)); r2.appendChild(b); });
   te.append(r1, r2);
-  const tsz = dial({ label: 'Text size', min: 2, max: 30, step: 0.5, def: 7, span: 20, tick: 0.5, major: 5, detents: [7], get: () => P.text[S.textSel] ? P.text[S.textSel].size : 7, set: v => { const t = P.text[S.textSel]; if (t) { t.size = v; schedule(); } }, fmt: v => v.toFixed(1) });
+  const tsz = dial({ label: 'Text size', min: 2, max: 30, step: 0.5, def: 7, span: 20, tick: 0.5, major: 5, detents: [7], get: () => state.P.text[S.textSel] ? state.P.text[S.textSel].size : 7, set: v => { const t = state.P.text[S.textSel]; if (t) { t.size = v; schedule(); } }, fmt: v => v.toFixed(1) });
   function syncFrameSub() {
-    const txt = S.fsub === 'text' && P.text.length; te.hidden = !txt; sr.hidden = !!txt; tsz.hidden = !txt;
-    cr.hidden = txt || P.frame.style !== 'color'; sz.hidden = txt || P.frame.style === 'none' || P.frame.style === 'color' && false;
-    if (txt) { const t = P.text[S.textSel]; if (t && document.activeElement !== inp) inp.value = t.t; requestAnimationFrame(() => tsz.draw()); } else requestAnimationFrame(() => sz.draw());
+    const txt = S.fsub === 'text' && state.P.text.length; te.hidden = !txt; sr.hidden = !!txt; tsz.hidden = !txt;
+    cr.hidden = txt || state.P.frame.style !== 'color'; sz.hidden = txt || state.P.frame.style === 'none' || state.P.frame.style === 'color' && false;
+    if (txt) { const t = state.P.text[S.textSel]; if (t && document.activeElement !== inp) inp.value = t.t; requestAnimationFrame(() => tsz.draw()); } else requestAnimationFrame(() => sz.draw());
   }
   S.syncFrameSub = syncFrameSub; syncers.push(syncFrameSub);
   pane.append(sr, te, fr, cr, sz, tsz); host.appendChild(pane); syncFrameSub(); return pane;
 }
 function addText(t) {
-  if (P.text.length >= 4) { toast('Four text layers is the limit'); return; }
-  const y = P.frame.style === 'instant' ? 0.92 : [0.86, 0.14, 0.5][P.text.length];
-  P.text.push(Object.assign({ t: t || (S.cur && S.cur.kind === 'demo' ? S.cur.name : 'Your words'), font: P.frame.style === 'instant' ? 'hand' : 'serif', size: 7, x: 0.5, y, color: P.frame.style === 'instant' || P.frame.style === 'white' ? '#1c1c1c' : '#ffffff', align: 'center' }));
-  S.textSel = P.text.length - 1; S.fsub = 'text'; syncAll(); schedule(); commit('Text added');
+  if (state.P.text.length >= 4) { toast('Four text layers is the limit'); return; }
+  const y = state.P.frame.style === 'instant' ? 0.92 : [0.86, 0.14, 0.5][state.P.text.length];
+  state.P.text.push(Object.assign({ t: t || (S.cur && S.cur.kind === 'demo' ? S.cur.name : 'Your words'), font: state.P.frame.style === 'instant' ? 'hand' : 'serif', size: 7, x: 0.5, y, color: state.P.frame.style === 'instant' || state.P.frame.style === 'white' ? '#1c1c1c' : '#ffffff', align: 'center' }));
+  S.textSel = state.P.text.length - 1; S.fsub = 'text'; syncAll(); schedule(); commit('Text added');
   setTimeout(() => { const i = $('#text-in'); if (i && !coarse) { i.focus(); i.select(); } }, 60);
 }
 // ---- designed templates: a frame and its type, set together --------------------------------------------
@@ -4975,10 +4413,10 @@ const TPL = [
   { id: 'story', name: 'Story card', frame: { style: 'color', color: '#e9dcc6', size: 5, aspect: '9:16' }, text: [{ t: 'a little update', font: 'serif', size: 6.5, y: 0.1, color: '#2a2420' }, { t: '@yourname', font: 'sans', size: 2.8, y: 0.93, color: '#2a2420', ls: 0.14 }] }
 ];
 function applyTemplate(T) {
-  P.frame = Object.assign(JSON.parse(JSON.stringify(DEF.frame)), T.frame);
-  P.text = T.text.map(t => Object.assign({ x: 0.5, align: 'center', ls: 0, up: false }, t));
-  if (T.geo && S.cur) { P.geo.aspect = T.geo; S.cropManual = false; P.geo.crop = fitCrop(S.cur, P.geo, maxCrop(S.cur, P.geo)); invalidate(0); }
-  S.textSel = P.text.length ? 0 : -1; syncAll(); invalidate(2); commit('Template: ' + T.name); shimmer();
+  state.P.frame = Object.assign(JSON.parse(JSON.stringify(DEF.frame)), T.frame);
+  state.P.text = T.text.map(t => Object.assign({ x: 0.5, align: 'center', ls: 0, up: false }, t));
+  if (T.geo && S.cur) { state.P.geo.aspect = T.geo; S.cropManual = false; state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo)); invalidate(0); }
+  S.textSel = state.P.text.length ? 0 : -1; syncAll(); invalidate(2); commit('Template: ' + T.name); shimmer();
 }
 function refreshTemplateTiles() { // the template tiles show the photo you are on
   document.querySelectorAll('canvas[data-tpl]').forEach(c => { const T = TPL.find(t => t.id === c.dataset.tpl); if (T) c.replaceWith(templateTile(T)); });
@@ -5003,28 +4441,28 @@ function templateTile(T) { // a small drawing of the template, with lines for it
 }
 // ---- the same frame and text controls as a Pro panel section ------------------------------------------------
 function buildFrameSection() {
-  const b = section('frame', 'Frame and text', { home: 'r:frame', short: 'Frame', keys: ['frame', 'text'], reset: () => { P.frame = JSON.parse(JSON.stringify(DEF.frame)); P.text = []; S.textSel = -1; syncAll(); invalidate(2); commit('Frame reset'); } });
+  const b = section('frame', 'Frame and text', { home: 'r:frame', short: 'Frame', keys: ['frame', 'text'], reset: () => { state.P.frame = JSON.parse(JSON.stringify(DEF.frame)); state.P.text = []; S.textSel = -1; syncAll(); invalidate(2); commit('Frame reset'); } });
   const row = (label, c) => { const r = el('div', 'frow sm'); r.append(el('span', null, label), c); b.appendChild(r); return r; };
   { const tr = el('div', 'srow pro ftiles'); for (const T of TPL) { const bt = el('button', 'ftile tpl'); bt.type = 'button'; bt.append(templateTile(T), el('span', null, T.name)); bt.onclick = () => applyTemplate(T); tr.appendChild(bt); } b.appendChild(sub('Templates')); b.appendChild(tr); }
-  row('Border', seg(FRAME_STYLES.map(([id, n]) => [id, n]), () => P.frame.style, v => { P.frame.style = v; if (v !== 'none' && P.frame.size < 2 && v !== 'film') P.frame.size = 5; syncAll(); invalidate(2); commit('Frame: ' + v); })).classList.add('wrap');
-  row('Format', seg(FRAME_ASPECTS.map(([id, n]) => [id, n]), () => P.frame.aspect, v => { P.frame.aspect = v; syncAll(); invalidate(2); commit('Format ' + v); }));
-  b.appendChild(slider({ id: 'frame-size', label: 'Width', min: 0, max: 30, step: 0.5, dec: 1, def: 5, get: () => P.frame.size, set: v => { P.frame.size = v; schedule(); } }));
-  const cr = el('div', 'srow pro'); FRAME_COLORS.forEach(c => { const x = el('button', 'sw'); x.type = 'button'; x.style.background = c; x.setAttribute('aria-label', 'Frame colour ' + c); x.onclick = () => { P.frame.color = c; if (P.frame.style !== 'color') P.frame.style = 'color'; syncAll(); schedule(); commit('Frame colour'); }; syncers.push(() => x.classList.toggle('on', P.frame.style === 'color' && P.frame.color === c)); cr.appendChild(x); }); row('Colour', cr);
-  row('Date stamp', seg([[false, 'Off'], [true, 'On']], () => P.frame.date, v => { P.frame.date = v; schedule(); commit(v ? 'Date stamp on' : 'Date stamp off'); }));
+  row('Border', seg(FRAME_STYLES.map(([id, n]) => [id, n]), () => state.P.frame.style, v => { state.P.frame.style = v; if (v !== 'none' && state.P.frame.size < 2 && v !== 'film') state.P.frame.size = 5; syncAll(); invalidate(2); commit('Frame: ' + v); })).classList.add('wrap');
+  row('Format', seg(FRAME_ASPECTS.map(([id, n]) => [id, n]), () => state.P.frame.aspect, v => { state.P.frame.aspect = v; syncAll(); invalidate(2); commit('Format ' + v); }));
+  b.appendChild(slider({ id: 'frame-size', label: 'Width', min: 0, max: 30, step: 0.5, dec: 1, def: 5, get: () => state.P.frame.size, set: v => { state.P.frame.size = v; schedule(); } }));
+  const cr = el('div', 'srow pro'); FRAME_COLORS.forEach(c => { const x = el('button', 'sw'); x.type = 'button'; x.style.background = c; x.setAttribute('aria-label', 'Frame colour ' + c); x.onclick = () => { state.P.frame.color = c; if (state.P.frame.style !== 'color') state.P.frame.style = 'color'; syncAll(); schedule(); commit('Frame colour'); }; syncers.push(() => x.classList.toggle('on', state.P.frame.style === 'color' && state.P.frame.color === c)); cr.appendChild(x); }); row('Colour', cr);
+  row('Date stamp', seg([[false, 'Off'], [true, 'On']], () => state.P.frame.date, v => { state.P.frame.date = v; schedule(); commit(v ? 'Date stamp on' : 'Date stamp off'); }));
   const list = el('div', 'tlist'); b.appendChild(list);
   const add = el('button', 'chip'); add.type = 'button'; add.id = 'pro-add-text'; add.append(icon('text'), el('span', null, 'Add text')); add.onclick = () => { addText(); renderList(); };
   const ar = el('div', 'frow sm'); ar.append(el('span'), add); b.appendChild(ar);
   b.appendChild(el('p', 'note', 'Drag text on the photo to place it. Frames and text are part of the recipe and of every export.'));
   function renderList() {
     list.textContent = '';
-    P.text.forEach((t, i) => {
+    state.P.text.forEach((t, i) => {
       const r = el('div', 'trow' + (i === S.textSel ? ' on' : '')), inp = el('input', 'tin'); inp.value = t.t; inp.maxLength = 80; inp.setAttribute('aria-label', 'Text ' + (i + 1));
       inp.onfocus = () => { S.textSel = i; schedule(); list.querySelectorAll('.trow').forEach((q, j) => q.classList.toggle('on', j === i)); };
       inp.oninput = () => { t.t = inp.value; schedule(); }; inp.onchange = () => commit('Text edited'); inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') inp.blur(); };
       const f = el('select', 'lsel-s'); TEXT_FONTS.forEach(([id, n]) => { const o = el('option', null, n); o.value = id; f.appendChild(o); }); f.value = t.font; f.onchange = () => { t.font = f.value; schedule(); commit('Typeface'); };
       const sz = el('input'); sz.type = 'number'; sz.min = 2; sz.max = 30; sz.step = 0.5; sz.value = t.size; sz.className = 'tin num'; sz.style.width = '58px'; sz.setAttribute('aria-label', 'Text size'); sz.onchange = () => { t.size = clamp(+sz.value || 7, 2, 30); schedule(); commit('Text size'); };
       const col = el('input'); col.type = 'color'; col.value = /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : '#ffffff'; col.className = 'tcol'; col.setAttribute('aria-label', 'Text colour'); col.oninput = () => { t.color = col.value; schedule(); }; col.onchange = () => commit('Text colour');
-      const del = ibtn('trash', 'Delete text', () => { P.text.splice(i, 1); S.textSel = P.text.length - 1; schedule(); commit('Text removed'); renderList(); });
+      const del = ibtn('trash', 'Delete text', () => { state.P.text.splice(i, 1); S.textSel = state.P.text.length - 1; schedule(); commit('Text removed'); renderList(); });
       r.append(inp, f, sz, col, del); list.appendChild(r);
     });
   }
@@ -5033,7 +4471,7 @@ function buildFrameSection() {
 // ============================================================================
 // Masks, geometry, the viewport tools and the overlay drawn on top of the photo
 // ============================================================================
-const selMask = () => S.sel >= 0 ? P.masks[S.sel] : null;
+const selMask = () => S.sel >= 0 ? state.P.masks[S.sel] : null;
 const isRaster = m => m && (m.type === 'brush' || m.type === 'sky' || m.type === 'subject');
 const TOOL_HINT = {
   crop: 'Drag the corners to crop. Use the sliders to straighten.', wb: 'Click something that should be neutral grey', pick: 'Click the colour you want to select',
@@ -5047,8 +4485,8 @@ function setTool(t, quiet) {
   if (t === 'crop' || prev === 'crop') { S.zoom = null; S.pan = [0, 0]; }
   if (t === 'crop') { if (isPhone()) { if (mtab !== 'geo') { mtab = 'geo'; layout(); } } else if (rtab !== 'geo') { rtab = 'geo'; layout(); } }
   else if (prev === 'crop') { if (isPhone()) { if (mtab === 'geo') { mtab = 'light'; layout(); } } else if (rtab === 'geo') { rtab = 'develop'; layout(); } }
-  if (t === 'brush') { const m = selMask(); if (!m || m.type !== 'brush') { const i = P.masks.findIndex(x => x.type === 'brush'); if (i >= 0) S.sel = i; else if (!addMask('brush', true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } } }
-  if ((t === 'linear' || t === 'radial') && !(selMask() && selMask().type === t)) { const i = P.masks.findIndex(x => x.type === t); if (i >= 0) S.sel = i; else if (!addMask(t, true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } }
+  if (t === 'brush') { const m = selMask(); if (!m || m.type !== 'brush') { const i = state.P.masks.findIndex(x => x.type === 'brush'); if (i >= 0) S.sel = i; else if (!addMask('brush', true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } } }
+  if ((t === 'linear' || t === 'radial') && !(selMask() && selMask().type === t)) { const i = state.P.masks.findIndex(x => x.type === t); if (i >= 0) S.sel = i; else if (!addMask(t, true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } }
   if (!quiet) { if (S.tool !== 'view' && TOOL_HINT[S.tool]) hint(TOOL_HINT[S.tool], 4200); else hint(null); }
   // only tools that change what is rendered (crop shows the whole frame, mask tools show the overlay) re-run the pipeline; a plain switch only redraws
   const re = t2 => /^(crop|brush|linear|radial|heal|pick|color|lum|subject|sky)$/.test(t2);
@@ -5071,7 +4509,7 @@ function buildToolbar2() {
 
 // ---- masks panel -----------------------------------------------------------------------
 function addMask(type, quiet) {
-  if (P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
+  if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
   let m;
   if (type === 'sky' || type === 'subject') {
     const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
@@ -5080,8 +4518,8 @@ function addMask(type, quiet) {
     toast((type === 'sky' ? 'Sky' : 'Subject') + ' mask covers ' + Math.round(r.cover * 100) + '% of the frame');
   } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
   else m = newMask(type);
-  const same = P.masks.filter(x => x.type === type).length; if (same) m.name += ' ' + (same + 1);
-  P.masks.push(m); S.sel = P.masks.length - 1; S.overlay = true;
+  const same = state.P.masks.filter(x => x.type === type).length; if (same) m.name += ' ' + (same + 1);
+  state.P.masks.push(m); S.sel = state.P.masks.length - 1; S.overlay = true;
   if (!quiet) { if (type === 'brush') setTool('brush'); else if (type === 'linear' || type === 'radial') setTool(type); else if (type === 'color') setTool('pick'); else if (S.tool !== 'view') setTool('view'); }
   syncAll(); invalidate(1); commit('Add mask: ' + m.name);
   return m;
@@ -5135,19 +4573,19 @@ function buildMasks() {
   opRow.append(el('span', null, 'Combine'), opSeg); ed.insertBefore(opRow, ed.firstChild.nextSibling);
   function sync() {
     list.textContent = '';
-    P.masks.forEach((m, i) => {
+    state.P.masks.forEach((m, i) => {
       const li = el('div', 'li mask' + (i === S.sel ? ' on' : '')); const sw = el('span', 'sw'); sw.appendChild(icon(m.type === 'lum' ? 'lum' : m.type));
       if (i > 0 && m.op) li.classList.add('comp'); li.append(sw, el('span', 'nm', (i > 0 && m.op ? ({ add: '+ ', sub: '− ', int: '∩ ' })[m.op] : '') + m.name));
       li.appendChild(ibtn(m.on ? 'eye' : 'eyeoff', m.on ? 'Hide mask' : 'Show mask', () => { m.on = !m.on; syncAll(); invalidate(1); commit(m.name + (m.on ? ' on' : ' off')); }));
-      li.appendChild(ibtn('trash', 'Delete mask', () => { P.masks.splice(i, 1); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); if (S.tool !== 'view' && S.tool !== 'crop') setTool('view'); syncAll(); invalidate(1); commit('Delete mask: ' + m.name); }));
+      li.appendChild(ibtn('trash', 'Delete mask', () => { state.P.masks.splice(i, 1); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); if (S.tool !== 'view' && S.tool !== 'crop') setTool('view'); syncAll(); invalidate(1); commit('Delete mask: ' + m.name); }));
       li.onclick = () => { if (S.sel !== i) { S.sel = i; if (S.tool !== 'view' && S.tool !== 'crop') setTool('view'); syncAll(); invalidate(1); } };
       list.appendChild(li);
     });
-    const m = selMask(); ed.hidden = !m; empty.hidden = !!m && P.masks.length > 0; if (P.masks.length && !m) empty.hidden = false;
+    const m = selMask(); ed.hidden = !m; empty.hidden = !!m && state.P.masks.length > 0; if (state.P.masks.length && !m) empty.hidden = false;
     if (!m) return;
     for (const t in optWrap) optWrap[t].hidden = m.type !== t;
-    const si = P.masks.indexOf(m), comp = si > 0 && !!m.op; opRow.hidden = si <= 0; adjWrap.hidden = comp; compNote.hidden = !comp; if (comp) { let h = si; while (h > 0 && P.masks[h].op) h--; compNote.textContent = 'This shape ' + ({ add: 'adds to', sub: 'is cut out of', int: 'intersects' })[m.op] + ' “' + P.masks[h].name + '”. Its adjustments are set there.'; }
-    if (m.layer != null) { const L = P.layers.find(l => l.id === m.layer); adjWrap.hidden = true; compNote.hidden = false; compNote.textContent = 'This mask shapes the layer “' + (L ? L.name : 'gone') + '”: the layer shows where the mask is. Set the layer itself in Layers.'; }
+    const si = state.P.masks.indexOf(m), comp = si > 0 && !!m.op; opRow.hidden = si <= 0; adjWrap.hidden = comp; compNote.hidden = !comp; if (comp) { let h = si; while (h > 0 && state.P.masks[h].op) h--; compNote.textContent = 'This shape ' + ({ add: 'adds to', sub: 'is cut out of', int: 'intersects' })[m.op] + ' “' + state.P.masks[h].name + '”. Its adjustments are set there.'; }
+    if (m.layer != null) { const L = state.P.layers.find(l => l.id === m.layer); adjWrap.hidden = true; compNote.hidden = false; compNote.textContent = 'This mask shapes the layer “' + (L ? L.name : 'gone') + '”: the layer shows where the mask is. Set the layer itself in Layers.'; }
     bw.hidden = m.type !== 'brush'; cPaint.hidden = cErase.hidden = m.type !== 'brush'; cPick.hidden = m.type !== 'color'; cRe.hidden = !(m.type === 'sky' || m.type === 'subject'); cEdit.hidden = !(m.type === 'linear' || m.type === 'radial');
   }
   syncers.unshift(sync);
@@ -5226,22 +4664,22 @@ async function sharpLayersAt(img, p, s) {
   return out;
 }
 async function layersReady(p) { await Promise.all((p.layers || []).filter(l => l.on).map(l => { if (VL.isVec(l)) return VL.fontsReady(l); layerTex(l); const e = layerTexes.get(l.src); return e && e.loading; })); }
-const selLayer = () => P.layers.find(l => l.id === S.layerSel) || P.layers[P.layers.length - 1] || null;
+const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n => String(n || 'Layer').replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Layer';
 // a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
 async function addLayer(file, o) {
   o = o || {};
   if (!GL) { toast('Layers need WebGL2, which this browser does not have'); return null; }
   if (!S.cur) return null;
-  if (P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
-  if (P.layers.filter(l => !VL.isVec(l)).length >= VL.MAX_IMAGE) { toast('A photo can carry ' + VL.MAX_IMAGE + ' image layers'); return null; }
+  if (state.P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
+  if (state.P.layers.filter(l => !VL.isVec(l)).length >= VL.MAX_IMAGE) { toast('A photo can carry ' + VL.MAX_IMAGE + ' image layers'); return null; }
   const name = layerName(o.name || file.name);
   busy(true, 'Adding ' + name, 0.4);
   let src;
   try { src = await layerSource(file); } catch (e) { console.warn(e); busy(false); toast('Could not read ' + (file.name || 'that picture')); return null; }
   const key = 'layer:' + uid(); await dbPut('blobs', file, key); layerTexes.set(key, { src, t: performance.now() }); busy(false);
-  const L = VL.make({ id: Math.max(0, ...P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
-  P.layers.push(L); S.layerSel = L.id;
+  const L = VL.make({ id: Math.max(0, ...state.P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
+  state.P.layers.push(L); S.layerSel = L.id;
   if (o.preset) applyLayerPreset(L, o.preset);
   if (o.blend && VL.BLENDS.some(b => b[0] === o.blend)) L.blend = o.blend;
   if (o.opacity != null && Number.isFinite(+o.opacity)) L.opacity = clamp(+o.opacity, 0, 100);
@@ -5255,27 +4693,27 @@ async function addLayer(file, o) {
 function addVectorLayer(o, label) {
   if (!GL) { toast('Layers need WebGL2, which this browser does not have'); return null; }
   if (!S.cur) return null;
-  if (P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
-  const id = Math.max(0, ...P.layers.map(l => l.id)) + 1, A = layerAspect();
+  if (state.P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
+  const id = Math.max(0, ...state.P.layers.map(l => l.id)) + 1, A = layerAspect();
   const name = o.name || (o.kind === 'text' ? String(o.text || 'Text').split('\n')[0].slice(0, 40) || 'Text' : (VL.SHAPES.find(x => x[0] === o.shape) || [0, 'Shape'])[1]);
   const L = VL.sanitize([Object.assign({ x: 0.5, y: 0.5 }, o, { id, name })])[0]; if (!L) return null;
   if (o.kind === 'shape' && o.w == null && o.h == null && L.shape !== 'line') { L.w = Math.min(A, 1) * 0.4; L.h = L.shape === 'ellipse' ? L.w : Math.min(A, 1) * 0.28; }
   if (o.kind === 'shape' && o.w == null && L.shape === 'line') L.w = A * 0.5;
-  P.layers.push(L); S.layerSel = L.id;
+  state.P.layers.push(L); S.layerSel = L.id;
   syncAll(); invalidate(0); commit(label || 'Add ' + (L.kind === 'text' ? 'text' : 'shape') + ' layer: ' + L.name);
   if (rtab !== 'layers' && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
   return L;
 }
-function layerMaskHead(L) { return P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op)); }
-function layerMaskEnd(h) { let e = h + 1; while (e < P.masks.length && P.masks[e].op) e++; return e; }
-function dropLayerMask(L) { const h = layerMaskHead(L); if (h < 0) return; P.masks.splice(h, layerMaskEnd(h) - h); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); }
+function layerMaskHead(L) { return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op)); }
+function layerMaskEnd(h) { let e = h + 1; while (e < state.P.masks.length && state.P.masks[e].op) e++; return e; }
+function dropLayerMask(L) { const h = layerMaskHead(L); if (h < 0) return; state.P.masks.splice(h, layerMaskEnd(h) - h); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); }
 const LAYER_MASKS = [['none', 'No mask'], ['subject', 'Subject'], ['sky', 'Sky'], ['brush', 'Brush'], ['linear', 'Linear gradient'], ['radial', 'Radial gradient'], ['lum', 'Luminance range'], ['color', 'Colour range']];
 // give a layer a new mask of one of the mask types (its old one goes); returns the mask, true for none, or null
 function setLayerMask(L, type) {
   type = ({ luminance: 'lum', colour: 'color' })[type] || type;
   if (type === 'none') { dropLayerMask(L); return true; }
   if (!MASK_TYPES[type]) return null;
-  const h = layerMaskHead(L), room = MAXM - P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
+  const h = layerMaskHead(L), room = MAXM - state.P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
   if (room < 1) { toast('A photo can carry ' + MAXM + ' masks. Delete one to give this layer a mask.'); return null; }
   let m;
   if (type === 'sky' || type === 'subject') {
@@ -5288,7 +4726,7 @@ function setLayerMask(L, type) {
   if (type === 'radial') m.c = [clamp(L.x, 0.05, 0.95), clamp(L.y, 0.05, 0.95)];
   dropLayerMask(L);
   m.layer = L.id; m.name = ('Layer mask: ' + L.name).slice(0, 40);
-  P.masks.push(m); S.sel = P.masks.length - 1;
+  state.P.masks.push(m); S.sel = state.P.masks.length - 1;
   return m;
 }
 function applyLayerPreset(L, id) {
@@ -5297,8 +4735,8 @@ function applyLayerPreset(L, id) {
   if (pr.mask) setLayerMask(L, pr.mask);
   return true;
 }
-function moveLayer(L, to) { const i = P.layers.indexOf(L), j = clamp(to, 0, P.layers.length - 1); if (i < 0 || i === j) return false; P.layers.splice(i, 1); P.layers.splice(j, 0, L); return true; }
-function removeLayer(L) { const i = P.layers.indexOf(L); if (i < 0) return; dropLayerMask(L); P.layers.splice(i, 1); if (S.layerSel === L.id) S.layerSel = null; }
+function moveLayer(L, to) { const i = state.P.layers.indexOf(L), j = clamp(to, 0, state.P.layers.length - 1); if (i < 0 || i === j) return false; state.P.layers.splice(i, 1); state.P.layers.splice(j, 0, L); return true; }
+function removeLayer(L) { const i = state.P.layers.indexOf(L); if (i < 0) return; dropLayerMask(L); state.P.layers.splice(i, 1); if (S.layerSel === L.id) S.layerSel = null; }
 const layerAspect = () => S.cur.w / S.cur.h;
 function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
@@ -5373,10 +4811,10 @@ function buildLayers() {
     if (mk.value === 'brush') { setTool('brush'); hint('Paint where the layer should show. Alt erases.', 4200); } };
   row('Shape', mk);
   const mr = el('div', 'row'); mr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
-  const lmask = () => { const L = selLayer(), h = L ? layerMaskHead(L) : -1; return h >= 0 ? P.masks[h] : null; };
+  const lmask = () => { const L = selLayer(), h = L ? layerMaskHead(L) : -1; return h >= 0 ? state.P.masks[h] : null; };
   const cInv = ch('layer-mask-invert', 'Invert', 'invert', () => { const m = lmask(); if (!m) return; m.invert = !m.invert; syncAll(); invalidate(0); commit('Layer mask ' + (m.invert ? 'inverted' : 'not inverted')); });
-  const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => { const m = lmask(); if (!m) return; S.sel = P.masks.indexOf(m); setTool(S.tool === 'brush' ? 'layer' : 'brush'); });
-  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = P.masks.indexOf(m); S.overlay = true; if (isPhone()) setMobileTab('masks'); else setRightTab('masks'); syncAll(); invalidate(1); });
+  const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); setTool(S.tool === 'brush' ? 'layer' : 'brush'); });
+  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); S.overlay = true; if (isPhone()) setMobileTab('masks'); else setRightTab('masks'); syncAll(); invalidate(1); });
   mr.append(cInv, cPaint, cEdit); ed.appendChild(mr);
   const psSub = sub('Presets'); ed.appendChild(psSub);
   const ps = el('div', 'row'); ps.style.cssText = 'flex-wrap:wrap;gap:6px';
@@ -5385,18 +4823,18 @@ function buildLayers() {
   const rowOf = (cls, ic, name, on) => { const li = el('div', 'li ' + cls + (on ? ' on' : '')), sw = el('span', 'sw'); sw.appendChild(icon(ic)); li.append(sw, el('span', 'nm', name)); return li; };
   function sync() {
     list.textContent = '';
-    P.text.map((t, i) => [t, i]).reverse().forEach(([t, i]) => {
+    state.P.text.map((t, i) => [t, i]).reverse().forEach(([t, i]) => {
       const li = rowOf('lay text', 'text', String(t.t).split('\n')[0].slice(0, 40) || 'Text', false); li.title = 'Text layer: edit it in Frame';
       li.appendChild(ibtn(t.hide ? 'eyeoff' : 'eye', t.hide ? 'Show text' : 'Hide text', () => { if (t.hide) delete t.hide; else t.hide = true; syncAll(); schedule(); commit('Text ' + (t.hide ? 'hidden' : 'shown')); }));
       li.onclick = () => { S.textSel = i; S.fsub = 'text'; if (isPhone()) setMobileTab('frame'); else setRightTab('frame'); syncAll(); schedule(); };
       list.appendChild(li);
     });
     const sl = selLayer();
-    P.layers.map((L, i) => [L, i]).reverse().forEach(([L, i]) => {
+    state.P.layers.map((L, i) => [L, i]).reverse().forEach(([L, i]) => {
       const e = VL.isVec(L) ? null : layerTexes.get(L.src), li = rowOf('lay ' + (L.kind || 'img'), L.kind === 'text' ? 'text' : L.kind === 'shape' ? 'shape' : 'layers', L.name + (e && e.missing ? ' (missing)' : ''), L === sl);
       li.dataset.layer = L.id;
       const bn = el('em', 'lay-bl', (VL.BLENDS.find(b => b[0] === L.blend) || [0, ''])[1] + (L.opacity < 100 ? ' ' + Math.round(L.opacity) + '%' : '')); li.appendChild(bn);
-      const mv = (d, tip) => { const bt = el('button', 'ib', d > 0 ? '↑' : '↓'); bt.type = 'button'; bt.title = tip; bt.setAttribute('aria-label', tip); bt.disabled = d > 0 ? i === P.layers.length - 1 : i === 0; bt.onclick = ev => { ev.stopPropagation(); if (moveLayer(L, i + d)) { syncAll(); invalidate(0); commit('Layer ' + (d > 0 ? 'up' : 'down') + ': ' + L.name); } }; return bt; };
+      const mv = (d, tip) => { const bt = el('button', 'ib', d > 0 ? '↑' : '↓'); bt.type = 'button'; bt.title = tip; bt.setAttribute('aria-label', tip); bt.disabled = d > 0 ? i === state.P.layers.length - 1 : i === 0; bt.onclick = ev => { ev.stopPropagation(); if (moveLayer(L, i + d)) { syncAll(); invalidate(0); commit('Layer ' + (d > 0 ? 'up' : 'down') + ': ' + L.name); } }; return bt; };
       li.append(mv(1, 'Move layer up'), mv(-1, 'Move layer down'));
       li.appendChild(ibtn(L.on ? 'eye' : 'eyeoff', L.on ? 'Hide layer' : 'Show layer', () => { L.on = !L.on; syncAll(); invalidate(0); commit('Layer ' + (L.on ? 'shown' : 'hidden') + ': ' + L.name); }));
       li.appendChild(ibtn('trash', 'Delete layer', () => { removeLayer(L); syncAll(); invalidate(0); commit('Delete layer: ' + L.name); }));
@@ -5447,33 +4885,33 @@ function maxCrop(img, geo) {
   const [fw, fh] = frameSize(img, geo), k = ar / (fw / fh); const w = k >= 1 ? 1 : k, h = k >= 1 ? 1 / k : 1;
   return [(1 - w) / 2, (1 - h) / 2, w, h];
 }
-function refitCrop(fromBase) { const g = P.geo; g.crop = fitCrop(S.cur, g, fromBase || (S.cropManual ? g.crop : maxCrop(S.cur, g))); }
+function refitCrop(fromBase) { const g = state.P.geo; g.crop = fitCrop(S.cur, g, fromBase || (S.cropManual ? g.crop : maxCrop(S.cur, g))); }
 function buildGeo() {
   const b = section('geo', 'Crop and geometry', { home: 'r:geo', plain: true, short: 'Crop' });
   b.appendChild(sub('Aspect'));
   const as = el('div', 'aspects');
-  ASPECTS.forEach(([id, name]) => { const c = el('button', 'chip', name); c.type = 'button'; c.dataset.aspect = id; c.onclick = () => { P.geo.aspect = id; S.cropManual = false; if (id !== 'free') P.geo.crop = fitCrop(S.cur, P.geo, maxCrop(S.cur, P.geo)); syncAll(); invalidate(0); commit('Aspect ' + name); }; as.appendChild(c); });
-  syncers.push(() => as.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.aspect === P.geo.aspect)));
+  ASPECTS.forEach(([id, name]) => { const c = el('button', 'chip', name); c.type = 'button'; c.dataset.aspect = id; c.onclick = () => { state.P.geo.aspect = id; S.cropManual = false; if (id !== 'free') state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo)); syncAll(); invalidate(0); commit('Aspect ' + name); }; as.appendChild(c); });
+  syncers.push(() => as.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.aspect === state.P.geo.aspect)));
   b.appendChild(as);
   b.appendChild(sub('Straighten'));
-  const gs = (k, label, min, max, step, dec) => slider({ id: 'geo-' + k, label, min, max, step, dec, get: () => P.geo[k], start: () => { cropBase = S.cropManual ? P.geo.crop.slice() : null; }, set: v => { P.geo[k] = v; refitCrop(cropBase); invalidate(0); } });
+  const gs = (k, label, min, max, step, dec) => slider({ id: 'geo-' + k, label, min, max, step, dec, get: () => state.P.geo[k], start: () => { cropBase = S.cropManual ? state.P.geo.crop.slice() : null; }, set: v => { state.P.geo[k] = v; refitCrop(cropBase); invalidate(0); } });
   b.appendChild(gs('angle', 'Angle', -45, 45, 0.1, 1));
   { const r = el('div', 'row'); r.style.margin = '2px 0 8px'; const c = el('button', 'chip'); c.type = 'button'; c.id = 'b-level'; c.append(icon('fit'), el('span', null, 'Auto level')); c.onclick = autoLevel; r.appendChild(c); b.appendChild(r); }
   const bt = el('div', 'geo-btns');
   const gb = (ic, tip, fn) => { const x = el('button', 'btn'); x.type = 'button'; x.appendChild(icon(ic)); x.title = tip; x.setAttribute('aria-label', tip); x.onclick = fn; bt.appendChild(x); };
-  const rot = d => { const g = P.geo; g.rot = (g.rot + d + 4) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit(d > 0 ? 'Rotate right' : 'Rotate left'); };
+  const rot = d => { const g = state.P.geo; g.rot = (g.rot + d + 4) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit(d > 0 ? 'Rotate right' : 'Rotate left'); };
   gb('rotl', 'Rotate left', () => rot(-1)); gb('rotr', 'Rotate right', () => rot(1));
-  gb('fliph', 'Flip horizontal', () => { const g = P.geo; g.flipH = !g.flipH; g.crop[0] = 1 - g.crop[0] - g.crop[2]; g.angle = -g.angle; g.perspH = -g.perspH; syncAll(); invalidate(0); commit('Flip horizontal'); });
-  gb('flipv', 'Flip vertical', () => { const g = P.geo; g.flipV = !g.flipV; g.crop[1] = 1 - g.crop[1] - g.crop[3]; g.angle = -g.angle; g.perspV = -g.perspV; syncAll(); invalidate(0); commit('Flip vertical'); });
+  gb('fliph', 'Flip horizontal', () => { const g = state.P.geo; g.flipH = !g.flipH; g.crop[0] = 1 - g.crop[0] - g.crop[2]; g.angle = -g.angle; g.perspH = -g.perspH; syncAll(); invalidate(0); commit('Flip horizontal'); });
+  gb('flipv', 'Flip vertical', () => { const g = state.P.geo; g.flipV = !g.flipV; g.crop[1] = 1 - g.crop[1] - g.crop[3]; g.angle = -g.angle; g.perspV = -g.perspV; syncAll(); invalidate(0); commit('Flip vertical'); });
   b.appendChild(bt);
   const pw = el('div'); pw.dataset.gl = '1'; pw.appendChild(sub('Perspective'));
   pw.appendChild(gs('perspV', 'Vertical', -100, 100, 1, 0)); pw.appendChild(gs('perspH', 'Horizontal', -100, 100, 1, 0)); b.appendChild(pw);
-  const f = el('div', 'field'); const rs = el('button', 'btn ln', 'Reset'); rs.type = 'button'; rs.onclick = () => { P.geo = JSON.parse(JSON.stringify(DEF.geo)); S.cropManual = false; syncAll(); invalidate(0); commit('Geometry reset'); };
+  const f = el('div', 'field'); const rs = el('button', 'btn ln', 'Reset'); rs.type = 'button'; rs.onclick = () => { state.P.geo = JSON.parse(JSON.stringify(DEF.geo)); S.cropManual = false; syncAll(); invalidate(0); commit('Geometry reset'); };
   const dn = el('button', 'btn pri', 'Done'); dn.type = 'button'; dn.onclick = () => setTool('view'); const sp = el('span'); sp.style.flex = '1'; f.append(rs, sp, dn); b.appendChild(f);
 }
 
 // ---- coordinates ------------------------------------------------------------------------------------
-const Hcur = () => geoMatrix(S.cur, P.geo, cropMode());
+const Hcur = () => geoMatrix(S.cur, state.P.geo, cropMode());
 const scr2out = (x, y) => { const r = viewRect(); return [(x - r[0]) / r[2], (y - r[1]) / r[3]]; };
 const out2scr = (u, v) => { const r = viewRect(); return [r[0] + u * r[2], r[1] + v * r[3]]; };
 const scr2src = (x, y) => { const o = scr2out(x, y); return m3ap(Hcur(), o[0], o[1]); };
@@ -5526,7 +4964,7 @@ function radialHandles(m) {
   return { c: src2scr(m.c), x1: at(m.r[0], 0), x0: at(-m.r[0], 0), y1: at(0, m.r[1]), y0: at(0, -m.r[1]), at };
 }
 function cropHit(x, y) {
-  const c = P.geo.crop, a = out2scr(c[0], c[1]), b = out2scr(c[0] + c[2], c[1] + c[3]), R = coarse ? 24 : 12;
+  const c = state.P.geo.crop, a = out2scr(c[0], c[1]), b = out2scr(c[0] + c[2], c[1] + c[3]), R = coarse ? 24 : 12;
   const nx0 = Math.abs(x - a[0]) < R, nx1 = Math.abs(x - b[0]) < R, ny0 = Math.abs(y - a[1]) < R, ny1 = Math.abs(y - b[1]) < R;
   const inx = x > a[0] - R && x < b[0] + R, iny = y > a[1] - R && y < b[1] + R;
   if (!inx || !iny) return null;
@@ -5534,7 +4972,7 @@ function cropHit(x, y) {
   if (nx0) return 'w'; if (nx1) return 'e'; if (ny0) return 'n'; if (ny1) return 's'; return 'move';
 }
 function dragCrop(g, x, y) {
-  const o = scr2out(x, y), s = g.start, ar = aspectValue(S.cur, P.geo), [fw, fh] = frameSize(S.cur, P.geo), an = ar ? ar / (fw / fh) : 0, MIN = 0.06;
+  const o = scr2out(x, y), s = g.start, ar = aspectValue(S.cur, state.P.geo), [fw, fh] = frameSize(S.cur, state.P.geo), an = ar ? ar / (fw / fh) : 0, MIN = 0.06;
   let x0 = s[0], y0 = s[1], x1 = s[0] + s[2], y1 = s[1] + s[3]; const h = g.handle;
   if (h === 'move') { const dx = clamp(o[0] - g.o0[0], -x0, 1 - x1), dy = clamp(o[1] - g.o0[1], -y0, 1 - y1); x0 += dx; x1 += dx; y0 += dy; y1 += dy; }
   else {
@@ -5549,8 +4987,8 @@ function dragCrop(g, x, y) {
     }
   }
   const c = [x0, y0, x1 - x0, y1 - y0];
-  if (!cropInside(S.cur, P.geo, c)) return;
-  P.geo.crop = c; S.cropManual = true; g.moved = true; invalidate(0);
+  if (!cropInside(S.cur, state.P.geo, c)) return;
+  state.P.geo.crop = c; S.cropManual = true; g.moved = true; invalidate(0);
 }
 viewEl.addEventListener('pointerdown', e => {
   if (e.target.closest('#ask,#toolbar2,#scope')) return;
@@ -5576,7 +5014,7 @@ viewEl.addEventListener('pointerdown', e => {
   if (S.splitOn && !S.before && S.tool !== 'crop') { const r = viewRect(), sx = r[0] + r[2] * S.split; if (Math.abs(x - sx) < (coarse ? 26 : 14)) { gest = { kind: 'split' }; return; } }
   if (S.devIn) S.devIn = null; S.panV = null;
   { const dg = directDown(e, x, y); if (dg) { gest = dg; return; } }
-  if (S.tool === 'crop') { const h = cropHit(x, y); if (h) gest = { kind: 'crop', handle: h, start: P.geo.crop.slice(), o0: scr2out(x, y) }; return; }
+  if (S.tool === 'crop') { const h = cropHit(x, y); if (h) gest = { kind: 'crop', handle: h, start: state.P.geo.crop.slice(), o0: scr2out(x, y) }; return; }
   const gh = gizmoHit(x, y);
   if (gh) { const m = selMask(); gest = { kind: 'gizmo', h: gh, s0: scr2src(x, y), m0: JSON.parse(JSON.stringify(m, (k, v) => k === 'raster' ? undefined : v)) }; return; }
   if (S.tool === 'wb') {
@@ -5589,7 +5027,7 @@ viewEl.addEventListener('pointerdown', e => {
   }
   if (S.tool === 'brush') {
     const m = selMask(); if (!m || m.type !== 'brush') return;
-    const pre = m.raster; m.raster = new Uint8Array(m.raster); uploaded[S.sel] = null; syncMasks(S.cur, P);
+    const pre = m.raster; m.raster = new Uint8Array(m.raster); state.uploaded[S.sel] = null; syncMasks(S.cur, state.P);
     const s = scr2src(x, y); gest = { kind: 'brush', last: s, moved: true, alt: e.altKey, pre, path: [s] }; if (e.altKey) S.brush.erase = !S.brush.erase;
     stamp(m, S.sel, s); invalidate(1); return;
   }
@@ -5643,7 +5081,7 @@ function endPtr(e) {
   if (g.kind === 'wipe2') { wipeEnd(); gest = null; schedule(); return; }
   gest = null;
   if (directUp(g)) { schedule(); return; }
-  if (g.kind === 'pan' && performance.now() - g.lt < 60 && Math.hypot(g.v[0], g.v[1]) > 0.15 && !reduceMotion) { S.panV = g.v.slice(); schedule(); }
+  if (g.kind === 'pan' && performance.now() - g.lt < 60 && Math.hypot(g.v[0], g.v[1]) > 0.15 && !state.reduceMotion) { S.panV = g.v.slice(); schedule(); }
   if (g.kind === 'crop' && g.moved) { commit('Crop'); renderStrip(); }
   if (g.kind === 'brush') { if (g.alt) S.brush.erase = !S.brush.erase; const m = selMask(); if (S.brush.snap && m) snapStroke(m, g.pre, g.path); else if (m && m.base) { m.base = m.raster; m.edgeShift = 0; m.edgeFeather = 0; } commit((S.brush.erase ? 'Brush erase' : 'Brush stroke') + (S.brush.snap ? ', snapped' : '')); }
   if (g.kind === 'draw' && g.moved) commit(selMask().name + ' placed');
@@ -5664,7 +5102,7 @@ function drawOverlay() {
   if (!S.cur) return; const r = viewRect();
   x.lineWidth = 1; x.lineCap = 'round';
   if (S.tool === 'crop') {
-    const c = P.geo.crop, a = out2scr(c[0], c[1]), b = out2scr(c[0] + c[2], c[1] + c[3]), w = b[0] - a[0], h = b[1] - a[1];
+    const c = state.P.geo.crop, a = out2scr(c[0], c[1]), b = out2scr(c[0] + c[2], c[1] + c[3]), w = b[0] - a[0], h = b[1] - a[1];
     x.fillStyle = 'rgba(8,8,8,.68)'; x.beginPath(); x.rect(0, 0, vw, vh); x.rect(a[0], a[1], w, h); x.fill('evenodd');
     x.strokeStyle = 'rgba(255,255,255,.28)'; x.beginPath();
     const div = gest && gest.kind === 'crop' || S.dragging ? (S.dragging ? 6 : 3) : 3;
@@ -5674,7 +5112,7 @@ function drawOverlay() {
     for (const [cx, cy, sx, sy] of [[a[0], a[1], 1, 1], [b[0], a[1], -1, 1], [a[0], b[1], 1, -1], [b[0], b[1], -1, -1]]) { x.moveTo(cx + sx * L, cy); x.lineTo(cx, cy); x.lineTo(cx, cy + sy * L); }
     for (const [cx, cy, hz] of [[(a[0] + b[0]) / 2, a[1], 1], [(a[0] + b[0]) / 2, b[1], 1], [a[0], (a[1] + b[1]) / 2, 0], [b[0], (a[1] + b[1]) / 2, 0]]) { if (hz) { x.moveTo(cx - L / 2, cy); x.lineTo(cx + L / 2, cy); } else { x.moveTo(cx, cy - L / 2); x.lineTo(cx, cy + L / 2); } }
     x.stroke(); x.lineWidth = 1;
-    const [ow, oh] = outSize(S.cur, P.geo); const lab = ow + ' × ' + oh + (P.geo.angle ? '   ' + (P.geo.angle > 0 ? '+' : '') + P.geo.angle.toFixed(1) + '°' : '');
+    const [ow, oh] = outSize(S.cur, state.P.geo); const lab = ow + ' × ' + oh + (state.P.geo.angle ? '   ' + (state.P.geo.angle > 0 ? '+' : '') + state.P.geo.angle.toFixed(1) + '°' : '');
     x.font = '500 11px ui-monospace,Menlo,Consolas,monospace'; const tw = x.measureText(lab).width + 12, tx = clamp((a[0] + b[0]) / 2 - tw / 2, 4, vw - tw - 4), ty = a[1] > 30 ? a[1] - 24 : a[1] + 8;
     x.fillStyle = 'rgba(0,0,0,.7)'; x.fillRect(tx, ty, tw, 18); x.fillStyle = '#eee'; x.textBaseline = 'middle'; x.fillText(lab, tx + 6, ty + 9.5);
     return;
@@ -5726,7 +5164,7 @@ $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.
 let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
 function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; snapKey = ''; renderSnaps(); } schedule(); }
 function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
-  if (!reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
+  if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
 function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
 window.addEventListener('keydown', e => {
   const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -5799,10 +5237,10 @@ function wipeStart(x, y, full) { // x, y: CSS px inside #view
   if (!S.wipe) S.wipe = { s: { x: 0, v: 0 }, t0: performance.now() };
   Object.assign(S.wipe, { u, v, on: true, held: performance.now() }); S.wipe.target = full ? wipeFar(S.wipe) : 0.28;
   clearTimeout(S.wipe.ft); if (!full) S.wipe.ft = setTimeout(() => { if (S.wipe && S.wipe.on) { S.wipe.target = wipeFar(S.wipe); schedule(); } }, 700);
-  if (reduceMotion) S.wipe.s.x = S.wipe.target; schedule();
+  if (state.reduceMotion) S.wipe.s.x = S.wipe.target; schedule();
 }
 function wipeMove(x, y) { if (!S.wipe) return; const r = viewRect(); S.wipe.u = (x - r[0]) / r[2]; S.wipe.v = (y - r[1]) / r[3]; schedule(); }
-function wipeEnd() { if (!S.wipe) return; clearTimeout(S.wipe.ft); S.wipe.on = false; S.wipe.target = 0; if (reduceMotion) S.wipe = null; schedule(); }
+function wipeEnd() { if (!S.wipe) return; clearTimeout(S.wipe.ft); S.wipe.on = false; S.wipe.target = 0; if (state.reduceMotion) S.wipe = null; schedule(); }
 function stepWipe(dt) {
   const w = S.wipe; if (!w) return false;
   const done = spring(w.s, w.target, dt, 220, 26);
@@ -5825,22 +5263,22 @@ function targetStart(x, y) {
     const lab = oklab(lin[0], lin[1], lin[2]), C = Math.hypot(lab[1], lab[2]); let hd = Math.atan2(lab[2], lab[1]) * 180 / Math.PI; if (hd < 0) hd += 360;
     if (C < 0.022) { toast('That spot is nearly grey. Touch something with colour in it.', 2200); return null; }
     const w = bandWeights(hd), mx = Math.max(...w), bi = w.indexOf(mx);
-    const g = { kind: 'target', mode: 'color', x0: x, y0: y, x, y, w: w.map(v => v / mx), h0: P.hsl.map(b => b.slice()), rgb: c, band: bi, hd, moved: false };
+    const g = { kind: 'target', mode: 'color', x0: x, y0: y, x, y, w: w.map(v => v / mx), h0: state.P.hsl.map(b => b.slice()), rgb: c, band: bi, hd, moved: false };
     g.ov = colorOverlay(w.map(v => v / mx)); S.touch = g; return g;
   }
   const Y = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2], lg = Math.pow(Y, 1 / 2.2) * 100;
   if (S.targetMode === 'curve') { // the parametric region under the finger: shadows, darks, lights or highlights
-    const ks = ['pcSh', 'pcDa', 'pcLi', 'pcHi'], ri = lg < P.pcS1 ? 0 : lg < P.pcS2 ? 1 : lg < P.pcS3 ? 2 : 3;
-    const g = { kind: 'target', mode: 'curve', x0: x, y0: y, x, y, k: ks[ri], v0: P[ks[ri]], lg, moved: false }; S.touch = g; return g; }
-  let i = P.masks.findIndex(m => isTouchMask(m) && Math.abs((m.lo + m.hi) / 2 - lg) < 9), created = false;
+    const ks = ['pcSh', 'pcDa', 'pcLi', 'pcHi'], ri = lg < state.P.pcS1 ? 0 : lg < state.P.pcS2 ? 1 : lg < state.P.pcS3 ? 2 : 3;
+    const g = { kind: 'target', mode: 'curve', x0: x, y0: y, x, y, k: ks[ri], v0: state.P[ks[ri]], lg, moved: false }; S.touch = g; return g; }
+  let i = state.P.masks.findIndex(m => isTouchMask(m) && Math.abs((m.lo + m.hi) / 2 - lg) < 9), created = false;
   if (i < 0) {
-    if (P.masks.length >= MAXM - 1) { const g = { kind: 'target', mode: 'global', x0: x, y0: y, x, y, e0: P.exposure, t0: P.temp, lg, moved: false }; S.touch = g; return g; }
+    if (state.P.masks.length >= MAXM - 1) { const g = { kind: 'target', mode: 'global', x0: x, y0: y, x, y, e0: state.P.exposure, t0: state.P.temp, lg, moved: false }; S.touch = g; return g; }
     // a narrow band of tones, intersected with a soft circle around the press: the wall across the room is not the face under the finger
     const m = newMask('lum', { name: 'Tones near ' + Math.round(lg) + '%', lo: clamp(lg - 7, 0, 100), hi: clamp(lg + 7, 0, 100), smooth: 24, touch: true });
     const near = newMask('radial', { name: 'Near the press', c: [s[0], s[1]], r: [0.3, 0.3], feather: 85, op: 'int', touchPart: true });
-    P.masks.push(m, near); i = P.masks.length - 2; created = true;
+    state.P.masks.push(m, near); i = state.P.masks.length - 2; created = true;
   }
-  const m = P.masks[i]; S.sel = i; S.touchOv = true; syncAll(); invalidate(1);
+  const m = state.P.masks[i]; S.sel = i; S.touchOv = true; syncAll(); invalidate(1);
   const g = { kind: 'target', mode: 'lum', m, x0: x, y0: y, x, y, e0: m.adj.exposure, t0: m.adj.temp, created, lg, moved: false }; S.touch = g; return g;
 }
 function targetMove(g, x, y) {
@@ -5850,27 +5288,27 @@ function targetMove(g, x, y) {
   const ky = -dy / Math.max(220, vh * 0.42), kx = dx / Math.max(220, vw * 0.42);
   if (g.mode === 'color') {
     for (let i = 0; i < 8; i++) { const w = g.w[i]; if (w < 0.02) continue; const h = g.h0[i];
-      if (S.colorTouch === 'l') P.hsl[i] = [h[0], h[1], clamp(Math.round(h[2] + ky * 90 * w), -100, 100)];
-      else P.hsl[i] = [clamp(Math.round(h[0] + kx * 70 * w), -100, 100), clamp(Math.round(h[1] + ky * 90 * w), -100, 100), h[2]]; }
+      if (S.colorTouch === 'l') state.P.hsl[i] = [h[0], h[1], clamp(Math.round(h[2] + ky * 90 * w), -100, 100)];
+      else state.P.hsl[i] = [clamp(Math.round(h[0] + kx * 70 * w), -100, 100), clamp(Math.round(h[1] + ky * 90 * w), -100, 100), h[2]]; }
     invalidate(1);
-  } else if (g.mode === 'curve') { P[g.k] = clamp(Math.round(g.v0 + ky * 120), -100, 100); invalidate(1); }
+  } else if (g.mode === 'curve') { state.P[g.k] = clamp(Math.round(g.v0 + ky * 120), -100, 100); invalidate(1); }
   else if (g.mode === 'lum') { g.m.adj.exposure = clamp(Math.round((g.e0 + ky * 1.8) * 100) / 100, -4, 4); g.m.adj.temp = clamp(Math.round(g.t0 + kx * 55), -100, 100); invalidate(1); }
-  else { P.exposure = clamp(Math.round((g.e0 + ky * 1.5) * 100) / 100, -5, 5); P.temp = clamp(Math.round(g.t0 + kx * 50), -100, 100); invalidate(1); }
+  else { state.P.exposure = clamp(Math.round((g.e0 + ky * 1.5) * 100) / 100, -5, 5); state.P.temp = clamp(Math.round(g.t0 + kx * 50), -100, 100); invalidate(1); }
   syncAll(); schedule();
 }
 function targetEnd(g) {
   S.touch = null; S.touchOv = false; $('#readout').hidden = true;
-  if (!g.moved) { if (g.mode === 'lum' && g.created) { P.masks.splice(P.masks.indexOf(g.m), 2); S.sel = P.masks.length - 1; syncAll(); } invalidate(1); return; }
+  if (!g.moved) { if (g.mode === 'lum' && g.created) { state.P.masks.splice(state.P.masks.indexOf(g.m), 2); S.sel = state.P.masks.length - 1; syncAll(); } invalidate(1); return; }
   const lab = g.mode === 'color' ? HSL_BANDS[g.band] + 's ' + (S.colorTouch === 'l' ? 'luminance' : 'hue and saturation') : g.mode === 'curve' ? 'curve ' + NAMES[g.k].toLowerCase() : g.mode === 'lum' ? g.m.name : 'Exposure and warmth';
   invalidate(1); commit('Touch: ' + lab);
 }
 function readoutFor(g) {
   const ro = $('#readout'); ro.textContent = '';
   if (g.mode === 'color') { const i = el('i'); i.style.background = 'rgb(' + g.rgb.map(Math.round).join(',') + ')'; const b = el('span', null, HSL_BANDS[g.band] + 's'); ro.append(i, b);
-    const h = P.hsl[g.band]; ro.appendChild(el('small', null, S.colorTouch === 'l' ? 'luminance ' + fmtS(h[2]) : 'hue ' + fmtS(h[0]) + '   sat ' + fmtS(h[1]))); }
-  else if (g.mode === 'curve') { ro.append(el('span', null, 'Curve: ' + NAMES[g.k])); ro.appendChild(el('small', null, 'tone ' + Math.round(g.lg) + '%   ' + fmtS(P[g.k]))); }
+    const h = state.P.hsl[g.band]; ro.appendChild(el('small', null, S.colorTouch === 'l' ? 'luminance ' + fmtS(h[2]) : 'hue ' + fmtS(h[0]) + '   sat ' + fmtS(h[1]))); }
+  else if (g.mode === 'curve') { ro.append(el('span', null, 'Curve: ' + NAMES[g.k])); ro.appendChild(el('small', null, 'tone ' + Math.round(g.lg) + '%   ' + fmtS(state.P[g.k]))); }
   else if (g.mode === 'lum') { ro.append(el('span', null, g.m.name)); const e = g.m.adj.exposure, t = g.m.adj.temp; ro.appendChild(el('small', null, (e >= 0 ? '+' : '') + e.toFixed(2) + ' EV   ' + (t ? (t > 0 ? 'warmer ' : 'cooler ') + Math.abs(t) : 'neutral'))); }
-  else { ro.append(el('span', null, 'Whole photo (' + MAXM + ' masks in use)')); ro.appendChild(el('small', null, (P.exposure >= 0 ? '+' : '') + P.exposure.toFixed(2) + ' EV   warmth ' + fmtS(P.temp))); }
+  else { ro.append(el('span', null, 'Whole photo (' + MAXM + ' masks in use)')); ro.appendChild(el('small', null, (state.P.exposure >= 0 ? '+' : '') + state.P.exposure.toFixed(2) + ' EV   warmth ' + fmtS(state.P.temp))); }
   // beside the finger (not under it), and never under the top bar
   const [vw, vh] = viewSize(), vt = $('#view').getBoundingClientRect().top, tb = Math.max(8, ($('#top').getBoundingClientRect().bottom - vt) + 8);
   ro.hidden = false; const rw = ro.offsetWidth || 160, rh = ro.offsetHeight || 40, side = g.x + 56 + rw <= vw - 8 ? 1 : -1;
@@ -5889,11 +5327,11 @@ function colorOverlay(w) {
 }
 // ---- paint light and shadow ------------------------------------------------------------------------
 function paintMask(mode) {
-  let i = P.masks.findIndex(m => m.type === 'brush' && m.paint === mode);
-  if (i < 0) { if (P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to paint.'); return -1; }
+  let i = state.P.masks.findIndex(m => m.type === 'brush' && m.paint === mode);
+  if (i < 0) { if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to paint.'); return -1; }
     const m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES), name: mode === 'light' ? 'Painted light' : 'Painted shadow', paint: mode });
     if (mode === 'light') { m.adj.exposure = 0.6; m.adj.shadows = 10; } else { m.adj.exposure = -0.6; m.adj.highlights = -10; }
-    P.masks.push(m); i = P.masks.length - 1; }
+    state.P.masks.push(m); i = state.P.masks.length - 1; }
   return i;
 }
 function paintStamp(m, layer, s, pr) {
@@ -5907,7 +5345,7 @@ function paintStamp(m, layer, s, pr) {
 const pressureOf = e => e.pointerType === 'pen' ? (e.pressure || 0.5) * 1.2 : e.pointerType === 'touch' && e.pressure > 0 && e.pressure < 1 ? e.pressure * 1.3 : 0.75;
 function paintStart(x, y, e) {
   if (!GL) return null; const i = paintMask(S.paint.mode); if (i < 0) return null;
-  const m = P.masks[i]; m.raster = new Uint8Array(m.raster); uploaded[i] = null; syncMasks(S.cur, P); S.sel = i; S.paintOv = true;
+  const m = state.P.masks[i]; m.raster = new Uint8Array(m.raster); state.uploaded[i] = null; syncMasks(S.cur, state.P); S.sel = i; S.paintOv = true;
   const s = scr2src(x, y); paintStamp(m, i, s, pressureOf(e)); invalidate(1); return { kind: 'paint', m, i, last: s, trail: [[x, y, performance.now()]] };
 }
 function paintMove(g, x, y, e) {
@@ -5923,18 +5361,18 @@ function paintEnd(g) { S.paintOv = false; g.fade = performance.now(); S.trail = 
 const loupePipe = GL ? E.pipe() : null; let loupeCv = null;
 function loupeAt(x, y) {
   if (!GL || !S.cur) return; const o = scr2out(x, y); if (o[0] < 0 || o[0] > 1 || o[1] < 0 || o[1] > 1) { S.loupe = null; return; }
-  const R = Math.round(84 * DPR()) * 2, c = P.geo.crop, [fw, fh] = frameSize(S.cur, P.geo), fx = c[0] + o[0] * c[2], fy = c[1] + o[1] * c[3];
-  const hw = R / 2 / fw, hh = R / 2 / fh, Pl = Object.assign({}, P, { geo: Object.assign({}, P.geo, { crop: [fx - hw, fy - hh, hw * 2, hh * 2] }), vignette: 0 });
+  const R = Math.round(84 * DPR()) * 2, c = state.P.geo.crop, [fw, fh] = frameSize(S.cur, state.P.geo), fx = c[0] + o[0] * c[2], fy = c[1] + o[1] * c[3];
+  const hw = R / 2 / fw, hh = R / 2 / fh, Pl = Object.assign({}, state.P, { geo: Object.assign({}, state.P.geo, { crop: [fx - hw, fy - hh, hw * 2, hh * 2] }), vignette: 0 });
   // longPx: the whole frame's long edge at this scale, so passes that reach a share of the frame (debanding) reach as far as in the view
-  syncMasks(S.cur, P); renderWith(loupePipe, S.cur, Pl, R, R, 0, { scale: 1, sel: -1, seed: 0, longPx: Math.max(fw, fh) });
-  const px = E.readFinal(loupePipe); lastPipeKey = ''; lutKey = '';
+  syncMasks(S.cur, state.P); renderWith(loupePipe, S.cur, Pl, R, R, 0, { scale: 1, sel: -1, seed: 0, longPx: Math.max(fw, fh) });
+  const px = E.readFinal(loupePipe); state.lastPipeKey = ''; state.lutKey = '';
   if (!loupeCv) loupeCv = document.createElement('canvas'); loupeCv.width = R; loupeCv.height = R; const id = new ImageData(new Uint8ClampedArray(px.buffer), R, R); for (let i = 3; i < px.length; i += 4) px[i] = 255;
   loupeCv.getContext('2d').putImageData(id, 0, 0); S.loupe = { x, y }; invalidate(1);
 }
 // ---- light-up and shimmer -------------------------------------------------------------------------------
-function lightUp() { if (reduceMotion) return; S.devIn = { t0: 0 }; schedule(); }
-function shimmer() { if (reduceMotion) return; S.shim = { t0: 0 }; schedule(); }
-function edgeGlow(maskIx, ms) { if (reduceMotion) return; S.glowSel = S.sel; S.sel = maskIx; S.glow = { t0: 0, ms: ms || 250 }; invalidate(1); }
+function lightUp() { if (state.reduceMotion) return; S.devIn = { t0: 0 }; schedule(); }
+function shimmer() { if (state.reduceMotion) return; S.shim = { t0: 0 }; schedule(); }
+function edgeGlow(maskIx, ms) { if (state.reduceMotion) return; S.glowSel = S.sel; S.sel = maskIx; S.glow = { t0: 0, ms: ms || 250 }; invalidate(1); }
 // cubic-bezier(x1,y1,x2,y2) at time t, solved for x by Newton steps
 function bez(x1, y1, x2, y2, t) { const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx, cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by; let u = t;
   for (let i = 0; i < 6; i++) { const x = ((ax * u + bx) * u + cx) * u - t, d = (3 * ax * u + 2 * bx) * u + cx; if (Math.abs(d) < 1e-6) break; u = clamp(u - x / d, 0, 1); } return ((ay * u + by) * u + cy) * u; }
@@ -5989,7 +5427,7 @@ function drawDirect() {
   x.restore();
 }
 function drawTiltGuide(x) {
-  if (!(S.stool === 'fx' && S.sctl.fx === 'tilt' && P.tilt > 0)) return; const r = viewRect(), cy = r[1] + r[3] * P.tiltPos / 100, a = P.tiltAngle * Math.PI / 180, half = (0.04 + P.tiltWidth / 100 * 0.6) / 2 * r[3];
+  if (!(S.stool === 'fx' && S.sctl.fx === 'tilt' && state.P.tilt > 0)) return; const r = viewRect(), cy = r[1] + r[3] * state.P.tiltPos / 100, a = state.P.tiltAngle * Math.PI / 180, half = (0.04 + state.P.tiltWidth / 100 * 0.6) / 2 * r[3];
   x.save(); x.translate(r[0] + r[2] / 2, cy); x.rotate(a); x.setLineDash([6, 5]); x.strokeStyle = 'rgba(255,255,255,.7)'; x.lineWidth = 1;
   for (const s of [-1, 1]) { x.beginPath(); x.moveTo(-r[2], s * half); x.lineTo(r[2], s * half); x.stroke(); } x.setLineDash([]); x.fillStyle = '#fff'; x.beginPath(); x.arc(0, 0, 5, 0, 7); x.fill(); x.restore();
 }
@@ -6001,13 +5439,13 @@ function directDown(e, x, y) {
   if (S.tool === 'target') { if (!GL) return { kind: 'none' }; return targetStart(x, y) || { kind: 'none' }; }
   if (S.tool === 'paint') return paintStart(x, y, e) || { kind: 'none' };
   if (S.tool === 'object') { const r = viewRect(), u = (x - r[0]) / r[2], v = (y - r[1]) / r[3]; if (u >= 0 && u <= 1 && v >= 0 && v <= 1) objectAt(u, v); return { kind: 'none' }; }
-  if (S.tool === 'frame') { const h = [...textHits].reverse().find(t => x >= t.r[0] && x <= t.r[0] + t.r[2] && y >= t.r[1] && y <= t.r[1] + t.r[3]);
-    if (h) { const f = frameOnScreen(), o = f ? f.o : viewRect(); S.textSel = h.i; S.fsub = 'text'; S.syncFrameSub && S.syncFrameSub(); syncAll(); return { kind: 'text', i: h.i, x0: x, y0: y, p0: [P.text[h.i].x, P.text[h.i].y], o, moved: false }; }
+  if (S.tool === 'frame') { const h = [...state.textHits].reverse().find(t => x >= t.r[0] && x <= t.r[0] + t.r[2] && y >= t.r[1] && y <= t.r[1] + t.r[3]);
+    if (h) { const f = frameOnScreen(), o = f ? f.o : viewRect(); S.textSel = h.i; S.fsub = 'text'; S.syncFrameSub && S.syncFrameSub(); syncAll(); return { kind: 'text', i: h.i, x0: x, y0: y, p0: [state.P.text[h.i].x, state.P.text[h.i].y], o, moved: false }; }
     if (S.textSel >= 0 && S.fsub === 'text') { S.textSel = -1; S.fsub = 'style'; S.syncFrameSub && S.syncFrameSub(); syncAll(); schedule(); } }
   if (S.tool === 'view' || S.tool === 'frame') {
-    if (simple && S.stool === 'fx' && S.sctl.fx === 'tilt' && P.tilt > 0) return { kind: 'tilt', y0: y, x0: x, p0: P.tiltPos, moved: false };
+    if (simple && S.stool === 'fx' && S.sctl.fx === 'tilt' && state.P.tilt > 0) return { kind: 'tilt', y0: y, x0: x, p0: state.P.tiltPos, moved: false };
     // a look is on: a drag steers it (sideways strength, up and down its mood); a still hold of 180 ms still compares
-    if (simple && S.zoom == null && S.stool === 'looks' && P.look !== 'none' && !(S.cur && S.cur.kind === 'demo' && S.intro)) { const g = { kind: 'steerwait', x0: x, y0: y, x, y, t0: performance.now() }; g.t = setTimeout(() => { if (gest === g && Math.hypot(g.x - g.x0, g.y - g.y0) <= 8) { g.kind = 'wipe'; wipeStart(g.x, g.y); } }, 180); return g; }
+    if (simple && S.zoom == null && S.stool === 'looks' && state.P.look !== 'none' && !(S.cur && S.cur.kind === 'demo' && S.intro)) { const g = { kind: 'steerwait', x0: x, y0: y, x, y, t0: performance.now() }; g.t = setTimeout(() => { if (gest === g && Math.hypot(g.x - g.x0, g.y - g.y0) <= 8) { g.kind = 'wipe'; wipeStart(g.x, g.y); } }, 180); return g; }
     if (simple && S.zoom == null) { const g = { kind: 'wipewait', x0: x, y0: y, x, y }; g.t = setTimeout(() => { if (gest === g) { g.kind = 'wipe'; wipeStart(g.x, g.y); } }, 180); return g; }
     if (!simple && S.zoom == null && S.tool === 'view' && GL) { const g = { kind: 'hold', x0: x, y0: y, loupe: false }; g.t = setTimeout(() => { if (gest === g) { g.loupe = true; loupeAt(g.x0, g.y0); } }, 380); return g; }
   }
@@ -6025,9 +5463,9 @@ function directMove(g, x, y, e) {
     case 'target': targetMove(g, x, y); return true;
     case 'paint': paintMove(g, x, y, e); return true;
     case 'none': return true;
-    case 'text': { const t = P.text[g.i]; if (!t) return true; g.moved = true; t.x = clamp(g.p0[0] + (x - g.x0) / g.o[2], 0.02, 0.98); t.y = clamp(g.p0[1] + (y - g.y0) / g.o[3], 0.03, 0.97);
+    case 'text': { const t = state.P.text[g.i]; if (!t) return true; g.moved = true; t.x = clamp(g.p0[0] + (x - g.x0) / g.o[2], 0.02, 0.98); t.y = clamp(g.p0[1] + (y - g.y0) / g.o[3], 0.03, 0.97);
       if (Math.abs(t.x - 0.5) < 0.012) t.x = 0.5; schedule(); return true; }
-    case 'tilt': { const r = viewRect(); g.moved = true; P.tiltPos = clamp(Math.round(g.p0 + (y - g.y0) / r[3] * 100), 0, 100); invalidate(2); syncAll(); return true; }
+    case 'tilt': { const r = viewRect(); g.moved = true; state.P.tiltPos = clamp(Math.round(g.p0 + (y - g.y0) / r[3] * 100), 0, 100); invalidate(2); syncAll(); return true; }
     case 'hold': if (g.loupe) { loupeAt(x, y); g.x0 = x; g.y0 = y; } else if (Math.hypot(x - g.x0, y - g.y0) > 6) { clearTimeout(g.t); g.kind = 'none'; } return true;
   }
   return false;
@@ -6056,7 +5494,7 @@ function directUp(g) {
 // P.lookMood, so they travel in the recipe, share links and presets.
 // ============================================================================
 function steerBegin(g) {
-  const [vw, vh] = viewSize(); g.kind = 'steer'; g.a0 = P.lookAmt; g.m0 = P.lookMood || 0; g.sx = Math.max(220, vw * 0.7); g.sy = Math.max(200, vh * 0.55);
+  const [vw, vh] = viewSize(); g.kind = 'steer'; g.a0 = state.P.lookAmt; g.m0 = state.P.lookMood || 0; g.sx = Math.max(220, vw * 0.7); g.sy = Math.max(200, vh * 0.55);
   g.x0 = g.x; g.y0 = g.y;   // no jump: start from where the drag was recognised
   S.steer = { x: g.x, y: g.y, show: 1 }; cancelTweens && cancelTweens();
 }
@@ -6064,40 +5502,40 @@ function steerMove(g, x, y) {
   const dx = x - g.x0, dy = y - g.y0;
   const a = clamp(Math.round(g.a0 + dx / g.sx * 100), 0, 100), m = clamp(Math.round(g.m0 - dy / g.sy * 200), -100, 100);
   // a soft detent at 70% strength and at mood 0
-  P.lookAmt = Math.abs(a - LOOK_AMT0) <= 2 ? LOOK_AMT0 : a; P.lookMood = Math.abs(m) <= 4 ? 0 : m;
+  state.P.lookAmt = Math.abs(a - LOOK_AMT0) <= 2 ? LOOK_AMT0 : a; state.P.lookMood = Math.abs(m) <= 4 ? 0 : m;
   S.steer = { x, y, show: 1 }; invalidate(1); syncAll(); schedule();
 }
 function steerEnd(g) {
   S.steer = null; schedule();
-  if (P.lookAmt !== g.a0 || (P.lookMood || 0) !== g.m0) commit('Steer ' + lookById(P.look).name + ': ' + P.lookAmt + '%, ' + moodWord());
+  if (state.P.lookAmt !== g.a0 || (state.P.lookMood || 0) !== g.m0) commit('Steer ' + lookById(state.P.look).name + ': ' + state.P.lookAmt + '%, ' + moodWord());
 }
-function moodWord() { const M = moodOf(lookById(P.look)), m = P.lookMood || 0; return m === 0 ? 'mood 0' : (m > 0 ? M.up : M.down).toLowerCase() + ' ' + Math.abs(m); }
-function steerable() { return appEl.dataset.mode === 'simple' && S.zoom == null && S.stool === 'looks' && P.look !== 'none' && S.tool === 'view'; }
+function moodWord() { const M = moodOf(lookById(state.P.look)), m = state.P.lookMood || 0; return m === 0 ? 'mood 0' : (m > 0 ? M.up : M.down).toLowerCase() + ' ' + Math.abs(m); }
+function steerable() { return appEl.dataset.mode === 'simple' && S.zoom == null && S.stool === 'looks' && state.P.look !== 'none' && S.tool === 'view'; }
 // a double tap on a steered look resets strength and mood (on an unsteered look it still zooms, as everywhere else)
 function steerResetTap() {
-  if (!steerable() || (P.lookAmt === LOOK_AMT0 && !P.lookMood)) return false;
-  P.lookAmt = LOOK_AMT0; P.lookMood = 0; invalidate(1); syncAll(); commit('Steer reset'); hint('Back to ' + LOOK_AMT0 + '%, mood 0', 1200); return true;
+  if (!steerable() || (state.P.lookAmt === LOOK_AMT0 && !state.P.lookMood)) return false;
+  state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; invalidate(1); syncAll(); commit('Steer reset'); hint('Back to ' + LOOK_AMT0 + '%, mood 0', 1200); return true;
 }
 function steerTap(g) {}
 function topClear() { const t = $('#top'), v = viewEl.getBoundingClientRect(); if (!t) return 0; const r = t.getBoundingClientRect(); return Math.max(0, r.bottom - v.top); }
 function drawSteer(x) {
-  const st = S.steer; if (!st) return; const L = lookById(P.look), M = moodOf(L), [vw, vh] = viewSize();
+  const st = S.steer; if (!st) return; const L = lookById(state.P.look), M = moodOf(L), [vw, vh] = viewSize();
   const W = 136, H = 140, top = topClear() + 8, px = clamp(st.x - W / 2, 8, vw - W - 8);
   let py = st.y - H - 26 - 46; if (py < top) py = st.y + 46; py = clamp(py, top, vh - H - 34);   // above the finger, or below it near the top bar
   x.save(); x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 18; x.fillStyle = 'rgba(14,14,14,.74)'; x.beginPath(); rrect(x, px, py, W, H + 26, 16); x.fill(); x.restore();
   x.save(); x.strokeStyle = 'rgba(255,255,255,.14)'; x.lineWidth = 1; const ix = px + 14, iy = py + 20, iw = W - 28, ih = H - 40;
   x.beginPath(); x.moveTo(ix + iw * LOOK_AMT0 / 100 + .5, iy); x.lineTo(ix + iw * LOOK_AMT0 / 100 + .5, iy + ih); x.moveTo(ix, iy + ih / 2 + .5); x.lineTo(ix + iw, iy + ih / 2 + .5); x.stroke();
   x.strokeStyle = 'rgba(255,255,255,.3)'; x.beginPath(); rrect(x, ix, iy, iw, ih, 8); x.stroke();
-  const dx = ix + iw * P.lookAmt / 100, dy = iy + ih * (0.5 - (P.lookMood || 0) / 200);
+  const dx = ix + iw * state.P.lookAmt / 100, dy = iy + ih * (0.5 - (state.P.lookMood || 0) / 200);
   const gr = x.createRadialGradient(dx, dy, 0, dx, dy, 22); gr.addColorStop(0, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.beginPath(); x.arc(dx, dy, 22, 0, 7); x.fill();
   x.fillStyle = '#fff'; x.beginPath(); x.arc(dx, dy, 6, 0, 7); x.fill();
   x.font = '500 10px Inter, system-ui, sans-serif'; x.fillStyle = 'rgba(255,255,255,.62)'; x.textAlign = 'center'; x.textBaseline = 'top';
   x.fillText(M.up, px + W / 2, py + 5); x.fillText(M.down, px + W / 2, iy + ih + 5);
-  x.font = '600 12px Inter, system-ui, sans-serif'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(L.name + '  ' + P.lookAmt + '%', px + W / 2, py + H + 12);
+  x.font = '600 12px Inter, system-ui, sans-serif'; x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(L.name + '  ' + state.P.lookAmt + '%', px + W / 2, py + H + 12);
   x.restore();
 }
 // the first time a look is on in Simple, say once that the photo itself steers it
-syncers.push(() => { if (P.look !== 'none' && appEl.dataset.mode === 'simple' && S.stool === 'looks' && !S.intro && !$('#invite:not([hidden])') && !store.get('steerHint', false)) { store.set('steerHint', true); setTimeout(() => hint('Drag on the photo to steer the look: sideways strength, up and down ' + moodOf(lookById(P.look)).up.toLowerCase() + ' or ' + moodOf(lookById(P.look)).down.toLowerCase(), 3600), 900); } });
+syncers.push(() => { if (state.P.look !== 'none' && appEl.dataset.mode === 'simple' && S.stool === 'looks' && !S.intro && !$('#invite:not([hidden])') && !store.get('steerHint', false)) { store.set('steerHint', true); setTimeout(() => hint('Drag on the photo to steer the look: sideways strength, up and down ' + moodOf(lookById(state.P.look)).up.toLowerCase() + ' or ' + moodOf(lookById(state.P.look)).down.toLowerCase(), 3600), 900); } });
 // ============================================================================
 // Claude where a human editor would want a second pair of eyes, and the
 // classical machinery under it that works without Claude:
@@ -6156,7 +5594,7 @@ function sourcePixels(img, long) {
   return { px: x.getImageData(0, 0, w, h).data, w, h };
 }
 // output uv (what you see) -> source uv (what the mask grid covers)
-function outToSrc(u, v) { const M = geoMatrix(S.cur, P.geo); const s = m3ap(M, u, v); return [clamp(s[0], 0, 1), clamp(s[1], 0, 1)]; }
+function outToSrc(u, v) { const M = geoMatrix(S.cur, state.P.geo); const s = m3ap(M, u, v); return [clamp(s[0], 0, 1), clamp(s[1], 0, 1)]; }
 function geodesic(cost, w, h, seeds, block) {
   // Dijkstra with an indexed binary heap (decrease-key), so the heap never holds more than one entry per pixel
   const n = w * h, D = new Float32Array(n).fill(1e9), H = new Int32Array(n), pos = new Int32Array(n).fill(-1); let hn = 0;
@@ -6214,17 +5652,17 @@ function growRegion(img, fg, bg, boxes) {
 }
 // show it growing out from the seeds, then settle; the mask is a brush mask so it can be refined by hand
 function placeGrown(r, name, adj) {
-  if (P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
+  if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
   const m = newMask('brush', { name: String(name || 'Selection').slice(0, 40), raster: new Uint8Array(MASK_RES * MASK_RES) }); m.grown = true;
   if (adj) Object.assign(m.adj, adj);
-  P.masks.push(m); const ix = P.masks.length - 1; S.sel = ix; S.overlay = true; syncAll();
-  const frames = reduceMotion ? [1] : [0.12, 0.26, 0.42, 0.6, 0.8, 1], q = r.q, D = r.Df, tmp = new Float32Array(q.length);
+  state.P.masks.push(m); const ix = state.P.masks.length - 1; S.sel = ix; S.overlay = true; syncAll();
+  const frames = state.reduceMotion ? [1] : [0.12, 0.26, 0.42, 0.6, 0.8, 1], q = r.q, D = r.Df, tmp = new Float32Array(q.length);
   return new Promise(res => {
     let k = 0; const step = () => {
       const t = frames[k], lim = r.maxD * t * 1.02, soft = r.maxD * 0.08;
       for (let i = 0; i < q.length; i++) tmp[i] = t >= 1 ? q[i] : q[i] * clamp((lim - D[i]) / soft + 1, 0, 1);
-      m.raster = upsampleMask(tmp, r.w, r.h); uploaded[ix] = null; invalidate(1); S.glowSel = null; S.sel = ix; S.glow = { t0: 0, ms: 520 };   // the selection grows as a glowing edge
-      if (++k < frames.length) setTimeout(step, 70); else { if (GL && typeof refineRaster === 'function') { m.raster = refineRaster(S.cur, m.raster); m.base = m.raster; m.refined = true; m.edgeShift = 0; m.edgeFeather = 0; uploaded[ix] = null; invalidate(1); } commit('Select: ' + m.name); res(m); }
+      m.raster = upsampleMask(tmp, r.w, r.h); state.uploaded[ix] = null; invalidate(1); S.glowSel = null; S.sel = ix; S.glow = { t0: 0, ms: 520 };   // the selection grows as a glowing edge
+      if (++k < frames.length) setTimeout(step, 70); else { if (GL && typeof refineRaster === 'function') { m.raster = refineRaster(S.cur, m.raster); m.base = m.raster; m.refined = true; m.edgeShift = 0; m.edgeFeather = 0; state.uploaded[ix] = null; invalidate(1); } commit('Select: ' + m.name); res(m); }
     };
     step();
   });
@@ -6241,7 +5679,7 @@ async function selectByDescription(desc, ui) {
   desc = String(desc || '').trim().slice(0, 120); if (!desc || !S.cur || !GL) return null;
   const say = t => { if (ui) ui(t); };
   say('Looking for ' + desc + '…  ' + sendNote(512));
-  let data; const [ow, oh] = outSize(S.cur, P.geo);
+  let data; const [ow, oh] = outSize(S.cur, state.P.geo);
   try {
     const blob = await renditionBlob(512);
     data = await claudeJSON('You help a photo editor make a selection mask. The attached image is a ' + ow + ' x ' + oh + ' photo. Select: "' + desc + '".\n'
@@ -6320,7 +5758,7 @@ async function applyReference(file, ui) {
   const pr = S.cur.proxy; if (!pr) { say('Open the photo first.'); return null; }
   const tgt = zoneStats(pr.px, pr.w, pr.h), d = lookTransfer(ref.st, tgt);
   const base = {}; for (const k of DEVELOP_KEYS) base[k] = typeof DEF[k] === 'object' ? JSON.parse(JSON.stringify(DEF[k])) : DEF[k];
-  cancelTweens(); const t = sanitizeRecipe(Object.assign(base, d), P); for (const k of DEVELOP_KEYS) P[k] = typeof t[k] === 'object' ? JSON.parse(JSON.stringify(t[k])) : t[k];
+  cancelTweens(); const t = sanitizeRecipe(Object.assign(base, d), state.P); for (const k of DEVELOP_KEYS) state.P[k] = typeof t[k] === 'object' ? JSON.parse(JSON.stringify(t[k])) : t[k];
   syncAll(); invalidate(0); commit('Look from a reference'); shimmer();
   __last.reference = { recipe: d };
   return { recipe: d, refCanvas: ref.canvas, ref: ref.st };
@@ -6353,7 +5791,7 @@ function openReference() {
     undoB.onclick = () => { goHist(hi0); closeDialog(); };
     const n = await nameLook(r.refCanvas, r.recipe); nm.value = n.name; desc.textContent = n.description || ''; save.disabled = false;
     msg.textContent = 'Tone curve, grading wheels, colour mixer, grain and vignette were measured from the reference and set here.' + (n.byClaude ? ' Named by Claude.' : n.err ? ' ' + n.err : '');
-    save.onclick = () => { const d = recipeDiff(P); delete d.geo; delete d.masks; delete d.spots; delete d.frame; delete d.text; S.presets.push({ name: nm.value.trim() || n.name, P: d, group: 'From references', note: n.description || '' }); store.set('presets', S.presets); renderPresets(); closeDialog(); toast('Saved: ' + (nm.value.trim() || n.name)); };
+    save.onclick = () => { const d = recipeDiff(state.P); delete d.geo; delete d.masks; delete d.spots; delete d.frame; delete d.text; S.presets.push({ name: nm.value.trim() || n.name, P: d, group: 'From references', note: n.description || '' }); store.set('presets', S.presets); renderPresets(); closeDialog(); toast('Saved: ' + (nm.value.trim() || n.name)); };
   });
 }
 
@@ -6375,7 +5813,7 @@ async function critique(host) {
       const c = el('button', 'crit'); c.type = 'button'; c.dataset.i = i;
       const t = el('b', null, String(s.title || 'Suggestion').slice(0, 48)), w = el('span', null, String(s.why || '').slice(0, 180)), k = el('i', null, keys.map(x => (NAMES[x] || x) + ' ' + fmtChange(x, ch[x])).join(', '));
       c.append(t, w, k);
-      c.onclick = async () => { c.disabled = true; c.classList.add('done'); const tw = {}, lk = ch.look; for (const x of keys) if (x !== 'look') tw[x] = ch[x]; if (lk) { P.look = lk; if (P.lookAmt < 30) P.lookAmt = 70; invalidate(1); } await tweenTo(tw, 520); syncAll(); commit('Suggestion: ' + t.textContent); shimmer(); };
+      c.onclick = async () => { c.disabled = true; c.classList.add('done'); const tw = {}, lk = ch.look; for (const x of keys) if (x !== 'look') tw[x] = ch[x]; if (lk) { state.P.look = lk; if (state.P.lookAmt < 30) state.P.lookAmt = 70; invalidate(1); } await tweenTo(tw, 520); syncAll(); commit('Suggestion: ' + t.textContent); shimmer(); };
       host.appendChild(c);
     });
     const x = el('button', 'chip', 'Close'); x.type = 'button'; x.onclick = () => { host.hidden = true; }; host.appendChild(x);
@@ -6440,14 +5878,14 @@ async function writeAlt(host, kit) { // alt text and a caption; as a post kit, a
       const hd = el('div', 'altr-h'); hd.append(el('span', null, label), cp); row.append(hd, ta); host.appendChild(row); }
     const c = r && Array.isArray(r.crop) && r.crop.length >= 2 ? r.crop.map(Number) : null;
     if (kit && c && c.every(Number.isFinite) && S.cur === I) { const b = el('button', 'chip'); b.type = 'button'; b.id = 'kit-crop'; b.append(icon('crop'), el('span', null, 'Use Claude’s 4:5 crop'));
-      b.onclick = () => { const g = P.geo; g.aspect = '4:5'; S.cropManual = true; const m = maxCrop(I, g), cx = clamp(c[0] / 1000, 0, 1), cy = clamp(c[1] / 1000, 0, 1); g.crop = fitCrop(I, g, [clamp(cx - m[2] / 2, 0, 1 - m[2]), clamp(cy - m[3] / 2, 0, 1 - m[3]), m[2], m[3]]); syncAll(); invalidate(0); commit('Claude: 4:5 crop'); b.disabled = true; b.lastChild.textContent = 'Cropped to 4:5'; };
+      b.onclick = () => { const g = state.P.geo; g.aspect = '4:5'; S.cropManual = true; const m = maxCrop(I, g), cx = clamp(c[0] / 1000, 0, 1), cy = clamp(c[1] / 1000, 0, 1); g.crop = fitCrop(I, g, [clamp(cx - m[2] / 2, 0, 1 - m[2]), clamp(cy - m[3] / 2, 0, 1 - m[3]), m[2], m[3]]); syncAll(); invalidate(0); commit('Claude: 4:5 crop'); b.disabled = true; b.lastChild.textContent = 'Cropped to 4:5'; };
       host.appendChild(b); }
     __last.alt = r;
   } catch (e) { st.textContent = clMsg(e); }
 }
 // ---- a preset name from the settings alone (quick tier, text only) ---------------------------------------
 async function suggestPresetName(inp) {
-  if (!S.sample) return; const d = recipeDiff(P); delete d.geo; delete d.masks; delete d.spots;
+  if (!S.sample) return; const d = recipeDiff(state.P); delete d.geo; delete d.masks; delete d.spots;
   inp.placeholder = 'Claude is naming it…';
   try { const r = await claudeJSON('Name a photo editing preset with these settings (2 or 3 words, evocative, like a mood or a place, no quotes, no brand names): ' + JSON.stringify(d).slice(0, 3000) + '\nReply with only JSON: {"name": "..."}', { tier: 'quick' }); if (r && typeof r.name === 'string' && !inp.value) inp.value = r.name.replace(/["<>]/g, '').trim().slice(0, 32); }
   catch (e) { toast(clMsg(e)); }
@@ -6477,10 +5915,10 @@ async function claudeLooks() {
     const arr = (data && Array.isArray(data.looks) ? data.looks : Array.isArray(data) ? data : []).slice(0, 3).filter(v => v && typeof v === 'object');
     if (S.cur !== I) return;
     if (!arr.length) { cap('Claude had no looks for this one.', null, true); return; }
-    for (const L of I.claudeLooks || []) { const k = LOOKS.indexOf(L); if (k > 0 && P.look !== L.id) { LOOKS.splice(k, 1); dbDel('looks', L.id); } }
+    for (const L of I.claudeLooks || []) { const k = LOOKS.indexOf(L); if (k > 0 && state.P.look !== L.id) { LOOKS.splice(k, 1); dbDel('looks', L.id); } }
     I.claudeLooks = arr.map((v, i) => claudeLookEntry(I, i, v)); registerClaudeLooks(I); persistPhotoLooks(I);   // kept in IndexedDB with the photo
     __last.claudeLooks = I.claudeLooks.map(l => l.name);
-    buildCells(); for (const L of I.claudeLooks) thumbJobs.push({ kind: 'look', look: L.id }); schedule();
+    buildCells(); for (const L of I.claudeLooks) state.thumbJobs.push({ kind: 'look', look: L.id }); schedule();
     glideTo(1, false);
     cap('Three looks made for this photo', 'They are first in the strip. Tap one to try it.', true);
   } catch (e) { if (S.cur === I) cap(clMsg(e), null, true); }
@@ -6495,25 +5933,25 @@ viewEl.addEventListener('pointerdown', async e => {
   const r0 = viewEl.getBoundingClientRect(), s = scr2src(e.clientX - r0.left, e.clientY - r0.top); if (s[0] < 0 || s[0] > 1 || s[1] < 0 || s[1] > 1) return;
   const I = S.cur, d = 0.03, fg = [s, [s[0] + d * 0.5, s[1]], [s[0] - d * 0.5, s[1]], [s[0], s[1] + d * 0.5], [s[0], s[1] - d * 0.5]];
   const g = growRegion(I, fg, [], []); if (!g || g.cover < 0.002) { toast('Could not find a clear shape there. Try the middle of it.'); return; }
-  const old = S.pointMask && P.masks.indexOf(S.pointMask); if (old >= 0 && !Object.values(S.pointMask.adj).some(v => v)) { P.masks.splice(old, 1); uploaded = []; }
+  const old = S.pointMask && state.P.masks.indexOf(S.pointMask); if (old >= 0 && !Object.values(S.pointMask.adj).some(v => v)) { state.P.masks.splice(old, 1); state.uploaded = []; }
   const m = await placeGrown(g, 'Where you pointed'); if (!m || S.cur !== I) return; S.pointMask = m;
   cap('Got it. Now say what to do with it', 'For example: "this, but warmer" or "make it pop".', true);
   const ai = $('#ask-in'); ai.placeholder = 'What should change there?'; ai.focus();
 }, true);
 function pointNote() { // for the prompt
-  const m = S.pointMask, i = m ? P.masks.indexOf(m) : -1; if (i < 0) return '';
+  const m = S.pointMask, i = m ? state.P.masks.indexOf(m) : -1; if (i < 0) return '';
   return '\nThe viewer pointed at something in the photo before asking. Mask index ' + i + ' ("Where you pointed") now covers it, with no adjustments yet. When the request says "this", "here" or "it", it means that thing: edit it with update_mask on index ' + i + ' rather than global sliders.\n';
 }
-function pointDone() { const m = S.pointMask; S.pointMask = null; $('#ask-in').placeholder = 'Ask Claude to retouch this photo'; if (!m) return; const i = P.masks.indexOf(m); if (i >= 0 && !Object.values(m.adj).some(v => v)) { P.masks.splice(i, 1); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); syncAll(); invalidate(1); } }
+function pointDone() { const m = S.pointMask; S.pointMask = null; $('#ask-in').placeholder = 'Ask Claude to retouch this photo'; if (!m) return; const i = state.P.masks.indexOf(m); if (i >= 0 && !Object.values(m.adj).some(v => v)) { state.P.masks.splice(i, 1); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); syncAll(); invalidate(1); } }
 // ---- one gentle suggestion when nothing has happened for a while (rule-based: it never calls Claude by itself) ----
-let ghostT = 0;
-function ghostClear() { clearTimeout(ghostT); const g = $('#ghosttip'); if (g) { g.hidden = true; g.classList.remove('out'); } const d = document.querySelector('#b-claude .gdot'); if (d) d.hidden = true; }
+state.ghostT = 0;
+function ghostClear() { clearTimeout(state.ghostT); const g = $('#ghosttip'); if (g) { g.hidden = true; g.classList.remove('out'); } const d = document.querySelector('#b-claude .gdot'); if (d) d.hidden = true; }
 // the suggestion sits on the Claude button: a small dot, and one line just above it that fades after 8 s
 function ghostArm() { ghostClear(); if (!S.cur || appEl.dataset.mode !== 'simple') return; const I = S.cur; if (I.ghosted || I.kind === 'demo') return;
-  ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || showBusy || askBusy || S.claudeOpen || !$('#invite').hidden || document.hidden) return; I.ghosted = true;
+  state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askBusy || S.claudeOpen || !$('#invite').hidden || document.hidden) return; I.ghosted = true;
     const sc = sceneGuess(I.stats), id = sc.night ? 'neon' : sc.backlit ? 'pacific' : I.stats.chroma > 0.06 ? 'goldenhr' : 'verde', L = lookById(id);
     const g = $('#ghosttip'), d = document.querySelector('#b-claude .gdot'); g.textContent = 'Try ' + L.name + ': ' + (sc.night ? 'made for night light' : sc.backlit ? 'soft on backlit skin' : 'suits this light'); g.hidden = false; g.classList.remove('out'); if (d) d.hidden = false; placeFix();
-    g.onclick = e => { e.stopPropagation(); ghostClear(); const i = SL.looks.findIndex(x => x.id === id); if (i >= 0) glideTo(i, true); };
+    g.onclick = e => { e.stopPropagation(); ghostClear(); const i = state.SL.looks.findIndex(x => x.id === id); if (i >= 0) glideTo(i, true); };
     setTimeout(() => { if (!g.hidden) { g.classList.add('out'); setTimeout(() => { g.hidden = true; g.classList.remove('out'); }, 300); } }, 8000);
   }, 10000); }
 // ============================================================================
@@ -6571,7 +6009,7 @@ async function loadSavedLooks() {
   recs.sort((a, b) => (a.added || 0) - (b.added || 0)); let n = 0;
   for (const r of recs) { const L = lookFromRec(r); if (!L || LOOKS.some(l => l.id === L.id)) continue; n++;
     if (L.forImg) (VIBE.byImg[L.forImg] = VIBE.byImg[L.forImg] || []).push(L); else { LOOKS.push(L); addProLookTile(L); } }
-  attachPhotoLooks(S.cur); if (SL) buildCells(); queueLooks(); if (S.cur && /^(my|cl)-/.test(P.look)) { syncAll(); invalidate(1); } __last.savedLooks = n; return n;
+  attachPhotoLooks(S.cur); if (state.SL) buildCells(); queueLooks(); if (S.cur && /^(my|cl)-/.test(state.P.look)) { syncAll(); invalidate(1); } __last.savedLooks = n; return n;
 }
 const VIBE = { byImg: {}, busy: false };
 const imgLookKey = I => I ? (I.dbid || (I.kind === 'sample' || I.kind === 'demo' ? I.kind + ':' + I.key : null)) : null;
@@ -6582,7 +6020,7 @@ function addProLookTile(L) {
   const grid = $('#look-grid'); if (!grid || grid.querySelector('[data-look="' + CSS.escape(L.id) + '"]')) return;
   const t = el('button', 'look mine'); t.type = 'button'; t.dataset.look = L.id; const cv = el('canvas'); cv.width = 168; cv.height = 112; lookCanvas[L.id] = cv;
   const sp = el('span', null, L.name); sp.appendChild(el('em', null, L.tag)); t.append(cv, sp);
-  t.onclick = () => { if (P.look === L.id) return; P.look = L.id; P.lookAmt = LOOK_AMT0; P.lookMood = 0; syncAll(); invalidate(1); commit('Look: ' + L.name); };
+  t.onclick = () => { if (state.P.look === L.id) return; state.P.look = L.id; state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; syncAll(); invalidate(1); commit('Look: ' + L.name); };
   grid.appendChild(t);
 }
 // the whole flow, without UI: measure, build, refine with Claude when there is one, keep, apply
@@ -6611,9 +6049,9 @@ async function makeVibe(file, say) {
     } catch (e) { err = clMsg(e); }
   }
   LOOKS.push(L); await saveLook(L); addProLookTile(L);
-  cancelTweens(); P.look = L.id; P.lookAmt = LOOK_AMT0; P.lookMood = 0; syncAll(); invalidate(1); commit('Vibe: ' + L.name); shimmer();
-  if (SL) { buildCells(); const i = SL.looks.findIndex(x => x.id === L.id); if (i >= 0) { SL.pos = i; layoutStrip(); } }
-  thumbJobs.push({ kind: 'look', look: L.id }); schedule();
+  cancelTweens(); state.P.look = L.id; state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; syncAll(); invalidate(1); commit('Vibe: ' + L.name); shimmer();
+  if (state.SL) { buildCells(); const i = state.SL.looks.findIndex(x => x.id === L.id); if (i >= 0) { state.SL.pos = i; layoutStrip(); } }
+  state.thumbJobs.push({ kind: 'look', look: L.id }); schedule();
   __last.vibe = { id: L.id, name: L.name, by, err, applied, recipe: d };
   return { L, by, err, applied, refCanvas: ref.canvas };
 }
@@ -6629,9 +6067,9 @@ function openVibe(file) {
     r.refCanvas.style.cssText = 'width:100%;height:auto;display:block;border-radius:4px'; cvHost.appendChild(r.refCanvas);
     nm.value = r.L.name; desc.textContent = r.L.tag || ''; keep.disabled = drop.disabled = false;
     msg.textContent = 'Tone, split tone, saturation, colour bands, grain and vignette were measured from the picture.' + (r.by === 'claude' ? ' Claude saw both pictures, refined ' + (r.applied.length ? r.applied.join(', ') : 'nothing') + ' and named it.' : r.err ? ' ' + r.err : S.sample ? '' : ' (Without Claude the look is measured only.)') + ' It is saved in this browser.';
-    const rename = () => { const v = nm.value.trim(); if (v && v !== r.L.name) { r.L.name = v.slice(0, 24); saveLook(r.L); if (SL) buildCells(); const t = document.querySelector('#look-grid [data-look="' + CSS.escape(r.L.id) + '"] span'); if (t) t.firstChild.textContent = r.L.name; } };
+    const rename = () => { const v = nm.value.trim(); if (v && v !== r.L.name) { r.L.name = v.slice(0, 24); saveLook(r.L); if (state.SL) buildCells(); const t = document.querySelector('#look-grid [data-look="' + CSS.escape(r.L.id) + '"] span'); if (t) t.firstChild.textContent = r.L.name; } };
     keep.onclick = () => { rename(); closeDialog(); toast('Kept: ' + r.L.name + ' (in Looks, under ' + MY_FAM + ')'); };
-    drop.onclick = async () => { goHist(hi0); await deleteLook(r.L.id); const t = document.querySelector('#look-grid [data-look="' + CSS.escape(r.L.id) + '"]'); if (t) t.remove(); if (SL) buildCells(); closeDialog(); };
+    drop.onclick = async () => { goHist(hi0); await deleteLook(r.L.id); const t = document.querySelector('#look-grid [data-look="' + CSS.escape(r.L.id) + '"]'); if (t) t.remove(); if (state.SL) buildCells(); closeDialog(); };
   };
   if (file) go(file); else pickFile(go);
 }
@@ -6649,7 +6087,7 @@ function wireVibeDrop(host) {
 const SET_MAX = 10, SET_WK = 0.012;                       // 100 of temp ~ 1.2 log2 units of blue/red
 const warmOf = st => Math.log2(Math.max(1e-4, st.mean[2])) - Math.log2(Math.max(1e-4, st.mean[0]));
 const median = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : 0; };
-const curP = img => img === S.cur ? P : img.P;
+const curP = img => img === S.cur ? state.P : img.P;
 const cloneV = v => typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v;
 // where a recipe really lands: mean luminance and warmth (r - b) of a small render, in 0..255 sRGB
 async function setMeasure(img, p) {
@@ -6785,7 +6223,7 @@ async function openSet(list) {
   const ft = el('div', 'ft'), ask = el('button', 'btn', 'Ask Claude for order and cover'), ex = el('button', 'btn', 'Export carousel'), go = el('button', 'btn pri', 'Accept');
   ask.type = ex.type = go.type = 'button'; ask.id = 'set-claude'; ex.id = 'set-export'; go.id = 'set-accept'; ask.hidden = !S.sample;
   ft.append(msg, ask, ex, go);
-  openDialog('Edit ' + list.length + ' photos as a set', b, ft); dlgEl.querySelector('.box').classList.add('wide2');
+  openDialog('Edit ' + list.length + ' photos as a set', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   const count = () => { go.textContent = use.size === (plan ? plan.items.length : 0) ? 'Accept all' : 'Accept ' + use.size; go.disabled = !use.size; ex.disabled = !use.size; };
   async function slides() {
     const g = gen; car.textContent = '';
@@ -6807,7 +6245,7 @@ async function openSet(list) {
   }
   async function build() {
     const g = ++gen; msg.textContent = 'Balancing ' + list.length + ' photos…'; say.hidden = true;
-    plan = await setPlanRule(list, hero); if (g !== gen || !dlgEl) return;
+    plan = await setPlanRule(list, hero); if (g !== gen || !state.dlgEl) return;
     if (!plan) { msg.textContent = 'These photos could not be measured.'; return; }
     use = new Set(plan.items); count(); __last.set = { by: 'page', mode: plan.mode, hero: plan.hero.name, cover: plan.cover.name, order: plan.items.map(o => o.img.name) };
     msg.textContent = (plan.mode === 'hero' ? 'Matched to ' + plan.hero.name : 'Matched to the set’s median (' + plan.hero.name + ' leads the look)') + ', ordered ' + plan.why + '.';
@@ -6846,7 +6284,7 @@ function drawCover(x, img, cx, cy, cw, ch, r) {
   x.save(); x.beginPath(); rrect(x, cx, cy, cw, ch, r || 0); x.clip(); x.drawImage(img, cx + (cw - w) / 2, cy + (ch - h) / 2, w, h); x.restore();
 }
 async function renderPhotoCanvas(img, long) {
-  return withPhoto(img, async () => { const [ow, oh] = outSize(img, P.geo), full = Math.max(ow, oh), l = Math.min(long, full), s = l / full; return renderCanvas(P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1); });
+  return withPhoto(img, async () => { const [ow, oh] = outSize(img, state.P.geo), full = Math.max(ow, oh), l = Math.min(long, full), s = l / full; return renderCanvas(state.P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1); });
 }
 async function composeStory(canvases, o) {
   const cv = document.createElement('canvas'); cv.width = STORY.W; cv.height = STORY.H; const x = cv.getContext('2d');
@@ -6877,7 +6315,7 @@ async function openStory(preset) {
   const cap = el('input', 'tin'); cap.placeholder = 'A line under the photos (optional)'; cap.maxLength = 60; cap.oninput = () => { o.caption = cap.value; redraw(); }; cap.onkeydown = e => e.stopPropagation(); row('Caption', cap);
   b.append(prev, side);
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Export story'); go.type = 'button'; go.id = 'story-go'; ft.append(msg, go);
-  openDialog('Story', b, ft); dlgEl.querySelector('.box').classList.add('wide2');
+  openDialog('Story', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   const cache = new Map(); let seq = 0;
   async function canvasesFor(long) { const out = []; for (const img of chosen) { const k = img.id + ':' + long; if (!cache.has(k)) cache.set(k, await renderPhotoCanvas(img, long)); out.push(cache.get(k)); } return out; }
   async function redraw() {
@@ -6900,7 +6338,7 @@ function carouselSlices(src, n, aspect) {
   return out;
 }
 async function openCarousel() {
-  if (!S.cur) return; const [ow, oh] = outSize(S.cur, P.geo);
+  if (!S.cur) return; const [ow, oh] = outSize(S.cur, state.P.geo);
   const o = { n: clamp(Math.round(ow / oh * 1.25), 3, 10), aspect: '4:5' };
   const b = el('div', 'carousel'), strip = el('div', 'car-strip'); strip.id = 'car-strip';
   const msg = el('span', 'msg'), side = el('div');
@@ -6910,7 +6348,7 @@ async function openCarousel() {
   side.appendChild(el('p', 'note', 'Swiping through the slides pans across the whole picture. Exported as a zip of numbered 1080 px JPEGs.'));
   b.append(strip, side);
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Export slides'); go.type = 'button'; go.id = 'car-go'; ft.append(msg, go);
-  openDialog('Panorama carousel', b, ft); dlgEl.querySelector('.box').classList.add('wide2');
+  openDialog('Panorama carousel', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   let src = null;
   async function redraw() {
     nv.textContent = String(o.n); if (!src) { msg.textContent = 'Rendering…'; src = await renderPhotoCanvas(S.cur, 2400); }
@@ -7225,11 +6663,11 @@ function runAuto() {
   const t = autoParams(S.cur.stats);
   const I = S.cur, sc = sceneGuess(I.stats), pr = printRange(I.stats), print = !!pr; if (print) sc.backlit = false;
   // the source clean-ups (descreen, impulse noise, stripes) are worked out once per setting: set them at once, not tweened
-  const got = {}; for (const k of AUTO_INSTANT) if (k in t) { P[k] = got[k] = t[k]; delete t[k]; }
-  const lev = autoTilt(I, P.geo); if (lev != null) { P.geo.angle = lev; refitCrop(); }
+  const got = {}; for (const k of AUTO_INSTANT) if (k in t) { state.P[k] = got[k] = t[k]; delete t[k]; }
+  const lev = autoTilt(I, state.P.geo); if (lev != null) { state.P.geo.angle = lev; refitCrop(); }
   tweenTo(t, 650).then(() => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift
-    if (GL && sc.backlit && S.cur === I && !P.masks.some(m => m.type === 'subject') && P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; P.masks.push(m); syncAll(); invalidate(0); } }
+    if (GL && sc.backlit && S.cur === I && !state.P.masks.some(m => m.type === 'subject') && state.P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; state.P.masks.push(m); syncAll(); invalidate(0); } }
     commit('Auto tone'); });
   const fx = [got.descreen > 0 && 'halftone screen', got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
   toast((print ? 'Auto: a print or document, so the paper is set to white and the ink ' + (printTone(pr).black ? 'to black' : 'as dark as Blacks goes') : sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
@@ -7244,16 +6682,16 @@ function autoTilt(I, g) {
 }
 
 // ---- dialogs --------------------------------------------------------------------------------
-let dlgEl = null, dlgReturn = null;
+state.dlgEl = null; let dlgReturn = null;
 function openDialog(title, body, foot) {
   closeDialog(); dlgReturn = document.activeElement;
   const d = el('div', 'dlg'), box = el('div', 'box'), h = el('h2', null, title), bd = el('div', 'bd');
   box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', title);
   const x = ibtn('x', 'Close', closeDialog); h.appendChild(x); bd.appendChild(body); box.append(h, bd); if (foot) box.appendChild(foot);
   d.appendChild(box); d.addEventListener('pointerdown', e => { if (e.target === d) closeDialog(); });
-  appEl.appendChild(d); dlgEl = d; x.focus(); return d;
+  appEl.appendChild(d); state.dlgEl = d; x.focus(); return d;
 }
-function closeDialog() { if (dlgEl) { if (dlgEl.classList.contains('ask-d') && askShown()) { clearTimeout(askUI.t); askUI.t = setTimeout(askDismiss, 6000); } dlgEl.remove(); dlgEl = null; if (expUrl) { URL.revokeObjectURL(expUrl); expUrl = null; } if (dlgReturn && dlgReturn.focus) dlgReturn.focus(); } }
+function closeDialog() { if (state.dlgEl) { if (state.dlgEl.classList.contains('ask-d') && askShown()) { clearTimeout(askUI.t); askUI.t = setTimeout(askDismiss, 6000); } state.dlgEl.remove(); state.dlgEl = null; if (state.expUrl) { URL.revokeObjectURL(state.expUrl); state.expUrl = null; } if (dlgReturn && dlgReturn.focus) dlgReturn.focus(); } }
 function openAbout() {
   const b = el('div');
   const p = (t) => { const e = el('p'); e.textContent = t; b.appendChild(e); return e; };
@@ -7329,7 +6767,7 @@ function openRelay() {
 window.addEventListener('vignette-relay', e => { if (e.detail && e.detail.notice) toast(e.detail.notice, 4000); });
 
 // ---- share link ----------------------------------------------------------------------------------
-function recipeCode() { const I = S.cur; const idx = I.kind === 'demo' ? DEMO_ORDER.indexOf(I.key) : I.kind === 'sample' ? 5 + SAMPLE_ORDER.indexOf(I.key) : 'u'; return 'r' + idx + '-' + encodeRecipe(P); }
+function recipeCode() { const I = S.cur; const idx = I.kind === 'demo' ? DEMO_ORDER.indexOf(I.key) : I.kind === 'sample' ? 5 + SAMPLE_ORDER.indexOf(I.key) : 'u'; return 'r' + idx + '-' + encodeRecipe(state.P); }
 function applyCode(code, quiet) {
   const m = /^#?r([0-9u])-([0-9A-Za-z]+)$/.exec(String(code).trim()); if (!m) return false;
   const d = decodeRecipe(m[2]); if (!d || typeof d !== 'object') return false;
@@ -7347,7 +6785,7 @@ function openShare() {
   const cp = el('button', 'btn pri', 'Copy code'); cp.type = 'button';
   cp.onclick = () => { const done = () => { cp.textContent = 'Copied'; setTimeout(() => { cp.textContent = 'Copy code'; }, 1400); }; try { navigator.clipboard.writeText(inp.value).then(done, () => { inp.select(); }); } catch (e) { inp.select(); } };
   f.append(inp, cp); b.appendChild(f);
-  const hasBrush = P.masks.some(m => m.type === 'brush');
+  const hasBrush = state.P.masks.some(m => m.type === 'brush');
   const n = el('p', 'note'); n.textContent = code.length + ' characters. It holds the sliders, curves, look, crop and computed masks' + (hasBrush ? '; painted brush masks are too large for a link and are left out' : '') + '. The photo itself is never in the link' + (S.cur.kind === 'user' ? ', so on another device the recipe opens on a built-in photo and can be pasted onto any picture.' : '.'); b.appendChild(n);
   const f2 = el('div', 'field'), in2 = el('input'); in2.type = 'text'; in2.id = 'share-in'; in2.placeholder = 'Paste a recipe code to apply it here';
   const ap = el('button', 'btn ln', 'Apply'); ap.type = 'button'; ap.onclick = () => { if (applyCode(in2.value)) closeDialog(); else toast('That is not a ' + APP_NAME + ' recipe code'); };
@@ -7357,14 +6795,14 @@ function openShare() {
 }
 
 // ---- export ----------------------------------------------------------------------------------------
-let expUrl = null;
+state.expUrl = null;
 const canvasBlob = (cv, type, q) => new Promise(res => cv.toBlob(res, type, q));
 function renderCanvas(p, w, h, s, sharp) { // one recipe, rendered through the pipeline to a 2-D canvas
   const img = S.cur;
   if (!GL) return cpuRender(img, p, w, h, false).after;
   const pipe = E.pipe(); syncMasks(img, p);
   renderWith(pipe, img, p, w, h, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0 });
-  const px = E.readFinal(pipe); E.freePipe(pipe); lastPipeKey = ''; lutKey = '';
+  const px = E.readFinal(pipe); E.freePipe(pipe); state.lastPipeKey = ''; state.lutKey = '';
   for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   return cv;
@@ -7383,13 +6821,12 @@ function composePair(after, before, layout, mark) {
 const fileBase = () => S.cur.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo';
 const fmtBytes = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 // ---- Claude as retoucher -----------------------------------------------------------------------------
-const __last = { export: null, ask: null };
 const ASK_SUG = ['Faded 70s postcard', 'Moody blue hour', 'Clean and bright', 'Surprise me'];
 const ASK_SUG_FOR = { portrait: ['Soft, warm skin', 'Quiet, soft portrait', 'Let the red blouse sing', 'Surprise me'], skyline: ['Make the yellow cab pop', 'Golden afternoon light', 'Moody city film', 'Surprise me'],
   waterfall: ['Richer greens, hold the water', 'Moody rainforest', 'Bright and airy', 'Surprise me'],
   beach: ['Warm late-afternoon light', 'Deeper turquoise sea', 'Faded summer postcard', 'Surprise me'],
   camera: ['Moody black and white', 'Warm skin, cool shadows', 'Grainy flash film', 'Surprise me'] };
-let askCtl = null, askBusy = false, askRepairs = 0, askCool = 0, askNoImg = false, askNoTools = false, askLastText = '';
+state.askCtl = null; let askBusy = false, askRepairs = 0, askCool = 0, askNoImg = false, askNoTools = false, askLastText = '';
 // the Claude panel: one button on the photo opens and closes it; closed by default, remembered per viewer
 S.claudeOpen = store.get('claudeOpen', false) === true;
 function syncAskPanel() {
@@ -7406,7 +6843,7 @@ function toggleClaude(force) {
   const was = S.claudeOpen; S.claudeOpen = force == null ? !S.claudeOpen : !!force; store.set('claudeOpen', S.claudeOpen);
   ghostClear(); syncAskPanel();
   const a = $('#ask');
-  if (S.claudeOpen && !was) { if (!reduceMotion) { a.classList.remove('opening'); void a.offsetWidth; a.classList.add('opening'); setTimeout(() => a.classList.remove('opening'), 260); } if (!coarse) setTimeout(() => $('#ask-in').focus(), 30); }
+  if (S.claudeOpen && !was) { if (!state.reduceMotion) { a.classList.remove('opening'); void a.offsetWidth; a.classList.add('opening'); setTimeout(() => a.classList.remove('opening'), 260); } if (!coarse) setTimeout(() => $('#ask-in').focus(), 30); }
   if (!S.claudeOpen && document.activeElement === $('#ask-in')) $('#ask-in').blur();
 }
 function showAsk(on) {
@@ -7443,7 +6880,7 @@ function askDetails() {
   if (tail) parts[parts.length - 1] = parts[parts.length - 1].slice(0, tail.index);
   const ch = parts.map(x => x.trim()).filter(Boolean); if (ch.length) { b.appendChild(el('b', null, 'Changes')); const ul = el('ul'); ch.forEach(c => ul.appendChild(el('li', null, c))); b.appendChild(ul); }
   if (tail) b.appendChild(el('p', 'meta', tail[1]));
-  openDialog('Claude', b); dlgEl.classList.add('ask-d');
+  openDialog('Claude', b); state.dlgEl.classList.add('ask-d');
 }
 // Fix it and Ideas always sit above the ask bar, whatever its height, so the bar never swallows their taps
 function placeFix() {
@@ -7454,15 +6891,15 @@ function placeFix() {
   const c = $('#crit'); if (c) c.style.bottom = (b + 56) + 'px';
 }
 async function renditionBlob(long) {
-  if (!GL) { const r = cpuRender(S.cur, P, ...fitWH(long), false); return canvasBlob(r.after, 'image/jpeg', 0.86); }
-  const img = S.cur, [ow, oh] = outSize(img, P.geo), s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
-  await impulseReady(img, P); await layersReady(P);
-  const pipe = E.pipe(); syncMasks(img, P); renderWith(pipe, img, P, w, h, 0, { scale: s, sel: -1 });
+  if (!GL) { const r = cpuRender(S.cur, state.P, ...fitWH(long), false); return canvasBlob(r.after, 'image/jpeg', 0.86); }
+  const img = S.cur, [ow, oh] = outSize(img, state.P.geo), s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
+  await impulseReady(img, state.P); await layersReady(state.P);
+  const pipe = E.pipe(); syncMasks(img, state.P); renderWith(pipe, img, state.P, w, h, 0, { scale: s, sel: -1 });
   const px = E.readFinal(pipe); E.freePipe(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   return canvasBlob(cv, 'image/jpeg', 0.86);
 }
-const fitWH = long => { const [ow, oh] = outSize(S.cur, P.geo), s = Math.min(1, long / Math.max(ow, oh)); return [Math.round(ow * s), Math.round(oh * s)]; };
+const fitWH = long => { const [ow, oh] = outSize(S.cur, state.P.geo), s = Math.min(1, long / Math.max(ow, oh)); return [Math.round(ow * s), Math.round(oh * s)]; };
 function renderedStats() { // tonal facts about the current result, for Claude to check its own work
   const d = scopeFresh(); if (!d) return null; const { px } = d, h = new Uint32Array(256); let n = 0, r = 0, g = 0, b = 0, ch = 0, cl = 0;
   for (let i = 0; i < px.length; i += 4) { const y = (px[i] * 54 + px[i + 1] * 183 + px[i + 2] * 19) >> 8; h[y]++; n++; r += px[i]; g += px[i + 1]; b += px[i + 2]; if (px[i] >= 254 || px[i + 1] >= 254 || px[i + 2] >= 254) ch++; if (px[i] <= 1 && px[i + 1] <= 1 && px[i + 2] <= 1) cl++; }
@@ -7470,9 +6907,9 @@ function renderedStats() { // tonal facts about the current result, for Claude t
   return { luminance_percentiles_0_100: { p1: pct(0.01), p10: pct(0.1), p50: pct(0.5), p90: pct(0.9), p99: pct(0.99) }, mean_rgb_0_100: [r, g, b].map(v => Math.round(v / n / 2.55)), clipped_highlights_percent: +(ch / n * 100).toFixed(2), clipped_shadows_percent: +(cl / n * 100).toFixed(2) };
 }
 function stateForClaude() {
-  const d = recipeDiff(P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
-  return { settings_changed_from_neutral: o, crop_aspect: P.geo.aspect, straighten_degrees: P.geo.angle, masks: P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, ...(m.layer != null ? { shapes_layer: P.layers.findIndex(l => l.id === m.layer) } : { adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) }) })),
-    layers: P.layers.map((L, i) => { const h = layerMaskHead(L); return Object.assign({ index: i, kind: L.kind || 'image', name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: P.masks[h].type, index: h, invert: P.masks[h].invert } : null }, vecState(L)); }),
+  const d = recipeDiff(state.P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
+  return { settings_changed_from_neutral: o, crop_aspect: state.P.geo.aspect, straighten_degrees: state.P.geo.angle, masks: state.P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, ...(m.layer != null ? { shapes_layer: state.P.layers.findIndex(l => l.id === m.layer) } : { adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) }) })),
+    layers: state.P.layers.map((L, i) => { const h = layerMaskHead(L); return Object.assign({ index: i, kind: L.kind || 'image', name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: state.P.masks[h].type, index: h, invert: state.P.masks[h].invert } : null }, vecState(L)); }),
     rendered_result: renderedStats() };
 }
 const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, fade (0..100, lifts the blacks and softens the whites like faded film), temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
@@ -7523,13 +6960,13 @@ function makeTools(log) {
       execute: q(async i => { const v = adjIn(i.values && typeof i.values === 'object' ? i.values : i, scal); if (!Object.keys(v).length) throw new Error('no known slider names in values'); await done(short(v), v); return { applied: v }; }) },
     { name: 'remove_impulse_noise', description: 'Removes impulse noise: salt-and-pepper specks, dead or hot pixels, isolated random-valued pixels. Each pixel is compared with the median and median absolute deviation (MAD) of its window and only outliers are replaced, by the median of their clean neighbours, so detail elsewhere is untouched. strength 0..100 (0 turns it off; 50 is a sound start; higher catches fainter specks but may take fine points like stars), window 3 (default, keeps finer detail) or 5 (denser noise). Returns how many pixels were restored.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, window: { type: 'number', enum: [3, 5] } }, required: ['strength'] },
       execute: q(async i => {
-        const s = num(i.strength, 0, 100, 50), win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : P.impulseWin;
-        P.impulse = Math.round(s); P.impulseWin = win;
-        const r = await impulseReady(S.cur, P);
-        await done(s > 0 ? 'Impulse noise ' + P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
+        const s = num(i.strength, 0, 100, 50), win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : state.P.impulseWin;
+        state.P.impulse = Math.round(s); state.P.impulseWin = win;
+        const r = await impulseReady(S.cur, state.P);
+        await done(s > 0 ? 'Impulse noise ' + state.P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
         if (!(s > 0)) return { applied: { strength: 0 } };
-        if (!r) return { applied: { strength: P.impulse, window: win }, note: GL ? 'set; this photo (camera RAW, float source) is not cleaned by this tool' : 'needs WebGL2' };
-        return { applied: { strength: P.impulse, window: win }, pixels_restored: r.n, percent_of_pixels: +(r.n / (r.w * r.h) * 100).toFixed(3), size: [r.w, r.h], ms: r.ms };
+        if (!r) return { applied: { strength: state.P.impulse, window: win }, note: GL ? 'set; this photo (camera RAW, float source) is not cleaned by this tool' : 'needs WebGL2' };
+        return { applied: { strength: state.P.impulse, window: win }, pixels_restored: r.n, percent_of_pixels: +(r.n / (r.w * r.h) * 100).toFixed(3), size: [r.w, r.h], ms: r.ms };
       }) },
     { name: 'remove_moire', description: 'Removes colour moiré: rainbow bands, waves and blotches of false colour where a fine pattern (fabric, a screen, a fence, feathers) beats against the sensor. Colour is refitted to follow lightness, so colour that swings without a matching change in lightness is replaced; lightness and detail are untouched. strength 0..100 (0 turns it off; 40 to 60 suits most moiré; high values also flatten fine colour texture). Moiré is usually local: for one area, add a mask (add_mask or select_region) with adjustments { moire: 80 } instead, which works at full strength inside the mask.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Moiré ' + s : 'Moiré off', { moire: s }); return { applied: { strength: s }, note: s > 0 ? 'check with get_preview, zoomed into the patterned area (crop or a large long_edge)' : undefined }; }) },
@@ -7537,9 +6974,9 @@ function makeTools(log) {
       execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Gradient debanding ' + s : 'Gradient debanding off', { deband: s }); return { applied: { strength: s }, note: GL ? (s > 0 ? 'check with get_preview' : undefined) : 'needs WebGL2' }; }) },
     { name: 'remove_stripe_noise', description: 'Removes stripe and banding noise: fine horizontal and/or vertical lines (fixed-pattern noise) that show in dark, high-ISO or long-exposure shots once they are brightened. Each row (or column) offset is estimated robustly from the pixels beside it, ignoring edges and texture, then subtracted; the estimate is shrunk by its own uncertainty, so a clean photo is left as it is. strength 0..100 (0 turns it off; 50 is a sound start; higher accepts stronger lines and more textured areas as evidence), direction both (default), rows (horizontal lines) or columns (vertical lines). Returns the offsets found, in 8-bit levels.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, direction: { type: 'string', enum: ['both', 'rows', 'columns'] } }, required: ['strength'] },
       execute: q(async i => {
-        const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : P.stripeDir;
-        P.stripes = s; P.stripeDir = dir; const dname = ['both', 'rows', 'columns'][dir];
-        if (s > 0) { await impulseReady(S.cur, P); deblockSrc(S.cur, P); }
+        const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : state.P.stripeDir;
+        state.P.stripes = s; state.P.stripeDir = dir; const dname = ['both', 'rows', 'columns'][dir];
+        if (s > 0) { await impulseReady(S.cur, state.P); deblockSrc(S.cur, state.P); }
         await done(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
         if (!(s > 0)) return { applied: { strength: 0 } };
         const st = S.cur.stp;
@@ -7548,10 +6985,10 @@ function makeTools(log) {
       }) },
     { name: 'apply_hdr_look', description: 'Gives one photo an HDR look: local tone mapping with the fast local Laplacian filter, which compresses the range between large bright and dark areas (a bright sky and a shaded foreground) while keeping, or boosting, the detail inside each, without the halos of a plain local contrast boost. Use it for a single exposure with blown-looking highlights and blocked shadows. strength 0..100 (0 turns it off; 40 is natural, 65 the one-click look, 90 strong); detail -100..100 (positive boosts fine detail, negative smooths it); brightness, contrast and colour -100..100 are S-curves applied after the mapping (brightness lifts the midtones, contrast steepens the middle of the tonal range, colour sets how much colour the remapped tones keep). Omitted values keep their current setting. Returns the values applied and how long the mapping took.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, detail: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, colour: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => {
-        const v = { hdr: Math.round(num(i.strength, 0, 100, 65)), hdrDetail: Math.round(num(i.detail, -100, 100, P.hdrDetail)), hdrBright: Math.round(num(i.brightness, -100, 100, P.hdrBright)), hdrContrast: Math.round(num(i.contrast, -100, 100, P.hdrContrast)), hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, P.hdrColor)) };
-        Object.assign(P, v);   // a source pass, made once per setting: set at once, not tweened
-        if (S.cur) await impulseReady(S.cur, P);   // map the cleaned source, not the one it replaces
-        const out = GL && E.float && S.cur && hdrOpts(P) ? sourceFor(S.cur, P) : null;
+        const v = { hdr: Math.round(num(i.strength, 0, 100, 65)), hdrDetail: Math.round(num(i.detail, -100, 100, state.P.hdrDetail)), hdrBright: Math.round(num(i.brightness, -100, 100, state.P.hdrBright)), hdrContrast: Math.round(num(i.contrast, -100, 100, state.P.hdrContrast)), hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, state.P.hdrColor)) };
+        Object.assign(state.P, v);   // a source pass, made once per setting: set at once, not tweened
+        if (S.cur) await impulseReady(S.cur, state.P);   // map the cleaned source, not the one it replaces
+        const out = GL && E.float && S.cur && hdrOpts(state.P) ? sourceFor(S.cur, state.P) : null;
         await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
         const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
         if (!out || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats) return { applied, note: v.hdr > 0 ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
@@ -7559,8 +6996,8 @@ function makeTools(log) {
       }) },
     { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A scan made smaller after scanning folds the screen back as a coarser moiré; that is found and reduced too, though less completely (most where a plain resize kept every dot edge). A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found, its pitch in pixels and whether the pixels undersample it (then the pitch is where it folds to). Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
       execute: q(async i => {
-        const s = Math.round(num(i.strength, 0, 100, 60)); P.descreen = s;
-        const r = await impulseReady(S.cur, P);
+        const s = Math.round(num(i.strength, 0, 100, 60)); state.P.descreen = s;
+        const r = await impulseReady(S.cur, state.P);
         await done(s > 0 ? 'Descreen ' + s : 'Descreen off');
         if (!(s > 0)) return { applied: { strength: 0 } };
         if (!r || !r.ds) return { applied: { strength: s }, note: GL ? 'set; this photo (camera RAW, float source) is not descreened by this tool' : 'needs WebGL2' };
@@ -7568,43 +7005,43 @@ function makeTools(log) {
         return { applied: { strength: s }, screen_found: true, screen_pitch_px: r.ds.pitch, undersampled: r.ds.pitch < 2.6, screens: r.ds.screens, tiles_changed: r.ds.tiles, size: [r.w, r.h], ms: r.ds.ms, note: 'check with get_preview, zoomed into a picture on the page (crop or a large long_edge)' };
       }) },
     { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
-      execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: P.curve[ch] }; }) },
+      execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); state.P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: state.P.curve[ch] }; }) },
     { name: 'set_color_mixer', description: 'Adjusts one colour band: hue shift, saturation and luminance, each -100..100. band is one of red, orange, yellow, green, aqua, blue, purple, magenta. Skin lives mostly in orange.', inputSchema: { type: 'object', properties: { band: { type: 'string' }, hue: { type: 'number' }, saturation: { type: 'number' }, luminance: { type: 'number' } }, required: ['band'] },
-      execute: q(async i => { const bi = HSL_BANDS.findIndex(b => b.toLowerCase() === String(i.band).toLowerCase()); if (bi < 0) throw new Error('unknown band'); const cur = P.hsl[bi], v = [num(i.hue, -100, 100, cur[0]), num(i.saturation, -100, 100, cur[1]), num(i.luminance, -100, 100, cur[2])]; const hs = P.hsl.map(b => b.slice()); hs[bi] = v; await done(HSL_BANDS[bi] + ' H' + Math.round(v[0]) + ' S' + Math.round(v[1]) + ' L' + Math.round(v[2]), { hsl: hs }); return { applied: v }; }) },
+      execute: q(async i => { const bi = HSL_BANDS.findIndex(b => b.toLowerCase() === String(i.band).toLowerCase()); if (bi < 0) throw new Error('unknown band'); const cur = state.P.hsl[bi], v = [num(i.hue, -100, 100, cur[0]), num(i.saturation, -100, 100, cur[1]), num(i.luminance, -100, 100, cur[2])]; const hs = state.P.hsl.map(b => b.slice()); hs[bi] = v; await done(HSL_BANDS[bi] + ' H' + Math.round(v[0]) + ' S' + Math.round(v[1]) + ' L' + Math.round(v[2]), { hsl: hs }); return { applied: v }; }) },
     { name: 'set_color_grading', description: 'Tints the shadows, midtones and highlights. Each zone takes hue (degrees: 30 red, 60 orange, 100 yellow, 142 green, 196 aqua, 256 blue, 304 purple, 340 magenta), saturation 0..100 (20 is already clear) and luminance -100..100. blending 0..100, balance -100..100.', inputSchema: { type: 'object', properties: { shadows: { type: 'object' }, midtones: { type: 'object' }, highlights: { type: 'object' }, blending: { type: 'number' }, balance: { type: 'number' } } },
-      execute: q(async i => { const g = JSON.parse(JSON.stringify(P.grade)); for (const [a, z] of [['shadows', 'sh'], ['midtones', 'mid'], ['highlights', 'hi']]) if (i[a] && typeof i[a] === 'object') g[z] = [((num(i[a].hue, -720, 720, g[z][0]) % 360) + 360) % 360, num(i[a].saturation, 0, 100, g[z][1]), num(i[a].luminance, -100, 100, g[z][2])]; g.blend = num(i.blending, 0, 100, g.blend); g.balance = num(i.balance, -100, 100, g.balance); await done('Colour grading', { grade: g }); return { applied: g }; }) },
+      execute: q(async i => { const g = JSON.parse(JSON.stringify(state.P.grade)); for (const [a, z] of [['shadows', 'sh'], ['midtones', 'mid'], ['highlights', 'hi']]) if (i[a] && typeof i[a] === 'object') g[z] = [((num(i[a].hue, -720, 720, g[z][0]) % 360) + 360) % 360, num(i[a].saturation, 0, 100, g[z][1]), num(i[a].luminance, -100, 100, g[z][2])]; g.blend = num(i.blending, 0, 100, g.blend); g.balance = num(i.balance, -100, 100, g.balance); await done('Colour grading', { grade: g }); return { applied: g }; }) },
     { name: 'apply_look', description: 'Applies a look (a recipe plus colour response) at a strength 0..100. Looks: ' + LOOKS.filter(l => !l.legacy).map(l => l.id + (l.tag ? ' (' + l.tag + ')' : '')).join(', ') + '.', inputSchema: { type: 'object', properties: { look: { type: 'string' }, strength: { type: 'number' } }, required: ['look'] },
-      execute: q(async i => { const L = LOOKS.find(l => l.id === String(i.look).toLowerCase() || l.name.toLowerCase() === String(i.look).toLowerCase()); if (!L) throw new Error('unknown look; use one of ' + LOOKS.filter(l => !l.legacy).map(l => l.id).join(', ')); P.look = L.id; const a = num(i.strength, 0, 100, 100); await done('Look ' + L.name + ' ' + Math.round(a) + '%', { lookAmt: a }); return { applied: { look: L.id, strength: a } }; }) },
+      execute: q(async i => { const L = LOOKS.find(l => l.id === String(i.look).toLowerCase() || l.name.toLowerCase() === String(i.look).toLowerCase()); if (!L) throw new Error('unknown look; use one of ' + LOOKS.filter(l => !l.legacy).map(l => l.id).join(', ')); state.P.look = L.id; const a = num(i.strength, 0, 100, 100); await done('Look ' + L.name + ' ' + Math.round(a) + '%', { lookAmt: a }); return { applied: { look: L.id, strength: a } }; }) },
     { name: 'add_mask', description: 'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
       inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['sky', 'subject', 'linear', 'radial', 'luminance', 'color'] }, name: { type: 'string' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, center: { type: 'array', items: { type: 'number' } }, radius: { type: 'array', items: { type: 'number' } }, feather: { type: 'number' }, range_from: { type: 'number' }, range_to: { type: 'number' }, color: { type: 'string' }, tolerance: { type: 'number' }, invert: { type: 'boolean' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } } }, required: ['type'] },
       execute: q(async i => {
         if (!GL) throw new Error('masks are unavailable in this browser');
-        if (P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks; update or remove one');
+        if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks; update or remove one');
         const type = { luminance: 'lum', colour: 'color' }[i.type] || i.type; if (!MASK_TYPES[type] || type === 'brush') throw new Error('unknown mask type');
         const spec = { type, name: typeof i.name === 'string' ? i.name : undefined, invert: !!i.invert, p0: i.from, p1: i.to, c: i.center, r: i.radius, feather: i.feather, lo: i.range_from, hi: i.range_to, tol: i.tolerance, adj: adjIn(i.adjustments || {}, madj) };
         if (type === 'color') { const m = /^#?([0-9a-f]{6})$/i.exec(String(i.color || '')); if (!m) throw new Error('color must be "#rrggbb"'); const n = parseInt(m[1], 16); spec.lab = oklab(toLin((n >> 16) / 255), toLin((n >> 8 & 255) / 255), toLin((n & 255) / 255)); }
         const m = sanitizeMask(spec); let cover = null;
         if (type === 'sky' || type === 'subject') { const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur); if (r.cover < 0.01) throw new Error('no ' + type + ' found in this photo'); m.raster = r.raster; cover = Math.round(r.cover * 100); }
-        const adj = m.adj; m.adj = newAdj(); P.masks.push(m); S.sel = P.masks.length - 1; syncAll(); invalidate(1);
-        log('Mask: ' + m.name); await new Promise(r => setTimeout(r, reduceMotion ? 0 : 450));
+        const adj = m.adj; m.adj = newAdj(); state.P.masks.push(m); S.sel = state.P.masks.length - 1; syncAll(); invalidate(1);
+        log('Mask: ' + m.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
         const items = {}; for (const k in adj) items[k] = adj[k];
         cancelTweens(true); await tweenMask(m, items, 520); commit('Claude: mask ' + m.name);
-        return { index: P.masks.length - 1, coverage_percent: cover, applied: adj };
+        return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj };
       }) },
     { name: 'select_region', description: 'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
       inputSchema: { type: 'object', properties: { name: { type: 'string' }, boxes: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, inside: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, outside: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, adjustments: { type: 'object' } }, required: ['name'] },
       execute: q(async i => {
-        if (!GL) throw new Error('masks are unavailable in this browser'); if (P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks');
+        if (!GL) throw new Error('masks are unavailable in this browser'); if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks');
         const pts = a => (Array.isArray(a) ? a : []).filter(p => Array.isArray(p) && p.length >= 2).slice(0, 10).map(p => outToSrc(P1000(p[0]), P1000(p[1])));
         const boxes = (Array.isArray(i.boxes) ? i.boxes : []).filter(b => Array.isArray(b) && b.length >= 4).slice(0, 4).map(b => { const a = outToSrc(P1000(Math.min(b[0], b[2])), P1000(Math.min(b[1], b[3]))), c = outToSrc(P1000(Math.max(b[0], b[2])), P1000(Math.max(b[1], b[3]))); return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])]; });
         const fg = pts(i.inside), bg = pts(i.outside); if (!fg.length && !boxes.length) throw new Error('give inside points or a box');
         const r = growRegion(S.cur, fg, bg, boxes); if (r.cover < 0.002) throw new Error('the selection came out empty; give points closer to the middle of it');
         log('Select: ' + String(i.name).slice(0, 30)); const m = await placeGrown(r, String(i.name || 'Selection')); if (!m) throw new Error('no room for another mask');
         const adj = adjIn(i.adjustments || {}, madj); if (Object.keys(adj).length) { cancelTweens(true); await tweenMask(m, adj, 520); commit('Claude: ' + m.name); }
-        return { index: P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
+        return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
       }) },
     { name: 'update_mask', description: 'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true.', inputSchema: { type: 'object', properties: { index: { type: 'number' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } }, amount: { type: 'number' }, invert: { type: 'boolean' }, remove: { type: 'boolean' } }, required: ['index'] },
-      execute: q(async i => { const ix = Math.round(Number(i.index)), m = P.masks[ix]; if (!m) throw new Error('no mask at that index'); if (i.remove) { P.masks.splice(ix, 1); uploaded = []; S.sel = Math.min(S.sel, P.masks.length - 1); await done('Remove mask ' + m.name); return { removed: true }; } if (typeof i.invert === 'boolean') m.invert = i.invert; if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity); S.sel = ix; const a = adjIn(i.adjustments || {}, madj); log('Mask ' + m.name + ': ' + (short(a) || 'updated')); await tweenMask(m, a, 480); syncAll(); commit('Claude: mask ' + m.name); return { applied: a }; }) },
+      execute: q(async i => { const ix = Math.round(Number(i.index)), m = state.P.masks[ix]; if (!m) throw new Error('no mask at that index'); if (i.remove) { state.P.masks.splice(ix, 1); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); await done('Remove mask ' + m.name); return { removed: true }; } if (typeof i.invert === 'boolean') m.invert = i.invert; if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity); S.sel = ix; const a = adjIn(i.adjustments || {}, madj); log('Mask ' + m.name + ': ' + (short(a) || 'updated')); await tweenMask(m, a, 480); syncAll(); commit('Claude: mask ' + m.name); return { applied: a }; }) },
     { name: 'add_text_layer', description: 'Adds a text layer on top of the layers: vector type that stays sharp at any size, with a blend mode and opacity like any layer, editable later with update_layer. text (\\n for new lines), font: ' + VL.FONTS.map(f => f[0] + ' (' + f[1] + ')').join(', ') + '. size: type size in percent of the photo height (default 8). color "#rrggbb" (default white), align left, center or right, letter_spacing in ems (-0.1..1), line_height (0.7..3, default 1.2), outline "#rrggbb" or none, outline_width in percent of the type size (0..30). center [x,y] in 0..1 photo coordinates (y down, before the crop; default the middle), rotation degrees, blend, opacity 0..100. Returns the layer with its index.',
       inputSchema: { type: 'object', properties: { text: { type: 'string' }, font: { type: 'string', enum: VL.FONTS.map(f => f[0]) }, size: { type: 'number' }, color: { type: 'string' }, align: { type: 'string', enum: ['left', 'center', 'right'] }, letter_spacing: { type: 'number' }, line_height: { type: 'number' }, outline: { type: 'string' }, outline_width: { type: 'number' }, name: { type: 'string' }, center: { type: 'array', items: { type: 'number' } }, rotation: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' } }, required: ['text'] },
       execute: q(async i => {
@@ -7612,9 +7049,9 @@ function makeTools(log) {
         const o = vecFromTool(i, 'text'); if (i.size != null) o.scale = num(i.size, 0.5, 150, 8) / 100; else o.scale = 0.08;
         if (Array.isArray(i.center)) { o.x = i.center[0]; o.y = i.center[1]; } if (i.rotation != null) o.rot = i.rotation; if (i.blend != null) o.blend = i.blend; if (i.opacity != null) o.opacity = i.opacity; if (typeof i.name === 'string') o.name = i.name;
         await VL.fontsReady(Object.assign(VL.make({ kind: 'text' }), o));
-        const L = addVectorLayer(o, 'Claude: text layer'); if (!L) throw new Error(P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
-        log('Text layer: ' + L.name); await new Promise(r => setTimeout(r, reduceMotion ? 0 : 450));
-        return { applied: stateForClaude().layers.find(l => l.index === P.layers.indexOf(L)) };
+        const L = addVectorLayer(o, 'Claude: text layer'); if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
+        log('Text layer: ' + L.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
+        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
       }) },
     { name: 'add_shape_layer', description: 'Adds a shape layer on top of the layers: a vector rectangle, ellipse or line that stays sharp at any size, with a blend mode and opacity like any layer (an overlay band, a vignette ellipse in multiply, a rule under a title), editable later with update_layer. shape rect, ellipse or line. rect and ellipse: center [x,y], width (fraction of the photo width), height (fraction of the photo height), corner_radius (rect, 0..50 percent of the short side). line: from [x,y] and to [x,y]. All coordinates in 0..1 photo coordinates, y down, before the crop. fill and stroke: "#rrggbb" or none (defaults: rect and ellipse white fill and no stroke; line white). stroke_width in fractions of the photo height (e.g. 0.005). rotation degrees, blend, opacity 0..100. Returns the layer with its index.',
       inputSchema: { type: 'object', properties: { shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) }, width: { type: 'number' }, height: { type: 'number' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, fill: { type: 'string' }, stroke: { type: 'string' }, stroke_width: { type: 'number' }, corner_radius: { type: 'number' }, name: { type: 'string' }, center: { type: 'array', items: { type: 'number' } }, rotation: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' } }, required: ['shape'] },
@@ -7624,14 +7061,14 @@ function makeTools(log) {
         else { if (Array.isArray(i.center)) { o.x = i.center[0]; o.y = i.center[1]; } if (i.rotation != null) o.rot = i.rotation; if (o.stroke == null) o.stroke = ''; if (o.fill == null) o.fill = o.stroke ? '' : '#ffffff'; }
         if (o.strokeW == null) o.strokeW = 0.5;
         if (i.blend != null) o.blend = i.blend; if (i.opacity != null) o.opacity = i.opacity; if (typeof i.name === 'string') o.name = i.name;
-        const L = addVectorLayer(o, 'Claude: shape layer'); if (!L) throw new Error(P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
-        log('Shape layer: ' + L.name); await new Promise(r => setTimeout(r, reduceMotion ? 0 : 450));
-        return { applied: stateForClaude().layers.find(l => l.index === P.layers.indexOf(L)) };
+        const L = addVectorLayer(o, 'Claude: shape layer'); if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
+        log('Shape layer: ' + L.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
+        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
       }) },
     { name: 'update_layer', description: 'Changes a layer (a picture, text or shape over the photo; get_photo_state lists them, bottom first) by index. Text layers also take the drawing fields of add_text_layer (text, font, size, color, align, letter_spacing, line_height, outline, outline_width) and shape layers those of add_shape_layer (shape, width, height, from, to, fill, stroke, stroke_width, corner_radius). blend: ' + VL.BLENDS.map(b => b[0]).join(', ') + '. opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' + VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') + '. order: up, down, top, bottom. remove: true deletes it.',
       inputSchema: { type: 'object', properties: { index: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' }, visible: { type: 'boolean' }, center: { type: 'array', items: { type: 'number' } }, scale: {}, rotation: { type: 'number' }, flip: { type: 'boolean' }, exposure: { type: 'number' }, contrast: { type: 'number' }, saturation: { type: 'number' }, mask: { type: 'string', enum: ['none', 'subject', 'sky', 'linear', 'radial', 'luminance', 'color'] }, mask_invert: { type: 'boolean' }, preset: { type: 'string', enum: VL.PRESETS.map(p => p.id) }, order: { type: 'string', enum: ['up', 'down', 'top', 'bottom'] }, remove: { type: 'boolean' }, name: { type: 'string' }, text: { type: 'string' }, font: { type: 'string', enum: VL.FONTS.map(f => f[0]) }, size: { type: 'number' }, color: { type: 'string' }, align: { type: 'string', enum: ['left', 'center', 'right'] }, letter_spacing: { type: 'number' }, line_height: { type: 'number' }, outline: { type: 'string' }, outline_width: { type: 'number' }, shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) }, width: { type: 'number' }, height: { type: 'number' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, fill: { type: 'string' }, stroke: { type: 'string' }, stroke_width: { type: 'number' }, corner_radius: { type: 'number' } }, required: ['index'] },
       execute: q(async i => {
-        const ix = Math.round(Number(i.index)), L = P.layers[ix]; if (!L) throw new Error('no layer at that index (' + P.layers.length + ' layers)');
+        const ix = Math.round(Number(i.index)), L = state.P.layers[ix]; if (!L) throw new Error('no layer at that index (' + state.P.layers.length + ' layers)');
         if (i.remove) { removeLayer(L); await done('Remove layer ' + L.name); return { removed: true }; }
         S.layerSel = L.id; const notes = [];
         if (i.preset != null && !applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
@@ -7650,22 +7087,22 @@ function makeTools(log) {
         if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);
         for (const k of ['exposure', 'contrast', 'saturation']) if (i[k] != null) L[k] = k === 'exposure' ? num(i[k], -3, 3, L[k]) : num(i[k], -100, 100, L[k]);
         if (i.mask != null && !setLayerMask(L, i.mask)) notes.push('the ' + i.mask + ' mask could not be made (none found, or no room for another mask); the layer keeps no mask');
-        if (typeof i.mask_invert === 'boolean') { const h = layerMaskHead(L); if (h >= 0) P.masks[h].invert = i.mask_invert; else notes.push('mask_invert ignored: the layer has no mask'); }
-        if (i.order) moveLayer(L, ({ up: ix + 1, down: ix - 1, top: P.layers.length - 1, bottom: 0 })[i.order]);
+        if (typeof i.mask_invert === 'boolean') { const h = layerMaskHead(L); if (h >= 0) state.P.masks[h].invert = i.mask_invert; else notes.push('mask_invert ignored: the layer has no mask'); }
+        if (i.order) moveLayer(L, ({ up: ix + 1, down: ix - 1, top: state.P.layers.length - 1, bottom: 0 })[i.order]);
         await done('Layer ' + L.name);
-        const st = stateForClaude().layers.find(l => l.index === P.layers.indexOf(L));
+        const st = stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L));
         return Object.assign({ applied: st }, notes.length ? { note: notes.join('; ') } : {});
       }) },
     { name: 'set_geometry', description: 'Straightens or reframes. straighten: degrees -45..45 (positive rotates the picture clockwise). aspect: one of orig, free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16 (centred crop).', inputSchema: { type: 'object', properties: { straighten: { type: 'number' }, aspect: { type: 'string' } } },
-      execute: q(async i => { const g = P.geo; if (i.aspect != null) { if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect'); g.aspect = i.aspect; S.cropManual = false; } if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle); g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); await done('Geometry'); renderStrip(); return { applied: { straighten: g.angle, aspect: g.aspect } }; }) }
+      execute: q(async i => { const g = state.P.geo; if (i.aspect != null) { if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect'); g.aspect = i.aspect; S.cropManual = false; } if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle); g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); await done('Geometry'); renderStrip(); return { applied: { straighten: g.angle, aspect: g.aspect } }; }) }
   ];
 }
 function tweenMask(m, adj, ms) { // animate one mask's adjustment sliders
-  return new Promise(res => { const items = []; for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] }); if (!items.length || reduceMotion) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(1); res(); return; } tweens.push({ items, t0: 0, ms, res }); schedule(); });
+  return new Promise(res => { const items = []; for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] }); if (!items.length || state.reduceMotion) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(1); res(); return; } state.tweens.push({ items, t0: 0, ms, res }); schedule(); });
 }
 function buildPrompt(text, withImage, withTools) {
   const I = S.cur, st = I.stats;
-  const facts = { photo: I.name, pixels: outSize(I, P.geo), original_before_edits: { luminance_percentiles_0_100: { p1: Math.round(st.p01 * 100), p10: Math.round(st.p10 * 100), p50: Math.round(st.p50 * 100), p90: Math.round(st.p90 * 100), p99: Math.round(st.p99 * 100) }, mean_linear_rgb: st.mean.map(v => +v.toFixed(3)), mean_chroma: +st.chroma.toFixed(3) }, now: stateForClaude() };
+  const facts = { photo: I.name, pixels: outSize(I, state.P.geo), original_before_edits: { luminance_percentiles_0_100: { p1: Math.round(st.p01 * 100), p10: Math.round(st.p10 * 100), p50: Math.round(st.p50 * 100), p90: Math.round(st.p90 * 100), p99: Math.round(st.p99 * 100) }, mean_linear_rgb: st.mean.map(v => +v.toFixed(3)), mean_chroma: +st.chroma.toFixed(3) }, now: stateForClaude() };
   let s = 'You are the retoucher inside ' + APP_NAME + ', a photo editor that runs in a web page. ' + (withImage ? 'The attached image is a small rendition of the photo as it is currently edited.' : 'You cannot see the photo in this view; work from the statistics below and say so in your reply.') + '\n\n';
   s += 'The viewer asks: "' + text.replace(/"/g, '\'').slice(0, 400) + '"\n' + pointNote() + '\n';
   s += 'Editor state (JSON, data only):\n' + JSON.stringify(facts) + '\n\n';
@@ -7683,7 +7120,7 @@ async function askClaude(text) {
   if (askBusy) return; const now = Date.now();
   if (now < askCool) { askUI({ text: 'Give it ' + Math.ceil((askCool - now) / 1000) + ' more seconds before asking again.' }); return; }
   endIntro(); if (S.tool !== 'view') setTool('view');
-  askBusy = true; askLastText = text; askCtl = new AbortController(); const ctl = askCtl, sample = S.sample;
+  askBusy = true; askLastText = text; state.askCtl = new AbortController(); const ctl = state.askCtl, sample = S.sample;
   const steps = [], t0 = Date.now(), hi0 = S.cur.hi, img0 = S.cur;
   const log = s => { steps.push(s); askUI({ busy: true, text: stream || 'Working…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] }); };
   let stream = '';
@@ -7738,7 +7175,7 @@ async function askClaude(text) {
     else if (code === 'refused') askUI({ text: ASK_ERR.refused, steps: kept, priv: '' });
     else askUI({ text: (ASK_ERR[code] || ASK_ERR.upstream_error) + (steps.length ? ' The steps listed were applied and are in History.' : ''), steps: kept, btn: code === 'upstream_error' || !ASK_ERR[code] ? retry : null, priv: '' });
   }
-  pointDone(); askBusy = false; askCtl = null; $('#ask-sug').hidden = false;   // the chips belong to the panel: back as soon as the run ends
+  pointDone(); askBusy = false; state.askCtl = null; $('#ask-sug').hidden = false;   // the chips belong to the panel: back as soon as the run ends
   cap(null); S.flash = false; invalidate(1); syncCta();
 }
 // A test double for the `sample` capability. Inert unless a test calls __app.mock().
@@ -7785,9 +7222,9 @@ function mockSample(spec) {
 // leads with three destinations (Post, Story, Carousel) and keeps the file
 // settings under More.
 // ============================================================================
-let EXPORT_TILE = 1536;
+state.EXPORT_TILE = 1536;
 // the size the edit renders at when nothing limits it: the original's pixels through the crop
-function fullOutSize(img, p) { const [ow, oh] = outSize(img, (p || P).geo), k = img.origW && img.origW > img.w ? img.origW / img.w : 1; return [Math.round(ow * k), Math.round(oh * k)]; }
+function fullOutSize(img, p) { const [ow, oh] = outSize(img, (p || state.P).geo), k = img.origW && img.origW > img.w ? img.origW / img.w : 1; return [Math.round(ow * k), Math.round(oh * k)]; }
 // decode the original file at full size for this export (library photos keep it in IndexedDB)
 async function originalSource(img) {
   if (!GL || !img.dbid || !(img.origW > img.w)) return null;
@@ -7815,7 +7252,7 @@ async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
   // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
-  const db = (p.deband || 0) / 100, T = EXPORT_TILE, M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0), pipe = E.pipe();
+  const db = (p.deband || 0) / 100, T = state.EXPORT_TILE, M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0), pipe = E.pipe();
   const one = w <= T + 2 * M && h <= T + 2 * M;
   const nx = one ? 1 : Math.ceil(w / T), ny = one ? 1 : Math.ceil(h / T); let done = 0;
   try {
@@ -7829,17 +7266,17 @@ async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
       done++; if (onProgress) onProgress(done / (nx * ny));
       if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
     }
-  } finally { E.freePipe(pipe); for (const t of new Set(sharpL.values())) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); if (big.alpha) E.freeTex(big.alpha.tex); } lastPipeKey = ''; lutKey = ''; }
+  } finally { E.freePipe(pipe); for (const t of new Set(sharpL.values())) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); if (big.alpha) E.freeTex(big.alpha.tex); } state.lastPipeKey = ''; state.lutKey = ''; }
   return cv;
 }
 
 // one small tile, synchronously (the first-screen hero prints)
 function renderTiledSync(img, p, w, h) {
-  if (!GL || Math.max(w, h) > EXPORT_TILE) return null;
+  if (!GL || Math.max(w, h) > state.EXPORT_TILE) return null;
   const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'); if (!x) return null;
   const [ow] = outSize(img, p.geo), pipe = E.pipe(); syncMasks(img, p);
   try { renderWith(pipe, img, p, w, h, 0, { scale: w / ow, sel: -1, outSharp: 0.4, seed: 0, longPx: Math.max(w, h) }); const px = E.readFinal(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255; x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0); }
-  finally { E.freePipe(pipe); lastPipeKey = ''; lutKey = ''; }
+  finally { E.freePipe(pipe); state.lastPipeKey = ''; state.lutKey = ''; }
   return cv;
 }
 // ---- EXIF: a fresh little-endian APP1 with the camera fields we read, orientation reset, and your credit ----
@@ -7956,18 +7393,18 @@ function coverInto(src, W, H, fill) {
 // o: {size | long, fmt, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
 async function renderExport(o) {
   o = o || {}; const img = S.cur, pair = o.layout === 'pair' || o.layout === 'split';
-  let [w, h] = exportDims(img, P, o);
+  let [w, h] = exportDims(img, state.P, o);
   if (o.target) { // just enough pixels to fill the destination
-    const W = 1080, H = o.target === 'post' ? 1350 : 1920, [fw, fh] = fullOutSize(img, P), s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
+    const W = 1080, H = o.target === 'post' ? 1350 : 1920, [fw, fh] = fullOutSize(img, state.P), s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
     w = Math.max(8, Math.round(fw * s)); h = Math.max(8, Math.round(fh * s)); }
   if (pair) { const lim = Math.min(E.maxTex || 4096, 4096) / Math.max(w, h); if (lim < 1) { w = Math.round(w * lim); h = Math.round(h * lim); } }
-  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
+  let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920;
-    if (P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
-    else { if (o.frame !== false && (P.frame.date || P.text.length)) cv = await composeFrame(cv, P, img); cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null)); }
-  } else if (o.frame !== false && !pair) cv = await composeFrame(cv, P, img);
-  if (pair) cv = composePair(cv, await renderTiled(img, rawOf(P), w, h, 0), o.layout, o.mark === true);
+    if (state.P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, state.P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, state.P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
+    else { if (o.frame !== false && (state.P.frame.date || state.P.text.length)) cv = await composeFrame(cv, state.P, img); cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null)); }
+  } else if (o.frame !== false && !pair) cv = await composeFrame(cv, state.P, img);
+  if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
   else if (o.mark === true) cornerMark(cv.getContext('2d'), cv.width, cv.height);
   let fmt = o.fmt || 'jpg', blob = await encodeTo(cv, fmt, o.q, o.maxBytes);
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -7979,7 +7416,7 @@ async function renderExport(o) {
 let expSeq = store.get('expSeq', 0);
 function exportName(tpl, r, img, extra) {
   const d = new Date(), pad = n => String(n).padStart(2, '0');
-  const t = (tpl || '{name}-' + APP_SLUG).replace(/\{(\w+)\}/g, (m, k) => k === 'name' ? fileBase() : k === 'date' ? d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) : k === 'n' ? String(expSeq).padStart(3, '0') : k === 'w' ? r.w : k === 'h' ? r.h : k === 'look' ? (P.look === 'none' ? 'original' : P.look) : m);
+  const t = (tpl || '{name}-' + APP_SLUG).replace(/\{(\w+)\}/g, (m, k) => k === 'name' ? fileBase() : k === 'date' ? d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) : k === 'n' ? String(expSeq).padStart(3, '0') : k === 'w' ? r.w : k === 'h' ? r.h : k === 'look' ? (state.P.look === 'none' ? 'original' : state.P.look) : m);
   return (t.replace(/[^\w\- .]+/g, '').trim().replace(/\s+/g, '-') || 'photo') + (extra || '') + '.' + r.fmt;
 }
 
@@ -8028,8 +7465,8 @@ function openExport() {
   ft.appendChild(go);
   const opts = () => ({ fmt: EXP.fmt, q: EXP.q, sharp: EXP.sharp, layout: EXP.target === 'file' ? EXP.layout : 'edit', mark: EXP.mark === true, size: EXP.target === 'file' ? EXP.size : { mode: 'full' }, target: EXP.target === 'file' ? null : EXP.target, exif: EXP.exif !== false, copyright: EXP.copyright, artist: EXP.artist, maxBytes: EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0 });
   function updName() { fnHelp.textContent = 'Saves as ' + exportName(EXP.tpl, { w: 0, h: 0, fmt: EXP.fmt === 'jpg' ? 'jpg' : EXP.fmt }, img).replace(/-?0x0|0-0/, '') + '.  Tokens: {name} {date} {n} {w} {h} {look}'; }
-  function updDims() { try { const [cw, ch] = exportOutDims(img, P, Object.assign(opts(), { size: EXP.size, layout: EXP.layout, target: null })); tiles.file.lastChild.textContent = cw + ' × ' + ch; } catch (e) {}
-    const o = opts(), [w, h] = exportOutDims(img, P, o); dims.textContent = w + ' × ' + h + ' px' + (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') + (EXP.target === 'file' && P.frame.style !== 'none' ? ', frame included' : ''); __last.exportDims = [w, h]; }
+  function updDims() { try { const [cw, ch] = exportOutDims(img, state.P, Object.assign(opts(), { size: EXP.size, layout: EXP.layout, target: null })); tiles.file.lastChild.textContent = cw + ' × ' + ch; } catch (e) {}
+    const o = opts(), [w, h] = exportOutDims(img, state.P, o); dims.textContent = w + ' × ' + h + ' px' + (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') + (EXP.target === 'file' && state.P.frame.style !== 'none' ? ', frame included' : ''); __last.exportDims = [w, h]; }
   function upd() {
     for (const id in tiles) tiles[id].classList.toggle('on', EXP.target === id);
     const file = EXP.target === 'file'; szRow.style.display = file ? '' : 'none'; mk.style.display = file && (EXP.layout === 'pair' || EXP.layout === 'split') ? '' : 'none';
@@ -8049,7 +7486,7 @@ function openExport() {
       const name = exportName(EXP.tpl, r, img, EXP.target === 'post' ? '-post' : EXP.target === 'story' ? '-story' : (o.layout === 'pair' || o.layout === 'split' ? '-before-after' : ''));
       const info = r.w + ' × ' + r.h + ', ' + fmtBytes(r.blob.size) + (r.fmt !== EXP.fmt ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')' : '');
       __last.export = { name, w: r.w, h: r.h, size: r.blob.size, type: r.blob.type, target: EXP.target };
-      const showInline = why => { if (expUrl) URL.revokeObjectURL(expUrl); expUrl = URL.createObjectURL(r.blob); prev.src = expUrl; prev.hidden = false; msg.textContent = why + ' ' + (coarse ? 'Touch and hold the picture to save it.' : 'Right-click the picture to save it.') + ' ' + info; };
+      const showInline = why => { if (state.expUrl) URL.revokeObjectURL(state.expUrl); state.expUrl = URL.createObjectURL(r.blob); prev.src = state.expUrl; prev.hidden = false; msg.textContent = why + ' ' + (coarse ? 'Touch and hold the picture to save it.' : 'Right-click the picture to save it.') + ' ' + info; };
       if (S.downloads) {
         try { const res = await S.downloads.save({ filename: name, data: r.blob }); msg.textContent = ''; exportReward(r, name, info, res && res.status === 'delivered'); }
         catch (e) {
@@ -8063,7 +7500,7 @@ function openExport() {
     } catch (e) { console.warn(e); msg.textContent = 'Export failed. Try a smaller size under More.'; }
     bar.hidden = true; go.disabled = false;
   };
-  openDialog('Export', b, ft); dlgEl.querySelector('.box').classList.add('expbox'); upd();
+  openDialog('Export', b, ft); state.dlgEl.querySelector('.box').classList.add('expbox'); upd();
 }
 // the reward: the print flies out of the photo into a card, the photo shimmers, and the next step is offered
 function exportReward(r, name, info, delivered) {
@@ -8079,7 +7516,7 @@ function exportReward(r, name, info, delivered) {
   acts.appendChild(again); card.prepend(th, tx, acts, x);
   const old = $('#reward'); if (old) old.remove(); $('#view').appendChild(card);
   // the print shrinks from the photo's place into the card
-  if (!reduceMotion) { const vr = viewRect(), vb = $('#view').getBoundingClientRect(), cb = th.getBoundingClientRect();
+  if (!state.reduceMotion) { const vr = viewRect(), vb = $('#view').getBoundingClientRect(), cb = th.getBoundingClientRect();
     const sx = (vr[2]) / Math.max(1, cb.width), dx = vb.left + vr[0] + vr[2] / 2 - (cb.left + cb.width / 2), dy = vb.top + vr[1] + vr[3] / 2 - (cb.top + cb.height / 2);
     th.animate([{ transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx.toFixed(3) + ')', opacity: 0.9 }, { transform: 'none', opacity: 1 }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' }); }
   sfx('shutter', 0.6);
@@ -8089,13 +7526,13 @@ function exportReward(r, name, info, delivered) {
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me",
 // three versions, the edit replay, heal spots, auto level, soft proof, photo info.
 // ============================================================================
-const wait = ms => new Promise(r => setTimeout(r, reduceMotion ? Math.min(ms, 60) : ms));
+const wait = ms => new Promise(r => setTimeout(r, state.reduceMotion ? Math.min(ms, 60) : ms));
 function cap(text, why, done) { // a quiet line on the photo saying what is happening
   const c = $('#cap'); clearTimeout(cap.t); if (!text) { c.hidden = true; return; }
   c.textContent = String(text).slice(0, 90); if (why) { const s = document.createElement('small'); s.textContent = String(why).slice(0, 160); c.appendChild(s); }
   c.classList.toggle('done', !!done); c.hidden = false; if (done) cap.t = setTimeout(() => { c.hidden = true; }, 3200);
 }
-let showBusy = false, showStop = false;
+state.showBusy = false; let showStop = false;
 function ctaChips(host) { // the two performing buttons, as chips in the ask bar
   const mk = (label, fn, id) => { const c = el('button', 'chip on', label); c.type = 'button'; c.id = id; c.onpointerdown = e => e.preventDefault(); c.onclick = fn; host.appendChild(c); };
   mk('Fix it', developShow, 'chip-develop'); mk('Three versions', threeVersions, 'chip-three'); mk('Ideas', ideas, 'chip-ideas');
@@ -8103,7 +7540,7 @@ function ctaChips(host) { // the two performing buttons, as chips in the ask bar
 function ideas() { if (appEl.dataset.mode === 'simple') { claudeLooks(); return; } const c = $('#crit'); if (!c.hidden && !CL.busy) { c.hidden = true; return; } critique(c); }
 function syncCta() {
   const c = $('#cta'); if (!c) return; c.hidden = true; c.textContent = ''; return;   // retired in round 5: everything Claude offers is behind the one Claude button
-  const askOn = !$('#ask').hidden, show = !askOn && !S.intro && !showBusy && S.tool === 'view' && !S.ctaOff && !!S.cur && appEl.dataset.mode !== 'simple' && $('#invite').hidden && !(S.cur.kind === 'user' && S.cur.hi > 0) && !S.cull && !$('#reward');   // once your own photo has an edit, the prompts get out of the way
+  const askOn = !$('#ask').hidden, show = !askOn && !S.intro && !state.showBusy && S.tool === 'view' && !S.ctaOff && !!S.cur && appEl.dataset.mode !== 'simple' && $('#invite').hidden && !(S.cur.kind === 'user' && S.cur.hi > 0) && !S.cull && !$('#reward');   // once your own photo has an edit, the prompts get out of the way
   if (show && !c.firstChild) {
     const b = (cls, label, fn, id) => { const x = el('button', 'btn ' + cls, label); x.type = 'button'; x.id = id; x.onclick = fn; c.appendChild(x); return x; };
     if (!isPhone()) b('pri', 'Open your photo', () => $('#file').click(), 'cta-open');
@@ -8124,8 +7561,8 @@ function sceneGuess(st) {
 // any mask shown by a brief edge glow, one caption saying what changed. Under two seconds.
 async function developShow() {
   if (!S.cur) return;
-  if (showBusy) { showStop = true; if (!S.sample) return; await new Promise(r => { const t = () => showBusy ? setTimeout(t, 30) : r(); t(); }); }
-  try { await developShow2(); } catch (e) { console.error('develop', e && e.stack || e); showBusy = false; S.show = false; }
+  if (state.showBusy) { showStop = true; if (!S.sample) return; await new Promise(r => { const t = () => state.showBusy ? setTimeout(t, 30) : r(); t(); }); }
+  try { await developShow2(); } catch (e) { console.error('develop', e && e.stack || e); state.showBusy = false; S.show = false; }
 }
 function sweepSplit(ms) { // after wipes in over before, right to left
   return new Promise(res => { const t0 = performance.now(); S.splitOn = true; S.split = 1; schedule();
@@ -8142,11 +7579,11 @@ function subjectLift(r, sc) {
 function smallLuma() { renderMain(0); const s = E.readSmall(mainPipe), n = s.w * s.h, y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = 0.2126 * s.px[i * 4] + 0.7152 * s.px[i * 4 + 1] + 0.0722 * s.px[i * 4 + 2]; return y; }
 function smallLumaP(I, p) { // the same measure from a 128 px render of a recipe on the thumbnail pipe: no full-size render needed
   const [ow, oh] = outSize(I, p.geo), s = 128 / Math.max(ow, oh), w = Math.max(8, Math.round(ow * s)), h = Math.max(8, Math.round(oh * s));
-  syncMasks(I, p); renderWith(thumbPipe, I, p, w, h, 0, { scale: s, sel: -1 }); const px = E.readFinal(thumbPipe); lutKey = '';
+  syncMasks(I, p); renderWith(thumbPipe, I, p, w, h, 0, { scale: s, sel: -1 }); const px = E.readFinal(thumbPipe); state.lutKey = '';
   const n = w * h, y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = 0.2126 * px[i * 4] + 0.7152 * px[i * 4 + 1] + 0.0722 * px[i * 4 + 2]; return y; }
 function meanDiff(a, b) { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; }
 function fixRecipe(I) { // the rule engine's finished edit for this photo
-  const st = I.stats, sc = sceneGuess(st), t = autoParams(st), p = rawOf(P);
+  const st = I.stats, sc = sceneGuess(st), t = autoParams(st), p = rawOf(state.P);
   Object.assign(p, pick(t, ['exposure', 'whites', 'blacks', 'contrast', 'vibrance', 'clarity', 'texture', 'dehaze']));
   p.temp = clamp(t.temp || 0, -30, 30); p.tint = clamp(t.tint || 0, -12, 12);
   p.highlights = Math.min(t.highlights || 0, st.p99 > 0.92 ? -45 : -15); p.shadows = Math.max(t.shadows || 0, sc.backlit ? 45 : st.p10 < 0.08 ? 25 : 10);
@@ -8188,7 +7625,7 @@ function fixRecipe(I) { // the rule engine's finished edit for this photo
 }
 async function developShow2() {
   if (S.sample) { $('#ask-in').value = ''; askClaude('Edit this photo for me: a finished, natural grade. Recover what is under- or over-exposed, use a sky or subject mask if one helps, and finish with a look that suits it.'); return; }
-  showBusy = true; S.show = true; showStop = false; endIntro(); if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view'); syncCta(); cancelTweens();
+  state.showBusy = true; S.show = true; showStop = false; endIntro(); if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view'); syncCta(); cancelTweens();
   const I = S.cur, t0 = performance.now();
   try {
     cap('Working out the edit…');
@@ -8197,17 +7634,17 @@ async function developShow2() {
     let dv = 0;
     // a minimum visible difference: if the edit moves the picture by less than 8 levels on average, push it harder once
     // (measured on small renders of both recipes, so the photo itself is rendered once)
-    if (GL) { const y0 = smallLumaP(I, P); dv = meanDiff(y0, smallLumaP(I, f.p)); if (dv < 8 && !f.print) { const q = cloneP(f.p); q.lookAmt = 100; q.exposure = clamp(q.exposure + (I.stats.p50 < 0.5 ? 0.2 : 0), -5, 5); q.masks.forEach(m => { if (m.type === 'subject') m.adj.exposure = clamp(m.adj.exposure + 0.35, -4, 4); }); q.vibrance = clamp(q.vibrance + 10, -100, 100); f.p = q; dv = meanDiff(y0, smallLumaP(I, q)); f.caption = f.caption.replace(/ at 70%\./, ' at 100%.'); } }
+    if (GL) { const y0 = smallLumaP(I, state.P); dv = meanDiff(y0, smallLumaP(I, f.p)); if (dv < 8 && !f.print) { const q = cloneP(f.p); q.lookAmt = 100; q.exposure = clamp(q.exposure + (I.stats.p50 < 0.5 ? 0.2 : 0), -5, 5); q.masks.forEach(m => { if (m.type === 'subject') m.adj.exposure = clamp(m.adj.exposure + 0.35, -4, 4); }); q.vibrance = clamp(q.vibrance + 10, -100, 100); f.p = q; dv = meanDiff(y0, smallLumaP(I, q)); f.caption = f.caption.replace(/ at 70%\./, ' at 100%.'); } }
     setP(f.p);
     commit('Fix it: ' + (f.print ? 'full range' : lookById(f.p.look).name));
     __last.fix = { caption: f.caption, look: f.p.look, masks: f.p.masks.map(m => m.type), subjEv: (f.p.masks.find(m => m.type === 'subject') || { adj: {} }).adj.exposure, diff: Math.round(dv * 10) / 10, ms: 0, compute: Math.round(performance.now() - t0) };
     cap(f.caption);
-    await sweepSplit(reduceMotion ? 1 : 700);
+    await sweepSplit(state.reduceMotion ? 1 : 700);
     if (f.maskIx >= 0 && S.cur === I) edgeGlow(f.maskIx, 250);
     shimmer();
     __last.fix.ms = Math.round(performance.now() - t0);
     cap(f.caption, null, true);
-  } finally { S.flash = false; showBusy = false; S.show = false; if (S.splitOn && !S.intro) { S.splitOn = false; schedule(); } invalidate(1); syncCta(); }
+  } finally { S.flash = false; state.showBusy = false; S.show = false; if (S.splitOn && !S.intro) { S.splitOn = false; schedule(); } invalidate(1); syncCta(); }
 }
 // Claude's tools, slowed to the pace of an eye and narrated on the photo
 const TOOL_SAY = { set_adjustments: 'Moving the sliders', update_layer: 'Setting a layer', add_text_layer: 'Setting type', add_shape_layer: 'Drawing a shape', set_tone_curve: 'Shaping the tone curve', set_color_mixer: 'Adjusting one colour', set_color_grading: 'Tinting shadows and highlights', apply_look: 'Applying a look', add_mask: 'Drawing a mask', update_mask: 'Refining a mask', set_geometry: 'Reframing' };
@@ -8219,7 +7656,7 @@ function showTools(tools) {
       cap(input && typeof input.why === 'string' && input.why ? input.why : TOOL_SAY[t.name] || 'Working');
       const i2 = Object.assign({}, input); delete i2.why; const r = await t.execute(i2, ctx);
       if ((mask || t.name === 'select_region') && S.sel >= 0) edgeGlow(S.sel, 700);   // the touched area glows, briefly
-      if (!reduceMotion) await wait(Math.max(0, 1250 - (performance.now() - t0))); return r;
+      if (!state.reduceMotion) await wait(Math.max(0, 1250 - (performance.now() - t0))); return r;
     } }); });
 }
 // ---- three versions --------------------------------------------------------------------
@@ -8232,7 +7669,7 @@ function ruleVersions() {
     { name: 'Moody', note: 'Darker, cooler, deeper contrast and a heavy vignette.', d: Object.assign({}, b, { exposure: (b.exposure || 0) - 0.4, contrast: (b.contrast || 0) + 22, look: 'nordlys', lookAmt: 60, temp: (b.temp || 0) - 14, saturation: -12, clarity: 18, vignette: -34, grade: { sh: [212, 22, 0], mid: [0, 0, 0], hi: [48, 10, 0], blend: 50, balance: -10 } }) }
   ];
 }
-function withDevelop(d) { const base = newP(); base.geo = JSON.parse(JSON.stringify(P.geo)); base.masks = cloneP(P).masks; base.spots = cloneP(P).spots; const p = sanitizeRecipe(Object.assign({}, d, { geo: undefined, masks: undefined, spots: undefined }), base); p.geo = base.geo; p.masks = base.masks; p.spots = base.spots; return p; }
+function withDevelop(d) { const base = newP(); base.geo = JSON.parse(JSON.stringify(state.P.geo)); base.masks = cloneP(state.P).masks; base.spots = cloneP(state.P).spots; const p = sanitizeRecipe(Object.assign({}, d, { geo: undefined, masks: undefined, spots: undefined }), base); p.geo = base.geo; p.masks = base.masks; p.spots = base.spots; return p; }
 async function claudeVersions(signal) {
   const sample = S.sample; let lim = null; try { lim = await sample.limits(); } catch (e) {}
   const canImg = !!(lim && lim.images) && (!Array.isArray(lim.images.mediaTypes) || lim.images.mediaTypes.includes('image/jpeg'));
@@ -8252,7 +7689,7 @@ async function claudeVersions(signal) {
   return out;
 }
 async function threeVersions() {
-  if (showBusy || !S.cur) return; endIntro(); if (S.tool !== 'view') setTool('view');
+  if (state.showBusy || !S.cur) return; endIntro(); if (S.tool !== 'view') setTool('view');
   const body = el('div'), note = el('p', 'note'), grid = el('div', 'vers'); body.append(grid, note);
   const d = openDialog('Three versions', body); d.querySelector('.box').classList.add('wide');
   const ctl = new AbortController(), I = S.cur; let closed = false; const obs = new MutationObserver(() => { if (!d.isConnected) { closed = true; ctl.abort(); obs.disconnect(); } }); obs.observe(appEl, { childList: true });
@@ -8263,11 +7700,11 @@ async function threeVersions() {
   if (!vers) vers = ruleVersions();
   __last.versions = { by, names: vers.map(v => v.name) };
   note.textContent = (by === 'claude' ? 'Proposed by Claude from a small copy of the photo.' : S.sample ? 'Claude did not return usable versions, so these come from the built-in engine.' : 'Worked out here from the photo’s histogram and colour.') + ' Pick one to apply it as a single History step.';
-  const [ow, oh] = outSize(I, P.geo), long = isPhone() ? 520 : 640, s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
+  const [ow, oh] = outSize(I, state.P.geo), long = isPhone() ? 520 : 640, s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
   for (const v of vers) { const bt = el('button', 'ver'); bt.type = 'button'; const cv = el('canvas'); cv.width = w; cv.height = h; bt.append(cv, el('b', null, v.name), el('span', null, v.note));
     bt.onclick = () => { closeDialog(); applyDevelop(v.d, 'Version: ' + v.name); }; grid.appendChild(bt); v.cv = cv; }
   for (const v of vers) { await new Promise(r => requestAnimationFrame(r)); if (closed || S.cur !== I) break; try { v.cv.getContext('2d').drawImage(renderCanvas(withDevelop(v.d), w, h, s, 0), 0, 0); } catch (e) {} }
-  uploaded = []; invalidate(0);
+  state.uploaded = []; invalidate(0);
 }
 // ---- edit replay: the grade building up, as a short WebM --------------------------------
 function canReplay() { try { return !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream && MediaRecorder.isTypeSupported('video/webm')); } catch (e) { return false; } }
@@ -8285,7 +7722,7 @@ async function exportReplay(btn, msg, body) {
   while (steps.length > 12) steps = steps.filter((s, i) => i === 0 || i === steps.length - 1 || i % 2 === 0);
   btn.disabled = true; msg.textContent = 'Recording the replay…';
   try {
-    const [ow, oh] = outSize(I, P.geo), s = Math.min(1, 960 / Math.max(ow, oh)), w = Math.round(ow * s / 2) * 2, h = Math.round(oh * s / 2) * 2, geo = JSON.stringify(P.geo), spots = JSON.stringify(P.spots || []);
+    const [ow, oh] = outSize(I, state.P.geo), s = Math.min(1, 960 / Math.max(ow, oh)), w = Math.round(ow * s / 2) * 2, h = Math.round(oh * s / 2) * 2, geo = JSON.stringify(state.P.geo), spots = JSON.stringify(state.P.spots || []);
     const fix = p => { const q = cloneP(p); q.geo = JSON.parse(geo); q.spots = JSON.parse(spots); return q; };
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'), fs = Math.max(11, Math.round(Math.min(w, h) * 0.026));
     const paint = (p, label) => { x.drawImage(renderCanvas(p, w, h, s, 0), 0, 0); x.save(); x.font = '500 ' + fs + 'px Inter, system-ui, sans-serif'; x.textBaseline = 'alphabetic'; const tw = x.measureText(label).width; x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(fs * 0.8, h - fs * 2.7, tw + fs * 1.2, fs * 1.9); x.fillStyle = '#fff'; x.fillText(label, fs * 1.4, h - fs * 1.4); x.restore(); if (EXP.mark !== false) cornerMark(x, w, h); };
@@ -8294,7 +7731,7 @@ async function exportReplay(btn, msg, body) {
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     const stopped = new Promise(r => { rec.onstop = r; });
     const hold = async (p, label, ms) => { const t0 = performance.now(); do { paint(p, label); await new Promise(r => setTimeout(r, 80)); } while (performance.now() - t0 < ms); };
-    const raw = rawOf(P); paint(raw, 'As shot'); rec.start(); await hold(raw, 'As shot', 800);
+    const raw = rawOf(state.P); paint(raw, 'As shot'); rec.start(); await hold(raw, 'As shot', 800);
     let prev = raw;
     for (let i = 0; i < steps.length; i++) { const cur = fix(steps[i].P), label = steps[i].label.replace(/^(Claude|Develop|Fix it): /, '');
       for (let k = 1; k <= 5; k++) { paint(lerpP(prev, cur, k / 5), label); await new Promise(r => setTimeout(r, 70)); }
@@ -8307,7 +7744,7 @@ async function exportReplay(btn, msg, body) {
     if (S.downloads) { try { const res = await S.downloads.save({ filename: name, data: blob }); msg.textContent = (res && res.status === 'delivered' ? 'Sent: ' : 'Saved: ') + name + ', ' + info; } catch (e) { inline(e && e.code === 'declined' ? 'Not saved.' : 'Saving video is not available in this view; it plays here.'); } }
     else inline('Recorded. It plays here.');
   } catch (e) { console.warn(e); msg.textContent = 'This browser could not record the replay.'; }
-  uploaded = []; lutKey = ''; invalidate(0); btn.disabled = false;
+  state.uploaded = []; state.lutKey = ''; invalidate(0); btn.disabled = false;
 }
 // ---- heal spots ----------------------------------------------------------------------------
 S.healSize = 2.2; S.healMode = 'heal';
@@ -8316,7 +7753,7 @@ function healBar() {
   if (tb.dataset.k === 'heal' && !tb.hidden) return; tb.dataset.k = 'heal'; tb.textContent = ''; tb.hidden = false;
   const md = seg([['heal', 'Heal'], ['clone', 'Clone']], () => S.healMode, v => { S.healMode = v; }); md.id = 'heal-mode';
   const sz = slider({ id: 'heal-size', label: 'Size', min: 0.6, max: 8, step: 0.1, dec: 1, def: -1, get: () => S.healSize, set: v => { S.healSize = v; schedule(); } });
-  const cl = el('button', 'btn ln', 'Clear all'); cl.type = 'button'; cl.onclick = () => { if (P.spots.length) { P.spots = []; invalidate(0); commit('Heal spots cleared'); } };
+  const cl = el('button', 'btn ln', 'Clear all'); cl.type = 'button'; cl.onclick = () => { if (state.P.spots.length) { state.P.spots = []; invalidate(0); commit('Heal spots cleared'); } };
   const dn = el('button', 'btn ln', 'Done'); dn.type = 'button'; dn.onclick = () => setTool('view');
   tb.append(md, sz, cl, dn); sz.sync();
 }
@@ -8330,25 +7767,25 @@ viewEl.addEventListener('pointermove', e => { if (S.tool !== 'heal') return; con
   schedule(); });
 viewEl.addEventListener('pointerleave', () => { healHover = null; schedule(); });
 viewEl.addEventListener('pointerup', () => { if (!healDrag) return; const h = healDrag; healDrag = null;
-  if (!h.moved && h.what === 'spot') { P.spots.splice(P.spots.indexOf(h.o), 1); invalidate(0); commit('Heal spot removed'); return; }   // a click on a spot, without moving, removes it
+  if (!h.moved && h.what === 'spot') { state.P.spots.splice(state.P.spots.indexOf(h.o), 1); invalidate(0); commit('Heal spot removed'); return; }   // a click on a spot, without moving, removes it
   if (h.moved) commit(h.what === 'src' ? 'Heal source moved' : 'Heal spot moved'); });
 viewEl.addEventListener('pointerdown', e => {
   if (S.tool !== 'heal' || e.button || e.target.closest('#toolbar2,#ask,#cta,#scope')) return; e.stopImmediatePropagation(); e.preventDefault();
   const r = viewEl.getBoundingClientRect(), s = scr2src(e.clientX - r.left, e.clientY - r.top); if (s[0] < -0.2 || s[0] > 1.2 || s[1] < -0.2 || s[1] > 1.2) return;
   try { viewEl.setPointerCapture(e.pointerId); } catch (er) {}
-  const asp = S.cur.w / S.cur.h, hs = P.spots.findIndex(o => Math.hypot((o.x + o.dx - s[0]) * asp, o.y + o.dy - s[1]) < o.r), hit = P.spots.findIndex(o => Math.hypot((o.x - s[0]) * asp, o.y - s[1]) < o.r);
-  if (hit >= 0) { const o = P.spots[hit]; healDrag = { what: 'spot', o, s0: s, p0: [o.x, o.y] }; return; }
-  if (hs >= 0) { const o = P.spots[hs]; healDrag = { what: 'src', o, s0: s, d0: [o.dx, o.dy] }; return; }
+  const asp = S.cur.w / S.cur.h, hs = state.P.spots.findIndex(o => Math.hypot((o.x + o.dx - s[0]) * asp, o.y + o.dy - s[1]) < o.r), hit = state.P.spots.findIndex(o => Math.hypot((o.x - s[0]) * asp, o.y - s[1]) < o.r);
+  if (hit >= 0) { const o = state.P.spots[hit]; healDrag = { what: 'spot', o, s0: s, p0: [o.x, o.y] }; return; }
+  if (hs >= 0) { const o = state.P.spots[hs]; healDrag = { what: 'src', o, s0: s, d0: [o.dx, o.dy] }; return; }
   if (s[0] < 0 || s[0] > 1 || s[1] < 0 || s[1] > 1) return;
-  if (P.spots.length >= MAX_SPOTS) { toast('That is ' + MAX_SPOTS + ' spots, the limit. Remove one to add another.'); return; }
+  if (state.P.spots.length >= MAX_SPOTS) { toast('That is ' + MAX_SPOTS + ' spots, the limit. Remove one to add another.'); return; }
   const rr = S.healSize / 100, src = healSource(S.cur, s[0], s[1], rr), o = { x: s[0], y: s[1], r: rr, dx: src.dx, dy: src.dy, g: src.g }; if (S.healMode === 'clone') { o.c = 1; o.g = 1; }
-  P.spots.push(o); invalidate(0); commit(S.healMode === 'clone' ? 'Clone spot' : 'Heal spot');
+  state.P.spots.push(o); invalidate(0); commit(S.healMode === 'clone' ? 'Clone spot' : 'Heal spot');
 }, true);
 function drawExtra() { // heal circles, drawn over the overlay canvas
   if (S.tool !== 'heal' || !S.cur) return; const x = ovc.getContext('2d'), d = DPR(); x.save(); x.setTransform(d, 0, 0, d, 0, 0);
   const vr = viewRect(), rad = r => { const a = src2scr([0.5, 0.5]), b = src2scr([0.5, 0.5 + r]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
   x.lineWidth = 1.2;
-  for (const o of P.spots) { const a = src2scr([o.x, o.y]), b = src2scr([o.x + o.dx, o.y + o.dy]), R = rad(o.r);
+  for (const o of state.P.spots) { const a = src2scr([o.x, o.y]), b = src2scr([o.x + o.dx, o.y + o.dy]), R = rad(o.r);
     x.strokeStyle = 'rgba(0,0,0,.6)'; x.beginPath(); x.arc(a[0], a[1], R + 1, 0, 6.2832); x.stroke();
     x.strokeStyle = o.c ? '#ffd58a' : '#fff'; x.beginPath(); x.arc(a[0], a[1], R, 0, 6.2832); x.stroke();
     x.setLineDash([3, 3]); x.beginPath(); x.arc(b[0], b[1], R, 0, 6.2832); x.moveTo(a[0], a[1]); x.lineTo(b[0], b[1]); x.stroke(); x.setLineDash([]); }
@@ -8357,14 +7794,14 @@ function drawExtra() { // heal circles, drawn over the overlay canvas
 }
 // ---- lens blur behind the subject ------------------------------------------------------------
 function blurBackground() {
-  if (!GL || !S.cur) return; if (P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return; }
+  if (!GL || !S.cur) return; if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return; }
   const r = subjectMask(S.cur); if (r.cover < 0.03) { toast('No clear subject found to keep sharp'); return; }
-  const m = newMask('subject', { raster: r.raster, name: 'Background blur', invert: true }); m.adj.blur = 55; P.masks.push(m); S.sel = P.masks.length - 1; S.overlay = false;
+  const m = newMask('subject', { raster: r.raster, name: 'Background blur', invert: true }); m.adj.blur = 55; state.P.masks.push(m); S.sel = state.P.masks.length - 1; S.overlay = false;
   syncAll(); invalidate(1); commit('Lens blur behind the subject'); toast('Background blurred: the subject mask is the depth. Adjust Lens blur in the mask.', 3200);
 }
 // ---- auto level ------------------------------------------------------------------------------
 function autoLevel() {
-  if (!S.cur) return; const g = P.geo; if (g.rot || g.flipH || g.flipV) { toast('Auto level works before rotating or flipping'); return; }
+  if (!S.cur) return; const g = state.P.geo; if (g.rot || g.flipH || g.flipV) { toast('Auto level works before rotating or flipping'); return; }
   const a = findHorizon(S.cur); if (a == null) { toast('No clear horizon or level line found'); return; }
   if (Math.abs(a) < 0.13) { toast('It already looks level'); return; }
   g.angle = clamp(Math.round(a * 10) / 10, -45, 45); refitCrop(); syncAll(); invalidate(0); commit('Auto level ' + (g.angle > 0 ? '+' : '') + g.angle.toFixed(1) + '°'); toast('Levelled by ' + Math.abs(g.angle).toFixed(1) + '°');
@@ -8372,7 +7809,7 @@ function autoLevel() {
 // ---- soft proof ------------------------------------------------------------------------------
 function setProof(on) { S.proof = on; $('#b-proof').classList.toggle('on', on); schedule(); if (on) hint('Soft proof, matte paper: paper white and black, hatching on colours a print cannot hold', 4200); }
 $('#b-proof').onclick = () => setProof(!S.proof);
-window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || dlgEl || libVisible()) return; const k = e.key.toLowerCase(); if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal'); else if (k === 'p' && GL) setProof(!S.proof); });
+window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || state.dlgEl || libVisible()) return; const k = e.key.toLowerCase(); if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal'); else if (k === 'p' && GL) setProof(!S.proof); });
 // ---- photo info ------------------------------------------------------------------------------
 // what the original file says about itself, from its first bytes: format, bit depth, channels and any stored DPI
 async function fileFacts(blob, name) {
@@ -8432,7 +7869,7 @@ async function openInfo() {
   const b = el('div'), kv = el('div', 'kv'); b.appendChild(kv); __last.info = {};
   const row = (k, v) => { if (v == null || v === '') return; kv.append(el('span', null, k), el('b', null, String(v))); __last.info[k] = String(v); };
   const mp = (w, h) => (w * h / 1e6).toFixed(w * h < 1e5 ? 2 : w * h < 1e7 ? 1 : 0) + ' MP', x = I.exif || {};
-  const W0 = I.origW || I.w, H0 = I.origH || I.h, [cw, ch] = fullOutSize(I, P);
+  const W0 = I.origW || I.w, H0 = I.origH || I.h, [cw, ch] = fullOutSize(I, state.P);
   const raw = !!(x.raw || F && /camera RAW/.test(F.fmt)), hdr = !!(I.src && I.src.hdr);
   row('Name', I.name);
   row('Format', F && F.fmt ? F.fmt + (F.ext ? ' (.' + F.ext + ')' : ', no file extension') : I.kind === 'demo' ? 'None: a scene rendered in this page' : '');
@@ -8440,7 +7877,7 @@ async function openInfo() {
   if (I.w < W0) row('Working size', I.w + ' × ' + I.h + ' px (the smaller copy edits are previewed on; exports use the original)');
   row('Cropped', cw + ' × ' + ch + ' px, ' + mp(cw, ch));
   const eo = { fmt: EXP.fmt, size: EXP.target === 'file' ? EXP.size : { mode: 'full' }, layout: EXP.target === 'file' ? EXP.layout : 'edit', target: EXP.target === 'file' ? null : EXP.target };
-  const [ew, eh] = exportOutDims(I, P, eo), cap = EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0, est = estExportBytes(ew, eh, EXP.fmt, EXP.q);
+  const [ew, eh] = exportOutDims(I, state.P, eo), cap = EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0, est = estExportBytes(ew, eh, EXP.fmt, EXP.q);
   row('Export size', ew + ' × ' + eh + ' px ' + (EXP.fmt === 'png' ? 'PNG' : EXP.fmt === 'webp' ? 'WebP' : 'JPEG') + ', about ' + fmtBytes(cap ? Math.min(est, cap) : est) + (cap ? ' (at most ' + EXP.size.mb + ' MB)' : '') + (EXP.target === 'post' ? ', as a post' : EXP.target === 'story' ? ', as a story' : ''));
   row('Print size', (cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in (' + (cw / 300 * 2.54).toFixed(1) + ' × ' + (ch / 300 * 2.54).toFixed(1) + ' cm) at 300 dpi');
   if (F && F.dpi) row('Stored DPI', F.dpi + ' (a print label only, it changes no pixels)');
@@ -8523,7 +7960,7 @@ function commands() {
     out.push({ g: 'Panels', name: full, sub: tabName[tab], ic: 'layout', at: () => s.el.querySelector('h3'), keys: '', when: () => has() && !lib(), run: () => showPanel(tab, id) }); }
   for (const f of CMD_EXTRA) for (const c of f()) out.push(c);
   // every look, and every slider of the Develop panel by name
-  for (const L of LOOKS) if (L.id !== 'none' && !L.legacy) out.push({ g: 'Looks', name: 'Look: ' + L.name, sub: L.fam, ic: 'looks', keys: '', when: () => has() && !lib(), run: () => { P.look = L.id; if (P.lookAmt < 30) P.lookAmt = LOOK_AMT0; P.lookMood = 0; syncAll(); invalidate(0); commit('Look ' + L.name); } });
+  for (const L of LOOKS) if (L.id !== 'none' && !L.legacy) out.push({ g: 'Looks', name: 'Look: ' + L.name, sub: L.fam, ic: 'looks', keys: '', when: () => has() && !lib(), run: () => { state.P.look = L.id; if (state.P.lookAmt < 30) state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; syncAll(); invalidate(0); commit('Look ' + L.name); } });
   const secOf = inp => { const e = inp.closest('.sec'); for (const id in SEC) if (SEC[id].el === e) return SEC[id].title; return ''; };
   for (const k of Object.keys(NAMES)) { const inp = typeof DEF[k] === 'number' && k !== 'fxSeed' && document.getElementById('sl-' + k); if (inp) out.push({ g: 'Sliders', name: 'Adjust ' + NAMES[k], sub: secOf(inp), ic: 'set', at: () => inp.parentElement, keys: '', when: () => has() && !lib() && pro(), run: () => focusSlider(k) }); }
   return out.filter(c => !c.when || c.when());
@@ -8539,7 +7976,7 @@ function showPanel(tab, secId) {
   }
   const s = secId && SEC[secId]; if (!s) return;
   if (s.el.classList.contains('shut')) s.el.querySelector('h3').click();
-  s.el.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+  s.el.scrollIntoView({ block: 'start', behavior: state.reduceMotion ? 'auto' : 'smooth' });
 }
 // light up where the highlighted result lives, when it is on screen
 function palLight(c) {
@@ -8552,7 +7989,7 @@ function focusSlider(k) {
   const inp = document.getElementById('sl-' + k); if (!inp) return false; const tr = inp.parentElement.querySelector('.tr');
   const sec = inp.closest('.sec'); if (sec && sec.classList.contains('shut')) sec.querySelector('h3').click();
   if (appEl.dataset.mode === 'pro' && typeof setRightTab === 'function' && !inp.offsetParent) setRightTab('develop');
-  tr.scrollIntoView({ block: 'center', behavior: reduceMotion ? 'auto' : 'smooth' }); tr.focus({ preventScroll: true }); return true;
+  tr.scrollIntoView({ block: 'center', behavior: state.reduceMotion ? 'auto' : 'smooth' }); tr.focus({ preventScroll: true }); return true;
 }
 // fuzzy match: every typed letter in order; word starts and runs score higher, shorter names win ties
 function fuzzy(q, s) {
@@ -8614,7 +8051,7 @@ function groupList(on, diff, onlyIn) {
   return grid;
 }
 function copySettings(groups, from) {
-  const img = from && from.P ? from : S.cur; if (!img) return; const src = img === S.cur ? P : img.P;
+  const img = from && from.P ? from : S.cur; if (!img) return; const src = img === S.cur ? state.P : img.P;
   const done = g => { S.clipP = cloneP(src); S.clipGroups = g; S.clipFrom = img.name; S.clipboard = recipeDiff(src); store.set('clipGroups', g); $('#b-paste').disabled = false; const names = SYNC_GROUPS.filter(x => g.includes(x[0])).map(x => x[1]); toast('Copied ' + (names.length > 3 ? names.length + ' groups' : names.join(', ')) + '. Open another photo and paste.', 2600); if (LV.selecting) renderLibFoot(); };
   if (Array.isArray(groups)) { done(groups); return; }
   const on = new Set(store.get('clipGroups', CLIP_DEFAULT)), b = el('div');
@@ -8627,10 +8064,10 @@ function pasteGroups(groups, label) {
   const sp = S.clipP; if (!sp || !S.cur) return Promise.resolve();
   cancelTweens(); const tgt = {};
   for (const g of SYNC_GROUPS) if (groups.includes(g[0])) for (const k of g[2]) {
-    if (k === 'masks') { P.masks = P.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: maskSeq++ }))).slice(0, MAXM); syncMasks && syncMasks(); }
-    else if (typeof sp[k] === 'number') tgt[k] = sp[k]; else P[k] = JSON.parse(JSON.stringify(sp[k]));
+    if (k === 'masks') { state.P.masks = state.P.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: state.maskSeq++ }))).slice(0, MAXM); syncMasks && syncMasks(); }
+    else if (typeof sp[k] === 'number') tgt[k] = sp[k]; else state.P[k] = JSON.parse(JSON.stringify(sp[k]));
   }
-  if (groups.includes('geo')) P.geo.crop = fitCrop(S.cur, P.geo, P.geo.crop);
+  if (groups.includes('geo')) state.P.geo.crop = fitCrop(S.cur, state.P.geo, state.P.geo.crop);
   return tweenTo(tgt, 380).then(() => { syncAll(); invalidate(0); commit(label || 'Paste settings'); });
 }
 function pasteSettings(groups) {
@@ -8645,7 +8082,7 @@ function pasteSettings(groups) {
 
 // ---- reset, delete, and the same on many photos from the library ------------------------------------------------
 // has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)
-function edited(img) { const p = img === S.cur ? P : img.P; return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.spots || []).length > 0); }
+function edited(img) { const p = img === S.cur ? state.P : img.P; return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.spots || []).length > 0); }
 // back to the photo as it came in: one undo step, so Undo brings everything back
 function resetEdits() {
   if (!S.cur) return; if (!edited(S.cur)) { toast('No edits on this photo yet'); return; }
@@ -8719,7 +8156,7 @@ function openKeys() {
     for (const [k, t] of rows) { const kc = el('span'); k.split('  ').forEach((s, i) => { if (i) kc.appendChild(document.createTextNode(' ')); s.split(' ').forEach((p, j) => { if (j) kc.appendChild(document.createTextNode(' ')); kc.appendChild(el('kbd', null, p)); }); }); g.append(kc, el('span', null, t)); }
     sec.appendChild(g); b.appendChild(sec);
   }
-  openDialog('Keyboard shortcuts', b); dlgEl.querySelector('.box').classList.add('wide2');
+  openDialog('Keyboard shortcuts', b); state.dlgEl.querySelector('.box').classList.add('wide2');
 }
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopImmediatePropagation(); if (document.querySelector('.dlg')) closeDialog(); openPalette(); }
@@ -8764,7 +8201,7 @@ function sharpBadge(b) { const e = el('span', 'cbadge' + (b.best ? ' best' : b.r
 async function cmpRender(img, long) {
   const key = long + ':' + JSON.stringify(recipeDiff(curP(img))).length + ':' + (img.hi || 0);
   if (img._cmp && img._cmp.key === key) return img._cmp.cv;
-  const cv = img === S.cur ? await libCanvas(img, P, long) : await withPhoto(img, () => libCanvas(img, img.P, long));
+  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await withPhoto(img, () => libCanvas(img, img.P, long));
   if (cv) img._cmp = { key, cv }; return cv;
 }
 // Claude: closed eyes and picks, from one contact sheet
@@ -8783,20 +8220,20 @@ function claudeBadges(host, o) {
   if (o.pick) host.appendChild(Object.assign(el('span', 'cbadge cl pick', 'Claude’s pick'), { title: 'Claude’s opinion' }));
 }
 // ---- the overlay shared by both views ------------------------------------------------------------------------------
-let CV = null;
+state.CV = null;
 function cmpShell(title) {
   closeCmp(); const v = el('div', 'cmpv'), bar = el('div', 'cmp-bar'), body = el('div', 'cmp-body'), foot = el('div', 'cmp-foot');
   v.id = 'cmpv'; v.setAttribute('role', 'dialog'); v.setAttribute('aria-label', title);
   bar.append(el('b', null, title), el('span', 'cmp-hint')); const x = ibtn('x', 'Close  Esc', closeCmp); x.classList.add('cmp-x'); bar.appendChild(x);
   v.append(bar, body, foot); appEl.appendChild(v); return { v, bar, body, foot, hint: bar.querySelector('.cmp-hint') };
 }
-function closeCmp() { if (!CV) { const o = $('#cmpv'); if (o) o.remove(); return; } CV.v.remove(); window.removeEventListener('keydown', CV.key, true); const back = CV.back; CV = null; if (libVisible()) renderLibrary(); if (back && back.focus) back.focus(); }
+function closeCmp() { if (!state.CV) { const o = $('#cmpv'); if (o) o.remove(); return; } state.CV.v.remove(); window.removeEventListener('keydown', state.CV.key, true); const back = state.CV.back; state.CV = null; if (libVisible()) renderLibrary(); if (back && back.focus) back.focus(); }
 function flagOf(img, f) { img.lib.flag = img.lib.flag === f ? 0 : f; libSave(img); libTile(img); toast(img.name + ': ' + (img.lib.flag === 1 ? 'picked' : img.lib.flag === -1 ? 'rejected' : 'flag cleared')); }
 // ---- compare -------------------------------------------------------------------------------------------------------
 async function openCompare(list) {
   list = list.filter(i => i.lib); if (list.length < 2) { toast('Select two or more photos to compare'); return; }
   const sh = cmpShell('Compare'), st = { list, sel: list[0], cand: list[1], z: 1, c: [0.5, 0.5], badges: null, claude: null };
-  CV = Object.assign(sh, { kind: 'compare', st, back: document.activeElement });
+  state.CV = Object.assign(sh, { kind: 'compare', st, back: document.activeElement });
   sh.v.classList.add('compare'); sh.hint.textContent = '← →  next candidate  ·  ↑  make it the select  ·  P / X  pick or reject the select  ·  Z  zoom';
   const pane = role => { const p = el('div', 'cmp-pane ' + role), cv = el('canvas'), lab = el('div', 'cmp-lab'), bad = el('div', 'cmp-badges'); p.append(cv, lab, bad); sh.body.appendChild(p); return { p, cv, lab, bad }; };
   const A = pane('sel'), B = pane('cand');
@@ -8820,7 +8257,7 @@ async function openCompare(list) {
     }
     __last.compare = { sel: st.sel.name, cand: st.cand.name, z: st.z, c: st.c.slice() };
   };
-  const load = async () => { labels(); draw(); for (const img of [st.sel, st.cand]) if (!srcs.has(img)) { const cv = await cmpRender(img, 1600); if (cv) srcs.set(img, cv); if (!CV) return; draw(); } };
+  const load = async () => { labels(); draw(); for (const img of [st.sel, st.cand]) if (!srcs.has(img)) { const cv = await cmpRender(img, 1600); if (cv) srcs.set(img, cv); if (!state.CV) return; draw(); } };
   const others = () => st.list.filter(i => i !== st.sel);
   const step = d => { const o = others(), i = o.indexOf(st.cand); st.cand = o[(i + d + o.length) % o.length]; load(); };
   const doSwap = () => { const t = st.sel; st.sel = st.cand; st.cand = t; load(); };
@@ -8838,20 +8275,20 @@ async function openCompare(list) {
     P_.p.addEventListener('wheel', e => { e.preventDefault(); zoomTo(clamp(Math.round(st.z * (e.deltaY < 0 ? 1.25 : 0.8) * 100) / 100, 1, 8)); }, { passive: false });
   }
   ask.onclick = async () => { ask.disabled = true; say.textContent = 'Sending one small contact sheet to Claude…'; try { st.claude = await claudeCull(st.list); say.textContent = 'Badges marked Claude are Claude’s opinion, not a measurement.'; labels(); } catch (e) { say.textContent = clMsg(e); } ask.disabled = false; };
-  CV.key = e => {
-    if (!CV || CV.kind !== 'compare' || document.querySelector('.dlg,#pal')) return; const k = e.key;
+  state.CV.key = e => {
+    if (!state.CV || state.CV.kind !== 'compare' || document.querySelector('.dlg,#pal')) return; const k = e.key;
     const map = { ArrowRight: () => step(1), ArrowLeft: () => step(-1), ArrowUp: doSwap, ArrowDown: doSwap, p: () => { flagOf(st.sel, 1); labels(); }, x: () => { flagOf(st.sel, -1); labels(); }, z: () => zb.onclick(), Escape: closeCmp };
     const f = map[k.length === 1 ? k.toLowerCase() : k]; if (f) { e.preventDefault(); e.stopImmediatePropagation(); f(); }
   };
-  window.addEventListener('keydown', CV.key, true); CV.draw = draw; CV.st = st; CV.zoomTo = zoomTo; CV.swap = doSwap; CV.step = step;
-  new ResizeObserver(() => CV && draw()).observe(sh.body);
-  await load(); st.badges = await sharpBadges(st.list); if (CV) labels();
+  window.addEventListener('keydown', state.CV.key, true); state.CV.draw = draw; state.CV.st = st; state.CV.zoomTo = zoomTo; state.CV.swap = doSwap; state.CV.step = step;
+  new ResizeObserver(() => state.CV && draw()).observe(sh.body);
+  await load(); st.badges = await sharpBadges(st.list); if (state.CV) labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
 async function openSurvey(list) {
   list = list.filter(i => i.lib).slice(0, 12); if (list.length < 2) { toast('Select two or more photos to survey'); return; }
   const sh = cmpShell('Survey'), st = { list: list.slice(), badges: null, claude: null };
-  CV = Object.assign(sh, { kind: 'survey', st, back: document.activeElement }); sh.v.classList.add('survey');
+  state.CV = Object.assign(sh, { kind: 'survey', st, back: document.activeElement }); sh.v.classList.add('survey');
   sh.hint.textContent = 'Drop the ones that lose: × or Delete on a focused photo  ·  P pick  ·  Enter compare the last two';
   const say = el('span', 'msg'), ask = el('button', 'btn', 'Ask Claude: eyes and picks'), pickAll = el('button', 'btn pri', 'Pick the remaining'); ask.type = pickAll.type = 'button'; ask.id = 'srv-claude'; pickAll.id = 'srv-pick'; ask.hidden = !S.sample;
   sh.foot.append(say, ask, pickAll);
@@ -8861,7 +8298,7 @@ async function openSurvey(list) {
     for (let c = 1; c <= n; c++) { const rows = Math.ceil(n / c), w = r.width / c, h = r.height / rows - 30, s = Math.min(w, h * ar); if (s > bs) { bs = s; best = c; } }
     sh.body.style.gridTemplateColumns = 'repeat(' + best + ', minmax(0, 1fr))'; sh.body.style.gridTemplateRows = 'repeat(' + Math.ceil(n / best) + ', minmax(0, 1fr))';
   };
-  const drop = img => { const i = st.list.indexOf(img); if (i < 0 || st.list.length <= 1) return; st.list.splice(i, 1); const t = tiles.get(img); tiles.delete(img); t.classList.add('gone'); setTimeout(() => { t.remove(); grid(); }, reduceMotion ? 0 : 180); __last.survey = st.list.map(i => i.name); say.textContent = st.list.length + ' left'; if (st.list.length >= 2) refreshBadges(); };
+  const drop = img => { const i = st.list.indexOf(img); if (i < 0 || st.list.length <= 1) return; st.list.splice(i, 1); const t = tiles.get(img); tiles.delete(img); t.classList.add('gone'); setTimeout(() => { t.remove(); grid(); }, state.reduceMotion ? 0 : 180); __last.survey = st.list.map(i => i.name); say.textContent = st.list.length + ' left'; if (st.list.length >= 2) refreshBadges(); };
   const badgeOf = img => { const t = tiles.get(img); if (!t) return; const b = t.querySelector('.cmp-badges'); b.textContent = ''; if (st.badges && st.badges.get(img)) b.appendChild(sharpBadge(st.badges.get(img))); claudeBadges(b, st.claude && st.claude.get(img)); };
   const refreshBadges = async () => { st.badges = await sharpBadges(st.list); st.list.forEach(badgeOf); };
   for (const img of st.list) {
@@ -8870,13 +8307,13 @@ async function openSurvey(list) {
     const cap = el('div', 'srv-cap'); cap.append(el('span', 'srv-nm', img.name), bad); fr.append(im); t.append(fr, cap, x); sh.body.appendChild(t); tiles.set(img, t);
     t.onkeydown = e => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); const i = st.list.indexOf(img); drop(img); const n = st.list[Math.min(i, st.list.length - 1)]; n && tiles.get(n) && tiles.get(n).focus(); } else if (e.key === 'p' || e.key === 'P') { e.stopPropagation(); flagOf(img, 1); } };
   }
-  grid(); new ResizeObserver(() => CV && grid()).observe(sh.body);
+  grid(); new ResizeObserver(() => state.CV && grid()).observe(sh.body);
   // sharper previews replace the thumbnails as they render
-  (async () => { for (const img of st.list.slice()) { const cv = await cmpRender(img, 900); if (!CV || !tiles.get(img) || !cv) continue; const im = tiles.get(img).querySelector('img'); im.src = cv.toDataURL('image/jpeg', 0.88); } })();
+  (async () => { for (const img of st.list.slice()) { const cv = await cmpRender(img, 900); if (!state.CV || !tiles.get(img) || !cv) continue; const im = tiles.get(img).querySelector('img'); im.src = cv.toDataURL('image/jpeg', 0.88); } })();
   ask.onclick = async () => { ask.disabled = true; say.textContent = 'Sending one small contact sheet to Claude…'; try { st.claude = await claudeCull(st.list); say.textContent = 'Badges marked Claude are Claude’s opinion, not a measurement.'; st.list.forEach(badgeOf); } catch (e) { say.textContent = clMsg(e); } ask.disabled = false; };
   pickAll.onclick = () => { for (const img of st.list) { img.lib.flag = 1; libSave(img); libTile(img); } toast('Picked ' + st.list.length); closeCmp(); };
-  CV.key = e => { if (!CV || CV.kind !== 'survey' || document.querySelector('.dlg,#pal')) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeCmp(); } else if (e.key === 'Enter' && st.list.length >= 2) { e.preventDefault(); e.stopImmediatePropagation(); const l = st.list.slice(-2); openCompare(l); } };
-  window.addEventListener('keydown', CV.key, true); CV.drop = drop;
+  state.CV.key = e => { if (!state.CV || state.CV.kind !== 'survey' || document.querySelector('.dlg,#pal')) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeCmp(); } else if (e.key === 'Enter' && st.list.length >= 2) { e.preventDefault(); e.stopImmediatePropagation(); const l = st.list.slice(-2); openCompare(l); } };
+  window.addEventListener('keydown', state.CV.key, true); state.CV.drop = drop;
   __last.survey = st.list.map(i => i.name); await refreshBadges();
 }
 CMD_EXTRA.push(() => {
@@ -9037,14 +8474,14 @@ async function openBatch(text) {
   const list = batchScope(); if (!list.length) { toast('No photos here to change'); return; }
   const b = el('div', 'batch'), say = el('p', 'note'), opsEl = el('div', 'b-ops'), rowsEl = el('div', 'b-rows'); b.append(say, opsEl, rowsEl);
   const ft = el('div', 'ft'), msg = el('span', 'msg'), go = el('button', 'btn pri', 'Apply'); go.type = 'button'; go.id = 'batch-go'; go.disabled = true; ft.append(msg, go);
-  openDialog('“' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”', b, ft); dlgEl.querySelector('.box').classList.add('wide2');
+  openDialog('“' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   say.textContent = S.sample ? 'Sending one contact sheet of ' + list.length + ' small thumbnails and their details to Claude. The originals stay on this device…' : 'Reading the request…';
   let plan = null, by = 'page';
   if (S.sample) { try { plan = await batchPlanClaude(text, list); by = 'claude'; } catch (e) { say.textContent = clMsg(e) + ' Trying the simple phrase reader instead.'; } }
   if (!plan || !plan.ops.length) { const r = batchRules(text, list); if (r.ops.length) { plan = r; by = 'page'; } }
-  if (!dlgEl) return;
+  if (!state.dlgEl) return;
   if (!plan || !plan.ops.length) { say.textContent = (by === 'claude' ? 'Claude did not find anything to change for that.' : 'Without Claude only simple requests work: warmer or cooler, brighter or darker, more or less contrast or colour, a look name, auto, match the third one, rate them 4 stars, export at 2048.') + ' Nothing was changed.'; __last.batch = { by, ops: [] }; return; }
-  const rows = await batchPreview(plan, list); if (!dlgEl) return;
+  const rows = await batchPreview(plan, list); if (!state.dlgEl) return;
   say.textContent = (by === 'claude' ? 'Claude’s plan: ' + (plan.summary || 'as below').replace(/[.\s]+$/, '') : 'Read as: ' + plan.ops.map(o => o.op).join(', ')) + '. Untick any photo to leave it out; nothing changes until Apply.';
   for (const o of plan.ops) opsEl.appendChild(el('span', 'lchip', o.op[0].toUpperCase() + o.op.slice(1) + ' · ' + o.photos.length + (o.photos.length === 1 ? ' photo' : ' photos')));
   const use = new Set(rows);
@@ -9057,7 +8494,7 @@ async function openBatch(text) {
   }
   cnt(); __last.batch = { by, summary: plan.summary, ops: plan.ops.map(o => Object.assign({}, o)), rows: rows.map(e => ({ name: e.img.name, notes: e.notes })) };
   go.onclick = async () => { go.disabled = true; msg.textContent = 'Applying…'; const label = 'Batch: ' + (plan.summary || text).slice(0, 48); const m = await batchApply(rows.filter(e => use.has(e)), label); closeDialog(); toast('Applied to ' + use.size + (use.size === 1 ? ' photo' : ' photos') + '. ' + (m ? m + '. ' : '') + 'Undo batch is beside the box.', 3600); };
-  for (const e of rows) { if (!dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; const src = cv || (await createImageBitmap(e.img.lib.thumb || e.img.lib.thumb0)); e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
+  for (const e of rows) { if (!state.dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; const src = cv || (await createImageBitmap(e.img.lib.thumb || e.img.lib.thumb0)); e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
 }
 CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);
 // ---- masks, refined: edges against the full-resolution picture, feather and edge shift, a refine brush that snaps,
@@ -9139,11 +8576,11 @@ function refineRaster(img, ras, o) {
 // feather and edge shift, always from the mask's refined base so they can be moved back and forth
 function applyEdge(m) {
   if (!m.base) m.base = m.raster; const M = MASK_RES, n = M * M, s = m.edgeShift || 0, f = m.edgeFeather || 0;
-  if (!s && !f) { m.raster = m.base; uploaded = []; return; }
+  if (!s && !f) { m.raster = m.base; state.uploaded = []; return; }
   let g = new Float32Array(n); for (let i = 0; i < n; i++) g[i] = m.base[i] / 255;
   if (s) { const r = Math.max(1, Math.round(Math.abs(s) / 50 * M / 48)); g = boxBlur(g, M, M, r); const t = 0.5 - s / 100 * 0.9, k = 1 / 0.18; for (let i = 0; i < n; i++) g[i] = clamp((g[i] - t) * k + 0.5, 0, 1); }
   if (f) { const r = Math.max(1, Math.round(f / 100 * M / 30)); g = boxBlur(boxBlur(g, M, M, r), M, M, r); }
-  const out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = Math.round(g[i] * 255); m.raster = out; uploaded = [];
+  const out = new Uint8Array(n); for (let i = 0; i < n; i++) out[i] = Math.round(g[i] * 255); m.raster = out; state.uploaded = [];
 }
 function refineSel() {
   const m = selMask(); if (!m || !m.raster || !GL) return false;
@@ -9153,9 +8590,9 @@ function refineSel() {
 }
 // a rough mask becomes a refined, editable mask
 function placeRefined(ras, name, adj) {
-  if (P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
+  if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
   const m = newMask('brush', { name: String(name || 'Selection').slice(0, 40), raster: ras }); m.base = ras; m.refined = true; m.edgeShift = 0; m.edgeFeather = 0; if (adj) Object.assign(m.adj, adj);
-  P.masks.push(m); S.sel = P.masks.length - 1; S.overlay = true; uploaded = []; showMasksPanel(); syncAll(); invalidate(1); commit('Select: ' + m.name); return m;
+  state.P.masks.push(m); S.sel = state.P.masks.length - 1; S.overlay = true; state.uploaded = []; showMasksPanel(); syncAll(); invalidate(1); commit('Select: ' + m.name); return m;
 }
 // ---- skin: warm, low-chroma, smooth tones, soft membership, then refined ----------------------------------------
 function skinMask(img) {
@@ -9216,7 +8653,7 @@ function snapStroke(m, pre, path) {
   // and a light guided pass along what is left, so the new edge is smooth
   const ref = refineRaster(S.cur, out, { band: 0.8 });
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const j = (y + y0) * M + x + x0; if (foot[y * w + x]) out[j] = ref[j]; }
-  m.raster = out; m.base = out; m.edgeShift = 0; m.edgeFeather = 0; uploaded = []; invalidate(1);
+  m.raster = out; m.base = out; m.edgeShift = 0; m.edgeFeather = 0; state.uploaded = []; invalidate(1);
   __last.snap = { changed: any, box: [w, h], seeds: seeds.length };
 }
 // ---- overlay modes ----------------------------------------------------------------------------------------------
@@ -9272,7 +8709,7 @@ function cpuRender(img, p, w, h, full) {
   const x = before.getContext('2d', { willReadFrequently: true }), id = x.getImageData(0, 0, w, h), d = id.data;
   const e = effective(p), L = e._look, a = e._a;
   if (devIdentity(p, e)) { after.getContext('2d').drawImage(before, 0, 0); return { before: geo2D(img, p.geo, w, h, full), after }; }   // nothing to develop: the same pixels as Before
-  lutKey = ''; const lut = buildLut(p, e);
+  state.lutKey = ''; const lut = buildLut(p, e);
   const wb = wbGain(e.temp / 100, e.tint / 100), ev = Math.pow(2, e.exposure), ce = Math.pow(2, e.contrast / 100 * 0.72), hi = e.highlights / 100, sh = e.shadows / 100;
   const M = L.mtx || I3, mono = L.mono, sat = (1 + e.saturation / 100) * (1 + (L.sat || 0) * a), vib = e.vibrance / 100, vg = e.vignette / 100, vmid = 0.15 + e.vigMid / 100 * 0.7, vf = 0.04 + e.vigFeather / 100 * 0.5, gr = e.grain / 100 * 0.2;
   const lutAt = (v, row, c) => lut[(row * LUT_N + Math.round(clamp(v, 0, 1) * (LUT_N - 1))) * 4 + c];
@@ -9297,15 +8734,15 @@ function cpuRender(img, p, w, h, full) {
   after.getContext('2d').putImageData(id, 0, 0);
   return { before: geo2D(img, p.geo, w, h, full), after };
 }
-let r2d = null, x2d = null;
-function render2D() { const [ow, oh] = fullOut(), s = Math.min(1, 900 / Math.max(ow, oh)); r2d = cpuRender(S.cur, P, Math.round(ow * s), Math.round(oh * s), cropMode()); }
+state.r2d = null; let x2d = null;
+function render2D() { const [ow, oh] = fullOut(), s = Math.min(1, 900 / Math.max(ow, oh)); state.r2d = cpuRender(S.cur, state.P, Math.round(ow * s), Math.round(oh * s), cropMode()); }
 function view2D(r, split) {
-  if (!x2d) x2d = glc.getContext('2d'); const d = DPR(), x = x2d; x.setTransform(d, 0, 0, d, 0, 0); x.fillStyle = '#101010'; x.fillRect(0, 0, glc.width, glc.height); if (!r2d) return;
-  x.imageSmoothingQuality = 'high'; x.drawImage(r2d.after, r[0], r[1], r[2], r[3]);
-  if (split > 0) { const sw = Math.min(1, split) * r[2]; x.save(); x.beginPath(); x.rect(r[0], r[1], sw, r[3]); x.clip(); x.drawImage(r2d.before, r[0], r[1], r[2], r[3]); x.restore(); }
+  if (!x2d) x2d = glc.getContext('2d'); const d = DPR(), x = x2d; x.setTransform(d, 0, 0, d, 0, 0); x.fillStyle = '#101010'; x.fillRect(0, 0, glc.width, glc.height); if (!state.r2d) return;
+  x.imageSmoothingQuality = 'high'; x.drawImage(state.r2d.after, r[0], r[1], r[2], r[3]);
+  if (split > 0) { const sw = Math.min(1, split) * r[2]; x.save(); x.beginPath(); x.rect(r[0], r[1], sw, r[3]); x.clip(); x.drawImage(state.r2d.before, r[0], r[1], r[2], r[3]); x.restore(); }
   const zt = S.zoom == null ? 'Fit' : Math.round(curZoom() * DPR() * 100) + '%'; $('#zoomv').textContent = zt;
 }
-function small2D() { if (!r2d) return null; const c = small2D.c || (small2D.c = document.createElement('canvas')); c.width = 320; c.height = 214; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(r2d.after, 0, 0, 320, 214); return { px: x.getImageData(0, 0, 320, 214).data, w: 320, h: 214 }; }
+function small2D() { if (!state.r2d) return null; const c = small2D.c || (small2D.c = document.createElement('canvas')); c.width = 320; c.height = 214; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(state.r2d.after, 0, 0, 320, 214); return { px: x.getImageData(0, 0, 320, 214).data, w: 320, h: 214 }; }
 
 // ============================================================================
 // Wiring and boot
@@ -9355,8 +8792,8 @@ function wire() {
   ai.addEventListener('focus', () => { if (!askBusy) { $('#ask-sug').hidden = false; placeFix(); $('#ask-priv').hidden = false; $('#ask-priv').textContent = 'Asking sends your request and a small (768 px) copy of this edit to Claude. The full-size photo stays in this page.'; } });
   ai.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ai) { if (!askBusy) $('#ask-priv').hidden = true; } }, 120); });
   $('#ask-point').onclick = () => armPoint();
-  document.addEventListener('pointerdown', e => { if ($('#ghosttip').hidden && ghostT) ghostArm(); }, true);   // any touch restarts the idle clock
-  $('#ask-go').onclick = () => { if (askBusy && askCtl) askCtl.abort(); else askClaude(ai.value); };
+  document.addEventListener('pointerdown', e => { if ($('#ghosttip').hidden && state.ghostT) ghostArm(); }, true);   // any touch restarts the idle clock
+  $('#ask-go').onclick = () => { if (askBusy && state.askCtl) state.askCtl.abort(); else askClaude(ai.value); };
   // layout changes
   const onResize = () => { layout(); S.pan = [0, 0]; if (S.zoom != null) clampPan(); invalidate(2); };
   if (window.ResizeObserver) new ResizeObserver(() => { invalidate(2); }).observe(viewEl);
@@ -9367,7 +8804,7 @@ function wire() {
     E.onlost = () => { busy(true, 'The graphics context was lost. Restoring…', 0); };
     E.onrestored = () => {
       drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
-      uploaded = []; lutKey = ''; lastPipeKey = '';
+      state.uploaded = []; state.lutKey = ''; state.lastPipeKey = '';
       for (const img of S.imgs) { img.dbk = img.stp = img.imp = img.tmo = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
       busy(false); invalidate(0); if (S.cur.kind === 'demo') upgradeDemo(S.cur);
     };
@@ -9431,19 +8868,19 @@ window.__bootMs = performance.now();
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
   openInfo, fileFacts, exifSegment, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
-  S, get P() { return P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
+  S, get P() { return state.P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
-  LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
+  LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, refineRaster, skinMask, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, LV, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => state.CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, setLibSelecting, renderLibFoot, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
   mock(spec) { S.sample = mockSample(spec || {}); showAsk(true); if (!(spec && spec.closed)) { S.claudeOpen = true; syncAskPanel(); } askNoImg = askNoTools = false; askCool = 0; askRepairs = 0; return S.sample.rec; },
   mockDownloads(spec) { const saved = []; S.downloads = { save: async req => { if (spec && spec.fail) throw { code: spec.fail, message: 'mock' }; saved.push({ filename: req.filename, size: req.data.size, type: req.data.type }); return { status: 'saved' }; } }; return saved; },
-  setDrawerState: setDrawer, ask: t => askClaude(t), toggleClaude, syncAskPanel, stop: () => askCtl && askCtl.abort(), askBusy: () => askBusy,
-  set(k, v) { P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
+  setDrawerState: setDrawer, ask: t => askClaude(t), toggleClaude, syncAskPanel, stop: () => state.askCtl && state.askCtl.abort(), askBusy: () => askBusy,
+  set(k, v) { state.P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
   renderExport, openFiles, raw: () => RAW, formats: () => FMT, decodeOriginal, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, autoParams, skyMask, subjectMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
-  pixel(u, v) { if (!GL) { if (!r2d) return null; const c = r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
-  idle() { return new Promise(res => { const t = () => { if (dirtyStage >= 3 && !tweens.length && !thumbJobs.length && !S.cur.upgrading && !raf) res(true); else setTimeout(t, 60); }; t(); }); },
+  pixel(u, v) { if (!GL) { if (!state.r2d) return null; const c = state.r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
+  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !raf) res(true); else setTimeout(t, 60); }; t(); }); },
   intro() { startIntro(); },
   force(m) { if (m) store.set('force', m); else store.del('force'); },
-  exportTile(n) { EXPORT_TILE = n; },
+  exportTile(n) { state.EXPORT_TILE = n; },
   compareBase, splitFrames: () => snapPipe && snapPipe.fin && mainPipe.fin ? { w: mainPipe.w, h: mainPipe.h, left: E.readFinal(snapPipe), right: E.readFinal(mainPipe), lw: snapPipe.w, lh: snapPipe.h } : null,
   openExport, applyTemplate, TPL, claudeLooks,
   addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
@@ -9458,13 +8895,13 @@ window.__vignetteAgent = {
   stack: (files, o) => stackPhotos([...files].map(f => typeof f.get === 'function' ? { name: String(f.name || 'Photo').replace(/\.[a-z0-9]+$/i, ''), get: f.get } : { name: String(f.name || 'Photo').replace(/\.[a-z0-9]+$/i, ''), blob: f }), o),   // the stacked photo opens; resolves { report, skipped, photo }
   // a picture as a new image layer over the current photo; o: { preset, blend, opacity, mask, name }. Resolves the layer's state
   layerPresets: () => VL.PRESETS.map(p => ({ id: p.id, name: p.name, tip: p.tip })), layerBlends: () => VL.BLENDS.map(b => b[0]),
-  addLayer: (file, o) => addLayer(file, o).then(L => L ? stateForClaude().layers.find(l => l.index === P.layers.indexOf(L)) : null),
+  addLayer: (file, o) => addLayer(file, o).then(L => L ? stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) : null),
   preview: long => renditionBlob(long),
   render: o => renderExport(o),
   ready: () => LIB.ready,
-  setInstant(on) { reduceMotion = !!on || instantMode; },   // for one call (a hidden tab) or a test; off returns to the mode
+  setInstant(on) { state.reduceMotion = !!on || state.instantMode; },   // for one call (a hidden tab) or a test; off returns to the mode
   // instant mode itself (?instant=1, the set_instant tool): stays until changed or the page reloads. The OS's reduced motion keeps it on
-  instantMode(on) { if (on != null) { instantMode = !!on || REDUCE_MOTION0; reduceMotion = instantMode; } return { instant: instantMode, reduced_motion_preference: REDUCE_MOTION0 }; },
+  instantMode(on) { if (on != null) { state.instantMode = !!on || REDUCE_MOTION0; state.reduceMotion = state.instantMode; } return { instant: state.instantMode, reduced_motion_preference: REDUCE_MOTION0 }; },
   // the Before and After frames of the view as rendered (RGBA, w x h), for tests
   beforeAfter() { if (!GL || !mainPipe.fin) return null; renderMain(0); return { w: mainPipe.w, h: mainPipe.h, before: E.readBefore(mainPipe), after: E.readFinal(mainPipe) }; },
   // the snapshot compared in the split (its frame as rendered) and the current frame, for tests
