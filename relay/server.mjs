@@ -29,6 +29,7 @@ const MAX_PENDING = 16;                 // sockets that have not sent a valid he
 const MAX_FAILS = 10000;                // addresses remembered by the failed-token limit
 const WAIT_TAB_MS = 15000;              // tools/list with no tab yet (cold start): how long to wait for one to pair
 const MAX_PAGES = 2000, MAX_PER_IP = 20; // connected editor tabs, in all and from one address (private sessions)
+const MCP_CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, accept, mcp-protocol-version, mcp-session-id', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': 'www-authenticate, mcp-session-id' };
 const SESSION_IDLE_MS = 6 * 3600 * 1000; // a session whose tab has been away this long is forgotten (until it returns)
 
 export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, publicUrl, oauthSecret, log = () => {} } = {}) {
@@ -162,6 +163,9 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
       if (await oauth.handle(req, res, url)) return;
       const m = /^\/mcp(?:\/(.+))?$/.exec(p);   // the token may hold '/' (Render's generated values are base64)
       if (!m) return json(res, 404, { error: 'not found' });
+      // browser-based MCP clients: the credentials are bearer tokens, not cookies, so any origin may call
+      if (req.method === 'OPTIONS') { res.writeHead(204, { ...MCP_CORS, 'access-control-max-age': '86400' }); return res.end(); }
+      for (const [k, v] of Object.entries(MCP_CORS)) res.setHeader(k, v);
       const ip = clientIp(req);
       const bearer = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '');
       let given = m[1] ? (() => { try { return decodeURIComponent(m[1]); } catch { return ''; } })() : bearer ? bearer[1].trim() : '';

@@ -305,7 +305,38 @@ try {
   check('sessions: and while limited a right code gets no answer either', !rc.code && rc.status === 429, rc.status);
   tc.ws.close();
   ta3.ws.close(); await ca.close(); await owner.close();
+
+  // edges of the OAuth flow (on a relay of their own: the one above has its address rate limited by now)
+  const ed = createRelay({ token: TOKEN, waitTabMs: 0 });
+  await new Promise(rs => ed.server.listen(0, '127.0.0.1', rs));
+  const ebase = 'http://127.0.0.1:' + ed.server.address().port;
+  const longUris = Array.from({ length: 10 }, (_, i) => 'https://client.example/' + String(i).repeat(1) + 'a'.repeat(1900));
+  r = await fetch(ebase + '/oauth/register', jpost({ redirect_uris: longUris, client_name: 'long' }));
+  check('oauth edges: redirect URIs too long in all are refused at registration, not with an unusable client id', r.status === 400, r.status);
+  const reg1 = await (await fetch(ebase + '/oauth/register', jpost({ redirect_uris: [CALLBACK], client_name: 'Claude' }))).json();
+  const pk = pkce(), authQ = extra => new URLSearchParams({ response_type: 'code', client_id: reg1.client_id, code_challenge: pk.c, code_challenge_method: 'S256', ...extra });
+  r = await fetch(ebase + '/oauth/authorize?' + authQ({ redirect_uri: CALLBACK, state: 's'.repeat(600) }), { redirect: 'manual' });
+  check('oauth edges: a state over 500 characters is sent back as invalid_request', r.status === 302 && new URL(r.headers.get('location')).searchParams.get('error') === 'invalid_request', r.status);
+  const omit = await fetch(ebase + '/oauth/authorize?' + authQ({ state: 'x' }));
+  const omitRes = await fetch(ebase + '/oauth/authorize', form({ request: requestField(await omit.text()), code: TOKEN, action: 'approve' }));
+  const omitCode = new URL(omitRes.headers.get('location')).searchParams.get('code');
+  r = await fetch(ebase + '/oauth/token', form({ grant_type: 'authorization_code', code: omitCode, client_id: reg1.client_id, code_verifier: pk.v }));
+  check('oauth edges: with no redirect_uri at authorize, none is needed at the token endpoint', r.status === 200, r.status + ' ' + (r.status === 200 ? '' : await r.text()));
+  const omit2 = await fetch(ebase + '/oauth/authorize?' + authQ({ state: 'x' }));
+  const omitRes2 = await fetch(ebase + '/oauth/authorize', form({ request: requestField(await omit2.text()), code: TOKEN, action: 'approve' }));
+  r = await fetch(ebase + '/oauth/token', form({ grant_type: 'authorization_code', code: new URL(omitRes2.headers.get('location')).searchParams.get('code'), redirect_uri: 'https://other.example/cb', client_id: reg1.client_id, code_verifier: pk.v }));
+  check('oauth edges: but one that is given must match', r.status === 400, r.status);
+  const lim = createRelay({ token: TOKEN, waitTabMs: 0 });
+  await new Promise(rs => lim.server.listen(0, '127.0.0.1', rs));
+  let lr = 0; for (let i = 0; i < 65; i++) lr = (await fetch('http://127.0.0.1:' + lim.server.address().port + '/oauth/register', jpost({ redirect_uris: [CALLBACK] }))).status;
+  check('oauth edges: registrations are limited per address (429)', lr === 429, lr);
+  await lim.close();
+  r = await fetch(obase + '/mcp', { method: 'OPTIONS', headers: { origin: 'https://inspector.example', 'access-control-request-method': 'POST', 'access-control-request-headers': 'authorization,content-type' } });
+  check('cors: a preflight to /mcp is answered', r.status === 204 && r.headers.get('access-control-allow-origin') === '*' && /authorization/.test(r.headers.get('access-control-allow-headers')), r.status);
+  r = await fetch(obase + '/mcp', jpost({}));
+  check('cors: the 401 from /mcp can be read by a page, www-authenticate included', r.status === 401 && r.headers.get('access-control-allow-origin') === '*' && /www-authenticate/.test(r.headers.get('access-control-expose-headers')));
   await o.close();
+  await ed.close();
 
   // nothing is kept between restarts: a token from one process works in the next, unless the secret changes
   const P = 'https://relay.example';
