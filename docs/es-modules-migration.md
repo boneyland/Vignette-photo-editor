@@ -24,7 +24,7 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 5. Run before merging: `npm run test:chromium` and `npm run test:firefox` (`HEADED=1 xvfb-run -a` without a GPU), plus the quick checks (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`), plus any suite named in the step. CI must be green.
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
 7. When a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
-8. Update `AGENTS.md` (Files section) in the same PR as each extraction.
+8. Update `docs/architecture.md` in the same PR as each extraction.
 9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
 
 ## Models and how to run a step
@@ -36,7 +36,7 @@ The Model column in each phase table says which model a step needs:
 - **Split**: Opus plans and reviews, a Sonnet sub-agent does the edit. Start the session on Opus and say "use a Sonnet sub-agent for the edit". Then:
   1. Opus creates the worktree (`.worktrees/esm-<module>`) and branch, runs `npm install` in it, reads the code as it is now, and writes the **cut list**: the names that move, the names that are passed in instead of imported (and from where), the import and export lines, the tests to repoint, and anything that must stay self-contained. The cut list goes in the PR description.
   2. Opus spawns the Sonnet sub-agent with a complete brief (see "Sub-agent brief" below). The sub-agent starts with no context, so the brief must stand on its own.
-  3. The sub-agent moves the code, updates `sw.js`, `AGENTS.md` and the repointed tests, and runs the quick checks only (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`). It does not run browser suites, so only one browser runs at a time.
+  3. The sub-agent moves the code, updates `sw.js`, `docs/architecture.md` and the repointed tests, and runs the quick checks only (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`). It does not run browser suites, so only one browser runs at a time.
   4. Opus reviews the diff against the cut list (every moved line unchanged, no names left behind, no new globals, no cycles), runs the browser suites itself, then commits and opens the PR.
 
 Write a cut list only when its step starts, from the code at that point: each extraction changes line numbers and which names depend on which, so one written ahead goes stale. A model may be changed for a step when the code shows it is easier or harder than expected; note why in the Log.
@@ -193,7 +193,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 - No file under `js/` is over about 1,500 lines.
 - No `window.*` globals are used between our own files.
 - `npm test` is green in Chromium and Firefox, and CI is green.
-- `AGENTS.md` describes the module layout.
+- `AGENTS.md` and `docs/architecture.md` describe the module layout.
 - `audit-vignette` and `verify-vignette` skills are updated for the new changes.
 
 ## Log
