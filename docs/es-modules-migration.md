@@ -27,6 +27,20 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 8. Update `AGENTS.md` (Files section) in the same PR as each extraction.
 9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
 
+## Models and how to run a step
+
+The Model column in each phase table says which model a step needs:
+
+- **Sonnet**: a mechanical move. Start the session on Sonnet 5.5 (`/model sonnet`) and let it do the whole step: worktree, move, tests, PR.
+- **Opus**: the step needs design decisions or a change that tests may not catch (the state rename, the engine interface, the workers, the agent contract). Run the whole step on Opus.
+- **Split**: Opus plans and reviews, a Sonnet sub-agent does the edit. Start the session on Opus and say "use a Sonnet sub-agent for the edit". Then:
+  1. Opus creates the worktree and branch, reads the code as it is now, and writes the **cut list**: the names that move, the names that are passed in instead of imported (and from where), the import and export lines, the tests to repoint, and anything that must stay self-contained. The cut list goes in the PR description.
+  2. Opus spawns the Sonnet sub-agent with a complete brief: the worktree path, the cut list, the rules above and which quick checks to run. The sub-agent starts with no context, so the brief must stand on its own.
+  3. The sub-agent moves the code, updates `sw.js`, `AGENTS.md` and the repointed tests, and runs the quick checks only (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`). It does not run browser suites, so only one browser runs at a time.
+  4. Opus reviews the diff against the cut list (every moved line unchanged, no names left behind, no new globals, no cycles), runs the browser suites itself, then commits and opens the PR.
+
+Write a cut list only when its step starts, from the code at that point: each extraction changes line numbers and which names depend on which, so one written ahead goes stale. A model may be changed for a step when the code shows it is easier or harder than expected; note why in the Log.
+
 ## Layering
 
 Dependencies point down only:
@@ -86,56 +100,56 @@ Folders are a guide, not a rule: move a file if a step shows it fits better else
 
 Goal: the page loads `js/main.js` as a module, which imports the extracted modules and then runs the rest of `vignette.js` unchanged.
 
-| Done | Step | Approx. lines (now) | PR |
-|---|---|---|---|
-| [x] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | n/a | #22 |
-| [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | n/a | |
-| [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | 5–1259 (part) | |
-| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | 1260–1574 | |
-| [ ] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P` (scripted rename, see rule 1). Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | part of 2531–3575 | |
-| [ ] | 1.6 `gpu/engine.js`: `Engine()` only. It must not import `state.js`: that would point `gpu/` up at `core/`, and becomes a cycle as soon as something that `state.js` imports also needs the engine. Pass `P`, or the values the engine reads from it, as arguments. The instance (`E = Engine(glc, FORCE)`, `GL = E.ok`) goes to `app/gl.js`, which reads the `#gl` canvas at load, so it does not belong in `core/`. Needs `clamp` and `sub` from 1.2. | 5–1259 (rest) | |
-| [ ] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | 1575–2411 | |
-| [ ] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | 2412–2530 | |
+| Done | Step | Model | Approx. lines (now) | PR |
+|---|---|---|---|---|
+| [x] | 1.1 Switch `index.html` to `<script type="module" src="js/main.js">`, and have `main.js` `import './vignette.js'`, so `vignette.js` becomes a module too. This is the bridge: the legacy code reaches each extracted module with `import`, which a classic script cannot do, and rule 2 rules out globals. `vignette.js` is already `'use strict'`, so strict mode changes nothing. Check load order: `layers.js` (classic) still runs first; `agent/vignette-webmcp.js` starts on `DOMContentLoaded`, which fires after deferred modules have run, so `window.__vignetteAgent` exists in time; check `pwa.js`. The `ResizeObserver` snippet at the top of `vignette.js` (keeps `--toph` equal to the top bar height) would now run after parsing: move it to a small classic script loaded before the module, or check the top bar does not shift on load. | Opus | n/a | #22 |
+| [ ] | 1.2 `core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon` (lines 1578–1582) and `sub` (4986). Used by every section and by the engine. | Sonnet | n/a | |
+| [ ] | 1.3 `gpu/shaders.js`: GLSL sources (`GLSL_COMMON`, `FS_*`). Pure data, no imports. | Sonnet | 5–1259 (part) | |
+| [ ] | 1.4 `core/demo.js`: built-in photographs (`DEMO_COMMON`, `DEMO`, `DEMO_ORDER`). No dependencies. Leave `paintDemo2D` for the 2D fallback step (2.8). | Sonnet | 1260–1574 | |
+| [ ] | 1.5 `core/state.js`: `store`, `S`, `P`, the 31 reassigned bindings that more than one section uses (see inventory), and `LIB`, `RAW`, `FMT`, `__last`. `P` becomes `state.P` (scripted rename, see rule 1). Largest and riskiest step; split it into two PRs (reads first, then the writers) if the diff passes a few hundred lines. | Opus | part of 2531–3575 | |
+| [ ] | 1.6 `gpu/engine.js`: `Engine()` only. It must not import `state.js`: that would point `gpu/` up at `core/`, and becomes a cycle as soon as something that `state.js` imports also needs the engine. Pass `P`, or the values the engine reads from it, as arguments. The instance (`E = Engine(glc, FORCE)`, `GL = E.ok`) goes to `app/gl.js`, which reads the `#gl` canvas at load, so it does not belong in `core/`. Needs `clamp` and `sub` from 1.2. | Opus | 5–1259 (rest) | |
+| [ ] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | Split | 1575–2411 | |
+| [ ] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | Sonnet | 2412–2530 | |
 
 Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule. Keep `window.__app` and `window.__vignetteAgent` working throughout.
 
 ### Phase 2: data and decoding
 
-| Done | Step | Approx. lines (now) | Extra suite | PR |
-|---|---|---|---|---|
-| [ ] | 2.1 `app/render.js` and `app/history.js`: the rest of the app core section once state has moved (render scheduling, tweens, thumbnails, history, the impulse and descreen pool). Keep the pool's functions self-contained (rule 7). | 2531–3575 (rest) | `test:impulse`, `test:descreen` | |
-| [ ] | 2.2 `app/library.js`: IndexedDB, blob store, thumbnails. | 3576–4216 | `test:library`, `test:library-select` | |
-| [ ] | 2.3 `app/stacking.js`: `stackPhotos()` glue (leave `stack-worker.js` as it is: it becomes a module worker in 2.7, with `stack.js` and `superres.js`). | 4217–4522 | `test:stack-e2e`, `test:superres-e2e` | |
-| [ ] | 2.4 `app/raw.js`: camera RAW decoding glue. | 4523–4756 | e2e | |
-| [ ] | 2.5 `app/formats.js`: TIFF, HEIF and SVG decode (`decodeOriginal()`). | 4757–4894 | `test:formats`, `test:svg` | |
-| [ ] | 2.6 `app/export.js`: tiled export, encoders. | 8815–9121 | e2e, `test:svg` | |
-| [ ] | 2.7 Convert `layers.js`, `formats.js`, `stack.js`, `superres.js` and the workers to modules (drop `window.VignetteLayers`). | n/a | `test:layers`, `test:vector-layers`, `test:formats`, `test:stack-e2e` | |
-| [ ] | 2.8 `app/fallback2d.js`: the canvas 2D fallback (`paintDemo2D` and the rest of its section). | 10281–10343 | e2e | |
+| Done | Step | Model | Approx. lines (now) | Extra suite | PR |
+|---|---|---|---|---|---|
+| [ ] | 2.1 `app/render.js` and `app/history.js`: the rest of the app core section once state has moved (render scheduling, tweens, thumbnails, history, the impulse and descreen pool). Keep the pool's functions self-contained (rule 7). | Split | 2531–3575 (rest) | `test:impulse`, `test:descreen` | |
+| [ ] | 2.2 `app/library.js`: IndexedDB, blob store, thumbnails. | Sonnet | 3576–4216 | `test:library`, `test:library-select` | |
+| [ ] | 2.3 `app/stacking.js`: `stackPhotos()` glue (leave `stack-worker.js` as it is: it becomes a module worker in 2.7, with `stack.js` and `superres.js`). | Sonnet | 4217–4522 | `test:stack-e2e`, `test:superres-e2e` | |
+| [ ] | 2.4 `app/raw.js`: camera RAW decoding glue. | Sonnet | 4523–4756 | e2e | |
+| [ ] | 2.5 `app/formats.js`: TIFF, HEIF and SVG decode (`decodeOriginal()`). | Sonnet | 4757–4894 | `test:formats`, `test:svg` | |
+| [ ] | 2.6 `app/export.js`: tiled export, encoders. | Sonnet | 8815–9121 | e2e, `test:svg` | |
+| [ ] | 2.7 Convert `layers.js`, `formats.js`, `stack.js`, `superres.js` and the workers to modules (drop `window.VignetteLayers`). | Opus | n/a | `test:layers`, `test:vector-layers`, `test:formats`, `test:stack-e2e` | |
+| [ ] | 2.8 `app/fallback2d.js`: the canvas 2D fallback (`paintDemo2D` and the rest of its section). | Sonnet | 10281–10343 | e2e | |
 
 ### Phase 3: UI and features
 
-| Done | Step | Approx. lines (now) | Extra suite | PR |
-|---|---|---|---|---|
-| [ ] | 3.1 `ui/components.js`: slider and shared panel components. | 4895–5383 | e2e | |
-| [ ] | 3.2 `ui/frames.js`: frames, borders, date stamp, text. | 5820–6066 | e2e | |
-| [ ] | 3.3 `ui/masks.js`: masks, geometry, viewport tools, overlay. | 6067–6190 | e2e | |
-| [ ] | 3.4 `ui/layers-panel.js`: image, text and shape layer UI. | 6191–6819 | `test:layers`, `test:vector-layers` | |
-| [ ] | 3.5 `ui/interactions.js`: hold to compare, touch, spring, steerable looks. | 6820–7134 | e2e | |
-| [ ] | 3.6 `ui/claude.js`: in-app Claude panel. | 7135–7552 | e2e | |
-| [ ] | 3.7 `ui/vibe.js`: match a vibe. | 7553–7862 | e2e | |
-| [ ] | 3.8 `ui/templates.js`: story and carousel templates. | 7863–8253 | e2e | |
-| [ ] | 3.9 `ui/simple.js`: simple mode. | 5384–5819 | e2e | |
-| [ ] | 3.10 `app/actions.js`: Auto, copy and paste, share link, dialogs. | 8254–8814 | e2e | |
-| [ ] | 3.11 `ui/onboarding.js`: the first thirty seconds, captions, "Develop it for me". | 9122–10280 | e2e | |
+| Done | Step | Model | Approx. lines (now) | Extra suite | PR |
+|---|---|---|---|---|---|
+| [ ] | 3.1 `ui/components.js`: slider and shared panel components. | Sonnet | 4895–5383 | e2e | |
+| [ ] | 3.2 `ui/frames.js`: frames, borders, date stamp, text. | Sonnet | 5820–6066 | e2e | |
+| [ ] | 3.3 `ui/masks.js`: masks, geometry, viewport tools, overlay. | Sonnet | 6067–6190 | e2e | |
+| [ ] | 3.4 `ui/layers-panel.js`: image, text and shape layer UI. | Sonnet | 6191–6819 | `test:layers`, `test:vector-layers` | |
+| [ ] | 3.5 `ui/interactions.js`: hold to compare, touch, spring, steerable looks. | Sonnet | 6820–7134 | e2e | |
+| [ ] | 3.6 `ui/claude.js`: in-app Claude panel. | Sonnet | 7135–7552 | e2e | |
+| [ ] | 3.7 `ui/vibe.js`: match a vibe. | Sonnet | 7553–7862 | e2e | |
+| [ ] | 3.8 `ui/templates.js`: story and carousel templates. | Sonnet | 7863–8253 | e2e | |
+| [ ] | 3.9 `ui/simple.js`: simple mode. | Sonnet | 5384–5819 | e2e | |
+| [ ] | 3.10 `app/actions.js`: Auto, copy and paste, share link, dialogs. | Split | 8254–8814 | e2e | |
+| [ ] | 3.11 `ui/onboarding.js`: the first thirty seconds, captions, "Develop it for me". | Split | 9122–10280 | e2e | |
 
 ### Phase 4: tools, boot, cleanup
 
-| Done | Step | Notes | PR |
-|---|---|---|---|
-| [ ] | 4.1 `app/tools.js`: move `makeTools()` (shared by the in-app panel and agents). | Check `agent/vignette-webmcp.js` and `test:webmcp-native`. | |
-| [ ] | 4.2 `agent/vignette-webmcp.js` to a module that imports the tools instead of reading globals. | `test:relay-e2e`, `test:relay`. | |
-| [ ] | 4.3 Move `wire()` and boot into `main.js`; remove the IIFE wrapper. `vignette.js` should be gone or tiny. | 10344–10506 | |
-| [ ] | 4.4 Remove the leftover `window.*` globals and fix `AGENTS.md`, `README.md` and this doc. Run the full suite once in both browsers. | | |
+| Done | Step | Model | Notes | PR |
+|---|---|---|---|---|
+| [ ] | 4.1 `app/tools.js`: move `makeTools()` (shared by the in-app panel and agents). | Split | Check `agent/vignette-webmcp.js` and `test:webmcp-native`. | |
+| [ ] | 4.2 `agent/vignette-webmcp.js` to a module that imports the tools instead of reading globals. | Opus | `test:relay-e2e`, `test:relay`. | |
+| [ ] | 4.3 Move `wire()` and boot into `main.js`; remove the IIFE wrapper. `vignette.js` should be gone or tiny. | Sonnet | 10344–10506 | |
+| [ ] | 4.4 Remove the leftover `window.*` globals and fix `AGENTS.md`, `README.md` and this doc. Run the full suite once in both browsers. | Sonnet | | |
 
 ## Risks and mitigations
 
@@ -166,3 +180,4 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | 2026-12-16 | Phase 0 done (inventory, globals, serving probe, layout). Finding: sections form one dependency cycle, so Phase 1 is reordered (util, shaders, demo, state, engine, model, analysis). Line ranges are from commit `5b202f3`. |
 | 2026-12-16 | Review of Phase 0: `E` and `GL` moved out of `state.js` (a cycle with the engine), 1.1 now says `vignette.js` becomes a module, rule 1 allows the scripted `state.P` rename, and steps added for the rest of app core (2.1) and the 2D fallback (2.8). Phase 2 renumbered. |
 | 2026-12-16 | 1.1 done: `js/main.js` imports `vignette.js` as a module. Kept the `--toph` snippet in place (only the Library overlay uses it, with a 44px fallback). |
+| 2026-12-16 | Added the Model column and "Models and how to run a step": Sonnet for mechanical moves, Opus for state, engine, workers and the agent contract, Split (Opus cut list and review, Sonnet sub-agent edit) for the large moves with judgment calls. |
