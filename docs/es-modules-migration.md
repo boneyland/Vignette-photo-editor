@@ -53,6 +53,18 @@ Every brief for a Split step's sub-agent contains all of these:
 6. **Sandbox:** inside `.worktrees/` the sandboxed Bash tool can read, write and run the checks. If a check still fails with `Operation not permitted`, `Read-only file system` or a missing file that exists, rerun that command with the sandbox disabled, once; this does not extend to the git and `gh` commands in item 5. Do not give up on a check, skip it or call it passed without its output.
 7. **Report:** the files changed, every name moved (and any in the cut list that were not), each check's result with its last lines of output, and anything blocked or unclear. Report failures as failures.
 
+### Sandbox and test-running notes
+
+Found while running steps locally (Claude Code's sandboxed Bash tool):
+
+- **Sandbox off is required for:**
+  - `git worktree add`: `.git/worktrees` is read-only in the sandbox. A sandboxed attempt fails partway and leaves the branch behind.
+  - `git push` and `gh` (credentials are in GNOME Keyring).
+  - Browser suites: Playwright's bundled browsers are not installed and the flatpak cannot start in the sandbox. Use `CHROME=/var/lib/flatpak/exports/bin/io.github.ungoogled_software.ungoogled_chromium`, `FIREFOX=/usr/bin/firefox-devedition` and `TMPDIR=$HOME/.cache/claude-tmp` (the flatpak's read-write override), and pass `chromium` or `firefox` so one browser runs at a time.
+- **Works inside the sandbox:** `npm install` in `.worktrees/`, the quick checks (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`), and editing.
+- **A crashed browser suite leaves its `node serve.mjs` running on port 8080.** The next suite then talks to that stale server (symptoms: `list_photos` reports another suite's folder, "no such photo", the library tests fail). Before a run, `ps -eo pid,args | grep "[s]erve.mjs"` and kill only the ones you started.
+- **`test:render-build` takes more than 120 s**: use a longer timeout or let it run in the background.
+
 ## Layering
 
 Dependencies point down only:
