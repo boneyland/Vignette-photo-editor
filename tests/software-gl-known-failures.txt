@@ -1,14 +1,13 @@
 # Checks in tests/agent-e2e.mjs that fail on a machine without a GPU (GitHub's runners, containers): Chromium renders
-# WebGL2 with SwiftShader, Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
+# WebGL2 with SwiftShader (with Mesa llvmpipe when SOFTWARE_GL=1, tests/chrome-gl.mjs), Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
 # in .github/workflows/test.yml) a failure here prints as KNOWN FAIL and does not fail the run; every other check must
 # pass. One per line, "browser: start of the check name". Remove a line once it passes in CI.
 
-# Chromium: these pass with Chromium 158 on SwiftShader (checked December 2026) but fail with Playwright's Chromium
-# 160 on SwiftShader, headless or headed, so the cause looks like the newer SwiftShader/ANGLE build rather than the
-# missing GPU: one or two levels go backwards along the HDR test ramp, and stripe removal moves ~1.2% of a clean
-# photo's pixels by more than 2 levels (limit 1%). Worth a look if Chromium 160 users see the same.
+# Chromium on llvmpipe (SOFTWARE_GL=1, tests/chrome-gl.mjs, checked December 2026): the HDR ramp steps back one or two
+# levels (as on SwiftShader with Chromium 160, and as Firefox on llvmpipe), and debanding fails exactly as Firefox's does
+# below (same Mesa). Stripe removal, which failed on SwiftShader, passes.
 chromium: apply_hdr_look keeps a smooth ramp smooth
-chromium: remove_stripe_noise leaves a clean photo almost untouched
+chromium: remove_banding smooths the steps of a posterised sky
 # seen in earlier runs, not every run
 chromium: unedited: Before and After are pixel-identical on screen at Fit
 firefox: apply_hdr_look keeps a smooth ramp smooth

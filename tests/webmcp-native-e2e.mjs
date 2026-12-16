@@ -7,6 +7,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
+import { CHROME_GL } from './chrome-gl.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8091, HOST = 'vignette.test', ORIGIN = `http://${HOST}:${PORT}`, LOCAL = `http://127.0.0.1:${PORT}`;
@@ -28,7 +29,7 @@ const site = http.createServer((req, res) => {
 async function launch(name) {
   // channel 'chromium' (new headless, the full browser): the headless shell ignores --unsafely-treat-insecure-origin-as-secure,
   // and the polyfill only installs itself in a secure context
-  if (name === 'chromium') return chromium.launch({ headless: !HEADED, ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }), args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
+  if (name === 'chromium') return chromium.launch({ headless: !HEADED, ...(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chromium' }), args: [...CHROME_GL, `--host-resolver-rules=MAP ${HOST} 127.0.0.1`, `--unsafely-treat-insecure-origin-as-secure=${ORIGIN}`] });
   return firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true, 'network.dns.localDomains': HOST, 'dom.securecontext.allowlist': HOST, 'network.proxy.allow_hijacking_localhost': false }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
 }
 

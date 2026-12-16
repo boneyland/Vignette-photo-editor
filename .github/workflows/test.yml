@@ -43,9 +43,9 @@ jobs:
       matrix:
         browser: [chromium, firefox]
     env:
-      # no GPU on the runner: run headed under Xvfb (headless Firefox has no WebGL2 without one), Chromium on SwiftShader
+      # no GPU on the runner: run headed under Xvfb (headless Firefox has no WebGL2 without one), both browsers on Mesa llvmpipe
       HEADED: '1'
-      # tolerate the image-quality checks listed in tests/software-gl-known-failures.txt
+      # tolerate the image-quality checks listed in tests/software-gl-known-failures.txt; also puts Chromium on llvmpipe, not SwiftShader (tests/chrome-gl.mjs)
       SOFTWARE_GL: '1'
     steps:
       - uses: actions/checkout@v5

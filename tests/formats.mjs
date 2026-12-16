@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
+import { CHROME_GL } from './chrome-gl.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, ''), FIX = APP + '/tests/fixtures';
 const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
@@ -14,7 +15,7 @@ const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
 const results = []; let current = '';
 const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
 const launch = name => name === 'chromium'
-  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] })
+  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
   : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
 // handed over as bytes: a sandboxed browser (a Flatpak, say) may not be able to read the repository's files itself
 const pick = f => ({ name: f, mimeType: /\.heic$/.test(f) ? 'image/heic' : 'image/tiff', buffer: fs.readFileSync(FIX + '/' + f) });
