@@ -8,9 +8,10 @@ import fs from 'node:fs';
 const APP = new URL('..', import.meta.url).pathname;
 // evaluated in this realm: typed arrays passed into a vm context from outside run several times slower
 globalThis.self = globalThis;
-for (const f of ['js/stack.js', 'lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
+const { VignetteStack } = await import('../js/stack.js');
+for (const f of ['lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
 const ctx = globalThis;
-const S = ctx.VignetteStack, UTIF = ctx.UTIF;
+const S = VignetteStack, UTIF = ctx.UTIF;
 
 let fails = 0;
 const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : '')); };

@@ -4,6 +4,7 @@ import { clamp, $ } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { LOOKS, buildLut, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
 import { E, GL } from './gl.js';
+import { VL } from '../layers.js';
 import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
 // what rendering reads from the editor above it: set once by js/vignette.js before anything runs (bindRender)
 let busy = null, frame = null, baseFor = null, freeBase = null, frameLayout = null, render2D = null;
@@ -192,7 +193,7 @@ export function renderWith(pipe, img, p, w, h, stage, o) {
 const rasterIds = new WeakMap(); state.stampGen = 0; let rasterSeq = 0, layerMaskKey = '';
 const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
 function layerMaskState(p) {
-  if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = window.VignetteLayers.maskIndices(p.masks); if (!ix.size) return '';
+  if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = VL.maskIndices(p.masks); if (!ix.size) return '';
   return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), state.stampGen]);
 }
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up

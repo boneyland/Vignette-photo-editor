@@ -9,8 +9,8 @@
 // Blending is done on gamma-encoded values (as Photoshop does in 8 and 16 bits); the frame's own text stays on top of everything.
 //
 // This file holds what is self-contained (the shader, blend modes, validation, placement maths and presets); js/vignette.js
-// owns the recipe, the pipeline, the UI and the stored originals. Loaded before js/vignette.js.
-(() => {
+// owns the recipe, the pipeline, the UI and the stored originals. A module: the editor imports VL.
+export const VL = (() => {
   'use strict';
   const BLENDS = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['soft', 'Soft light'], ['hard', 'Hard light'],
     ['lighten', 'Lighten'], ['darken', 'Darken'], ['difference', 'Difference'], ['add', 'Add'], ['color', 'Colour'], ['luminosity', 'Luminosity']];
@@ -268,5 +268,5 @@ void main(){
     return Promise.race([document.fonts.load(fontCss(L.font, 40), L.text || 'A').catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
   }
 
-  window.VignetteLayers = { BLENDS, MAX, MAX_IMAGE, FONTS, SHAPES, fontCss, isVec, vecProps, scaleRange, metrics, clearMetrics, box, vecKey, texSize, draw, fontsReady, PRESETS, make, sanitize, size, fitScale, toSrc, fromSrc, passes, uniforms, maskIndices, fs };
+  return { BLENDS, MAX, MAX_IMAGE, FONTS, SHAPES, fontCss, isVec, vecProps, scaleRange, metrics, clearMetrics, box, vecKey, texSize, draw, fontsReady, PRESETS, make, sanitize, size, fitScale, toSrc, fromSrc, passes, uniforms, maskIndices, fs };
 })();

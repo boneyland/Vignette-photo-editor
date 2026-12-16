@@ -1,4 +1,5 @@
 import { DEMO, DEMO_ORDER } from './core/demo.js';
+import { VL } from './layers.js';
 import { MAXM, MASK_RES, LUT_N, PIVOT } from './core/constants.js';
 import { clamp, lerp, $, el, icon, sub } from './core/util.js';
 import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
@@ -2320,7 +2321,6 @@ function buildMasks() {
 // originals are kept in the library's blob store; the recipe holds only their keys, so undo, snapshots and the library
 // carry layers like any other setting.
 // ============================================================================
-const VL = window.VignetteLayers;
 const LAYER_MAX = Math.min(SRC_MAX, 3072);   // a layer's working size (long edge); kept smaller than a photo to spare GPU memory
 const layerTexes = new Map();   // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
 // vector layers (text, shapes): drawn at the resolution they cover in the working copy (twice it, so zooming in past

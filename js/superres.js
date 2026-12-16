@@ -4,7 +4,7 @@
 // github.com/Jamy-L/Handheld-Multi-Frame-Super-Resolution, MIT licence). The structure-tensor kernels, the robustness
 // test and the reference fallback follow that code's shaders; the alignment is js/stack.js's, refined per tile.
 //
-// Needs js/stack.js loaded first. Adds to VignetteStack.Job:
+// Imports js/stack.js and adds to its VignetteStack.Job (import this module for that):
 //   const r = await job.superres({ scale, ref, gpu }, progress)
 //   r.tif, r.w, r.h        the result as a 16-bit RGB TIFF, written a band at a time (r.px too with { keepPx: true })
 //   r.report               the stack's per-frame report plus the scale, the local alignment and how much of each frame was kept
@@ -24,9 +24,10 @@
 //
 // The accumulation is the heavy part (every output pixel, every frame, nine taps). It runs in WebGL2 where the
 // worker or page can get a float-blending context, else in plain JavaScript (the same arithmetic, slower).
-(function (G) {
+import { VignetteStack } from './stack.js';
+(function () {
   'use strict';
-  const K = G.VignetteStack; if (!K) throw new Error('js/stack.js must be loaded before js/superres.js');
+  const K = VignetteStack;
   const P = {
     tile: 32,        // local alignment tile, px
     search: 2,       // block-matching radius around the affine's prediction, px
@@ -640,4 +641,4 @@ void main() {
       free() { try { const e = gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); } catch (x) {} }
     };
   };
-})(typeof self !== 'undefined' ? self : globalThis);
+})();
