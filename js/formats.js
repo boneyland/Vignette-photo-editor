@@ -1,5 +1,5 @@
-// TIFF and HEIF/HEIC decoding for Vignette. A classic script: js/formats-worker.js runs it off the page, and the page
-// runs it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
+// TIFF and HEIF/HEIC decoding for Vignette. A module: js/formats-worker.js runs it off the page, and the page
+// imports it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
 // lib/utif (UTIF.js with pako) for TIFF, lib/libheif (libheif compiled to WebAssembly) for HEIF/HEIC.
 //
 // tiff(buffer, o) and heif(buffer, o) resolve { w, h, rgba, lin, orient, size, bits, binned }:
@@ -10,14 +10,15 @@
 //   size    the stored image's own width and height, before any binning
 //   binned  the integer factor the image was box-averaged by: files more than twice o.long, or larger than o.maxTex,
 //           are binned, which is quicker and cleaner than decoding at full size and shrinking later
-(function (G) {
+export const VignetteFormats = (function (G) {
   'use strict';
   const F = {};
 
   // ---- loading ---------------------------------------------------------------------------------------------------
   const loaded = {};
   function script(url) {
-    if (typeof importScripts === 'function') { importScripts(url); return Promise.resolve(); }
+    // a module worker has no importScripts: the vendored decoders are classic scripts, so run them as one would, in global scope
+    if (typeof document === 'undefined') return fetch(url).then(r => { if (!r.ok) throw new Error('Could not load ' + url + ' (HTTP ' + r.status + ')'); return r.text(); }).then(t => { (0, eval)(t + '\n//# sourceURL=' + url); });
     return new Promise((res, rej) => { const s = document.createElement('script'); s.src = url; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + url)); document.head.appendChild(s); });
   }
   F.load = function (kind, base) {
@@ -295,5 +296,5 @@
     }
   };
 
-  G.VignetteFormats = F;
-})(typeof self !== 'undefined' ? self : this);
+  return F;
+})(globalThis);

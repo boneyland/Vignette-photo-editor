@@ -2,6 +2,7 @@
 import { MAXM, MASK_RES, LUT_N, FILM_W } from './constants.js';
 import { clamp } from './util.js';
 import { S, state, __last } from './state.js';
+import { VL } from '../layers.js';
 
 // what the model reads from the app above it: set once by js/vignette.js before anything runs (bindModel)
 let E = null, GL = false, layerTex = () => null, screenFor = () => null;
@@ -354,7 +355,7 @@ export function buildUniforms(img, P, o) {
   }
   const sp = P.spots || []; u.ns = Math.min(MAX_SPOTS, sp.length); u.SP = new Float32Array(MAX_SPOTS * 4); u.SS = new Float32Array(MAX_SPOTS * 4);
   for (let i = 0; i < u.ns; i++) { u.SP.set([sp[i].x, sp[i].y, sp[i].r, sp[i].c ? 1 : sp[i].g], i * 4); u.SS.set([sp[i].dx, sp[i].dy, sp[i].c ? 1 : 0, 0], i * 4); }
-  u.layers = GL && P.layers && P.layers.length ? window.VignetteLayers.uniforms(P.layers, P.masks, u.srcAspect, o.layerTex || (L => layerTex(L, img)), m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
+  u.layers = GL && P.layers && P.layers.length ? VL.uniforms(P.layers, P.masks, u.srcAspect, o.layerTex || (L => layerTex(L, img)), m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
   u._e = e;
   return u;
 }
@@ -823,7 +824,7 @@ export function b62dec(str) {
 }
 const rnd = v => Math.round(v * 1000) / 1000;
 export function recipeDiff(P) { // only what differs from the defaults; painted masks, image layers and their masks are left out (a link cannot carry the pictures)
-  const d = {}, lm = window.VignetteLayers.maskIndices(P.masks);
+  const d = {}, lm = VL.maskIndices(P.masks);
   for (const k in DEF) {
     if (k === 'masks' || k === 'layers') continue;
     if (JSON.stringify(P[k]) !== JSON.stringify(DEF[k])) d[k] = P[k];
@@ -859,7 +860,7 @@ export function sanitizeRecipe(d, base) {
     if (typeof f.color === 'string' && /^#[0-9a-f]{6}$/i.test(f.color)) F.color = f.color.toLowerCase();
     if (FRAME_ASPECTS.some(x => x[0] === f.aspect)) F.aspect = f.aspect; F.date = !!f.date; if (typeof f.dateText === 'string') F.dateText = f.dateText.replace(/[^0-9 '.\/-]/g, '').slice(0, 12); }
   if (Array.isArray(d.text)) P.text = d.text.slice(0, 4).filter(t => t && typeof t === 'object' && typeof t.t === 'string').map(t => ({ t: t.t.slice(0, 80), font: TEXT_FONTS.some(f => f[0] === t.font) ? t.font : 'sans', size: num(t.size, 2, 30, 7), x: num(t.x, 0, 1, 0.5), y: num(t.y, 0, 1, 0.85), color: typeof t.color === 'string' && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color.toLowerCase() : '#ffffff', align: ['left', 'center', 'right'].includes(t.align) ? t.align : 'center', ls: num(t.ls, 0, 0.6, 0), up: !!t.up, ...(t.hide ? { hide: true } : {}) }));
-  if (Array.isArray(d.layers)) P.layers = window.VignetteLayers.sanitize(d.layers);
+  if (Array.isArray(d.layers)) P.layers = VL.sanitize(d.layers);
   if (Array.isArray(d.masks)) { P.masks = []; for (const s of d.masks.slice(0, MAXM)) { const m = sanitizeMask(s); if (m) P.masks.push(m); } }
   return P;
 }
@@ -884,4 +885,4 @@ export function decodeRecipe(str) { try { return JSON.parse(new TextDecoder().de
 export const DEVELOP_KEYS = Object.keys(DEF).filter(k => k !== 'geo' && k !== 'masks' && k !== 'spots' && k !== 'frame' && k !== 'text' && k !== 'layers');
 export const FRAME_STYLES = [['none', 'None'], ['white', 'White'], ['black', 'Black'], ['color', 'Colour'], ['film', 'Strip'], ['instant', 'Instant'], ['rounded', 'Rounded'], ['ticket', 'Ticket'], ['scrap', 'Scrapbook'], ['gallery', 'Gallery']];
 export const FRAME_ASPECTS = [['fit', 'Fit'], ['1:1', '1:1'], ['4:5', '4:5'], ['9:16', '9:16'], ['3:2', '3:2']];
-export const TEXT_FONTS = window.VignetteLayers.FONTS;   // the typefaces, shared with text layers (js/layers.js)
+export const TEXT_FONTS = VL.FONTS;   // the typefaces, shared with text layers (js/layers.js)

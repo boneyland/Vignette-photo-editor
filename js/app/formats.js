@@ -122,7 +122,7 @@ export async function isHeifFile(b) {
 function fmtWorker() {
   if (FMT.worker || FMT.broken) return FMT.worker;
   try {
-    const w = new Worker(new URL('js/formats-worker.js', document.baseURI));
+    const w = new Worker(new URL('js/formats-worker.js', document.baseURI), { type: 'module' });
     w.onmessage = e => { const m = e.data || {}, p = FMT.wait.get(m.id); if (!p) return; FMT.wait.delete(m.id); if (m.ok) p.res(m.r); else p.rej(Object.assign(new Error(m.err), { load: m.load })); };
     w.onerror = e => { if (e.preventDefault) e.preventDefault(); console.warn('format worker failed', e.message || e); FMT.broken = true; FMT.worker = null; try { w.terminate(); } catch (x) {}
       for (const p of FMT.wait.values()) p.rej(Object.assign(new Error('the decoder worker failed'), { load: true })); FMT.wait.clear(); };
@@ -131,8 +131,7 @@ function fmtWorker() {
   return FMT.worker;
 }
 async function fmtPage() {
-  if (!window.VignetteFormats) await new Promise((res, rej) => { const s = document.createElement('script'); s.src = new URL('js/formats.js', document.baseURI).href; s.onload = res; s.onerror = () => rej(new Error('Could not load js/formats.js')); document.head.appendChild(s); });
-  return window.VignetteFormats;
+  return (await import('../formats.js')).VignetteFormats;
 }
 // decode in the worker; if it cannot start or load its library, on the page
 async function fmtDecode(kind, file, o) {

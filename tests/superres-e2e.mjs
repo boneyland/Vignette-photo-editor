@@ -106,11 +106,10 @@ async function run(name) {
 
     // ---- the WebGL2 merge against the JavaScript one, on the page ----
     const cmp = await page.evaluate(async n => {
-      const load = f => new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'js/' + f; s.onload = res; s.onerror = () => rej(new Error('could not load ' + s.src)); document.head.appendChild(s); });
-      if (!window.VignetteStack) await load('stack.js'); if (!window.VignetteStack.Job.prototype.superres) await load('superres.js');
+      const { VignetteStack } = await import(new URL('js/stack.js', document.baseURI).href); await import(new URL('js/superres.js', document.baseURI).href);
       const frames = [];
       for (let k = 1; k <= n; k++) { const b = await (await fetch('photos/burst/s' + k + '.png')).blob(), bmp = await createImageBitmap(b), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d'); x.drawImage(bmp, 0, 0); frames.push({ px: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }); }
-      const go = async gpu => { const j = new window.VignetteStack.Job(); for (const f of frames) j.add(f.px, f.w, f.h); const t = performance.now(); const r = await j.superres({ scale: 2, ref: 0, gpu, keepPx: true }); r.ms = performance.now() - t; return r; };
+      const go = async gpu => { const j = new VignetteStack.Job(); for (const f of frames) j.add(f.px, f.w, f.h); const t = performance.now(); const r = await j.superres({ scale: 2, ref: 0, gpu, keepPx: true }); r.ms = performance.now() - t; return r; };
       const a = await go(true), b = await go(false); let max = 0, sum = 0;
       for (let i = 0; i < a.px.length; i++) { const d = Math.abs(a.px[i] - b.px[i]) / 257; sum += d; if (d > max) max = d; }
       return { backend: a.report.backend, gpuError: a.report.gpu_error, cpu: b.report.backend, max, mean: sum / a.px.length, msGPU: Math.round(a.ms), msJS: Math.round(b.ms), accGPU: a.report.timing_ms.accumulate, accJS: b.report.timing_ms.accumulate };

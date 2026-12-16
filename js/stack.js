@@ -1,6 +1,6 @@
 // Multi-shot stacking for Vignette: several frames of the same scene, lined up on one of them and merged pixel by pixel.
 // Random noise is independent from frame to frame, so averaging N frames divides it by about √N (4 frames: half).
-// A classic script: js/stack-worker.js runs it off the page, and the page runs it itself when workers are unavailable.
+// A module: js/stack-worker.js runs it off the page, and the page imports it itself when workers are unavailable.
 //
 //   const job = new VignetteStack.Job();
 //   job.add(rgba, w, h, name)            every frame the same size (RGBA or RGB bytes, sRGB-encoded)
@@ -22,7 +22,7 @@
 //   median            the per-pixel median of all frames: removes anything that appears in fewer than half of them
 //                     (passers-by), at about 80 % of the averaging's noise reduction. Best with 5 or more frames.
 //   mean              a plain average of every frame: the most noise reduction, for a tripod and a still scene.
-(function (G) {
+export const VignetteStack = (function () {
   'use strict';
   const K = {};
   const ALIGN_LONG = 1024;      // the long side of the luminance the alignment works on
@@ -347,5 +347,5 @@
   // shared with js/superres.js
   Object.assign(K, { noiseOf, warpRow, median, solve, NB });
 
-  G.VignetteStack = K;
-})(typeof self !== 'undefined' ? self : globalThis);
+  return K;
+})();

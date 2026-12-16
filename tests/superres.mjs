@@ -10,8 +10,9 @@ import fs from 'node:fs';
 
 const APP = new URL('..', import.meta.url).pathname;
 globalThis.self = globalThis;
-for (const f of ['js/stack.js', 'js/superres.js', 'lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
-const S = globalThis.VignetteStack, UTIF = globalThis.UTIF;
+const { VignetteStack } = await import('../js/stack.js'); await import('../js/superres.js');
+for (const f of ['lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
+const S = VignetteStack, UTIF = globalThis.UTIF;
 
 let fails = 0;
 const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : '')); };

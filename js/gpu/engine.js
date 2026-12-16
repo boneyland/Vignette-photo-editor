@@ -2,6 +2,7 @@
 // gpu/ and the leaf helpers; the editor's instance is in js/app/gl.js.
 import { MAXM, MASK_RES, LUT_N } from '../core/constants.js';
 import { clamp } from '../core/util.js';
+import { VL } from '../layers.js';
 import {
   GLSL_COMMON, VS, VS_VIEW, FS_GEOM, FS_NR, FS_DEBAND, FS_CNR, FS_DEBLOCK, FS_SRCFIX, FS_MOIRE, STRIPE_TILE, FS_STRIPE_EST, FS_STRIPE_APPLY, FS_LLF_DOWN0, FS_LLF_DOWN, FS_LLF_TOP, FS_LLF_COLLAPSE, FS_LLF_OUT, FS_GAUSS, FS_DOWN, FS_BRIGHT, FS_UP, FS_DEV, FS_FIN, FS_VIEW, FS_RAWDEV, FS_SRCDELTA, FS_COVA, FS_COPY
 } from './shaders.js';
@@ -391,7 +392,7 @@ export function Engine(canvas, force) {
       // and encoded for display exactly as the finished frame is, so both sides are filtered (zoomed in or out) alike
       if (!share) { if (!p.bfin) p.bfin = target(w, h, '8'); use(progs.copy); bind(p.bfin); U.t('uT', 0, p.before.tex); U.f('uEnc', -1); aniso(1); draw(); p.bmip = false; use(progs.geom); }
       // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
-      const g0 = u.layers && u.layers.length && !share ? window.VignetteLayers.passes(E, p, u, p.L0, MAXM) : p.L0;
+      const g0 = u.layers && u.layers.length && !share ? VL.passes(E, p, u, p.L0, MAXM) : p.L0;
       p.cov = g0;   // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {

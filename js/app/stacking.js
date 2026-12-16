@@ -29,7 +29,7 @@ export const STACK_METHODS = [['robust', 'Average', 'Averages wherever the shots
 function stackWorker() {
   if (STACK.worker || STACK.broken) return STACK.worker;
   try {
-    const w = new Worker(new URL('js/stack-worker.js', document.baseURI));
+    const w = new Worker(new URL('js/stack-worker.js', document.baseURI), { type: 'module' });
     w.onmessage = e => { const m = e.data || {}, p = STACK.wait.get(m.id); if (!p) return; p.alive();
       if (m.progress) { if (p.prog) p.prog(m.progress); return; }
       clearTimeout(p.timer); STACK.wait.delete(m.id); if (m.ok) p.res(m.r); else p.rej(Object.assign(new Error(m.err), { report: m.report })); };
@@ -50,13 +50,11 @@ async function stackJob() {
       return { add: (px, pw, ph, name) => call('add', { buf: px.buffer, w: pw, h: ph, name }, [px.buffer]), run: (o, prog) => call('run', { o }, null, prog), free: () => call('free', {}).catch(() => {}) }; }
     catch (e) { if (!e.load) throw e; }
   }
-  const load = f => new Promise((res, rej) => { const s = document.createElement('script'); s.src = new URL('js/' + f, document.baseURI).href; s.onload = res; s.onerror = () => rej(new Error('Could not load js/' + f)); document.head.appendChild(s); });
-  if (!window.VignetteStack) await load('stack.js');
-  if (!window.VignetteStack.Job.prototype.superres) await load('superres.js');
-  const job = new window.VignetteStack.Job();
+  const { VignetteStack } = await import('../stack.js'); await import('../superres.js');
+  const job = new VignetteStack.Job();
   return { add: async (px, pw, ph, name) => job.add(px, pw, ph, name), free: async () => {},
     run: async (o, prog) => { await new Promise(r => setTimeout(r, 30)); if (o.scale > 1) { const r = await job.superres(o, prog); return { report: r.report, w: r.w, h: r.h, tif: r.tif }; }
-      const r = job.run(o, prog); return { report: r.report, w: r.w, h: r.h, tif: await window.VignetteStack.tiff16(r.px, r.w, r.h) }; } };
+      const r = job.run(o, prog); return { report: r.report, w: r.w, h: r.h, tif: await VignetteStack.tiff16(r.px, r.w, r.h) }; } };
 }
 // srcs: [{ name, blob } or { name, get: async () => blob, exif }]; o: { method: robust | median | mean, ref: index into srcs
 // (else the sharpest), scale: 1 (default), 1.5 or 2 for super-resolution (which has its own merge, so method is ignored) }
