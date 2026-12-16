@@ -88,7 +88,7 @@ These tests do not run the app. They cut functions out of `js/vignette.js` by se
 | `test:descreen` | `screenEst`, `descreenRows` | app core |
 | `test:auto` | `impulseEst`, `stripeEst`, `printPeaks`, `printLevels` | model |
 
-Each extraction PR that moves one of these must repoint its test (best: `import` the new module in Node, which needs the module to avoid touching the DOM at load time). `test:stack` and `test:superres` `eval` `js/stack.js`, `js/superres.js` and the vendored `UTIF`/`pako` as scripts, so step 2.6 must change them to `import` at the same time.
+Each extraction PR that moves one of these must repoint its test (best: `import` the new module in Node, which needs the module to avoid touching the DOM at load time). `test:stack` and `test:superres` `eval` `js/stack.js`, `js/superres.js` and the vendored `UTIF`/`pako` as scripts, so step 2.7 must change them to `import` at the same time.
 
 ## 0.2 Globals
 
@@ -96,7 +96,7 @@ Written by our own files:
 
 | Global | Set in | Read by | Notes |
 |---|---|---|---|
-| `window.VignetteLayers` | `js/layers.js` | `vignette.js` (7 places) | step 2.6 |
+| `window.VignetteLayers` | `js/layers.js` | `vignette.js` (7 places) | step 2.7 |
 | `VignetteStack` | `js/stack.js` (an IIFE that receives `self`) | `vignette.js` (4), `js/superres.js`, `test:stack*` | `superres.js` adds to it, so load order matters; also used in workers |
 | `VignetteFormats` | `js/formats.js` | `vignette.js` (2) and `formats-worker.js` | also loaded by `importScripts` |
 | `window.__app` | `vignette.js` end (about 16 members used) | **8 test files, 75 uses** | test hooks; the contract the e2e suites depend on. Keep it working until the last step |
@@ -109,7 +109,7 @@ Read from vendored code (classic scripts that set globals, which stay as they ar
 
 `index.html` has no inline handlers and no inline scripts: four `<script src>` tags (`layers.js`, `vignette.js`, `agent/vignette-webmcp.js`, `pwa.js`) in that order. One `ResizeObserver` snippet at the top of `vignette.js` runs before the IIFE.
 
-Workers: `stack-worker.js` uses `importScripts('stack.js', 'superres.js')`, `formats-worker.js` uses `importScripts(BASE + 'js/formats.js')`, and `formats.js` itself branches on `importScripts`. A classic worker cannot `import` a module, so each of these workers must become a module worker (`new Worker(url, { type: 'module' })`) in the same PR that turns its scripts into modules. There is also a third worker, the impulse and descreen pool (`vignette.js:3146`): it is built at run time from `f.toString()` of `impulseDenoise`, `dsFFT`, `dsLoad`, `dsWin`, `dsSpan`, `dsBox`, `dsMask`, `dsLinF`, `dsEncF`, `dsTab` and `descreenRows`, pasted into a Blob. **Those functions must stay self-contained** (no imports, no references to outside names) wherever they move to, or the worker breaks without any error at load time. `test:impulse` and `test:descreen` exercise it.
+Workers: `stack-worker.js` uses `importScripts('stack.js', 'superres.js')`, `formats-worker.js` uses `importScripts(BASE + 'js/formats.js')`, and `formats.js` itself branches on `importScripts`. A classic worker cannot `import` a module, so each of these workers must become a module worker (`new Worker(url, { type: 'module' })`) in the same PR that turns its scripts into modules. There is also a third worker, the impulse and descreen pool (`vignette.js:3148`): it is built at run time from `f.toString()` of `impulseDenoise`, `dsFFT`, `dsLoad`, `dsWin`, `dsSpan`, `dsBox`, `dsMask`, `dsLinF`, `dsEncF`, `dsTab` and `descreenRows`, pasted into a Blob. **Those functions must stay self-contained** (no imports, no references to outside names) wherever they move to, or the worker breaks without any error at load time. `test:impulse` and `test:descreen` exercise it.
 
 ## 0.3 Serving modules
 
