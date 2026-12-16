@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
 // one-line constants and helpers that have moved into modules (export is dropped when they are copied out)
-const moved = ['../js/core/util.js'].map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^export /gm, '')).join('\n');
+const moved = ['../js/core/util.js', '../js/core/constants.js'].map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^export /gm, '')).join('\n');
 const grab = name => { const a = js.indexOf('function ' + name + '('), b = js.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js'); process.exit(1); } return js.slice(a, b); };
 const { impulseEst, stripeEst, printPeaks, printLevels } = new Function(grab('impulseEst') + grab('stripeEst') + grab('printPeaks') + grab('printLevels') + '\nreturn { impulseEst, stripeEst, printPeaks, printLevels };')();
 

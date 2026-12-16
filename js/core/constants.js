@@ -1,0 +1,6 @@
+// Numbers shared by the editor and the shader sources (docs/es-modules-migration.md, step 1.3).
+export const MAXM = 10;           // local masks per photo (components that add to, subtract from or intersect a mask count too)
+export const MASK_RES = 768;      // raster mask layers are MASK_RES^2 over source uv
+export const LUT_N = 1024;
+export const FILM_W = 5.0;        // scene value that maps to display white
+export const PIVOT = 0.21716;     // scene value of display 18% grey = invFilm(0.18)
