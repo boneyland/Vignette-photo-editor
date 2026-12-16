@@ -11,7 +11,8 @@
 // One tab per session: a newer tab replaces the older one. The relay keeps no photos and no state on disk.
 //
 // node relay/server.mjs [--port 10000] [--host 127.0.0.1, or 0.0.0.0 on Render]
-//   env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT, PUBLIC_URL (or Render's RENDER_EXTERNAL_URL), OAUTH_SECRET (optional)
+//   env: RELAY_TOKEN (required), ALLOWED_ORIGINS, PORT, PUBLIC_URL (or Render's RENDER_EXTERNAL_URL), OAUTH_SECRET (optional),
+//   TRUST_PROXY_HOPS (proxies in front of the relay whose X-Forwarded-For entries count; default 1 on Render, else 0)
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -22,17 +23,21 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { createOAuth } from './oauth.mjs';
 
 const VERSION = '1.0.0';
-const MAX_MESSAGE = 64 * 1024 * 1024;   // a 2048 px preview or a full-size export comes back as base64
+const MAX_MESSAGE = 64 * 1024 * 1024;   // a 2048 px preview or a full-size export comes back as base64, from an accepted tab only
+const MAX_HELLO = 2 * 1024 * 1024;      // any frame before the hello is accepted (the hello is mostly the tool list)
+const MAX_TOOLS_BYTES = 1024 * 1024, MAX_TOOL_BYTES = 64 * 1024, MAX_DESC = 8000;   // a tab's tool list, one tool, one description
+const HELLOS_PER_MIN = 30;              // private-session hellos per client address, so reconnect loops cannot churn sessions
+const MAX_SESSIONS = 3000;              // sessions kept, connected or not; past it the longest-idle one is forgotten
 const MAX_BODY = 4 * 1024 * 1024;       // MCP requests from agents are small
 const HELLO_MS = 5000, CALL_MS = 10 * 60 * 1000, PING_MS = 30000;
-const MAX_PENDING = 16;                 // sockets that have not sent a valid hello yet
+const MAX_PENDING = 16, MAX_PENDING_PER_IP = 3;   // sockets that have not sent a valid hello yet, in all and from one address
 const MAX_FAILS = 10000;                // addresses remembered by the failed-token limit
 const WAIT_TAB_MS = 15000;              // tools/list with no tab yet (cold start): how long to wait for one to pair
 const MAX_PAGES = 2000, MAX_PER_IP = 20; // connected editor tabs, in all and from one address (private sessions)
 const MCP_CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, accept, mcp-protocol-version, mcp-session-id', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-expose-headers': 'www-authenticate, mcp-session-id' };
 const SESSION_IDLE_MS = 6 * 3600 * 1000; // a session whose tab has been away this long is forgotten (until it returns)
 
-export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, publicUrl, oauthSecret, log = () => {} } = {}) {
+export function createRelay({ token, allowedOrigins = [], trustProxyHops = 0, callTimeoutMs = CALL_MS, waitTabMs = WAIT_TAB_MS, publicUrl, oauthSecret, log = () => {} } = {}) {
   if (typeof token !== 'string' || token.length < 16) throw new Error('RELAY_TOKEN must be set to a secret of at least 16 characters');
   const digest = s => crypto.createHash('sha256').update(String(s)).digest();
   const want = digest(token);
@@ -41,9 +46,14 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
 
   // failed pairing attempts, per client address: 10 a minute, then wrong tokens are refused with 429 until the minute
   // is up. The right token is always accepted, so a spoofed address can never lock out the real agent or tab.
-  // The address is the last X-Forwarded-For entry, the one the host's proxy added (earlier ones are client-supplied).
+  // The address is the connection's own, unless trustProxyHops proxies sit in front of the relay: then it is the
+  // X-Forwarded-For entry that many places from the end (1 = the last, the one the host's proxy added; the entries
+  // before are client-supplied). With no trusted proxy the header is ignored, so it cannot be used to dodge the limit.
   const fails = new Map();
-  const clientIp = req => String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean).pop() || req.socket.remoteAddress || '?';
+  const clientIp = req => {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    return (trustProxyHops > 0 && fwd.length >= trustProxyHops ? fwd[fwd.length - trustProxyHops] : '') || req.socket.remoteAddress || '?';
+  };
   const blocked = ip => { const f = fails.get(ip); if (!f) return false; if (Date.now() - f.t > 60000) { fails.delete(ip); return false; } return f.n >= 10; };
   const failed = ip => {
     const f = fails.get(ip);
@@ -62,10 +72,25 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
   const codes = new Map();      // pairing code -> sid, while that session's tab is connected
   const calls = new Map();      // callId -> { resolve, timer, ws }
   const perIp = new Map();      // connected private tabs per client address
+  const pendingIp = new Map();  // sockets waiting for their hello, per client address
+  const hellos = new Map();     // private-session hellos in the last minute, per client address: { n, t }
+  const helloOk = ip => {
+    const t = Date.now(); let h = hellos.get(ip);
+    if (!h || t - h.t > 60000) { if (!h && hellos.size >= MAX_FAILS) hellos.delete(hellos.keys().next().value); h = { n: 0, t }; hellos.set(ip, h); }
+    return ++h.n <= HELLOS_PER_MIN;
+  };
   let pending = 0;              // page sockets still waiting for their hello
   let pages = 0;                // connected tabs
 
   const sessionOf = sid => { let x = sessions.get(sid); if (!x) { x = { page: null, lastTools: [], waiters: new Set(), code: '', seen: Date.now() }; sessions.set(sid, x); } return x; };
+  // room for one more session: forget the longest-idle one (no tab) when full; false when every session has a tab
+  const makeRoom = sid => {
+    if (sessions.has(sid) || sessions.size < MAX_SESSIONS) return true;
+    let oldest = null;
+    for (const [k, x] of sessions) if (!x.page && (!oldest || x.seen < oldest[1].seen)) oldest = [k, x];
+    if (!oldest) return false;
+    sessions.delete(oldest[0]); return true;
+  };
   // forget sessions whose tab has been away for a while (the agent then waits for it as after a cold start)
   const sessionSweep = setInterval(() => { const t = Date.now(); for (const [k, x] of sessions) if (!x.page && t - x.seen > SESSION_IDLE_MS) sessions.delete(k); }, 600000);
   sessionSweep.unref();
@@ -79,8 +104,19 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
   const sidFor = secret => 's.' + crypto.createHash('sha256').update('vignette-session ' + secret).digest('base64url').slice(0, 32);
 
   const send = (ws, m) => { try { if (ws.readyState === 1) ws.send(JSON.stringify(m)); } catch (e) {} };
-  const cleanTools = list => (Array.isArray(list) ? list : []).filter(t => t && typeof t.name === 'string' && /^[\w.-]{1,64}$/.test(t.name)).slice(0, 200)
-    .map(t => ({ name: t.name, description: typeof t.description === 'string' ? t.description : '', inputSchema: t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema) ? t.inputSchema : { type: 'object', properties: {} }, ...(t.annotations && typeof t.annotations === 'object' ? { annotations: t.annotations } : {}) }));
+  // the tools a tab offers, bounded: at most 200, names checked, descriptions cut, and the whole list a megabyte, so a
+  // hello cannot make the relay hold much (a session keeps its list for hours after its tab leaves)
+  const cleanTools = list => {
+    const out = []; let bytes = 0;
+    for (const t of Array.isArray(list) ? list : []) {
+      if (out.length >= 200 || !t || typeof t.name !== 'string' || !/^[\w.-]{1,64}$/.test(t.name)) continue;
+      const tool = { name: t.name, description: typeof t.description === 'string' ? t.description.slice(0, MAX_DESC) : '', inputSchema: t.inputSchema && typeof t.inputSchema === 'object' && !Array.isArray(t.inputSchema) ? t.inputSchema : { type: 'object', properties: {} }, ...(t.annotations && typeof t.annotations === 'object' ? { annotations: t.annotations } : {}) };
+      const n = JSON.stringify(tool).length;
+      if (n > MAX_TOOL_BYTES || bytes + n > MAX_TOOLS_BYTES) continue;
+      bytes += n; out.push(tool);
+    }
+    return out;
+  };
   const errResult = msg => ({ content: [{ type: 'text', text: msg }], isError: true });
   const dropPage = (x, ws, why) => {
     if (!x.page || x.page.ws !== ws) return;
@@ -175,6 +211,8 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
       if (!sid) {
         // no credentials at all is how an OAuth client starts (it reads the challenge), so only wrong ones count
         if (!given) return json(res, 401, { error: 'sign in with OAuth, or send the relay token' }, { 'www-authenticate': oauth.challenge(req) });
+        // a properly signed access token that has only expired is not an attack: tell the client to refresh, uncounted
+        if (!m[1] && given.startsWith('v1.') && oauth.accessExpired(given)) return json(res, 401, { error: 'the access token has expired; refresh it' }, { 'www-authenticate': oauth.challenge(req, 'invalid_token') });
         if (blocked(ip)) return json(res, 429, { error: 'too many attempts; wait a minute' });
         failed(ip);
         return json(res, 401, { error: 'missing or wrong relay token, or an expired access token' }, { 'www-authenticate': m[1] ? 'Bearer realm="vignette-relay"' : oauth.challenge(req, 'invalid_token') }); }
@@ -191,7 +229,7 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
     }
   });
 
-  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_HELLO });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://relay');
     const origin = String(req.headers.origin || '').replace(/\/+$/, '');
@@ -200,14 +238,17 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
     if (origins.size && !origins.has(origin)) return reject(403, 'Forbidden');
     // the token comes in the hello, after the upgrade; until then a socket counts as pending, and few may be
     if (pending >= MAX_PENDING || pages >= MAX_PAGES) return reject(503, 'Service Unavailable');
+    if ((pendingIp.get(clientIp(req)) || 0) >= MAX_PENDING_PER_IP) return reject(429, 'Too Many Requests');
     wss.handleUpgrade(req, socket, head, ws => onPage(ws, req));
   });
 
   function onPage(ws, req) {
     const ip = clientIp(req);
     let accepted = false, alive = true, isPending = true, counted = false, x = null;
-    pending++;
-    const unpend = () => { if (isPending) { isPending = false; pending--; } };
+    pending++; pendingIp.set(ip, (pendingIp.get(ip) || 0) + 1);
+    // until the hello is accepted a frame may be only MAX_HELLO; the ws receiver reads its limit from this field
+    if (ws._receiver) ws._receiver._maxPayload = MAX_HELLO;
+    const unpend = () => { if (isPending) { isPending = false; pending--; const n = (pendingIp.get(ip) || 1) - 1; if (n > 0) pendingIp.set(ip, n); else pendingIp.delete(ip); } };
     const helloTimer = setTimeout(() => { if (!accepted) { unpend(); ws.close(4401, 'no hello'); } }, HELLO_MS);
     const pinger = setInterval(() => { if (!alive) return ws.terminate(); alive = false; try { ws.ping(); } catch (e) {} }, PING_MS);
     ws.on('pong', () => { alive = true; });
@@ -229,10 +270,13 @@ export function createRelay({ token, allowedOrigins = [], callTimeoutMs = CALL_M
           sid = 'owner';
         } else if (typeof m.session === 'string' && /^[\w-]{32,128}$/.test(m.session)) {
           if ((perIp.get(ip) || 0) >= MAX_PER_IP) { send(ws, { type: 'hello/rejected', reason: 'busy', message: 'Too many editor tabs from this address are connected.' }); return ws.close(4429, 'too many tabs'); }
+          if (!helloOk(ip)) { send(ws, { type: 'hello/rejected', reason: 'rate', message: 'Too many connections from this address; wait a minute.' }); return ws.close(4429, 'too many hellos'); }
           sid = sidFor(m.session);
+          if (!makeRoom(sid)) { send(ws, { type: 'hello/rejected', reason: 'busy', message: 'The relay is full; try again later.' }); return ws.close(4429, 'full'); }
           perIp.set(ip, (perIp.get(ip) || 0) + 1); counted = true;
         } else { send(ws, { type: 'hello/rejected', reason: 'token', message: 'The hello has no session or token.' }); return ws.close(4401, 'no session'); }
         accepted = true; x = sessionOf(sid);
+        if (ws._receiver) ws._receiver._maxPayload = MAX_MESSAGE;   // an accepted tab sends previews and exports
         if (x.page) { const old = x.page.ws; dropPage(x, old, 'replaced by a newer tab'); send(old, { type: 'replaced', message: 'Another Vignette tab took over the connection for agents.' }); old.close(4000, 'replaced'); }
         x.page = { ws, tools: cleanTools(m.tools), title: String(m.title || '').slice(0, 200), url: String(m.url || '').slice(0, 500), since: new Date().toISOString() };
         x.lastTools = x.page.tools; x.seen = Date.now(); pages++;
@@ -265,11 +309,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const argv = process.argv.slice(2);
   const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] ? argv[i + 1] : d; };
   if (argv.includes('--help') || argv.includes('-h')) {
-    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 127.0.0.1 (0.0.0.0 on Render)]\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated).\n  PUBLIC_URL=https://your-relay.example is the address OAuth clients see (Render: RENDER_EXTERNAL_URL is used).\n  OAUTH_SECRET=<secret> signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign every client out. See AGENTS.md.');
+    console.log('RELAY_TOKEN=<secret> node relay/server.mjs [--port 10000] [--host 127.0.0.1 (0.0.0.0 on Render)]\n  TRUST_PROXY_HOPS=<n> counts the proxies in front of the relay (default 1 on Render, else 0: X-Forwarded-For is ignored).\n  ALLOWED_ORIGINS=https://your-vignette.onrender.com limits which pages may connect (comma separated).\n  PUBLIC_URL=https://your-relay.example is the address OAuth clients see (Render: RENDER_EXTERNAL_URL is used).\n  OAUTH_SECRET=<secret> signs OAuth clients and tokens (default: derived from RELAY_TOKEN); change it to sign every client out. See AGENTS.md.');
     process.exit(0);
   }
   let relay;
-  try { relay = createRelay({ token: process.env.RELAY_TOKEN, allowedOrigins: String(process.env.ALLOWED_ORIGINS || '').split(','), publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL, oauthSecret: process.env.OAUTH_SECRET || undefined, log: s => console.log(new Date().toISOString() + ' ' + s) }); }
+  try { relay = createRelay({ token: process.env.RELAY_TOKEN, allowedOrigins: String(process.env.ALLOWED_ORIGINS || '').split(','), trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? (process.env.RENDER ? 1 : 0)) || 0, publicUrl: process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL, oauthSecret: process.env.OAUTH_SECRET || undefined, log: s => console.log(new Date().toISOString() + ' ' + s) }); }
   catch (e) { console.error(e.message); process.exit(1); }
   // on Render (which sets RENDER) listen on every interface; elsewhere only on this machine unless --host says otherwise
   const port = Number(opt('port', process.env.PORT || 10000)), host = opt('host', process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1'));

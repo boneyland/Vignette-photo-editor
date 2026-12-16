@@ -6,15 +6,15 @@ No way was found for one session's agent to reach another session's tab: session
 Hot spots (last 300 commits): AGENTS.md 27, agent/vignette-webmcp.js 12, render.yaml 5, serve.mjs 4, tests/relay-e2e.mjs 3, relay/server.mjs 2, tests/relay.mjs 2, relay/oauth.mjs 1.
 
 ## Fix plan
-Not started. Each item is one branch and one pull request against main, reviewed and squash-merged by YH once CI
+Items 1-5 opened as PRs #16-#20 on 2026-12-16 (open, not merged). Each item is one branch and one pull request against main, reviewed and squash-merged by YH once CI
 passes, in this order. Line numbers are at commit 3447ed9; if they have moved, find the code by the quoted evidence.
 Merging any of these deploys the hosted relay for every user (sessions drop; agents reconnect).
 
-- [ ] 1. **Bound what an unauthenticated socket can cost**: small `maxPayload` until hello is accepted, cap total tools JSON and description length, count pending sockets per address, rate-limit hellos per address, tests for each (covers M1, M2) · branch `fix/relay-hello-limits` · PR: (none yet)
-- [ ] 2. **Client address behind Render's proxy**: a trusted-hop setting (or Render's client-address header), socket address when no proxy; stop counting properly signed expired access tokens as failures (covers M3, L5) · branch `fix/relay-client-ip` · PR: (none yet)
-- [ ] 3. **Replay after restart**: decide between a rotation counter in refresh tokens, a shorter `REFRESH_S`, or documenting the limit in AGENTS.md (covers M4) · branch `fix/relay-replay-after-restart` · PR: (none yet)
-- [ ] 4. **OAuth edge cases**: cap total redirect URI length at registration, accept an omitted `redirect_uri` at token time when omitted at authorize, rate-limit and quieten `/oauth/register`, OPTIONS on `/mcp` (covers L6, L7, L8, L9) · branch `fix/relay-oauth-edges` · PR: (none yet)
-- [ ] 5. **render.yaml**: a test that runs the `buildCommand` into a temp dir and checks every `PRECACHE` file and `relay.json`; JSON-safe `relay.json`; previews and `ALLOWED_ORIGINS`; document the CSP and `PUBLIC_URL` (covers L10, L11, L12, L13) · branch `fix/render-build-test` · PR: (none yet)
+- [ ] 1. **Bound what an unauthenticated socket can cost**: small `maxPayload` until hello is accepted, cap total tools JSON and description length, count pending sockets per address, rate-limit hellos per address, tests for each (covers M1, M2) · branch `fix/relay-hello-limits` · PR: #16 (open)
+- [ ] 2. **Client address behind Render's proxy**: a trusted-hop setting (or Render's client-address header), socket address when no proxy; stop counting properly signed expired access tokens as failures (covers M3, L5) · branch `fix/relay-client-ip` · PR: #17 (open)
+- [ ] 3. **Replay after restart**: decide between a rotation counter in refresh tokens, a shorter `REFRESH_S`, or documenting the limit in AGENTS.md (covers M4) · branch `fix/relay-replay-after-restart` · PR: #18 (open)
+- [ ] 4. **OAuth edge cases**: cap total redirect URI length at registration, accept an omitted `redirect_uri` at token time when omitted at authorize, rate-limit and quieten `/oauth/register`, OPTIONS on `/mcp` (covers L6, L7, L8, L9) · branch `fix/relay-oauth-edges` · PR: #19 (open)
+- [ ] 5. **render.yaml**: a test that runs the `buildCommand` into a temp dir and checks every `PRECACHE` file and `relay.json`; JSON-safe `relay.json`; previews and `ALLOWED_ORIGINS`; document the CSP and `PUBLIC_URL` (covers L10, L11, L12, L13) · branch `fix/render-build-test` · PR: #20 (open)
 
 L14 and the rest can ride along or wait for the next audit.
 

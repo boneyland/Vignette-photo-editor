@@ -12,7 +12,7 @@ let failures = 0;
 const check = (name, ok, info) => { console.log((ok ? 'ok   ' : 'FAIL ') + name + (ok || info == null ? '' : '  ' + info)); if (!ok) failures++; };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
-const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], callTimeoutMs: 1500, waitTabMs: 300 });
+const relay = createRelay({ token: TOKEN, allowedOrigins: [ORIGIN, 'http://localhost:8080'], trustProxyHops: 1, callTimeoutMs: 1500, waitTabMs: 300 });
 await new Promise(r => relay.server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + relay.server.address().port;
 
@@ -22,9 +22,9 @@ const TOOLS = [
   { name: 'slow', description: 'never answers', inputSchema: { type: 'object', properties: {} } }
 ];
 // a stand-in editor tab: answers invoke with an echo of the call
-function tab({ token = TOKEN, session, origin = ORIGIN, tools = TOOLS, title = 'Vignette', at = base } = {}) {
+function tab({ token = TOKEN, session, origin = ORIGIN, tools = TOOLS, title = 'Vignette', at = base, xff } = {}) {
   return new Promise(resolve => {
-    const ws = new WebSocket(at.replace('http', 'ws') + '/page', { headers: { origin } });
+    const ws = new WebSocket(at.replace('http', 'ws') + '/page', { headers: { origin, ...(xff ? { 'x-forwarded-for': xff } : {}) } });
     const t = { ws, msgs: [], closed: null, calls: [] };
     ws.on('open', () => ws.send(JSON.stringify(session ? { type: 'hello', session, tabId: 'x', title, url: origin + '/', tools } : { type: 'hello', token, tabId: 'x', title, url: origin + '/', tools })));
     ws.on('message', d => {
@@ -122,9 +122,36 @@ try {
   for (let i = 0; i < 12; i++) last = (await fetch(base + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.0.' + i + ', 203.0.113.9' }, body: '{}' })).status;
   check('a spoofed X-Forwarded-For does not get round the limit', last === 429, last);
 
+  // the address: the connection's own unless proxies are trusted, then the entry that many places from the end
+  const wrongTo = async (url, xff) => { let st = 0; for (let i = 0; i < 12; i++) st = (await fetch(url + '/mcp/wrong' + i, { method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': xff(i) }, body: '{}' })).status; return st; };
+  const direct = createRelay({ token: TOKEN, waitTabMs: 0 });
+  await new Promise(r => direct.server.listen(0, '127.0.0.1', r));
+  check('address: with no trusted proxy X-Forwarded-For is ignored', await wrongTo('http://127.0.0.1:' + direct.server.address().port, i => '10.0.0.' + i) === 429);
+  await direct.close();
+  const two = createRelay({ token: TOKEN, waitTabMs: 0, trustProxyHops: 2 });
+  await new Promise(r => two.server.listen(0, '127.0.0.1', r));
+  const b2 = 'http://127.0.0.1:' + two.server.address().port;
+  check('address: with two trusted proxies the second from last is the client (same one: limited)', await wrongTo(b2, i => '10.0.0.' + i + ', 203.0.113.9, 198.51.100.1') === 429);
+  check('address: with two trusted proxies a different second from last is a different client', await wrongTo(b2, i => '1.1.1.1, 10.0.0.' + (i + 100) + ', 198.51.100.1') === 401);
+  await two.close();
+
+  // an expired but properly signed access token is told to refresh, and does not count as a wrong token
+  const PU = 'https://relay.example', ex = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: PU });
+  await new Promise(r => ex.server.listen(0, '127.0.0.1', r));
+  const bx = 'http://127.0.0.1:' + ex.server.address().port;
+  const okey = crypto.createHmac('sha256', TOKEN).update('vignette-relay oauth v1').digest();
+  const b64 = b => Buffer.from(b).toString('base64url');
+  const pl = b64(JSON.stringify({ t: 'access', c: 'x', sid: 'owner', aud: PU + '/mcp', exp: Math.floor(Date.now() / 1000) - 10, j: 'j' }));
+  const old = 'v1.' + pl + '.' + b64(crypto.createHmac('sha256', okey).update('v1.' + pl).digest());
+  const post = auth => fetch(bx + '/mcp', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + auth }, body: '{}' });
+  let er; for (let i = 0; i < 15; i++) er = await post(old);
+  check('expired access token: 401 with invalid_token however often, never 429', er.status === 401 && /invalid_token/.test(er.headers.get('www-authenticate') || ''), er.status);
+  check('expired access token: and a wrong token from the same address is still 401, not blocked', (await post('nope')).status === 401);
+  await ex.close();
+
   // sockets that never say hello are few at a time
   const idle = [];
-  for (let i = 0; i < 16; i++) { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } }); w.on('error', () => {}); idle.push(new Promise(res => { w.on('open', () => res(w)); w.on('unexpected-response', () => res(null)); })); }
+  for (let i = 0; i < 16; i++) { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN, 'x-forwarded-for': '198.51.100.' + i } }); w.on('error', () => {}); idle.push(new Promise(res => { w.on('open', () => res(w)); w.on('unexpected-response', () => res(null)); })); }
   const opened = (await Promise.all(idle)).filter(Boolean);
   const extra = await tab();
   check('pending sockets past the limit are refused', extra.closed === 503, extra.closed);
@@ -133,6 +160,39 @@ try {
   const again = await tab({ title: 'after-pending' });
   check('and accepted again once they go', again.msgs.some(m => m.type === 'hello/accepted'));
   again.ws.close();
+
+  // one address may not hold the pending slots of everyone else: three at a time
+  const mine = [];
+  const openIdle = xff => new Promise(res => { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN, 'x-forwarded-for': xff } }); w.on('error', () => {}); w.on('open', () => res(w)); w.on('unexpected-response', (rq, rs) => res(rs.statusCode)); });
+  for (let i = 0; i < 3; i++) mine.push(await openIdle('203.0.113.50'));
+  check('pending sockets: one address gets three', mine.every(w => typeof w !== 'number'));
+  check('pending sockets: a fourth from it is refused with 429', (await openIdle('203.0.113.50')) === 429);
+  const other = await openIdle('203.0.113.51');
+  check('pending sockets: another address is not affected', typeof other !== 'number');
+  for (const w of [...mine, other]) if (typeof w !== 'number') w.terminate();
+  await wait(100);
+
+  // before its hello is accepted a socket may send only a small frame; after, previews and exports of any size
+  const big = await new Promise(res => { const w = new WebSocket(base.replace('http', 'ws') + '/page', { headers: { origin: ORIGIN } }); w.on('error', () => {}); w.on('open', () => w.send(JSON.stringify({ type: 'hello', session: crypto.randomBytes(24).toString('hex'), tools: [], pad: 'x'.repeat(3 * 1024 * 1024) }))); w.on('close', code => res(code)); });
+  check('a hello frame over 2 MB closes the socket (1009)', big === 1009, big);
+  const fat = await tab({ session: crypto.randomBytes(24).toString('hex') });
+  const pongs = () => fat.msgs.filter(m => m.type === 'pong').length;
+  fat.ws.send(JSON.stringify({ type: 'ping', pad: 'x'.repeat(5 * 1024 * 1024) })); await wait(500);
+  check('an accepted tab may send a 5 MB frame', pongs() === 1 && fat.closed === null, pongs() + ' ' + fat.closed);
+  fat.ws.close();
+
+  // the tool list is bounded: descriptions are cut, a tool with a huge schema is dropped
+  const bigTools = [{ name: 'ok', description: 'd'.repeat(30000), inputSchema: { type: 'object', properties: {} } }, { name: 'huge', description: 'x', inputSchema: { type: 'object', properties: { a: { description: 'y'.repeat(100000) } } } }, { name: 'small', description: 'small', inputSchema: { type: 'object', properties: {} } }];
+  const bt = await tab({ tools: bigTools });
+  const bc = await agent(base + '/mcp/' + encodeURIComponent(TOKEN)), bl = (await bc.listTools()).tools;
+  check('tool list: a long description is cut to 8000 characters', bl.find(t => t.name === 'ok')?.description.length === 8000, bl.find(t => t.name === 'ok')?.description.length);
+  check('tool list: a tool whose schema is over 64 KB is dropped, the rest stay', !bl.some(t => t.name === 'huge') && bl.some(t => t.name === 'small'), bl.map(t => t.name).join());
+  await bc.close(); bt.ws.close(); await wait(100);
+
+  // private-session hellos are limited per address, so a reconnect loop cannot churn sessions
+  let rate = null;
+  for (let i = 0; i < 32 && !rate; i++) { const t = await tab({ session: crypto.randomBytes(24).toString('hex'), xff: '203.0.113.77' }); const rj = t.msgs.find(m => m.type === 'hello/rejected'); if (rj) rate = rj.reason; t.ws.close(); await wait(10); }
+  check('hellos: more than 30 a minute from one address are refused', rate === 'rate', rate);
 
   await a.close(); await b.close();
 } catch (e) { console.error(e); failures++; }
@@ -346,9 +406,14 @@ try {
   s = await signIn(b1);
   const toks = await (await exchange(b1, s)).json();
   check('oauth: tokens name the public address as their resource', !!toks.access_token && (await listRaw(b1 + '/mcp', toks.access_token)).status === 200);
+  const early = await signIn(b1), usedBefore = await signIn(b1);
+  check('restart: a code is accepted by the process that issued it', (await exchange(b1, usedBefore)).status === 200);
   await o1.close();
   const o2 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P });
   await new Promise(r => o2.server.listen(0, '127.0.0.1', r));
+  const re = await exchange('http://127.0.0.1:' + o2.server.address().port, usedBefore);
+  check('restart: a code used before the restart cannot be replayed after it', re.status === 400 && (await re.json()).error === 'invalid_grant');
+  check('restart: nor can one issued but unused before it (sign in again)', (await exchange('http://127.0.0.1:' + o2.server.address().port, early)).status === 400);
   check('oauth: an access token still works after a restart', (await listRaw('http://127.0.0.1:' + o2.server.address().port + '/mcp', toks.access_token)).status === 200);
   await o2.close();
   const o3 = createRelay({ token: TOKEN, waitTabMs: 0, publicUrl: P, oauthSecret: 'a-new-oauth-secret-0123456789' });
