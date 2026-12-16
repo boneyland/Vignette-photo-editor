@@ -1,0 +1,258 @@
+// Rendering: scheduling and the view's geometry, the CPU-cleaned source passes, tweens and the thumbnail queue (docs/es-modules-migration.md, step 2.1).
+import { MAXM } from '../core/constants.js';
+import { clamp, $ } from '../core/util.js';
+import { S, state } from '../core/state.js';
+import { LOOKS, buildLut, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
+import { E, GL } from './gl.js';
+import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
+// what rendering reads from the editor above it: set once by js/vignette.js before anything runs (bindRender)
+let busy = null, frame = null, baseFor = null, freeBase = null, frameLayout = null, render2D = null;
+export function bindRender(o) { ({ busy, frame, baseFor, freeBase, frameLayout, render2D } = o); }
+export const ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
+export const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:500px)');   // a phone held sideways is still a phone
+export const isPhone = () => phoneMQ.matches;
+export const coarse = matchMedia('(pointer:coarse)').matches;
+export const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
+export const PROXY_MAX = coarse ? 1280 : 1680;
+export const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
+let lastRenderMs = 0;
+export const syncers = [];
+export const syncAll = () => { for (const f of syncers) f(); };
+export const cropMode = () => S.tool === 'crop';
+// ---- render scheduling ----------------------------------------------------------------
+const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
+export const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
+export function invalidate(stage) { state.dirtyStage = Math.min(state.dirtyStage, stage == null ? 1 : stage); schedule(); }
+export function schedule() { if (!state.raf) state.raf = requestAnimationFrame(frame); }
+export const viewSize = () => [viewEl.clientWidth, viewEl.clientHeight];
+export function fullOut() { return outSize(S.cur, state.P.geo, cropMode()); }
+function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, state.P.frame); }
+export function fitZoom() { const [vw, vh] = viewSize(), [ow, oh] = fullOut(), L = framedLayout(), W = L ? L.W : ow, H = L ? L.H : oh, pad = cropMode() ? (isPhone() ? 22 : 44) : L ? (isPhone() ? 14 : 34) : (isPhone() ? (appEl.dataset.mode === 'simple' ? 0 : 8) : 26); return Math.min((vw - pad * 2) / W, (vh - pad * 2) / H); }
+export const curZoom = () => S.zoom == null ? fitZoom() : S.zoom;
+export function viewRect() { // image rectangle in CSS px inside #view
+  const [vw, vh] = viewSize(), [ow, oh] = fullOut(), z = curZoom(), w = ow * z, h = oh * z, L = framedLayout();
+  // on a phone in Simple the top bar floats over the photo: a wide photo that has room is centred in the space below the bar
+  const oy = isPhone() && appEl.dataset.mode === 'simple' && S.zoom == null && vh - (L ? L.H * z : h) >= 56 ? 28 : 0;
+  if (L) { const W = L.W * z, H = L.H * z, x0 = (vw - W) / 2 + S.pan[0], y0 = (vh - H) / 2 + S.pan[1] + oy; return [Math.round(x0 + L.x * z), Math.round(y0 + L.y * z), w, h]; }
+  return [Math.round((vw - w) / 2 + S.pan[0]), Math.round((vh - h) / 2 + S.pan[1] + oy), w, h];
+}
+export function clampPan() {
+  const [vw, vh] = viewSize(), [ow, oh] = fullOut(), z = curZoom(), mx = Math.max(0, (ow * z - vw) / 2 + 40), my = Math.max(0, (oh * z - vh) / 2 + 40);
+  S.pan[0] = clamp(S.pan[0], -mx, mx); S.pan[1] = clamp(S.pan[1], -my, my);
+}
+export function previewSize() {
+  const [ow, oh] = fullOut(), full = Math.max(ow, oh), shown = full * curZoom() * DPR();
+  const fitShown = full * fitZoom() * DPR();
+  // three working sizes only, so zooming never thrashes the render targets: fit, proxy, full
+  let long = S.zoom == null || shown <= fitShown * 1.05 ? clamp(fitShown, 360, PROXY_MAX) : shown <= PROXY_MAX * 1.1 ? PROXY_MAX : full;
+  if (S.draft && long > PROXY_MAX) long = PROXY_MAX;
+  long = Math.min(full, Math.ceil(long / 16) * 16);
+  if (!S.cur.full) long = Math.min(long, Math.max(S.cur.src.w, S.cur.src.h) * 2);
+  const s = long / full; return [Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s];
+}
+export function syncMasks(img, p) {
+  for (let i = 0; i < Math.min(MAXM, p.masks.length); i++) { const r = p.masks[i].raster; if (r && state.uploaded[i] !== r) { E.setMaskLayer(i, r); state.uploaded[i] = r; } }
+}
+// dehaze transmission: dark channel of the source against its airlight, refined by a guided filter so it
+// follows edges (the land under a hazy sky keeps its own, high transmission), at about 480 px
+function ensureTrans(img) {
+  if (!GL || !img.src || E.lost) return;
+  if (!img.trans) {
+    const long = 480, sc = long / Math.max(img.w, img.h), w = Math.max(16, Math.round(img.w * sc)), h = Math.max(16, Math.round(img.h * sc));
+    const px = E.readSource(img.src, w, h), n = w * h, A = (img.stats && img.stats.air) || [0.9, 0.9, 0.9];
+    const dk = new Float32Array(n), Y = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const r = toLin(px[i * 4] / 255), g = toLin(px[i * 4 + 1] / 255), b = toLin(px[i * 4 + 2] / 255); dk[i] = Math.min(r / A[0], g / A[1], b / A[2]); Y[i] = Math.sqrt(0.2126 * r + 0.7152 * g + 0.0722 * b); }
+    const R = 4, mn = new Float32Array(n), m2 = new Float32Array(n);   // min filter, separable
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 9; for (let k = -R; k <= R; k++) v = Math.min(v, dk[y * w + clamp(x + k, 0, w - 1)]); mn[y * w + x] = v; }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 9; for (let k = -R; k <= R; k++) v = Math.min(v, mn[clamp(y + k, 0, h - 1) * w + x]); m2[y * w + x] = 1 - 0.92 * clamp(v, 0, 1); }
+    const t = guided(Y, m2, w, h, 10, 0.0015), out = new Uint8Array(n);
+    for (let i = 0; i < n; i++) out[i] = Math.round(clamp(t[i], 0.05, 1) * 255);
+    img.trans = { k: ++transSeq, data: out, w, h };
+  }
+  const key = img.id + ':' + img.trans.k; if (E.transFor !== key) E.setTrans(img.trans.data, img.trans.w, img.trans.h, key);
+}
+let transSeq = 0;
+const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || (lookById(p.look).adj || {}).dehaze;
+// the CPU clean-ups of the source, as one job: descreen, then impulse noise
+const cpuOpts = p => { const im = impulseOpts(p), ds = descreenOpts(p); return im || ds ? { key: (im ? impulseKey(im) : '-') + '|' + (ds ? ds.s : '-'), im, ds } : null; };
+const impulseKey = o => o.k + ':' + o.R;
+const impulseUsable = img => GL && img && img.id && cpuReadable(img.src) && !E.lost;
+const impulseDone = (img, key) => img.imp && img.imp.src === img.src && img.imp.key === key;
+// one job at a time per photo; a slider drag asks many times and only the latest setting is made next
+async function impulsePump(img) {
+  const q = img.impQ; if (q.busy) return; q.busy = true;
+  try {
+    while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
+      const { key, im, ds } = q.want, src = img.src, w = src.w, h = src.h;
+      const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
+      const px = E.readSource(src, w, h), px0 = src.hdr ? px.slice() : null, t0 = performance.now();
+      let n = 0, dsr = null;
+      try {
+        if (ds) { const sc = screenFor(img, src, px, w, h), t1 = performance.now();
+          dsr = sc ? { tiles: await descreenRun(px, w, h, Object.assign({ s: ds.s, f0: screenF0(sc) }, sc)), pitch: sc.pitch, screens: sc.fund.length / 2, ms: 0 } : { none: true };
+          dsr.ms = Math.round(performance.now() - t1); }
+        if (im) n = await impulseRun(px, w, h, im.k, im.R);
+      } finally { if (show) busy(false); }
+      const ms = Math.round(performance.now() - t0);
+      if (img.src !== src || E.lost) continue;
+      // a float source keeps its own pixels, and takes only what the clean-up changed
+      const out = px0 ? E.sourceDelta(src, px0, px) : E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
+      if (img.imp) E.freeTex(img.imp.out.tex);
+      img.imp = { src, key, out, n, ds: dsr, w, h, ms };
+      if (S.cur === img) invalidate(0);
+      q.waiters.splice(0).forEach(r => r());
+    }
+  } catch (e) { console.warn('source clean-up (descreen, impulse noise) failed', e); q.want = null; }
+  finally { q.busy = false; q.waiters.splice(0).forEach(r => r()); }
+}
+const impQ = img => img.impQ || (img.impQ = { busy: false, want: null, waiters: [] });
+function impulseAsk(img, o) {
+  const q = impQ(img);
+  q.want = o; impulsePump(img);
+}
+// the photo's source with impulse noise removed when the setting asks for it; until the worker is done, the last result
+// made from this source (or the photo itself), and the view renders again when it lands
+function impulseSrc(img, p) {
+  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return img && img.src;
+  const key = o.key; if (impulseDone(img, key)) return img.imp.out;
+  impulseAsk(img, o);
+  return img.imp && img.imp.src === img.src ? img.imp.out : img.src;
+}
+// resolves once the source for p is ready (export, previews and agent tools wait for it); returns img.imp or null
+export async function impulseReady(img, p) {
+  const o = cpuOpts(p); if (!o || !impulseUsable(img)) return null;
+  const key = o.key;
+  for (let tries = 0; tries < 4 && !impulseDone(img, key); tries++) {
+    await new Promise(r => { impQ(img).waiters.push(r); impulseAsk(img, o); });
+  }
+  return impulseDone(img, key) ? img.imp : null;
+}
+export function freeImpulse(img) { if (img && img.imp) { if (GL) E.freeTex(img.imp.out.tex); img.imp = null; } if (img && img.impQ) img.impQ.want = null; }
+// the source the pipeline starts from: the photo itself, or its cleaned copy (impulse noise, JPEG blocks and ringing, sharpening halos),
+// made once per setting and kept on the photo
+// stripes and banding (row and column offsets), on the source; made once per setting and kept on the photo
+const stripeOpts = p => !(p.stripes > 0) ? null : { T: (2 + 16 * Math.pow(Math.min(100, p.stripes) / 100, 2)) / 255, rows: p.stripeDir !== 2, cols: p.stripeDir !== 1 };
+function stripeSrc(img, p, base) {
+  const o = stripeOpts(p);
+  if (!o || !GL || !E.float || !img || !img.id || !base || E.lost) return base;
+  const key = o.T.toFixed(5) + ':' + o.rows + ':' + o.cols, d = img.stp;
+  if (d && d.src === base && d.key === key) return d.out;
+  if (d) freeStripes(img);
+  const t0 = performance.now(), out = E.destripe(base, o);
+  img.stp = { src: base, key, out, ms: Math.round(performance.now() - t0) }; return out;
+}
+export function freeStripes(img) { if (img && img.stp) { if (GL && img.stp.out !== img.stp.src) E.freeTex(img.stp.out.tex); img.stp = null; } }
+export function deblockSrc(img, p) {
+  const base = stripeSrc(img, p, impulseSrc(img, p));
+  if (!GL || !img || !img.id || !img.src || img.src.hdr || base.hdr) return base;
+  const B = 8 * img.w / (img.origW || img.w);
+  const blk = B >= 4 && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0;   // shrunk so far that the blocks are gone: nothing to do
+  const halo = p.halo > 0 ? Math.round(p.halo) / 100 : 0;
+  if (!blk && !halo) return base;
+  const key = blk + ':' + halo, d = img.dbk;
+  if (d && d.src === base && d.key === key) return d.out;
+  if (d) E.freeTex(d.out.tex);
+  img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) }; return img.dbk.out;
+}
+export function freeDeblock(img) { if (img && img.dbk) { if (GL) E.freeTex(img.dbk.out.tex); img.dbk = null; } }
+// the HDR look (fast local Laplacian tone mapping), last of the source passes: on the cleaned source, made once per setting
+export const HDR_KEYS = ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor'];
+export const HDR_ONE_CLICK = { hdr: 65, hdrDetail: 30, hdrBright: 0, hdrContrast: 10, hdrColor: 15 };
+export const hdrOpts = p => !p.hdr ? null : { a: (p.hdr || 0) / 100, detail: (p.hdrDetail || 0) / 100, bright: (p.hdrBright || 0) / 100, contrast: (p.hdrContrast || 0) / 100, color: (p.hdrColor || 0) / 100 };
+// A photo rendered through a stand-in with no id (Library thumbnails, compare and Sync previews of photos not open) gets
+// its own uncached result, which renderWith frees after the render.
+function toneSrc(img, p, base) {
+  const o = hdrOpts(p);
+  if (!o || !GL || !E.float || !img || !base || E.lost) { if (img && img.tmo) freeTone(img); return base; }
+  if (!img.id) return E.toneMap(base, o);
+  const key = HDR_KEYS.map(k => p[k] || 0).join(':'), d = img.tmo;
+  if (d && d.src === base && d.key === key) return d.out;
+  if (d) freeTone(img);
+  const out = E.toneMap(base, o);
+  img.tmo = { src: base, key, out }; return out;
+}
+export function freeTone(img) { if (img && img.tmo) { if (GL && img.tmo.out !== img.tmo.src) E.freeTex(img.tmo.out.tex); img.tmo = null; } }
+// every source pass, in order: impulse noise and descreen, stripes, JPEG blocks and halos, then the HDR look
+export const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
+// true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting
+// at rest, the curves straight and no masks (the source clean-ups and lens corrections are checked by the pipeline)
+const DEV_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'sharpen', 'nr', 'nrColor', 'mottle', 'moire', 'deband',
+  'pcHi', 'pcLi', 'pcDa', 'pcSh', 'vignette', 'grain', 'halation', 'bloom', 'dust', 'scratches', 'leak', 'diffuse', 'glow', 'tilt', 'motion'];
+export function devIdentity(p, e) {
+  return !e._a && DEV_KEYS.every(k => !e[k]) && !p.masks.length && !(p.layers || []).some(l => l.on) && p.hsl.every(b => !b[0] && !b[1] && !b[2])
+    && ['sh', 'mid', 'hi'].every(k => !p.grade[k][1] && !p.grade[k][2]) && ['rgb', 'r', 'g', 'b'].every(k => JSON.stringify(p.curve[k]) === '[[0,0],[1,1]]');
+}
+export function renderWith(pipe, img, p, w, h, stage, o) {
+  if (GL && needsTrans(p)) ensureTrans(img);
+  const u = buildUniforms(img, p, o); const lut = buildLut(p, u._e); if (lut) E.setLut(lut); u.rawSrc = img.src; u.ident = !u.outSharp && devIdentity(p, u._e);
+  const base = deblockSrc(img, p), src = toneSrc(img, p, base);
+  E.render(pipe, src, u, w, h, stage, o.share); if (!img.id && src !== base) E.freeTex(src.tex); return u;
+}
+// what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
+const rasterIds = new WeakMap(); state.stampGen = 0; let rasterSeq = 0, layerMaskKey = '';
+const rasterId = r => r ? (rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq)) : 0;
+function layerMaskState(p) {
+  if (!p.layers || !p.layers.some(l => l.on)) return ''; const ix = window.VignetteLayers.maskIndices(p.masks); if (!ix.size) return '';
+  return JSON.stringify([[...ix].map(i => { const m = p.masks[i]; return [JSON.stringify(m, (k, v) => k === 'raster' || k === 'base' || k === 'adj' ? undefined : v), rasterId(m.raster)]; }), state.stampGen]);
+}
+// the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
+export function cmpSnapP() {
+  const c = S.cmpSnap, I = S.cur;
+  if (!c || !I || !S.splitOn) return null;
+  if (c.base) return S.baseCmp && S.baseCmp.for === I && S.baseCmp.b ? state.P : null;
+  if (I.snaps.indexOf(c.snap) < 0) return null;
+  return Object.assign({}, c.snap.P, { geo: state.P.geo });
+}
+export function renderMain(stage) {
+  const img = S.cur; if (!img) return;
+  if (!GL) { render2D(); return; }
+  const [w, h, s] = previewSize();
+  const key = img.id + ':' + img.src.w + ':' + cropMode();
+  if (key !== state.lastPipeKey) { stage = 0; state.lastPipeKey = key; }
+  // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
+  // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
+  if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
+  const sp = cmpSnapP();
+  // the base shot of a super-resolution: the current edit, so it renders whenever After does
+  if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === state.snapKey ? stage : 0;
+    syncMasks(img, state.P); renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.snapKey = sk; stage = Math.min(stage, st); }
+  else if (sp) { const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, state.P.geo]);
+    if (sk !== state.snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; state.snapKey = sk; stage = 0; } }
+  syncMasks(img, state.P);
+  { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
+  const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
+  const sc = S.scrub, pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
+  renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
+  if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
+  lastRenderMs = performance.now() - t0;
+}
+export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
+// ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
+state.tweens = [];
+export function tweenTo(target, ms) { // target: partial recipe of numeric leaves; resolves when done
+  cancelTweens(true);
+  if (state.reduceMotion) ms = 0;
+  const items = [];
+  // the HDR look is a full-size source pass, made once per setting: its keys jump to their value instead of tweening
+  const walk = (dst, src, t) => { for (const k in t) { const v = t[k]; if (typeof v === 'number') { if (typeof src[k] === 'number' && src[k] !== v && !(dst === state.P && HDR_KEYS.includes(k))) items.push({ o: dst, k, a: src[k], b: v }); else dst[k] = v; } else if (v && typeof v === 'object' && !Array.isArray(v) && dst[k]) walk(dst[k], src[k], v); else if (Array.isArray(v) && Array.isArray(dst[k]) && dst[k].length === v.length && v.every(x => typeof x === 'number')) { v.forEach((x, i) => { if (dst[k][i] !== x) items.push({ o: dst[k], k: i, a: dst[k][i], b: x }); }); } else dst[k] = JSON.parse(JSON.stringify(v)); } };
+  walk(state.P, state.P, target);
+  return new Promise(res => {
+    if (!items.length || !ms) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(0); res(); return; }
+    state.tweens.push({ items, t0: 0, ms, res }); schedule();
+  });
+}
+export function stepTweens(ts) {
+  if (!state.tweens.length) return false;
+  for (const tw of state.tweens) {
+    if (!tw.t0) tw.t0 = ts; const t = clamp((ts - tw.t0) / tw.ms, 0, 1), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    for (const it of tw.items) it.o[it.k] = t >= 1 ? it.b : it.a + (it.b - it.a) * e;
+    if (t >= 1) { tw.done = true; tw.res(); }
+  }
+  state.tweens = state.tweens.filter(t => !t.done); syncAll(); state.dirtyStage = 0; return state.tweens.length > 0;
+}
+export function cancelTweens(finish) { for (const tw of state.tweens) { if (finish) for (const it of tw.items) it.o[it.k] = it.b; tw.res(); } state.tweens = []; }
+
+// ---- thumbnails (filmstrip and looks) through the same pipeline ---------------------------
+state.thumbJobs = [];
+export function queueThumb(img) { if (!img) return; state.thumbJobs = state.thumbJobs.filter(j => !(j.kind === 'strip' && j.img === img)); state.thumbJobs.push({ kind: 'strip', img }); schedule(); }
+export function queueLooks() { state.thumbJobs = state.thumbJobs.filter(j => j.kind !== 'look'); for (const L of LOOKS) if (!L.legacy) state.thumbJobs.push({ kind: 'look', look: L.id }); schedule(); }
