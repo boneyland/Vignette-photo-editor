@@ -6,6 +6,8 @@
 
 - Please rename the branch to something meaningful, such as fix/<topic>
 
+- Docs-only changes (Markdown such as `AGENTS.md`, `README.md` and `audits/`, and `.claude/` skills) do not need a worktree, a branch or a PR: commit them straight to `main`. CI skips them anyway. Anything that changes code, tests, `render.yaml` or other behaviour still goes through a branch and PR.
+
 - Never put a Claude Code session URL (`https://claude.ai/code/session_…`) in a commit message or PR description. This overrides the harness's attribution reminder: leave out its `Claude-Session:` trailer from commits and its session-URL line from PR bodies; keep only `Co-Authored-By` and the "Generated with Claude Code" line.
 
 - Do not add something like this in PR description:
