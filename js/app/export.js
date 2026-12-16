@@ -1,0 +1,233 @@
+// Export: tiled rendering of the original, the encoders, EXIF and file names (docs/es-modules-migration.md, step 2.6).
+import { E, GL } from './gl.js';
+import { store, S, state } from '../core/state.js';
+import { newP, outSize } from '../core/model.js';
+import { syncMasks, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
+import { smallCanvas } from './library.js';
+import { sourceOfDecoded } from './raw.js';
+import { decodeOriginal, applyCov, svgOpts } from './formats.js';
+
+// handed over by vignette.js, which sits above this module: bindExport() is called once those are declared
+let APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal, cpuRender;
+export function bindExport(o) { ({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal, cpuRender } = o); }
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+export function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+
+export const canvasBlob = (cv, type, q) => new Promise(res => cv.toBlob(res, type, q));
+export function rawOf(p) { const r = newP(); r.geo = JSON.parse(JSON.stringify(p.geo)); r.spots = JSON.parse(JSON.stringify(p.spots || [])); return r; }
+export function cornerMark(x, W, H) { const fs = Math.max(11, Math.round(Math.min(W, H) * 0.022)); x.save(); x.font = '500 ' + fs + 'px Inter, system-ui, sans-serif'; x.textAlign = 'right'; x.textBaseline = 'alphabetic'; x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = fs * 0.5; x.fillStyle = 'rgba(255,255,255,.86)'; x.fillText('edited in ' + APP_NAME, W - fs * 0.9, H - fs * 0.8); x.restore(); }
+export function composePair(after, before, layout, mark) {
+  const w = after.width, h = after.height, cv = document.createElement('canvas'), fs = Math.max(10, Math.round(Math.min(w, h) * 0.02));
+  const tag = (x, t, px, py) => { x.save(); x.font = '600 ' + fs + 'px Inter, system-ui, sans-serif'; x.textBaseline = 'top'; const tw = x.measureText(t).width; x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(px, py, tw + fs * 1.2, fs * 1.9); x.fillStyle = '#fff'; x.fillText(t, px + fs * 0.6, py + fs * 0.45); x.restore(); };
+  let x;
+  if (layout === 'pair') { const tall = h > w * 1.05 || true, gap = Math.max(2, Math.round(w * 0.012)); cv.width = w * 2 + gap; cv.height = h; x = cv.getContext('2d'); x.fillStyle = '#0c0c0c'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(before, 0, 0); x.drawImage(after, w + gap, 0); tag(x, 'BEFORE', fs, fs); tag(x, 'AFTER', w + gap + fs, fs); }
+  else { cv.width = w; cv.height = h; x = cv.getContext('2d'); x.drawImage(after, 0, 0); x.drawImage(before, 0, 0, w >> 1, h, 0, 0, w >> 1, h); x.fillStyle = '#fff'; x.fillRect((w >> 1) - 1, 0, Math.max(2, Math.round(w / 600)), h); tag(x, 'BEFORE', fs, fs); tag(x, 'AFTER', (w >> 1) + fs, fs); }
+  if (mark) cornerMark(x, cv.width, cv.height);
+  return cv;
+}
+export const fileBase = () => S.cur.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo';
+
+// ============================================================================
+// Export. The edit is made on a working copy (at most SRC_MAX px); an export
+// renders the original file at its own size, in tiles, so a 24 MP photo comes
+// out at 24 MP. Camera metadata is written back into the JPEG. The dialog
+// leads with three destinations (Post, Story, Carousel) and keeps the file
+// settings under More.
+// ============================================================================
+state.EXPORT_TILE = 1536;
+// the size the edit renders at when nothing limits it: the original's pixels through the crop
+export function fullOutSize(img, p) { const [ow, oh] = outSize(img, (p || state.P).geo), k = img.origW && img.origW > img.w ? img.origW / img.w : 1; return [Math.round(ow * k), Math.round(oh * k)]; }
+// decode the original file at full size for this export (library photos keep it in IndexedDB)
+export async function originalSource(img) {
+  if (!GL || !img.dbid || !(img.origW > img.w)) return null;
+  const blob = img.lib ? await libOriginal(img) : null; if (!blob) return null;
+  let bmp, dec; try { dec = await decodeOriginal(blob, E.maxTex || 4096, svgOpts(img)); bmp = dec.bmp; } catch (e) { return null; }
+  const fsrc = sourceOfDecoded(dec, E.maxTex || 4096); if (fsrc) { if (bmp.close) bmp.close(); return fsrc.src; }
+  let w = bmp.width, h = bmp.height, src = bmp; const lim = E.maxTex || 4096;
+  if (Math.max(w, h) > lim) { const k = lim / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h)); }
+  const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close();
+  if (dec.alpha && img.alphaTex) t.alpha = E.alphaFrom(dec.alpha);   // a transparent original's alpha at the same size
+  return t;
+}
+// render p at w x h through the full pipeline, in overlapping tiles; returns a 2-D canvas
+// keepAlpha: a transparent picture keeps its alpha (PNG, WebP); otherwise it is put on white
+export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
+  if (!GL) return cpuRender(img, p, w, h, false).after;
+  const [ow] = outSize(img, p.geo), long = Math.max(w, h);
+  const s = w / ow;                    // output px per working-copy px, what the pipeline calls scale
+  const big = s > 1.001 ? await originalSource(img) : null;   // more pixels than the working copy has: read the original
+  // the full-size copy gets its own cleaned sources, so the working copy's are neither used nor freed here
+  const srcImg = big ? Object.assign({}, img, { src: big, alphaTex: big.alpha || img.alphaTex, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img;
+  await impulseReady(srcImg, p); await layersReady(p);
+  const sharpL = await sharpLayersAt(img, p, s), lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d');
+  if (!x) throw new Error('canvas');
+  syncMasks(img, p);
+  // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
+  const db = (p.deband || 0) / 100, T = state.EXPORT_TILE, M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0), pipe = E.pipe();
+  const one = w <= T + 2 * M && h <= T + 2 * M;
+  const nx = one ? 1 : Math.ceil(w / T), ny = one ? 1 : Math.ceil(h / T); let done = 0;
+  try {
+    for (let ty = 0; ty < ny; ty++) for (let tx = 0; tx < nx; tx++) {
+      const x0 = one ? 0 : tx * T, y0 = one ? 0 : ty * T, tw = one ? w : Math.min(T, w - x0), th = one ? h : Math.min(T, h - y0);
+      const rx = Math.max(0, x0 - M), ry = Math.max(0, y0 - M), rw = Math.min(w, x0 + tw + M) - rx, rh = Math.min(h, y0 + th + M) - ry;
+      renderWith(pipe, srcImg, p, rw, rh, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0, tile: [rx / w, ry / h, rw / w, rh / h], longPx: long, layerTex: lt });
+      if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
+      const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
+      x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
+      done++; if (onProgress) onProgress(done / (nx * ny));
+      if (nx * ny > 1) await new Promise(r => setTimeout(r, 0));   // keep the page responsive between tiles
+    }
+  } finally { E.freePipe(pipe); for (const t of new Set(sharpL.values())) E.freeTex(t.tex); if (big) { freeDeblock(srcImg); freeStripes(srcImg); freeImpulse(srcImg); freeTone(srcImg); E.freeTex(big.tex); if (big.alpha) E.freeTex(big.alpha.tex); } state.lastPipeKey = ''; state.lutKey = ''; }
+  return cv;
+}
+
+// one small tile, synchronously (the first-screen hero prints)
+export function renderTiledSync(img, p, w, h) {
+  if (!GL || Math.max(w, h) > state.EXPORT_TILE) return null;
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'); if (!x) return null;
+  const [ow] = outSize(img, p.geo), pipe = E.pipe(); syncMasks(img, p);
+  try { renderWith(pipe, img, p, w, h, 0, { scale: w / ow, sel: -1, outSharp: 0.4, seed: 0, longPx: Math.max(w, h) }); const px = E.readFinal(pipe); for (let i = 3; i < px.length; i += 4) px[i] = 255; x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0); }
+  finally { E.freePipe(pipe); state.lastPipeKey = ''; state.lutKey = ''; }
+  return cv;
+}
+// ---- EXIF: a fresh little-endian APP1 with the camera fields we read, orientation reset, and your credit ----
+export function exifSegment(x, o) {
+  x = x || {}; o = o || {};
+  const asc = s => { const b = [...new TextEncoder().encode(String(s).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 120))]; b.push(0); return b; };   // UTF-8, as most writers do, so © survives
+  const rat = (v, den) => { den = den || 10000; return [Math.round(v * den), den]; };
+  const ifd0 = [], exif = [];
+  const add = (list, tag, type, val) => list.push({ tag, type, val });
+  if (x.make) add(ifd0, 0x010F, 2, asc(x.make)); if (x.model) add(ifd0, 0x0110, 2, asc(x.model));
+  add(ifd0, 0x0112, 3, [1]);
+  add(ifd0, 0x0131, 2, asc(APP_NAME));
+  if (o.artist) add(ifd0, 0x013B, 2, asc(o.artist));
+  if (o.copyright) add(ifd0, 0x8298, 2, asc(o.copyright));
+  if (x.exposureTime) add(exif, 0x829A, 5, [rat(x.exposureTime, x.exposureTime < 1 ? 1000000 : 100)]);
+  if (x.fNumber) add(exif, 0x829D, 5, [rat(x.fNumber, 100)]);
+  if (x.iso) add(exif, 0x8827, 3, [Math.min(65535, Math.round(x.iso))]);
+  if (x.taken) add(exif, 0x9003, 2, asc(x.taken));
+  if (x.bias) add(exif, 0x9204, 10, [rat(x.bias, 100)]);
+  if (x.focalLength) add(exif, 0x920A, 5, [rat(x.focalLength, 100)]);
+  if (o.w) add(exif, 0xA002, 4, [o.w]); if (o.h) add(exif, 0xA003, 4, [o.h]);
+  if (x.focal35) add(exif, 0xA405, 3, [Math.round(x.focal35)]);
+  if (x.lens) add(exif, 0xA434, 2, asc(x.lens));
+  add(ifd0, 0x8769, 4, [0]);   // pointer, patched below
+  ifd0.sort((a, b) => a.tag - b.tag); exif.sort((a, b) => a.tag - b.tag);
+  const size = e => e.type === 2 ? e.val.length : e.type === 3 ? 2 * e.val.length : e.type === 4 ? 4 * e.val.length : 8 * e.val.length;
+  const ifdLen = l => 2 + l.length * 12 + 4 + l.reduce((a, e) => a + (size(e) > 4 ? size(e) + (size(e) & 1) : 0), 0);
+  const off0 = 8, offE = off0 + ifdLen(ifd0), total = offE + ifdLen(exif);
+  const buf = new ArrayBuffer(total), v = new DataView(buf), u8 = new Uint8Array(buf);
+  v.setUint16(0, 0x4949); v.setUint16(2, 42, true); v.setUint32(4, off0, true);
+  ifd0.find(e => e.tag === 0x8769).val = [offE];
+  const write = (list, at) => {
+    v.setUint16(at, list.length, true); let data = at + 2 + list.length * 12 + 4;
+    list.forEach((e, i) => { const p = at + 2 + i * 12, n = e.type === 2 ? e.val.length : e.val.length, sz = size(e);
+      v.setUint16(p, e.tag, true); v.setUint16(p + 2, e.type, true); v.setUint32(p + 4, n, true);
+      const put = (q) => { if (e.type === 2) e.val.forEach((c, k) => { u8[q + k] = c; }); else if (e.type === 3) e.val.forEach((c, k) => v.setUint16(q + k * 2, c, true)); else if (e.type === 4) e.val.forEach((c, k) => v.setUint32(q + k * 4, c, true)); else e.val.forEach((r, k) => { if (e.type === 10) { v.setInt32(q + k * 8, r[0], true); v.setInt32(q + k * 8 + 4, r[1], true); } else { v.setUint32(q + k * 8, Math.max(0, r[0]), true); v.setUint32(q + k * 8 + 4, r[1], true); } }); };
+      if (sz <= 4) put(p + 8); else { v.setUint32(p + 8, data, true); put(data); data += sz + (sz & 1); } });
+    v.setUint32(at + 2 + list.length * 12, 0, true);
+  };
+  write(ifd0, off0); write(exif, offE);
+  const seg = new Uint8Array(4 + 6 + total); seg[0] = 0xFF; seg[1] = 0xE1; const L = 2 + 6 + total; seg[2] = L >> 8; seg[3] = L & 255;
+  seg.set([0x45, 0x78, 0x69, 0x66, 0, 0], 4); seg.set(u8, 10); return seg;
+}
+// metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus tEXt for the copyright and author) and WebP
+// (an EXIF chunk in a VP8X container). o: {camera, artist, copyright, w, h}; without camera, only the copyright, author
+// and software are written, never the camera, lens, exposure or date.
+export async function withExif(blob, img, o) {
+  if (!blob) return blob; o = o || {};
+  const a = new Uint8Array(await blob.arrayBuffer()), seg = exifSegment(o.camera === false ? null : img.exif, o), tiff = seg.subarray(10);
+  try {
+    if (blob.type === 'image/jpeg' && a[0] === 0xFF && a[1] === 0xD8) {   // after the JFIF APP0 where there is one: Firefox's createImageBitmap refuses an APP1 before it
+      const at = a[2] === 0xFF && a[3] === 0xE0 ? 4 + (a[4] << 8 | a[5]) : 2; return new Blob([a.subarray(0, at), seg, a.subarray(at)], { type: 'image/jpeg' }); }
+    if (blob.type === 'image/png' && a[1] === 0x50 && a[12] === 0x49 && a[15] === 0x52) {   // after IHDR, which is always first
+      const latin = s => Uint8Array.from(String(s).slice(0, 200), c => { const n = c.charCodeAt(0); return n >= 32 && n < 256 && n !== 127 ? n : 63; });
+      const chunk = (type, data) => { const out = new Uint8Array(12 + data.length), v = new DataView(out.buffer); v.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i); out.set(data, 8); v.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length))); return out; };
+      const text = (k, val) => { const kk = latin(k), vv = latin(val), d = new Uint8Array(kk.length + 1 + vv.length); d.set(kk); d.set(vv, kk.length + 1); return chunk('tEXt', d); };
+      const parts = [a.subarray(0, 33), chunk('eXIf', tiff)]; if (o.copyright) parts.push(text('Copyright', o.copyright)); if (o.artist) parts.push(text('Author', o.artist)); parts.push(text('Software', APP_NAME));
+      return new Blob([...parts, a.subarray(33)], { type: 'image/png' });
+    }
+    if (blob.type === 'image/webp' && String.fromCharCode(...a.subarray(8, 12)) === 'WEBP') {
+      const v = new DataView(a.buffer), id = String.fromCharCode(...a.subarray(12, 16)), body = a.subarray(12), pad = tiff.length & 1;
+      const ex = new Uint8Array(8 + tiff.length + pad); ex.set([0x45, 0x58, 0x49, 0x46]); new DataView(ex.buffer).setUint32(4, tiff.length, true); ex.set(tiff, 8);
+      let head;
+      if (id === 'VP8X') { head = new Uint8Array(0); a[20] |= 0x08; }   // a container already: flag the EXIF chunk
+      else {   // a simple file: wrap it in VP8X, with the canvas size from the bitstream
+        let w, h, alpha = 0; const d = 20;
+        if (id === 'VP8 ') { w = v.getUint16(d + 6, true) & 0x3FFF; h = v.getUint16(d + 8, true) & 0x3FFF; }
+        else if (id === 'VP8L') { const bits = v.getUint32(d + 1, true); w = (bits & 0x3FFF) + 1; h = ((bits >>> 14) & 0x3FFF) + 1; alpha = (bits >>> 28) & 1; }
+        else return blob;
+        head = new Uint8Array(18); const hv = new DataView(head.buffer); head.set([0x56, 0x50, 0x38, 0x58]); hv.setUint32(4, 10, true); head[8] = 0x08 | (alpha ? 0x10 : 0);
+        head[12] = (w - 1) & 255; head[13] = (w - 1) >> 8 & 255; head[14] = (w - 1) >> 16; head[15] = (h - 1) & 255; head[16] = (h - 1) >> 8 & 255; head[17] = (h - 1) >> 16;
+      }
+      const size = 4 + head.length + body.length + ex.length, riff = new Uint8Array(12); riff.set(a.subarray(0, 12)); new DataView(riff.buffer).setUint32(4, size, true);
+      return new Blob([riff, head, body, ex], { type: 'image/webp' });
+    }
+  } catch (e) { console.warn('export metadata', e); }
+  return blob;
+}
+
+// ---- sizing ------------------------------------------------------------------------------------------
+// EXP.size: {mode: 'full' | 'long' | 'mp' | 'bytes', long, mp, mb}
+export function exportDims(img, p, o) {
+  const [fw, fh] = fullOutSize(img, p), full = Math.max(fw, fh); let long = full;
+  const sz = o.size || { mode: o.long ? 'long' : 'full', long: o.long };
+  if (sz.mode === 'long' && sz.long) long = Math.min(full, sz.long);
+  if (sz.mode === 'mp' && sz.mp) long = Math.min(full, Math.round(Math.sqrt(sz.mp * 1e6 * Math.max(fw, fh) / Math.min(fw, fh))));
+  long = Math.min(long, GL ? 16384 : 4096); const s = long / full;
+  return [Math.max(8, Math.round(fw * s)), Math.max(8, Math.round(fh * s))];
+}
+// the size of the file that comes out, frame and destination included
+export function exportOutDims(img, p, o) {
+  if (o.target === 'post') return [1080, 1350]; if (o.target === 'story') return [1080, 1920];
+  const [w, h] = exportDims(img, p, o); if (o.layout === 'pair') return [w * 2 + Math.max(2, Math.round(w * 0.012)), h];
+  if (o.frame === false || o.layout === 'split') return [w, h];
+  const L = frameLayout(w, h, p.frame); return L ? [Math.round(L.W), Math.round(L.H)] : [w, h];
+}
+export async function encodeTo(cv, fmt, q, maxBytes) {
+  const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+  if (!maxBytes || fmt === 'png') return canvasBlob(cv, type, fmt === 'png' ? undefined : (q || 90) / 100);
+  let lo = 0.35, hi = Math.min(0.98, (q || 92) / 100), best = null;   // a few rounds of bisection on quality
+  let b = await canvasBlob(cv, type, hi); if (b && b.size <= maxBytes) return b;
+  for (let i = 0; i < 6; i++) { const m = (lo + hi) / 2; b = await canvasBlob(cv, type, m); if (!b) break; if (b.size <= maxBytes) { best = b; lo = m; } else hi = m; }
+  if (best) return best;
+  const c2 = document.createElement('canvas'), k = Math.sqrt(maxBytes / Math.max(1, (b && b.size) || maxBytes * 2)) * 0.95; c2.width = Math.max(64, Math.round(cv.width * k)); c2.height = Math.max(64, Math.round(cv.height * k));
+  const x = c2.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(cv, 0, 0, c2.width, c2.height); return canvasBlob(c2, type, 0.8);
+}
+export function coverInto(src, W, H, fill) {
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'); x.imageSmoothingQuality = 'high';
+  if (fill === 'blur') { const s = Math.max(W / src.width, H / src.height) * 1.15; x.filter = 'blur(' + Math.round(W * 0.04) + 'px) brightness(.72) saturate(1.1)'; x.drawImage(src, (W - src.width * s) / 2, (H - src.height * s) / 2, src.width * s, src.height * s); x.filter = 'none';
+    const k = Math.min(W * 0.9 / src.width, H * 0.8 / src.height), w = src.width * k, h = src.height * k; x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = W * 0.03; x.shadowOffsetY = W * 0.01; x.drawImage(src, (W - w) / 2, (H - h) / 2, w, h); return cv; }
+  if (fill && fill[0] === '#') { x.fillStyle = fill; x.fillRect(0, 0, W, H); const k = Math.min(W * 0.92 / src.width, H * 0.92 / src.height), w = src.width * k, h = src.height * k; x.drawImage(src, (W - w) / 2, (H - h) / 2, w, h); return cv; }
+  const s = Math.max(W / src.width, H / src.height); x.drawImage(src, (W - src.width * s) / 2, (H - src.height * s) * 0.42, src.width * s, src.height * s); return cv;
+}
+// o: {size | long, fmt, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
+export async function renderExport(o) {
+  o = o || {}; const img = S.cur, pair = o.layout === 'pair' || o.layout === 'split';
+  let [w, h] = exportDims(img, state.P, o);
+  if (o.target) { // just enough pixels to fill the destination
+    const W = 1080, H = o.target === 'post' ? 1350 : 1920, [fw, fh] = fullOutSize(img, state.P), s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
+    w = Math.max(8, Math.round(fw * s)); h = Math.max(8, Math.round(fh * s)); }
+  if (pair) { const lim = Math.min(E.maxTex || 4096, 4096) / Math.max(w, h); if (lim < 1) { w = Math.round(w * lim); h = Math.round(h * lim); } }
+  let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
+  if (o.target === 'post' || o.target === 'story') {
+    const W = 1080, H = o.target === 'post' ? 1350 : 1920;
+    if (state.P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, state.P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, state.P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
+    else { if (o.frame !== false && (state.P.frame.date || state.P.text.length)) cv = await composeFrame(cv, state.P, img); cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null)); }
+  } else if (o.frame !== false && !pair) cv = await composeFrame(cv, state.P, img);
+  if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
+  else if (o.mark === true) cornerMark(cv.getContext('2d'), cv.width, cv.height);
+  let fmt = o.fmt || 'jpg', blob = await encodeTo(cv, fmt, o.q, o.maxBytes);
+  const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+  if (!blob || (blob.type && blob.type !== type)) { blob = await canvasBlob(cv, 'image/png'); fmt = 'png'; }
+  blob = await withExif(blob, img, { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
+  return { blob, w: cv.width, h: cv.height, fmt, canvas: o.keepCanvas ? cv : null };
+}
+// file names from a template: {name} {date} {n} {w} {h} {look}
+state.expSeq = store.get('expSeq', 0);
+export function exportName(tpl, r, img, extra) {
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const t = (tpl || '{name}-' + APP_SLUG).replace(/\{(\w+)\}/g, (m, k) => k === 'name' ? fileBase() : k === 'date' ? d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) : k === 'n' ? String(state.expSeq).padStart(3, '0') : k === 'w' ? r.w : k === 'h' ? r.h : k === 'look' ? (state.P.look === 'none' ? 'original' : state.P.look) : m);
+  return (t.replace(/[^\w\- .]+/g, '').trim().replace(/\s+/g, '-') || 'photo') + (extra || '') + '.' + r.fmt;
+}
