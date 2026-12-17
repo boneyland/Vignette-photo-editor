@@ -1,9 +1,11 @@
 name: Gemini PR Review
 
-# Reviews when the PR opens or reopens, not on every push (each run posts a new comment). To review again, close and reopen the PR.
+# Reviews when the PR opens, reopens or gets a new push. Each run updates its one comment (found by a hidden marker)
+# instead of posting another. A PR that only changes Markdown is skipped; this check is not required, so a skip blocks nothing.
 on:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
+    paths-ignore: ['**.md', '.claude/**', 'samples/**.md']
 
 concurrency:
   group: gemini-review-${{ github.event.pull_request.number }}
@@ -69,11 +71,26 @@ jobs:
             3. Suggested improvements
             Do NOT approve or reject the PR, and do NOT output any secrets.
 
-      - name: Post review comment on PR
+      - name: Post or update review comment on PR
         if: steps.gemini.outputs.summary != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_BODY: ${{ steps.gemini.outputs.summary }}
         run: |
-          gh pr comment "$PR_NUMBER" --body "$REVIEW_BODY"
+          MARKER="<!-- gemini-pr-review -->"
+          BODY=$(printf '%s\n\n%s\n\n<sub>Review of commit %s. Updated on each push.</sub>' "$MARKER" "$REVIEW_BODY" "${COMMIT_SHA:0:7}")
+
+          COMMENT_ID=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/comments" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- gemini-pr-review -->"))) | .id' \
+            | head -n 1 || true)
+
+          if [[ -n "$COMMENT_ID" ]]; then
+            jq -n --arg body "$BODY" '{body: $body}' \
+              | gh api --method PATCH "repos/$REPO/issues/comments/$COMMENT_ID" --input - >/dev/null
+          else
+            jq -n --arg body "$BODY" '{body: $body}' \
+              | gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" --input - >/dev/null
+          fi
