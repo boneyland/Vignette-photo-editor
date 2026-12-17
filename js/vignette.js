@@ -17,6 +17,7 @@ import { paintDemo2D, cpuRender, render2D, view2D, small2D } from './app/fallbac
 import { slider, pslider, seg, ibtn, section, resetKeys, syncModDots, SEC, lumHist } from './ui/components.js';
 import { frameLayout, rrect, MONO_STACK, frameOnScreen, drawFrameOverlay, composeFrame, loadFonts, buildFramePane, addText, TPL, applyTemplate, refreshTemplateTiles, buildFrameSection, bindFrames } from './ui/frames.js';
 import { selMask, setTool, buildToolbar2, addMask, buildMasks, maxCrop, refitCrop, buildGeo, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorAt, setZoom, zoomFit, zoom100, brushRadiusSrc, stamp, gizmoHit, radialHandles, cropHit, dragCrop, bindMasks } from './ui/masks.js';
+import { addLayer, addVectorLayer, applyLayerPreset, buildLayers, drawLayerBox, layerDown, layerMove, layerMaskHead, moveLayer, removeLayer, setLayerMask, bindLayersPanel } from './ui/layers-panel.js';
 import { commit, afterChange, dropReward, setP, goHist, undo, redo, persist, fmtVal, bindHistory } from './app/history.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
@@ -1854,6 +1855,8 @@ function hideInvite(soft) { const v = $('#invite'); if (v.hidden) return; if (so
 // ============================================================================
 const LAYER_MAX = Math.min(SRC_MAX, 3072);   // a layer's working size (long edge); kept smaller than a photo to spare GPU memory
 const layerTexes = new Map();   // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
+function rtabIs(id) { return rtab === id; }
+bindLayersPanel({ toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex, refineRaster });
 // vector layers (text, shapes): drawn at the resolution they cover in the working copy (twice it, so zooming in past
 // 100% stays sharp), and drawn again at an export's size by sharpLayersAt
 const vecTexes = new Map();   // vecKey + size -> { src: {tex, w, h}, t }
@@ -1918,220 +1921,6 @@ async function sharpLayersAt(img, p, s) {
   return out;
 }
 async function layersReady(p) { await Promise.all((p.layers || []).filter(l => l.on).map(l => { if (VL.isVec(l)) return VL.fontsReady(l); layerTex(l); const e = layerTexes.get(l.src); return e && e.loading; })); }
-const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
-const layerName = n => String(n || 'Layer').replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Layer';
-// a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
-async function addLayer(file, o) {
-  o = o || {};
-  if (!GL) { toast('Layers need WebGL2, which this browser does not have'); return null; }
-  if (!S.cur) return null;
-  if (state.P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
-  if (state.P.layers.filter(l => !VL.isVec(l)).length >= VL.MAX_IMAGE) { toast('A photo can carry ' + VL.MAX_IMAGE + ' image layers'); return null; }
-  const name = layerName(o.name || file.name);
-  busy(true, 'Adding ' + name, 0.4);
-  let src;
-  try { src = await layerSource(file); } catch (e) { console.warn(e); busy(false); toast('Could not read ' + (file.name || 'that picture')); return null; }
-  const key = 'layer:' + uid(); await dbPut('blobs', file, key); layerTexes.set(key, { src, t: performance.now() }); busy(false);
-  const L = VL.make({ id: Math.max(0, ...state.P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
-  state.P.layers.push(L); S.layerSel = L.id;
-  if (o.preset) applyLayerPreset(L, o.preset);
-  if (o.blend && VL.BLENDS.some(b => b[0] === o.blend)) L.blend = o.blend;
-  if (o.opacity != null && Number.isFinite(+o.opacity)) L.opacity = clamp(+o.opacity, 0, 100);
-  if (o.mask) setLayerMask(L, o.mask);
-  trimLayerTex(); syncAll(); invalidate(0); commit('Add layer: ' + L.name + (o.preset ? ' (' + (VL.PRESETS.find(p => p.id === o.preset) || {}).name + ')' : ''));
-  if (rtab !== 'layers' && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
-  return L;
-}
-// a text or shape layer on top; o: the layer's own fields (kind, text, shape, colours, x, y, scale, ...) and blend,
-// opacity; validated like a stored layer. Returns the layer, or null.
-function addVectorLayer(o, label) {
-  if (!GL) { toast('Layers need WebGL2, which this browser does not have'); return null; }
-  if (!S.cur) return null;
-  if (state.P.layers.length >= VL.MAX) { toast('A photo can carry ' + VL.MAX + ' layers'); return null; }
-  const id = Math.max(0, ...state.P.layers.map(l => l.id)) + 1, A = layerAspect();
-  const name = o.name || (o.kind === 'text' ? String(o.text || 'Text').split('\n')[0].slice(0, 40) || 'Text' : (VL.SHAPES.find(x => x[0] === o.shape) || [0, 'Shape'])[1]);
-  const L = VL.sanitize([Object.assign({ x: 0.5, y: 0.5 }, o, { id, name })])[0]; if (!L) return null;
-  if (o.kind === 'shape' && o.w == null && o.h == null && L.shape !== 'line') { L.w = Math.min(A, 1) * 0.4; L.h = L.shape === 'ellipse' ? L.w : Math.min(A, 1) * 0.28; }
-  if (o.kind === 'shape' && o.w == null && L.shape === 'line') L.w = A * 0.5;
-  state.P.layers.push(L); S.layerSel = L.id;
-  syncAll(); invalidate(0); commit(label || 'Add ' + (L.kind === 'text' ? 'text' : 'shape') + ' layer: ' + L.name);
-  if (rtab !== 'layers' && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
-  return L;
-}
-function layerMaskHead(L) { return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op)); }
-function layerMaskEnd(h) { let e = h + 1; while (e < state.P.masks.length && state.P.masks[e].op) e++; return e; }
-function dropLayerMask(L) { const h = layerMaskHead(L); if (h < 0) return; state.P.masks.splice(h, layerMaskEnd(h) - h); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); }
-const LAYER_MASKS = [['none', 'No mask'], ['subject', 'Subject'], ['sky', 'Sky'], ['brush', 'Brush'], ['linear', 'Linear gradient'], ['radial', 'Radial gradient'], ['lum', 'Luminance range'], ['color', 'Colour range']];
-// give a layer a new mask of one of the mask types (its old one goes); returns the mask, true for none, or null
-function setLayerMask(L, type) {
-  type = ({ luminance: 'lum', colour: 'color' })[type] || type;
-  if (type === 'none') { dropLayerMask(L); return true; }
-  if (!MASK_TYPES[type]) return null;
-  const h = layerMaskHead(L), room = MAXM - state.P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
-  if (room < 1) { toast('A photo can carry ' + MAXM + ' masks. Delete one to give this layer a mask.'); return null; }
-  let m;
-  if (type === 'sky' || type === 'subject') {
-    const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
-    if (r.cover < 0.01) { toast(type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo'); return null; }
-    let ras = r.raster; try { ras = refineRaster(S.cur, r.raster, { wide: 0.01 }); } catch (e) { console.warn('refine', e); }   // edges snapped to the picture, as the Masks panel does
-    m = newMask(type, { raster: ras, base: ras });
-  } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
-  else m = newMask(type);
-  if (type === 'radial') m.c = [clamp(L.x, 0.05, 0.95), clamp(L.y, 0.05, 0.95)];
-  dropLayerMask(L);
-  m.layer = L.id; m.name = ('Layer mask: ' + L.name).slice(0, 40);
-  state.P.masks.push(m); S.sel = state.P.masks.length - 1;
-  return m;
-}
-function applyLayerPreset(L, id) {
-  const pr = VL.PRESETS.find(p => p.id === id); if (!pr) return false;
-  L.blend = pr.blend; L.opacity = pr.opacity; L.exposure = pr.exposure || 0; L.contrast = pr.contrast || 0; L.saturation = pr.saturation || 0; L.on = true;
-  if (pr.mask) setLayerMask(L, pr.mask);
-  return true;
-}
-function moveLayer(L, to) { const i = state.P.layers.indexOf(L), j = clamp(to, 0, state.P.layers.length - 1); if (i < 0 || i === j) return false; state.P.layers.splice(i, 1); state.P.layers.splice(j, 0, L); return true; }
-function removeLayer(L) { const i = state.P.layers.indexOf(L); if (i < 0) return; dropLayerMask(L); state.P.layers.splice(i, 1); if (S.layerSel === L.id) S.layerSel = null; }
-const layerAspect = () => S.cur.w / S.cur.h;
-function buildLayers() {
-  const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
-  const ch = (id, label, ic, fn) => { const c = el('button', 'chip'); c.type = 'button'; c.id = id; if (ic) c.appendChild(icon(ic)); c.appendChild(el('span', null, label)); c.onclick = fn; return c; };
-  const top = el('div', 'row'); top.style.cssText = 'flex-wrap:wrap;gap:6px';
-  top.append(ch('layer-add', 'Add image…', 'plus', () => pickFile(f => addLayer(f))),
-    ch('layer-add-text', 'Text', 'text', () => { const L = addVectorLayer({ kind: 'text', text: S.cur && S.cur.kind === 'demo' ? S.cur.name : 'Your words', scale: 0.08 }); if (L) setTimeout(() => { const t = $('#layer-text'); if (t && !coarse) { t.focus(); t.select(); } }, 60); }),
-    ch('layer-add-shape', 'Shape', 'shape', () => addVectorLayer({ kind: 'shape', shape: 'rect' })),
-    ch('layer-double', 'Double exposure…', 'layers', () => { const L = selLayer(); if (L && !VL.isVec(L)) { if (applyLayerPreset(L, 'double')) { syncAll(); invalidate(0); commit('Layer preset: Double exposure'); } } else pickFile(f => addLayer(f, { preset: 'double' })); }));
-  b.appendChild(top);
-  const list = el('div', 'list'); list.id = 'layer-list'; list.style.marginTop = '10px'; b.appendChild(list);
-  const ed = el('div'); ed.id = 'layer-edit'; b.appendChild(ed);
-  b.appendChild(el('p', 'note', 'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. Develop settings, looks and masks apply to the whole picture; Before shows the photo alone.'));
-  const set = (k, inv) => v => { const L = selLayer(); if (!L) return; L[k] = v; invalidate(inv == null ? 0 : inv); };
-  // ---- text and shape layers: their drawing, editable at any time ----
-  const vk = () => { const L = selLayer(); return L && VL.isVec(L) ? L : null; };
-  // change a vector layer's drawing through the same validation as a stored layer
-  const vset = (f, label) => { const L = vk(); if (!L) return; const o = Object.assign({ kind: L.kind }, L); f(o); Object.assign(L, VL.vecProps(o, L)); if (L.kind === 'text') L.name = String(L.text).split('\n')[0].slice(0, 40) || 'Text'; invalidate(0); if (label) { syncAll(); commit(label); } };
-  const ved = el('div'); ved.id = 'layer-vec'; ed.appendChild(ved);
-  const vrow = (label, c, host) => { const r = el('div', 'frow sm'); r.append(el('span', null, label), c); (host || ved).appendChild(r); return r; };
-  const colIn = (id, aria, get, set1, label) => { const c = el('input'); c.type = 'color'; c.id = id; c.className = 'tcol'; c.setAttribute('aria-label', aria); c.oninput = () => set1(c.value); c.onchange = () => { set1(c.value); syncAll(); commit(label); }; syncers.push(() => { const v = get(); if (v && document.activeElement !== c) c.value = v; }); return c; };
-  const tsec = el('div'); ved.appendChild(tsec); tsec.appendChild(sub('Text'));
-  const tx = el('textarea', 'tin'); tx.id = 'layer-text'; tx.rows = 2; tx.maxLength = 500; tx.setAttribute('aria-label', 'Layer text'); tx.style.cssText = 'width:100%;resize:vertical;font:inherit;min-height:44px;box-sizing:border-box';
-  tx.addEventListener('input', () => vset(o => { o.text = tx.value; })); tx.addEventListener('change', () => { syncAll(); commit('Text edited'); }); tx.addEventListener('keydown', e => e.stopPropagation());
-  tsec.appendChild(tx);
-  const fsel = el('select', 'lsel-s'); fsel.id = 'layer-font'; fsel.setAttribute('aria-label', 'Typeface'); VL.FONTS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; fsel.appendChild(o); });
-  fsel.onchange = () => vset(o => { o.font = fsel.value; }, 'Typeface ' + fsel.selectedOptions[0].textContent);
-  vrow('Typeface', fsel, tsec);
-  vrow('Colour', colIn('layer-color', 'Text colour', () => vk() && vk().kind === 'text' ? vk().color : null, v => vset(o => { o.color = v; }), 'Text colour'), tsec);
-  vrow('Align', seg([['left', 'Left'], ['center', 'Centre'], ['right', 'Right']], () => vk() ? vk().align : 'center', v => vset(o => { o.align = v; }, 'Text align ' + v)), tsec);
-  const vsl = (id, label, min, max, def, step, dec, get, put, host) => { const r = slider({ id, label, name: label, min, max, def, step, dec, get: () => { const L = vk(); return L ? get(L) : def; }, set: v => vset(o => put(o, v)) }); (host || ved).appendChild(r); return r; };
-  vsl('layer-size', 'Type size', 0.5, 100, 8, 0.1, 1, L => +(L.scale * 100).toFixed(1), (o, v) => { const L = vk(); if (L) L.scale = v / 100; }, tsec);
-  vsl('layer-ls', 'Letter spacing', -10, 100, 0, 1, 0, L => Math.round(L.ls * 100), (o, v) => { o.ls = v / 100; }, tsec);
-  vsl('layer-lh', 'Line height', 70, 300, 120, 1, 0, L => Math.round(L.lh * 100), (o, v) => { o.lh = v / 100; }, tsec);
-  vrow('Outline', colIn('layer-outline', 'Outline colour', () => vk() && vk().kind === 'text' ? vk().outline || '#000000' : null, v => vset(o => { o.outline = v; if (!o.outlineW) o.outlineW = 6; }), 'Text outline colour'), tsec);
-  vsl('layer-outline-w', 'Outline width', 0, 30, 0, 0.5, 1, L => L.outline ? L.outlineW : 0, (o, v) => { o.outlineW = v; if (v > 0 && !o.outline) o.outline = '#000000'; if (!v) o.outline = ''; }, tsec);
-  const ssec = el('div'); ved.appendChild(ssec); ssec.appendChild(sub('Shape'));
-  vrow('Shape', seg(VL.SHAPES, () => vk() ? vk().shape : 'rect', v => vset(o => { const L = vk(); if (v === 'line' && L.shape !== 'line') { o.w = Math.max(L.w, L.h); if (!o.stroke) o.stroke = o.fill || '#ffffff'; if (o.strokeW < 0.3) o.strokeW = 0.6; } else if (v !== 'line' && L.shape === 'line') { o.h = o.w * 0.6; } o.shape = v; }, 'Shape: ' + v)), ssec);
-  const onOff = (id, aria, k, def, label) => { const c = el('input'); c.type = 'checkbox'; c.id = id; c.setAttribute('aria-label', aria); c.onchange = () => vset(o => { o[k] = c.checked ? (vk()['_' + k] || def) : ''; if (!c.checked) vk()['_' + k] = vk()[k]; }, label + (c.checked ? ' on' : ' off')); syncers.push(() => { const L = vk(); c.checked = !!(L && L[k]); }); return c; };
-  const fillRow = el('span', 'row'); fillRow.style.gap = '6px'; fillRow.append(onOff('layer-fill-on', 'Fill', 'fill', '#ffffff', 'Fill'), colIn('layer-fill', 'Fill colour', () => vk() && vk().kind === 'shape' ? vk().fill || vk()._fill || '#ffffff' : null, v => vset(o => { o.fill = v; }), 'Fill colour'));
-  const fillR = vrow('Fill', fillRow, ssec);
-  const strRow = el('span', 'row'); strRow.style.gap = '6px'; strRow.append(onOff('layer-stroke-on', 'Stroke', 'stroke', '#000000', 'Stroke'), colIn('layer-stroke', 'Stroke colour', () => vk() && vk().kind === 'shape' ? vk().stroke || vk()._stroke || '#000000' : null, v => vset(o => { o.stroke = v; }), 'Stroke colour'));
-  vrow('Stroke', strRow, ssec);
-  vsl('layer-stroke-w', 'Stroke width', 0, 20, 1, 0.1, 1, L => L.strokeW, (o, v) => { o.strokeW = v; }, ssec);
-  const rad = vsl('layer-radius', 'Corner radius', 0, 50, 0, 1, 0, L => L.radius, (o, v) => { o.radius = v; }, ssec);
-  const sw = vsl('layer-w', 'Width', 0.5, 400, 40, 0.5, 1, L => +(L.w * 100).toFixed(1), (o, v) => { o.w = v / 100; }, ssec);
-  const sh = vsl('layer-h', 'Height', 0.5, 400, 30, 0.5, 1, L => +(L.h * 100).toFixed(1), (o, v) => { o.h = v / 100; }, ssec);
-  syncers.push(() => { const L = vk(); ved.hidden = !L; if (!L) return; tsec.hidden = L.kind !== 'text'; ssec.hidden = L.kind !== 'shape';
-    if (L.kind === 'text') { if (document.activeElement !== tx) tx.value = L.text; fsel.value = L.font; }
-    else { const line = L.shape === 'line'; fillR.hidden = line; rad.hidden = L.shape !== 'rect'; sh.hidden = line; sw.querySelector('label').textContent = line ? 'Length' : 'Width'; } });
-  const lsl = (k, label, min, max, def, step, dec) => slider({ id: 'layer-' + k, label, name: 'Layer ' + label.toLowerCase(), min, max, def, step, dec, get: () => selLayer() ? selLayer()[k] : def, set: set(k) });
-  const row = (label, c) => { const r = el('div', 'frow sm'); r.append(el('span', null, label), c); ed.appendChild(r); return r; };
-  const bl = el('select', 'lsel-s'); bl.id = 'layer-blend'; bl.setAttribute('aria-label', 'Blend mode'); VL.BLENDS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; bl.appendChild(o); });
-  bl.onchange = () => { const L = selLayer(); if (!L) return; L.blend = bl.value; invalidate(0); commit('Layer blend: ' + bl.selectedOptions[0].textContent); };
-  row('Blend', bl);
-  ed.appendChild(lsl('opacity', 'Opacity', 0, 100, 100));
-  const plSub = sub('Placement'); ed.appendChild(plSub);
-  const scl = slider({ id: 'layer-scale', label: 'Scale', name: 'Layer scale', min: 5, max: 400, def: 100, get: () => selLayer() ? Math.round(selLayer().scale * 100) : 100, set: v => { const L = selLayer(); if (L) { const r = VL.scaleRange(L); L.scale = clamp(v / 100, r[0], r[1]); invalidate(0); } } }); ed.appendChild(scl);
-  ed.appendChild(lsl('rot', 'Rotation', -180, 180, 0, 0.5, 1));
-  const pr = el('div', 'row'); pr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
-  const place = (label, f) => { const L = selLayer(); if (!L) return; f(L); syncAll(); invalidate(0); commit('Layer: ' + label); };
-  const cFill = ch('layer-fill', 'Fill', 'fit', () => place('fill', L => { L.scale = 1; L.x = 0.5; L.y = 0.5; L.rot = 0; }));
-  pr.append(cFill,
-    ch('layer-fit', 'Fit inside', 'one', () => place('fit inside', L => { L.scale = VL.fitScale(L, layerAspect()); L.x = 0.5; L.y = 0.5; L.rot = 0; })),
-    ch('layer-flip', 'Flip', 'fliph', () => place('flip', L => { L.flipH = !L.flipH; })));
-  ed.appendChild(pr);
-  const tone = el('div'); tone.appendChild(sub('Tone of the layer'));
-  tone.appendChild(lsl('exposure', 'Exposure', -3, 3, 0, 0.01, 2)); tone.appendChild(lsl('contrast', 'Contrast', -100, 100, 0)); tone.appendChild(lsl('saturation', 'Saturation', -100, 100, 0)); ed.appendChild(tone);
-  ed.appendChild(sub('Mask'));
-  const mk = el('select', 'lsel-s'); mk.id = 'layer-mask'; mk.setAttribute('aria-label', 'Layer mask'); LAYER_MASKS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; mk.appendChild(o); });
-  mk.onchange = () => { const L = selLayer(); if (!L) return; const m = setLayerMask(L, mk.value); if (!m) { syncAll(); return; } S.overlay = mk.value !== 'none'; syncAll(); invalidate(0); commit(mk.value === 'none' ? 'Layer mask removed' : 'Layer mask: ' + mk.selectedOptions[0].textContent);
-    if (mk.value === 'brush') { setTool('brush'); hint('Paint where the layer should show. Alt erases.', 4200); } };
-  row('Shape', mk);
-  const mr = el('div', 'row'); mr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
-  const lmask = () => { const L = selLayer(), h = L ? layerMaskHead(L) : -1; return h >= 0 ? state.P.masks[h] : null; };
-  const cInv = ch('layer-mask-invert', 'Invert', 'invert', () => { const m = lmask(); if (!m) return; m.invert = !m.invert; syncAll(); invalidate(0); commit('Layer mask ' + (m.invert ? 'inverted' : 'not inverted')); });
-  const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); setTool(S.tool === 'brush' ? 'layer' : 'brush'); });
-  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); S.overlay = true; if (isPhone()) setMobileTab('masks'); else setRightTab('masks'); syncAll(); invalidate(1); });
-  mr.append(cInv, cPaint, cEdit); ed.appendChild(mr);
-  const psSub = sub('Presets'); ed.appendChild(psSub);
-  const ps = el('div', 'row'); ps.style.cssText = 'flex-wrap:wrap;gap:6px';
-  for (const p of VL.PRESETS) { const c = ch('layer-preset-' + p.id, p.name, null, () => { const L = selLayer(); if (L && applyLayerPreset(L, p.id)) { syncAll(); invalidate(0); commit('Layer preset: ' + p.name); } }); c.title = p.tip; ps.appendChild(c); }
-  ed.appendChild(ps);
-  const rowOf = (cls, ic, name, on) => { const li = el('div', 'li ' + cls + (on ? ' on' : '')), sw = el('span', 'sw'); sw.appendChild(icon(ic)); li.append(sw, el('span', 'nm', name)); return li; };
-  function sync() {
-    list.textContent = '';
-    state.P.text.map((t, i) => [t, i]).reverse().forEach(([t, i]) => {
-      const li = rowOf('lay text', 'text', String(t.t).split('\n')[0].slice(0, 40) || 'Text', false); li.title = 'Text layer: edit it in Frame';
-      li.appendChild(ibtn(t.hide ? 'eyeoff' : 'eye', t.hide ? 'Show text' : 'Hide text', () => { if (t.hide) delete t.hide; else t.hide = true; syncAll(); schedule(); commit('Text ' + (t.hide ? 'hidden' : 'shown')); }));
-      li.onclick = () => { S.textSel = i; S.fsub = 'text'; if (isPhone()) setMobileTab('frame'); else setRightTab('frame'); syncAll(); schedule(); };
-      list.appendChild(li);
-    });
-    const sl = selLayer();
-    state.P.layers.map((L, i) => [L, i]).reverse().forEach(([L, i]) => {
-      const e = VL.isVec(L) ? null : layerTexes.get(L.src), li = rowOf('lay ' + (L.kind || 'img'), L.kind === 'text' ? 'text' : L.kind === 'shape' ? 'shape' : 'layers', L.name + (e && e.missing ? ' (missing)' : ''), L === sl);
-      li.dataset.layer = L.id;
-      const bn = el('em', 'lay-bl', (VL.BLENDS.find(b => b[0] === L.blend) || [0, ''])[1] + (L.opacity < 100 ? ' ' + Math.round(L.opacity) + '%' : '')); li.appendChild(bn);
-      const mv = (d, tip) => { const bt = el('button', 'ib', d > 0 ? '↑' : '↓'); bt.type = 'button'; bt.title = tip; bt.setAttribute('aria-label', tip); bt.disabled = d > 0 ? i === state.P.layers.length - 1 : i === 0; bt.onclick = ev => { ev.stopPropagation(); if (moveLayer(L, i + d)) { syncAll(); invalidate(0); commit('Layer ' + (d > 0 ? 'up' : 'down') + ': ' + L.name); } }; return bt; };
-      li.append(mv(1, 'Move layer up'), mv(-1, 'Move layer down'));
-      li.appendChild(ibtn(L.on ? 'eye' : 'eyeoff', L.on ? 'Hide layer' : 'Show layer', () => { L.on = !L.on; syncAll(); invalidate(0); commit('Layer ' + (L.on ? 'shown' : 'hidden') + ': ' + L.name); }));
-      li.appendChild(ibtn('trash', 'Delete layer', () => { removeLayer(L); syncAll(); invalidate(0); commit('Delete layer: ' + L.name); }));
-      li.onclick = () => { if (S.layerSel !== L.id) { S.layerSel = L.id; syncAll(); schedule(); } if (S.tool !== 'layer' && S.tool !== 'brush') setTool('layer', true); };
-      list.appendChild(li);
-    });
-    list.appendChild(rowOf('lay base', 'open', S.cur ? S.cur.name + ' (photo)' : 'Photo', false));
-    ed.hidden = !sl; if (!sl) return;
-    const vec = VL.isVec(sl); scl.hidden = vec && sl.kind === 'text'; cFill.hidden = tone.hidden = psSub.hidden = ps.hidden = vec;
-    bl.value = sl.blend; const m = lmask(); mk.value = m ? m.type : 'none';
-    cInv.hidden = cEdit.hidden = !m; cPaint.hidden = !m || m.type !== 'brush'; cInv.classList.toggle('on', !!(m && m.invert)); cPaint.classList.toggle('on', S.tool === 'brush');
-  }
-  syncers.unshift(sync);
-}
-// ---- on the photo: the selected layer's box, dragged to move, scaled from a corner, turned from the round handle ----
-function layerBox(L) {
-  const A = layerAspect(), c = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) => src2scr(VL.toSrc(L, A, L.flipH ? 1 - u : u, v)));
-  const ctr = src2scr([L.x, L.y]), tm = src2scr(VL.toSrc(L, A, 0.5, 0)), d = [tm[0] - ctr[0], tm[1] - ctr[1]], n = Math.hypot(d[0], d[1]) || 1;
-  return { c, ctr, tm, rh: [tm[0] + d[0] / n * 26, tm[1] + d[1] / n * 26] };
-}
-function layerDown(x, y) {
-  const L = selLayer(); if (!L || !L.on) return null; const bx = layerBox(L), R = coarse ? 22 : 11, near = p => Math.hypot(p[0] - x, p[1] - y) < R;
-  const l0 = { x: L.x, y: L.y, scale: L.scale, rot: L.rot }, s0 = scr2src(x, y), A = layerAspect();
-  if (near(bx.rh)) return { kind: 'layer', h: 'rot', L, l0, a0: Math.atan2(y - bx.ctr[1], x - bx.ctr[0]), ctr: bx.ctr };
-  if (bx.c.some(near)) return { kind: 'layer', h: 'scale', L, l0, d0: Math.hypot((s0[0] - L.x) * A, s0[1] - L.y) };
-  let inside = false; for (let i = 0, j = 3; i < 4; j = i++) { const a = bx.c[i], b = bx.c[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside; }
-  return inside ? { kind: 'layer', h: 'move', L, l0, s0 } : null;
-}
-function layerMove(g, x, y, e) {
-  const L = g.L, s = scr2src(x, y), A = layerAspect(); g.moved = true;
-  if (g.h === 'move') { L.x = clamp(g.l0.x + s[0] - g.s0[0], -1, 2); L.y = clamp(g.l0.y + s[1] - g.s0[1], -1, 2); }
-  else if (g.h === 'scale') { const r = VL.scaleRange(L); L.scale = clamp(g.l0.scale * Math.hypot((s[0] - L.x) * A, s[1] - L.y) / Math.max(1e-4, g.d0), r[0], r[1]); }
-  else { let r = g.l0.rot + (Math.atan2(y - g.ctr[1], x - g.ctr[0]) - g.a0) * 180 / Math.PI; r = ((r + 540) % 360) - 180; if (e && e.shiftKey) r = Math.round(r / 15) * 15; L.rot = Math.round(r * 10) / 10; }
-  syncAll(); invalidate(0);
-}
-function drawLayerBox(x) {
-  const L = selLayer(); if (!L || !L.on || !S.cur) return; const bx = layerBox(L);
-  for (const [col, lw] of [['rgba(0,0,0,.55)', 3], ['#fff', 1]]) { x.strokeStyle = col; x.lineWidth = lw; x.beginPath(); bx.c.forEach((p, i) => i ? x.lineTo(p[0], p[1]) : x.moveTo(p[0], p[1])); x.closePath(); x.moveTo(bx.tm[0], bx.tm[1]); x.lineTo(bx.rh[0], bx.rh[1]); x.stroke(); }
-  x.fillStyle = '#fff'; x.strokeStyle = 'rgba(0,0,0,.7)'; x.lineWidth = 1.5;
-  for (const p of bx.c) { x.beginPath(); x.rect(p[0] - 4.5, p[1] - 4.5, 9, 9); x.fill(); x.stroke(); }
-  x.beginPath(); x.arc(bx.rh[0], bx.rh[1], 5.5, 0, 7); x.fill(); x.stroke(); x.lineWidth = 1;
-}
-
 // ---- pointer handling on the photo ------------------------------------------------------------------------
 const ptrs = new Map(); let gest = null, hover = null, lastTapT = 0, lastTapP = [0, 0];
 const vpos = e => { const r = viewEl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
