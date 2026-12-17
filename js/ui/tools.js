@@ -1,0 +1,206 @@
+// The editing tools offered to Claude (makeTools()), shared by the in-app Claude panel and agents (window.__app.tools), with the helpers they use: vecState, vecFromTool, lineFrom and tweenMask. Moved out of vignette.js without changes.
+
+import { MAXM } from '../core/constants.js';
+import { clamp } from '../core/util.js';
+import { S, state } from '../core/state.js';
+import { ASPECTS, DEF, HSL_BANDS, LOOKS, MASK_ADJ, MASK_TYPES, NAMES, fitCrop, isIdentCurve, newAdj, oklab, rangeOf, sanitizeMask, sanitizeRecipe, subjectMask, toLin } from '../core/model.js';
+import { skyMask } from '../core/analysis.js';
+import { VL } from '../layers.js';
+import { E, GL } from '../app/gl.js';
+import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
+import { commit } from '../app/history.js';
+import { maxCrop } from './masks.js';
+import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, setLayerMask } from './layers-panel.js';
+import { stateForClaude, ADJ_DOC } from './claude.js';
+
+// handed over by bindTools(): they live in vignette.js
+let P1000, outToSrc, growRegion, placeGrown, renderStrip;
+export function bindTools(o) { ({ P1000, outToSrc, growRegion, placeGrown, renderStrip } = o); }
+
+// the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
+// a text or shape layer's drawing as the agent tools name it (sizes in the photo's 0..1 coordinates where they can be)
+export function vecState(L) {
+  if (L.kind === 'text') return { text: L.text, font: L.font, size: +(L.scale * 100).toFixed(2), color: L.color, align: L.align, letter_spacing: L.ls, line_height: L.lh, outline: L.outline || 'none', outline_width: L.outline ? L.outlineW : 0 };
+  if (L.kind !== 'shape') return {};
+  const A = S.cur ? S.cur.w / S.cur.h : 1, o = { shape: L.shape, fill: L.fill || 'none', stroke: L.stroke || 'none', stroke_width: +(L.strokeW * L.scale / 100).toFixed(4) };
+  if (L.shape === 'line') { const a = L.rot * Math.PI / 180, d = L.w * L.scale / 2, dx = Math.cos(a) * d / A, dy = Math.sin(a) * d; return Object.assign(o, { from: [+(L.x - dx).toFixed(4), +(L.y - dy).toFixed(4)], to: [+(L.x + dx).toFixed(4), +(L.y + dy).toFixed(4)] }); }
+  return Object.assign(o, { width: +(L.w * L.scale / A).toFixed(4), height: +(L.h * L.scale).toFixed(4), corner_radius: L.radius });
+}
+// agent input -> a vector layer's own fields (as js/layers.js validates them); L: the layer being changed, if any
+function vecFromTool(i, kind, L) {
+  const A = S.cur.w / S.cur.h, o = { kind }, col = v => v === 'none' || v === '' || v === null ? '' : v, sc = L ? L.scale : 1;
+  if (kind === 'text') {
+    if (i.text != null) o.text = String(i.text); if (i.font != null) { if (!VL.FONTS.some(f => f[0] === i.font)) throw new Error('unknown font; use one of ' + VL.FONTS.map(f => f[0]).join(', ')); o.font = i.font; }
+    if (i.color != null) o.color = i.color; if (i.align != null) o.align = i.align; if (i.letter_spacing != null) o.ls = i.letter_spacing; if (i.line_height != null) o.lh = i.line_height;
+    if (i.outline != null) { o.outline = col(i.outline); if (o.outline && !(L && L.outlineW) && i.outline_width == null) o.outlineW = 6; } if (i.outline_width != null) o.outlineW = i.outline_width;
+    for (const k of ['color', 'outline']) if (o[k] && !/^#[0-9a-f]{6}$/i.test(o[k])) throw new Error(k + ' must be "#rrggbb"' + (k === 'outline' ? ' or "none"' : ''));
+    return o;
+  }
+  if (i.shape != null) { if (!VL.SHAPES.some(x => x[0] === i.shape)) throw new Error('unknown shape; use rect, ellipse or line'); o.shape = i.shape; }
+  if (i.fill != null) o.fill = col(i.fill); if (i.stroke != null) o.stroke = col(i.stroke);
+  for (const k of ['fill', 'stroke']) if (o[k] && !/^#[0-9a-f]{6}$/i.test(o[k])) throw new Error(k + ' must be "#rrggbb" or "none"');
+  if (i.stroke_width != null) o.strokeW = Number(i.stroke_width) * 100 / sc; if (i.corner_radius != null) o.radius = i.corner_radius;
+  if (i.width != null) o.w = Number(i.width) * A / sc; if (i.height != null) o.h = Number(i.height) / sc;
+  return o;
+}
+// a line from a to b (0..1 photo coordinates): its centre, length (photo heights) and angle
+function lineFrom(a, b) {
+  const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : d; }, A = S.cur.w / S.cur.h, P0 = [num(a[0], -1, 2, 0.3), num(a[1], -1, 2, 0.5)], P1 = [num(b[0], -1, 2, 0.7), num(b[1], -1, 2, 0.5)];
+  return { x: (P0[0] + P1[0]) / 2, y: (P0[1] + P1[1]) / 2, w: Math.max(0.002, Math.hypot((P1[0] - P0[0]) * A, P1[1] - P0[1])), rot: Math.atan2(P1[1] - P0[1], (P1[0] - P0[0]) * A) * 180 / Math.PI };
+}
+export function makeTools(log) {
+  let chain = Promise.resolve();
+  const q = fn => (input, ctx) => { const run = chain.then(async () => { if (ctx && ctx.signal && ctx.signal.aborted) throw new Error('stopped'); return fn(input || {}); }); chain = run.catch(() => {}); return run; };
+  const done = async (label, target, ms) => { log(label); if (target) await tweenTo(target, ms || 520); syncAll(); invalidate(0); commit('Claude: ' + label); };
+  const adjIn = (src, lim) => { const out = {}; for (const k in src) { if (!(k in lim)) continue; const v = Number(src[k]); if (!Number.isFinite(v)) continue; out[k] = clamp(v, lim[k][0], lim[k][1]); } return out; };
+  const scal = {}; for (const k in DEF) if (typeof DEF[k] === 'number') scal[k] = rangeOf(k);
+  const madj = {}; MASK_ADJ.forEach(k => { madj[k] = k === 'exposure' ? [-4, 4] : k === 'moire' || k === 'noise' || k === 'blur' ? [0, 100] : [-100, 100]; });
+  const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
+  const short = o => Object.entries(o).slice(0, 5).map(([k, v]) => (NAMES[k] || k) + ' ' + (v > 0 ? '+' : '') + (Math.abs(v) < 10 && v % 1 ? v.toFixed(2) : Math.round(v))).join(', ') + (Object.keys(o).length > 5 ? ' …' : '');
+  return [
+    { name: 'get_photo_state', description: 'Returns the current settings, the list of masks and tonal statistics of the rendered result (luminance percentiles, mean colour, clipping). Use it to check your work after changes.', inputSchema: { type: 'object', properties: {} },
+      execute: q(async () => { await new Promise(r => setTimeout(r, 260)); return stateForClaude(); }) },
+    { name: 'set_adjustments', description: 'Sets global sliders. Pass only the ones you want to change, as absolute values. Returns the values applied. Sliders: ' + ADJ_DOC + '.', inputSchema: { type: 'object', properties: { values: { type: 'object', description: 'slider name to number', additionalProperties: { type: 'number' } } }, required: ['values'] },
+      execute: q(async i => { const v = adjIn(i.values && typeof i.values === 'object' ? i.values : i, scal); if (!Object.keys(v).length) throw new Error('no known slider names in values'); await done(short(v), v); return { applied: v }; }) },
+    { name: 'remove_impulse_noise', description: 'Removes impulse noise: salt-and-pepper specks, dead or hot pixels, isolated random-valued pixels. Each pixel is compared with the median and median absolute deviation (MAD) of its window and only outliers are replaced, by the median of their clean neighbours, so detail elsewhere is untouched. strength 0..100 (0 turns it off; 50 is a sound start; higher catches fainter specks but may take fine points like stars), window 3 (default, keeps finer detail) or 5 (denser noise). Returns how many pixels were restored.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, window: { type: 'number', enum: [3, 5] } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = num(i.strength, 0, 100, 50), win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : state.P.impulseWin;
+        state.P.impulse = Math.round(s); state.P.impulseWin = win;
+        const r = await impulseReady(S.cur, state.P);
+        await done(s > 0 ? 'Impulse noise ' + state.P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        if (!r) return { applied: { strength: state.P.impulse, window: win }, note: GL ? 'set; this photo (camera RAW, float source) is not cleaned by this tool' : 'needs WebGL2' };
+        return { applied: { strength: state.P.impulse, window: win }, pixels_restored: r.n, percent_of_pixels: +(r.n / (r.w * r.h) * 100).toFixed(3), size: [r.w, r.h], ms: r.ms };
+      }) },
+    { name: 'remove_moire', description: 'Removes colour moiré: rainbow bands, waves and blotches of false colour where a fine pattern (fabric, a screen, a fence, feathers) beats against the sensor. Colour is refitted to follow lightness, so colour that swings without a matching change in lightness is replaced; lightness and detail are untouched. strength 0..100 (0 turns it off; 40 to 60 suits most moiré; high values also flatten fine colour texture). Moiré is usually local: for one area, add a mask (add_mask or select_region) with adjustments { moire: 80 } instead, which works at full strength inside the mask.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Moiré ' + s : 'Moiré off', { moire: s }); return { applied: { strength: s }, note: s > 0 ? 'check with get_preview, zoomed into the patterned area (crop or a large long_edge)' : undefined }; }) },
+    { name: 'remove_banding', description: 'Removes gradient banding (posterisation): the visible steps of colour or brightness in smooth gradients such as skies, walls, studio backdrops and vignettes, left by 8-bit JPEGs, heavy compression or strong edits. Each pixel in a smooth place takes the mean of point pairs mirrored around it, which follows a ramp exactly, so the steps become a smooth ramp; edges, wires, texture and noise are left alone. strength 0..100 (0 turns it off; 40 to 60 suits most skies; higher reaches wider and accepts steps of several levels). Not for fine horizontal or vertical sensor lines: that is remove_stripe_noise.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => { const s = Math.round(num(i.strength, 0, 100, 50)); await done(s > 0 ? 'Gradient debanding ' + s : 'Gradient debanding off', { deband: s }); return { applied: { strength: s }, note: GL ? (s > 0 ? 'check with get_preview' : undefined) : 'needs WebGL2' }; }) },
+    { name: 'remove_stripe_noise', description: 'Removes stripe and banding noise: fine horizontal and/or vertical lines (fixed-pattern noise) that show in dark, high-ISO or long-exposure shots once they are brightened. Each row (or column) offset is estimated robustly from the pixels beside it, ignoring edges and texture, then subtracted; the estimate is shrunk by its own uncertainty, so a clean photo is left as it is. strength 0..100 (0 turns it off; 50 is a sound start; higher accepts stronger lines and more textured areas as evidence), direction both (default), rows (horizontal lines) or columns (vertical lines). Returns the offsets found, in 8-bit levels.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, direction: { type: 'string', enum: ['both', 'rows', 'columns'] } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = Math.round(num(i.strength, 0, 100, 50)), dir = i.direction === 'rows' ? 1 : i.direction === 'columns' ? 2 : i.direction === 'both' ? 0 : state.P.stripeDir;
+        state.P.stripes = s; state.P.stripeDir = dir; const dname = ['both', 'rows', 'columns'][dir];
+        if (s > 0) { await impulseReady(S.cur, state.P); deblockSrc(S.cur, state.P); }
+        await done(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        const st = S.cur.stp;
+        if (!st || !st.out.stats) return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
+        return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
+      }) },
+    { name: 'apply_hdr_look', description: 'Gives one photo an HDR look: local tone mapping with the fast local Laplacian filter, which compresses the range between large bright and dark areas (a bright sky and a shaded foreground) while keeping, or boosting, the detail inside each, without the halos of a plain local contrast boost. Use it for a single exposure with blown-looking highlights and blocked shadows. strength 0..100 (0 turns it off; 40 is natural, 65 the one-click look, 90 strong); detail -100..100 (positive boosts fine detail, negative smooths it); brightness, contrast and colour -100..100 are S-curves applied after the mapping (brightness lifts the midtones, contrast steepens the middle of the tonal range, colour sets how much colour the remapped tones keep). Omitted values keep their current setting. Returns the values applied and how long the mapping took.', inputSchema: { type: 'object', properties: { strength: { type: 'number' }, detail: { type: 'number' }, brightness: { type: 'number' }, contrast: { type: 'number' }, colour: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => {
+        const v = { hdr: Math.round(num(i.strength, 0, 100, 65)), hdrDetail: Math.round(num(i.detail, -100, 100, state.P.hdrDetail)), hdrBright: Math.round(num(i.brightness, -100, 100, state.P.hdrBright)), hdrContrast: Math.round(num(i.contrast, -100, 100, state.P.hdrContrast)), hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, state.P.hdrColor)) };
+        Object.assign(state.P, v);   // a source pass, made once per setting: set at once, not tweened
+        if (S.cur) await impulseReady(S.cur, state.P);   // map the cleaned source, not the one it replaces
+        const out = GL && E.float && S.cur && hdrOpts(state.P) ? sourceFor(S.cur, state.P) : null;
+        await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
+        const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
+        if (!out || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats) return { applied, note: v.hdr > 0 ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
+        return { applied, size: [out.w, out.h], pyramid_levels: out.stats.levels, ms: out.stats.ms, note: 'check with get_preview' };
+      }) },
+    { name: 'remove_halftone', description: 'Descreens a scan of a printed picture (a magazine, book or newspaper page, a printed photo cut from one): removes the halftone dot screen and the moiré it makes. The screen is found from the regular peaks it leaves in the frequency domain, and only those (and, above the screen frequency, where a halftone holds no picture, a smooth roll-off) are removed, only where the screen is, so type, line art and the rest of the page stay sharp. A scan made smaller after scanning folds the screen back as a coarser moiré; that is found and reduced too, though less completely (most where a plain resize kept every dot edge). A photo print, a screen grab or an ordinary photo has no screen and is left as it is. strength 0..100 (0 turns it off; 60 suits most scans; higher removes more of the dots, lower keeps more fine texture). Returns whether a screen was found, its pitch in pixels and whether the pixels undersample it (then the pitch is where it folds to). Auto turns it on when it finds a screen.', inputSchema: { type: 'object', properties: { strength: { type: 'number' } }, required: ['strength'] },
+      execute: q(async i => {
+        const s = Math.round(num(i.strength, 0, 100, 60)); state.P.descreen = s;
+        const r = await impulseReady(S.cur, state.P);
+        await done(s > 0 ? 'Descreen ' + s : 'Descreen off');
+        if (!(s > 0)) return { applied: { strength: 0 } };
+        if (!r || !r.ds) return { applied: { strength: s }, note: GL ? 'set; this photo (camera RAW, float source) is not descreened by this tool' : 'needs WebGL2' };
+        if (r.ds.none) return { applied: { strength: s }, screen_found: false, note: 'no halftone screen found in this photo, so nothing was changed' };
+        return { applied: { strength: s }, screen_found: true, screen_pitch_px: r.ds.pitch, undersampled: r.ds.pitch < 2.6, screens: r.ds.screens, tiles_changed: r.ds.tiles, size: [r.w, r.h], ms: r.ds.ms, note: 'check with get_preview, zoomed into a picture on the page (crop or a large long_edge)' };
+      }) },
+    { name: 'set_tone_curve', description: 'Sets the tone curve for one channel as 2 to 8 points [input, output], each 0..1, input ascending. channel is rgb, r, g or b. A matte look lifts the first point, e.g. [[0,0.08],[0.5,0.5],[1,0.96]].', inputSchema: { type: 'object', properties: { channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] }, points: { type: 'array', items: { type: 'array', items: { type: 'number' } } } }, required: ['channel', 'points'] },
+      execute: q(async i => { const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb'; const t = sanitizeRecipe({ curve: { [ch]: i.points } }); if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1'); state.P.curve[ch] = t.curve[ch]; S.curveCh = ch; await done('Tone curve ' + ch.toUpperCase()); return { applied: state.P.curve[ch] }; }) },
+    { name: 'set_color_mixer', description: 'Adjusts one colour band: hue shift, saturation and luminance, each -100..100. band is one of red, orange, yellow, green, aqua, blue, purple, magenta. Skin lives mostly in orange.', inputSchema: { type: 'object', properties: { band: { type: 'string' }, hue: { type: 'number' }, saturation: { type: 'number' }, luminance: { type: 'number' } }, required: ['band'] },
+      execute: q(async i => { const bi = HSL_BANDS.findIndex(b => b.toLowerCase() === String(i.band).toLowerCase()); if (bi < 0) throw new Error('unknown band'); const cur = state.P.hsl[bi], v = [num(i.hue, -100, 100, cur[0]), num(i.saturation, -100, 100, cur[1]), num(i.luminance, -100, 100, cur[2])]; const hs = state.P.hsl.map(b => b.slice()); hs[bi] = v; await done(HSL_BANDS[bi] + ' H' + Math.round(v[0]) + ' S' + Math.round(v[1]) + ' L' + Math.round(v[2]), { hsl: hs }); return { applied: v }; }) },
+    { name: 'set_color_grading', description: 'Tints the shadows, midtones and highlights. Each zone takes hue (degrees: 30 red, 60 orange, 100 yellow, 142 green, 196 aqua, 256 blue, 304 purple, 340 magenta), saturation 0..100 (20 is already clear) and luminance -100..100. blending 0..100, balance -100..100.', inputSchema: { type: 'object', properties: { shadows: { type: 'object' }, midtones: { type: 'object' }, highlights: { type: 'object' }, blending: { type: 'number' }, balance: { type: 'number' } } },
+      execute: q(async i => { const g = JSON.parse(JSON.stringify(state.P.grade)); for (const [a, z] of [['shadows', 'sh'], ['midtones', 'mid'], ['highlights', 'hi']]) if (i[a] && typeof i[a] === 'object') g[z] = [((num(i[a].hue, -720, 720, g[z][0]) % 360) + 360) % 360, num(i[a].saturation, 0, 100, g[z][1]), num(i[a].luminance, -100, 100, g[z][2])]; g.blend = num(i.blending, 0, 100, g.blend); g.balance = num(i.balance, -100, 100, g.balance); await done('Colour grading', { grade: g }); return { applied: g }; }) },
+    { name: 'apply_look', description: 'Applies a look (a recipe plus colour response) at a strength 0..100. Looks: ' + LOOKS.filter(l => !l.legacy).map(l => l.id + (l.tag ? ' (' + l.tag + ')' : '')).join(', ') + '.', inputSchema: { type: 'object', properties: { look: { type: 'string' }, strength: { type: 'number' } }, required: ['look'] },
+      execute: q(async i => { const L = LOOKS.find(l => l.id === String(i.look).toLowerCase() || l.name.toLowerCase() === String(i.look).toLowerCase()); if (!L) throw new Error('unknown look; use one of ' + LOOKS.filter(l => !l.legacy).map(l => l.id).join(', ')); state.P.look = L.id; const a = num(i.strength, 0, 100, 100); await done('Look ' + L.name + ' ' + Math.round(a) + '%', { lookAmt: a }); return { applied: { look: L.id, strength: a } }; }) },
+    { name: 'add_mask', description: 'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
+      inputSchema: { type: 'object', properties: { type: { type: 'string', enum: ['sky', 'subject', 'linear', 'radial', 'luminance', 'color'] }, name: { type: 'string' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, center: { type: 'array', items: { type: 'number' } }, radius: { type: 'array', items: { type: 'number' } }, feather: { type: 'number' }, range_from: { type: 'number' }, range_to: { type: 'number' }, color: { type: 'string' }, tolerance: { type: 'number' }, invert: { type: 'boolean' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } } }, required: ['type'] },
+      execute: q(async i => {
+        if (!GL) throw new Error('masks are unavailable in this browser');
+        if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks; update or remove one');
+        const type = { luminance: 'lum', colour: 'color' }[i.type] || i.type; if (!MASK_TYPES[type] || type === 'brush') throw new Error('unknown mask type');
+        const spec = { type, name: typeof i.name === 'string' ? i.name : undefined, invert: !!i.invert, p0: i.from, p1: i.to, c: i.center, r: i.radius, feather: i.feather, lo: i.range_from, hi: i.range_to, tol: i.tolerance, adj: adjIn(i.adjustments || {}, madj) };
+        if (type === 'color') { const m = /^#?([0-9a-f]{6})$/i.exec(String(i.color || '')); if (!m) throw new Error('color must be "#rrggbb"'); const n = parseInt(m[1], 16); spec.lab = oklab(toLin((n >> 16) / 255), toLin((n >> 8 & 255) / 255), toLin((n & 255) / 255)); }
+        const m = sanitizeMask(spec); let cover = null;
+        if (type === 'sky' || type === 'subject') { const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur); if (r.cover < 0.01) throw new Error('no ' + type + ' found in this photo'); m.raster = r.raster; cover = Math.round(r.cover * 100); }
+        const adj = m.adj; m.adj = newAdj(); state.P.masks.push(m); S.sel = state.P.masks.length - 1; syncAll(); invalidate(1);
+        log('Mask: ' + m.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
+        const items = {}; for (const k in adj) items[k] = adj[k];
+        cancelTweens(true); await tweenMask(m, items, 520); commit('Claude: mask ' + m.name);
+        return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj };
+      }) },
+    { name: 'select_region', description: 'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
+      inputSchema: { type: 'object', properties: { name: { type: 'string' }, boxes: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, inside: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, outside: { type: 'array', items: { type: 'array', items: { type: 'number' } } }, adjustments: { type: 'object' } }, required: ['name'] },
+      execute: q(async i => {
+        if (!GL) throw new Error('masks are unavailable in this browser'); if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks');
+        const pts = a => (Array.isArray(a) ? a : []).filter(p => Array.isArray(p) && p.length >= 2).slice(0, 10).map(p => outToSrc(P1000(p[0]), P1000(p[1])));
+        const boxes = (Array.isArray(i.boxes) ? i.boxes : []).filter(b => Array.isArray(b) && b.length >= 4).slice(0, 4).map(b => { const a = outToSrc(P1000(Math.min(b[0], b[2])), P1000(Math.min(b[1], b[3]))), c = outToSrc(P1000(Math.max(b[0], b[2])), P1000(Math.max(b[1], b[3]))); return [Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.max(a[0], c[0]), Math.max(a[1], c[1])]; });
+        const fg = pts(i.inside), bg = pts(i.outside); if (!fg.length && !boxes.length) throw new Error('give inside points or a box');
+        const r = growRegion(S.cur, fg, bg, boxes); if (r.cover < 0.002) throw new Error('the selection came out empty; give points closer to the middle of it');
+        log('Select: ' + String(i.name).slice(0, 30)); const m = await placeGrown(r, String(i.name || 'Selection')); if (!m) throw new Error('no room for another mask');
+        const adj = adjIn(i.adjustments || {}, madj); if (Object.keys(adj).length) { cancelTweens(true); await tweenMask(m, adj, 520); commit('Claude: ' + m.name); }
+        return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
+      }) },
+    { name: 'update_mask', description: 'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true.', inputSchema: { type: 'object', properties: { index: { type: 'number' }, adjustments: { type: 'object', additionalProperties: { type: 'number' } }, amount: { type: 'number' }, invert: { type: 'boolean' }, remove: { type: 'boolean' } }, required: ['index'] },
+      execute: q(async i => { const ix = Math.round(Number(i.index)), m = state.P.masks[ix]; if (!m) throw new Error('no mask at that index'); if (i.remove) { state.P.masks.splice(ix, 1); state.uploaded = []; S.sel = Math.min(S.sel, state.P.masks.length - 1); await done('Remove mask ' + m.name); return { removed: true }; } if (typeof i.invert === 'boolean') m.invert = i.invert; if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity); S.sel = ix; const a = adjIn(i.adjustments || {}, madj); log('Mask ' + m.name + ': ' + (short(a) || 'updated')); await tweenMask(m, a, 480); syncAll(); commit('Claude: mask ' + m.name); return { applied: a }; }) },
+    { name: 'add_text_layer', description: 'Adds a text layer on top of the layers: vector type that stays sharp at any size, with a blend mode and opacity like any layer, editable later with update_layer. text (\\n for new lines), font: ' + VL.FONTS.map(f => f[0] + ' (' + f[1] + ')').join(', ') + '. size: type size in percent of the photo height (default 8). color "#rrggbb" (default white), align left, center or right, letter_spacing in ems (-0.1..1), line_height (0.7..3, default 1.2), outline "#rrggbb" or none, outline_width in percent of the type size (0..30). center [x,y] in 0..1 photo coordinates (y down, before the crop; default the middle), rotation degrees, blend, opacity 0..100. Returns the layer with its index.',
+      inputSchema: { type: 'object', properties: { text: { type: 'string' }, font: { type: 'string', enum: VL.FONTS.map(f => f[0]) }, size: { type: 'number' }, color: { type: 'string' }, align: { type: 'string', enum: ['left', 'center', 'right'] }, letter_spacing: { type: 'number' }, line_height: { type: 'number' }, outline: { type: 'string' }, outline_width: { type: 'number' }, name: { type: 'string' }, center: { type: 'array', items: { type: 'number' } }, rotation: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' } }, required: ['text'] },
+      execute: q(async i => {
+        if (typeof i.text !== 'string' || !i.text.trim()) throw new Error('text is required');
+        const o = vecFromTool(i, 'text'); if (i.size != null) o.scale = num(i.size, 0.5, 150, 8) / 100; else o.scale = 0.08;
+        if (Array.isArray(i.center)) { o.x = i.center[0]; o.y = i.center[1]; } if (i.rotation != null) o.rot = i.rotation; if (i.blend != null) o.blend = i.blend; if (i.opacity != null) o.opacity = i.opacity; if (typeof i.name === 'string') o.name = i.name;
+        await VL.fontsReady(Object.assign(VL.make({ kind: 'text' }), o));
+        const L = addVectorLayer(o, 'Claude: text layer'); if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
+        log('Text layer: ' + L.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
+        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
+      }) },
+    { name: 'add_shape_layer', description: 'Adds a shape layer on top of the layers: a vector rectangle, ellipse or line that stays sharp at any size, with a blend mode and opacity like any layer (an overlay band, a vignette ellipse in multiply, a rule under a title), editable later with update_layer. shape rect, ellipse or line. rect and ellipse: center [x,y], width (fraction of the photo width), height (fraction of the photo height), corner_radius (rect, 0..50 percent of the short side). line: from [x,y] and to [x,y]. All coordinates in 0..1 photo coordinates, y down, before the crop. fill and stroke: "#rrggbb" or none (defaults: rect and ellipse white fill and no stroke; line white). stroke_width in fractions of the photo height (e.g. 0.005). rotation degrees, blend, opacity 0..100. Returns the layer with its index.',
+      inputSchema: { type: 'object', properties: { shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) }, width: { type: 'number' }, height: { type: 'number' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, fill: { type: 'string' }, stroke: { type: 'string' }, stroke_width: { type: 'number' }, corner_radius: { type: 'number' }, name: { type: 'string' }, center: { type: 'array', items: { type: 'number' } }, rotation: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' } }, required: ['shape'] },
+      execute: q(async i => {
+        const o = vecFromTool(i, 'shape');
+        if (o.shape === 'line') { const ln = lineFrom(Array.isArray(i.from) ? i.from : [0.3, 0.5], Array.isArray(i.to) ? i.to : [0.7, 0.5]); Object.assign(o, { x: ln.x, y: ln.y, w: ln.w, rot: ln.rot }); if (o.stroke == null) o.stroke = o.fill || '#ffffff'; if (o.strokeW == null) o.strokeW = 0.5; o.fill = ''; }
+        else { if (Array.isArray(i.center)) { o.x = i.center[0]; o.y = i.center[1]; } if (i.rotation != null) o.rot = i.rotation; if (o.stroke == null) o.stroke = ''; if (o.fill == null) o.fill = o.stroke ? '' : '#ffffff'; }
+        if (o.strokeW == null) o.strokeW = 0.5;
+        if (i.blend != null) o.blend = i.blend; if (i.opacity != null) o.opacity = i.opacity; if (typeof i.name === 'string') o.name = i.name;
+        const L = addVectorLayer(o, 'Claude: shape layer'); if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
+        log('Shape layer: ' + L.name); await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
+        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
+      }) },
+    { name: 'update_layer', description: 'Changes a layer (a picture, text or shape over the photo; get_photo_state lists them, bottom first) by index. Text layers also take the drawing fields of add_text_layer (text, font, size, color, align, letter_spacing, line_height, outline, outline_width) and shape layers those of add_shape_layer (shape, width, height, from, to, fill, stroke, stroke_width, corner_radius). blend: ' + VL.BLENDS.map(b => b[0]).join(', ') + '. opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' + VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') + '. order: up, down, top, bottom. remove: true deletes it.',
+      inputSchema: { type: 'object', properties: { index: { type: 'number' }, blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) }, opacity: { type: 'number' }, visible: { type: 'boolean' }, center: { type: 'array', items: { type: 'number' } }, scale: {}, rotation: { type: 'number' }, flip: { type: 'boolean' }, exposure: { type: 'number' }, contrast: { type: 'number' }, saturation: { type: 'number' }, mask: { type: 'string', enum: ['none', 'subject', 'sky', 'linear', 'radial', 'luminance', 'color'] }, mask_invert: { type: 'boolean' }, preset: { type: 'string', enum: VL.PRESETS.map(p => p.id) }, order: { type: 'string', enum: ['up', 'down', 'top', 'bottom'] }, remove: { type: 'boolean' }, name: { type: 'string' }, text: { type: 'string' }, font: { type: 'string', enum: VL.FONTS.map(f => f[0]) }, size: { type: 'number' }, color: { type: 'string' }, align: { type: 'string', enum: ['left', 'center', 'right'] }, letter_spacing: { type: 'number' }, line_height: { type: 'number' }, outline: { type: 'string' }, outline_width: { type: 'number' }, shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) }, width: { type: 'number' }, height: { type: 'number' }, from: { type: 'array', items: { type: 'number' } }, to: { type: 'array', items: { type: 'number' } }, fill: { type: 'string' }, stroke: { type: 'string' }, stroke_width: { type: 'number' }, corner_radius: { type: 'number' } }, required: ['index'] },
+      execute: q(async i => {
+        const ix = Math.round(Number(i.index)), L = state.P.layers[ix]; if (!L) throw new Error('no layer at that index (' + state.P.layers.length + ' layers)');
+        if (i.remove) { removeLayer(L); await done('Remove layer ' + L.name); return { removed: true }; }
+        S.layerSel = L.id; const notes = [];
+        if (i.preset != null && !applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+        if (i.blend != null) { if (!VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend'); L.blend = i.blend; }
+        if (i.opacity != null) L.opacity = num(i.opacity, 0, 100, L.opacity); if (typeof i.visible === 'boolean') L.on = i.visible; if (typeof i.flip === 'boolean') L.flipH = i.flip;
+        if (Array.isArray(i.center)) { L.x = num(i.center[0], -1, 2, L.x); L.y = num(i.center[1], -1, 2, L.y); }
+        if (VL.isVec(L)) {
+          const o = vecFromTool(i, L.kind, L);
+          if (L.kind === 'shape' && (Array.isArray(i.from) || Array.isArray(i.to))) { if ((o.shape || L.shape) !== 'line') throw new Error('from and to are for lines'); const v = vecState(L), ln = lineFrom(Array.isArray(i.from) ? i.from : v.from || [0.3, 0.5], Array.isArray(i.to) ? i.to : v.to || [0.7, 0.5]); L.x = ln.x; L.y = ln.y; L.rot = Math.round(ln.rot * 10) / 10; o.w = ln.w / L.scale; }
+          Object.assign(L, VL.vecProps(Object.assign({}, L, o), L));
+          if (L.kind === 'text' && i.size != null) L.scale = num(i.size, 0.5, 150, L.scale * 100) / 100;
+          if (L.kind === 'text' && i.text != null && typeof i.name !== 'string') L.name = String(L.text).split('\n')[0].slice(0, 40) || 'Text';
+        }
+        if (typeof i.name === 'string' && i.name.trim()) L.name = i.name.trim().slice(0, 60);
+        { const r = VL.scaleRange(L); if (i.scale === 'fit') L.scale = VL.fitScale(L, S.cur.w / S.cur.h); else if (i.scale != null) L.scale = num(i.scale, r[0], r[1], L.scale); }
+        if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);
+        for (const k of ['exposure', 'contrast', 'saturation']) if (i[k] != null) L[k] = k === 'exposure' ? num(i[k], -3, 3, L[k]) : num(i[k], -100, 100, L[k]);
+        if (i.mask != null && !setLayerMask(L, i.mask)) notes.push('the ' + i.mask + ' mask could not be made (none found, or no room for another mask); the layer keeps no mask');
+        if (typeof i.mask_invert === 'boolean') { const h = layerMaskHead(L); if (h >= 0) state.P.masks[h].invert = i.mask_invert; else notes.push('mask_invert ignored: the layer has no mask'); }
+        if (i.order) moveLayer(L, ({ up: ix + 1, down: ix - 1, top: state.P.layers.length - 1, bottom: 0 })[i.order]);
+        await done('Layer ' + L.name);
+        const st = stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L));
+        return Object.assign({ applied: st }, notes.length ? { note: notes.join('; ') } : {});
+      }) },
+    { name: 'set_geometry', description: 'Straightens or reframes. straighten: degrees -45..45 (positive rotates the picture clockwise). aspect: one of orig, free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16 (centred crop).', inputSchema: { type: 'object', properties: { straighten: { type: 'number' }, aspect: { type: 'string' } } },
+      execute: q(async i => { const g = state.P.geo; if (i.aspect != null) { if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect'); g.aspect = i.aspect; S.cropManual = false; } if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle); g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); await done('Geometry'); renderStrip(); return { applied: { straighten: g.angle, aspect: g.aspect } }; }) }
+  ];
+}
+function tweenMask(m, adj, ms) { // animate one mask's adjustment sliders
+  return new Promise(res => { const items = []; for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] }); if (!items.length || state.reduceMotion) { for (const it of items) it.o[it.k] = it.b; syncAll(); invalidate(1); res(); return; } state.tweens.push({ items, t0: 0, ms, res }); schedule(); });
+}
