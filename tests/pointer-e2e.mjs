@@ -1,0 +1,88 @@
+// Pointer handling on the photo: every tool and gesture (drag, hold, wheel, double click, touch, pinch, cancel, H-held pan,
+// steering a look in Simple) is driven with real pointer events, and the page must raise no error. The agent suites call
+// the editing tools directly and never press on the photo, so a handler that reads a name it cannot see (as in a module
+// move) would pass them all and break on the first click.
+// usage: node tests/pointer-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium, firefox } from 'playwright';
+import { CHROME_GL } from './chrome-gl.mjs';
+
+const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
+const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = []; let current = '';
+const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
+const launch = name => name === 'chromium'
+  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
+  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
+async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+
+async function run(name) {
+  current = name;
+  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-ptr-')), EXPORTS = PHOTOS + '-exports';
+  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  await sleep(800);
+  const browser = await launch(name);
+  try {
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = [];
+    page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n')[1]));
+    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
+    await page.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name); }));
+    await page.evaluate(() => { if (document.querySelector('#app').dataset.mode !== 'pro') document.querySelector('#mode-seg [data-m="pro"]').click(); });
+    await sleep(300);
+    const r = await page.locator('#view').boundingBox(); const cx = r.x + r.width / 2, cy = r.y + r.height / 2, m = page.mouse;
+    // a pointer event sent straight to the photo, for touch and pen, which the mouse API cannot make
+    // synthetic pointers are not active ones, so the browser refuses to capture them
+    await page.evaluate(() => { const v = document.querySelector('#view'); v.setPointerCapture = () => {}; v.releasePointerCapture = () => {}; });
+    const ptr = (type, id, x, y, kind = 'touch', extra = {}) => page.evaluate(([type, id, x, y, kind, extra]) => document.querySelector('#view').dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: kind, isPrimary: id === 1, clientX: x, clientY: y, button: 0, buttons: type === 'pointerup' || type === 'pointercancel' ? 0 : 1, pressure: 0.5, bubbles: true, cancelable: true, ...extra })), [type, id, x, y, kind, extra]);
+    const drag = async (dx = 70, dy = 40, hold = 0) => { await m.move(cx, cy); await m.down(); if (hold) await sleep(hold); await m.move(cx + dx, cy + dy, { steps: 6 }); await m.move(cx - dx / 2, cy + dy, { steps: 4 }); await m.up(); await sleep(60); };
+    const clean = label => { check(label, !errs.length, errs.join(' | ')); errs.length = 0; };
+
+    // pro mode: the view tool
+    await drag(); clean('a plain drag on the photo');
+    await drag(60, 20, 450); clean('a press held for the 100% loupe, then dragged');
+    await m.move(cx, cy); await m.wheel(0, -400); await sleep(120); await m.wheel(0, 400); await sleep(120); clean('the wheel zooms in and out');
+    await m.dblclick(cx, cy); await sleep(150); await drag(50, 30); await m.dblclick(cx, cy); await sleep(150); clean('a double click toggles 100%, and a drag pans while zoomed');
+    await page.keyboard.down('h'); await drag(60, 30); await page.keyboard.up('h'); clean('H held and dragged pans');
+
+    // every tool that takes presses on the photo
+    for (const t of ['crop', 'wb', 'heal', 'brush', 'linear', 'radial', 'paint', 'frame']) {
+      await page.evaluate(t => window.__app.setTool(t, true), t); await sleep(120); await drag(60, 30); await m.click(cx + 20, cy + 20); await sleep(60);
+      clean('the ' + t + ' tool: drag and click');
+    }
+    for (const mode of ['lum', 'color', 'curve']) {
+      await page.evaluate(mode => { window.__app.setTool('view', true); window.__app.S.targetMode = mode; window.__app.setTool('target', true); }, mode); await sleep(120);
+      await drag(40, 50); clean('touch to adjust, ' + mode);
+    }
+    await page.evaluate(() => window.__app.setTool('view', true)); await sleep(100);
+
+    // touch: one finger, a long hold, two fingers pinching, a cancelled press, a pen
+    await ptr('pointerdown', 1, cx, cy); for (let i = 1; i <= 5; i++) await ptr('pointermove', 1, cx + i * 12, cy + i * 6); await ptr('pointerup', 1, cx + 60, cy + 30); await sleep(60);
+    clean('one finger drags');
+    await ptr('pointerdown', 1, cx, cy); await sleep(500); await ptr('pointerup', 1, cx, cy); await sleep(60); clean('one finger held');
+    await ptr('pointerdown', 1, cx - 40, cy); await ptr('pointerdown', 2, cx + 40, cy); for (let i = 1; i <= 5; i++) { await ptr('pointermove', 1, cx - 40 - i * 10, cy); await ptr('pointermove', 2, cx + 40 + i * 10, cy); }
+    await ptr('pointerup', 2, cx + 90, cy); await ptr('pointerup', 1, cx - 90, cy); await sleep(60); clean('two fingers pinch');
+    await ptr('pointerdown', 1, cx - 40, cy); await ptr('pointerdown', 2, cx + 40, cy); await sleep(300); await ptr('pointercancel', 2, cx + 40, cy); await ptr('pointercancel', 1, cx - 40, cy); await sleep(300);
+    clean('two fingers held, then cancelled');
+    await ptr('pointerdown', 1, cx, cy, 'pen', { pressure: 0.8 }); await ptr('pointermove', 1, cx + 30, cy + 10, 'pen', { pressure: 0.3 }); await ptr('pointerup', 1, cx + 30, cy + 10, 'pen'); await sleep(60);
+    clean('a pen press');
+    await page.evaluate(() => document.querySelector('#view').dispatchEvent(new PointerEvent('pointerleave', { bubbles: false }))); clean('the pointer leaves the photo');
+
+    // Simple mode: a look is on, and a drag steers it; a still hold compares; a double tap resets
+    await page.evaluate(() => { document.querySelector('#mode-seg [data-m="simple"]').click(); });
+    await sleep(400);
+    await page.evaluate(() => { const A = window.__app; A.S.stool = 'looks'; const L = A.LOOKS.find(l => l.id !== 'none'); A.set('look', L.id); });
+    await sleep(500);
+    await drag(90, 40); clean('Simple: a drag steers the look');
+    await drag(0, 0, 450); clean('Simple: a still hold compares with the original');
+    await m.dblclick(cx, cy); await sleep(150); clean('Simple: a double tap');
+    await ptr('pointerdown', 1, cx, cy); await sleep(300); await ptr('pointermove', 1, cx + 50, cy + 20); await ptr('pointerup', 1, cx + 50, cy + 20); await sleep(60); clean('Simple: a finger hold, then a drag');
+  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
+const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

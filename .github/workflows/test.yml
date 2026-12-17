@@ -102,6 +102,9 @@ jobs:
       - name: Search (command palette)
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/palette-e2e.mjs ${{ matrix.browser }}
+      - name: Pointer handling on the photo
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/pointer-e2e.mjs ${{ matrix.browser }}
       - name: Hosted relay (static site paired over OAuth and relay.json)
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/relay-e2e.mjs ${{ matrix.browser }}
