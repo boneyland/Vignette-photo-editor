@@ -35,7 +35,6 @@ import { agentHooks, bindAgentHooks } from './ui/agent-hooks.js';
 import { CMD_EXTRA, MODK, commands, fuzzy, focusSlider, openPalette, openKeys, bindPalette } from './ui/palette.js';
 // keeps --toph equal to the top bar height (ran inline before the editor script)
 (()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
-(() => { 'use strict';
 bindModel({ E, GL, layerTex, screenFor });
 bindRender({ busy, frame, baseFor, freeBase, frameLayout, render2D });
 bindLibrary({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov });
@@ -61,8 +60,8 @@ state.uploaded = [];           // raster refs currently in each GPU mask layer
 let slowN = 0, lastFrameTs = 0;
 state.dirtyStage = 3; state.raf = 0; let scopeDirty = false, lastScope = 0;
 
-function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms || 2200); }
-function busy(on, label, frac) { const b = $('#busy'); if (on) { b.hidden = false; $('#busy-t').textContent = label || 'Rendering'; $('#busy-b').style.width = Math.round((frac || 0) * 100) + '%'; } else b.hidden = true; }
+export function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms || 2200); }
+export function busy(on, label, frac) { const b = $('#busy'); if (on) { b.hidden = false; $('#busy-t').textContent = label || 'Rendering'; $('#busy-b').style.width = Math.round((frac || 0) * 100) + '%'; } else b.hidden = true; }
 
 // ---- photos ---------------------------------------------------------------------
 let imgSeq = 1;
@@ -128,12 +127,12 @@ async function addSample(key) {
   img.hist = [{ label: saved && saved.P ? 'Restored from last visit' : 'Opened', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
   return img;
 }
-async function addSamples() {
+export async function addSamples() {
   const got = await Promise.all(SAMPLE_ORDER.map(k => addSample(k).catch(e => { console.warn(e); return null; })));
   for (const img of got) if (img) S.imgs.push(img);
   return got.filter(Boolean).length;
 }
-function addDemo(key, lazy) {
+export function addDemo(key, lazy) {
   const d = DEMO[key];
   const img = makeImage({ key, name: d.name, kind: 'demo', w: d.w, h: d.h, full: false });
   if (GL) { if (!lazy) demoPlaceholder(img, 200); }
@@ -145,7 +144,7 @@ function addDemo(key, lazy) {
   S.imgs.push(img); return img;
 }
 // Render the full-size version of a built-in photo, in strips, then swap it in.
-function upgradeDemo(img) {
+export function upgradeDemo(img) {
   if (!GL || img.full || img.upgrading) return;
   img.upgrading = true;
   const d = DEMO[img.key]; let w = d.w, h = d.h;
@@ -160,7 +159,7 @@ function upgradeDemo(img) {
 }
 // resolves the first photo opened (undefined if none could be: errors are toasted, not thrown)
 // o.ask: a single SVG asks the size to open it at (the file picker, drop and paste); otherwise it opens at its default size
-async function openFiles(files, o) {
+export async function openFiles(files, o) {
   let first = null, n = 0; files = [...files]; o = o || {};
   const many = files.length > 1;
   for (let fi = 0; fi < files.length; fi++) {
@@ -221,7 +220,7 @@ function closeImage(img, quiet) {
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
   if (!quiet) renderStrip();
 }
-function selectImage(img) {
+export function selectImage(img) {
   if (!img) return;
   endIntro(); demoPlaceholder(img);
   if (S.tool !== 'view') setTool('view');
@@ -266,7 +265,7 @@ function frame(ts) {
     if (ts - lastScope > (busy && coarse ? 200 : 110)) { updateScope(); lastScope = ts; scopeDirty = false; } else again = true; }
   if (again || state.thumbJobs.length) schedule();
 }
-function drawView() {
+export function drawView() {
   const r = viewRect(), [vw, vh] = viewSize();
   const split = S.before && !S.wipe && (state.reduceMotion || !S.cur) ? 2 : S.splitOn && !S.before ? S.split : -1;
   $('#lab-b').hidden = !(S.splitOn || S.before); $('#lab-a').hidden = !S.splitOn || S.before;
@@ -362,10 +361,10 @@ function readoutAt(u, v) {
 // ---- hint line ------------------------------------------------------------------------------
 // one first hint for every way a photo arrives: single open, multi-import, the end of the intro
 function openedHint(delay) { setTimeout(() => { if (appEl.dataset.mode === 'simple') { hint(store.get('nudged', false) ? null : 'Swipe for looks', 2600); nudgeStrip(); } else hint('Drag any slider. Fix it with Auto.', 3600); }, delay || 0); }
-function hint(msg, ms) { const h = $('#hint'); if (!msg) { h.hidden = true; return; } h.textContent = msg; h.hidden = false; h.style.opacity = 1; clearTimeout(hint.t); if (ms) hint.t = setTimeout(() => { h.style.opacity = 0; setTimeout(() => { h.hidden = true; }, 300); }, ms); }
+export function hint(msg, ms) { const h = $('#hint'); if (!msg) { h.hidden = true; return; } h.textContent = msg; h.hidden = false; h.style.opacity = 1; clearTimeout(hint.t); if (ms) hint.t = setTimeout(() => { h.style.opacity = 0; setTimeout(() => { h.hidden = true; }, 300); }, ms); }
 
 // ---- intro: the before/after wipe sweeps once ---------------------------------------------------
-function startIntro() { S.intro = { t0: 0 }; S.splitOn = true; S.split = 1; $('#b-split').classList.add('on'); syncCta(); schedule(); }
+export function startIntro() { S.intro = { t0: 0 }; S.splitOn = true; S.split = 1; $('#b-split').classList.add('on'); syncCta(); schedule(); }
 function stepIntro(ts) {
   const I = S.intro; if (!I.t0) I.t0 = ts; const t = (ts - I.t0) / 1000;
   const ease = x => x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
@@ -409,7 +408,7 @@ async function libOpen(img) {
   libTrimOpen(img); closeLibrary(); selectImage(img); renderStrip(); store.set('lastPhoto', img.dbid);
 }
 // boot: read the library, reopen the photo you were last editing
-async function libBoot() {
+export async function libBoot() {
   LIB.db = await libOpenDB();
   if (!LIB.db) { LIB.note = 'This browser is not letting the page store photos: they are kept until you close the page.'; }
   const recs = (await dbAll()).filter(r => r && r.id && r.w && r.h).sort((a, b) => (b.added || 0) - (a.added || 0));
@@ -424,13 +423,13 @@ async function libBoot() {
 
 // ---- the grid ---------------------------------------------------------------------------------------
 const LV = { filter: store.get('libFilter', 'all'), sort: store.get('libSort', 'added'), size: store.get(isPhone() ? 'libSizeM' : 'libSize', isPhone() ? 112 : 176), sizeNow: 0, album: '', label: '', selecting: false, sel: new Set(), before: false, last: null, tiles: new Map() };
-function openLibrary() {
+export function openLibrary() {
   if (!LIB.el) buildLibrary();
   hideInvite(true); LIB.el.hidden = false; appEl.classList.add('lib-on'); LIB.el.classList.remove('in'); void LIB.el.offsetWidth; LIB.el.classList.add('in');
   renderLibrary(); for (const img of S.lib) { if (img.lib.pending || img.lib.missing) continue; if (img.lib.fsrc && !img.lib.thumb && !Object.keys(recipeDiff(img.P)).length) continue; if (img.lib.stale || !img.lib.thumb) libQueue(img); }
 }
 function closeLibrary() { if (!LIB.el || LIB.el.hidden) return; LIB.el.hidden = true; appEl.classList.remove('lib-on'); setLibSelecting(false); invalidate(0); }
-const libVisible = () => !!(LIB.el && !LIB.el.hidden);
+export const libVisible = () => !!(LIB.el && !LIB.el.hidden);
 // the Library button is a toggle: pressed while the Library is showing, it goes back to the photo being edited
 document.getElementById('b-lib').addEventListener('click', e => { if (libVisible() && S.cur) { e.stopImmediatePropagation(); e.preventDefault(); closeLibrary(); } }, true);
 function syncLibNote() { if (LIB.noteEl) { LIB.noteEl.textContent = LIB.note; LIB.noteEl.hidden = !LIB.note; } }
@@ -1005,7 +1004,7 @@ function libInfo(img) {
 
 // ---- cull: one photo at a time, full size, rate and flag from the keyboard, optionally move on by itself --
 S.cullAdvance = store.get('cullAdvance', true);
-function setCull(on) {
+export function setCull(on) {
   if (on && !S.cur) return; appEl.classList.toggle('cull', !!on); S.cull = !!on;
   const h = $('#cullhud'); h.hidden = !on; if (on) { setTool('view'); zoomFit(); hideInvite(true); }
   const b = $('#b-cull'); if (b) b.classList.toggle('on', !!on);
@@ -1049,7 +1048,7 @@ async function svgSizeDialog(f) {
 // ============================================================================
 
 // ---- Light / Colour / Detail / Effects ------------------------------------------------------
-function buildDevelop() {
+export function buildDevelop() {
   let b = section('light', 'Light', { home: 'r:develop', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'], reset: () => resetKeys(SEC.light.keys, 'Light') });
   ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'].forEach(k => b.appendChild(pslider(k)));
 
@@ -1235,7 +1234,7 @@ function buildGrade() {
 
 // ---- looks, presets, history, snapshots -----------------------------------------------------------------------
 const lookCanvas = {};
-function buildLeft() {
+export function buildLeft() {
   let b = section('looks', 'Looks', { home: 'l:looks', plain: true });
   b.appendChild(pslider('lookAmt')); b.appendChild(pslider('lookMood'));
   const grid = el('div', 'looks'); grid.id = 'look-grid'; grid.style.marginTop = '8px'; b.appendChild(grid);
@@ -1292,7 +1291,7 @@ function applyDevelop(d, label) { // replace the develop settings, keep framing 
   return tweenTo(tgt, 420).then(() => { syncAll(); commit(label); });
 }
 function presetCode(p) { return 'p-' + b62enc(new TextEncoder().encode(JSON.stringify({ n: p.name, g: p.group || '', P: p.P }))); }
-function importPresetCode(code) {
+export function importPresetCode(code) {
   const m = /#?p-([0-9A-Za-z]+)/.exec(String(code || '').trim()); if (!m) return false;
   let d; try { d = JSON.parse(new TextDecoder().decode(b62dec(m[1]))); } catch (e) { return false; }
   if (!d || typeof d !== 'object' || typeof d.n !== 'string') return false;
@@ -1308,7 +1307,7 @@ function sharePreset(p) {
   const ft = el('div', 'ft'), cp = el('button', 'btn pri', 'Copy link'); cp.type = 'button'; cp.onclick = async () => { try { await navigator.clipboard.writeText(url); cp.textContent = 'Copied'; } catch (e) { inp.focus(); inp.select(); cp.textContent = 'Select and copy'; } }; ft.appendChild(cp);
   openDialog('Share preset', b, ft); __last.presetLink = url;
 }
-function renderPresets() {
+export function renderPresets() {
   const pl = $('#preset-list'); if (!pl) return; pl.textContent = '';
   const row = (p, user, i) => { const li = el('div', 'li'); li.append(el('span', 'nm', p.name)); if (user) { li.appendChild(ibtn('link', 'Share as a link', () => sharePreset(p))); li.appendChild(ibtn('trash', 'Delete preset', () => { S.presets.splice(i, 1); store.set('presets', S.presets); renderPresets(); })); } else li.appendChild(el('span', 'tm', 'built in')); if (p.note) li.title = p.note; li.onclick = () => applyDevelop(p.P, 'Preset: ' + p.name); pl.appendChild(li); };
   const groups = new Map(); S.presets.forEach((p, i) => { const g = p.group || 'Yours'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push([p, i]); });
@@ -1366,7 +1365,7 @@ const LTABS = [['looks', 'Looks'], ['presets', 'Presets'], ['history', 'History'
 const RTABS = [['develop', 'Develop'], ['masks', 'Masks'], ['layers', 'Layers'], ['geo', 'Crop'], ['frame', 'Frame']];
 const MTABS = ['strip', 'looks', 'light', 'hdr', 'color', 'curve', 'hsl', 'grade', 'detail', 'lens', 'fx', 'masks', 'layers', 'geo', 'frame', 'presets', 'history', 'snaps'];
 let ltab = store.get('ltab', 'looks'), rtab = 'develop', mtab = 'looks';
-function buildTabs() {
+export function buildTabs() {
   const mk = (host, tabs, get, set) => { tabs.forEach(([id, name]) => { const b = el('button', 'tab', name); b.type = 'button'; b.dataset.tab = id; b.onclick = () => set(id); host.appendChild(b); }); };
   mk($('#ltabs'), LTABS, () => ltab, id => { ltab = id; store.set('ltab', id); layout(); });
   mk($('#rtabs'), RTABS, () => rtab, id => setRightTab(id));
@@ -1407,7 +1406,7 @@ function cropTab(on) { // the crop tool opens the Crop tab and, when it ends, go
   if (on) { if (isPhone()) { if (mtab !== 'geo') { mtab = 'geo'; layout(); } } else if (rtab !== 'geo') { rtab = 'geo'; layout(); } }
   else { if (isPhone()) { if (mtab === 'geo') { mtab = 'light'; layout(); } } else if (rtab === 'geo') { rtab = 'develop'; layout(); } }
 }
-function layout() {
+export function layout() {
   const ph = isPhone(), dr = $('#drawer'), ls = $('#lscroll'), rs = $('#rscroll');
   if (ph) {
     for (const id in SEC) { if (SEC[id].el.parentNode !== dr) dr.appendChild(SEC[id].el); SEC[id].el.classList.toggle('cur', id === mtab); }
@@ -1517,10 +1516,10 @@ $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.
 let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
 function hPanNote() { if (hDown) hPanned = true; }
 function hHeld() { return !!hDown; }
-function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
-function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
+export function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
+export function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
   if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
-function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
+export function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
 window.addEventListener('keydown', e => {
   const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
   const mod = e.metaKey || e.ctrlKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -1575,7 +1574,7 @@ function rateCur(fn, k) {
   cullFlash(txt); syncCullBadge();
   if (S.cullAdvance && (/[1-5]/.test(k) || k === 'p' || k === 'x')) setTimeout(() => stepPhoto(1), 260);
 }
-function setScope(m) { S.scope = m; $('#scope-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); scopeDirty = true; schedule(); }
+export function setScope(m) { S.scope = m; $('#scope-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); scopeDirty = true; schedule(); }
 // ============================================================================
 // Claude where a human editor would want a second pair of eyes, and the
 // classical machinery under it that works without Claude:
@@ -1589,7 +1588,7 @@ function setScope(m) { S.scope = m; $('#scope-mode').querySelectorAll('button').
 // ============================================================================
 const CL = { cool: 0, busy: false };
 const claudeOK = () => !!S.sample;
-function syncClaudeUI() { document.querySelectorAll('[data-claude]').forEach(e => { e.hidden = !S.sample; });
+export function syncClaudeUI() { document.querySelectorAll('[data-claude]').forEach(e => { e.hidden = !S.sample; });
   const b = $('#b-claude'); if (b) { b.querySelector('span').textContent = S.sample ? 'Claude' : 'Fix it'; b.title = S.sample ? 'Claude: fix it, versions, ideas, or ask (/)' : 'Fix it: an automatic edit worked out here, without Claude'; b.setAttribute('aria-label', S.sample ? 'Claude' : 'Fix it (automatic, without Claude)'); } }
 const CL_ERR = {
   rate_limited: 'Claude is busy for this view. Give it a moment, then try again.',
@@ -1968,7 +1967,7 @@ async function claudeLooks() {
 }
 
 // ---- point and say: tap the photo, then ask ("this, but warmer"); the tapped thing becomes a mask Claude can edit ----
-function armPoint() { if (!S.sample || !S.cur || !GL) return; S.pointArm = !S.pointArm; $('#ask-point').classList.toggle('on', S.pointArm); if (S.pointArm) hint(isPhone() ? 'Tap the part of the photo you mean' : 'Click the part of the photo you mean', 3000); }
+export function armPoint() { if (!S.sample || !S.cur || !GL) return; S.pointArm = !S.pointArm; $('#ask-point').classList.toggle('on', S.pointArm); if (S.pointArm) hint(isPhone() ? 'Tap the part of the photo you mean' : 'Click the part of the photo you mean', 3000); }
 viewEl.addEventListener('pointerdown', async e => {
   if (!S.pointArm || e.button || e.target.closest('#ask,#toolbar2,#b-claude,#ghosttip,#crit,#cap')) return; e.stopImmediatePropagation(); e.preventDefault();
   S.pointArm = false; $('#ask-point').classList.remove('on');
@@ -1989,7 +1988,7 @@ function pointDone() { const m = S.pointMask; S.pointMask = null; $('#ask-in').p
 state.ghostT = 0;
 function ghostClear() { clearTimeout(state.ghostT); const g = $('#ghosttip'); if (g) { g.hidden = true; g.classList.remove('out'); } const d = document.querySelector('#b-claude .gdot'); if (d) d.hidden = true; }
 // the suggestion sits on the Claude button: a small dot, and one line just above it that fades after 8 s
-function ghostArm() { ghostClear(); if (!S.cur || appEl.dataset.mode !== 'simple') return; const I = S.cur; if (I.ghosted || I.kind === 'demo') return;
+export function ghostArm() { ghostClear(); if (!S.cur || appEl.dataset.mode !== 'simple') return; const I = S.cur; if (I.ghosted || I.kind === 'demo') return;
   state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askIsBusy() || S.claudeOpen || !$('#invite').hidden || document.hidden) return; I.ghosted = true;
     const sc = sceneGuess(I.stats), id = sc.night ? 'neon' : sc.backlit ? 'pacific' : I.stats.chroma > 0.06 ? 'goldenhr' : 'verde', L = lookById(id);
     const g = $('#ghosttip'), d = document.querySelector('#b-claude .gdot'); g.textContent = 'Try ' + L.name + ': ' + (sc.night ? 'made for night light' : sc.backlit ? 'soft on backlit skin' : 'suits this light'); g.hidden = false; g.classList.remove('out'); if (d) d.hidden = false; placeFix();
@@ -2281,7 +2280,7 @@ async function linkFiles(files, relink) {
   const list = []; for (let i = 0; i < files.length; i++) { const f = files[i], rp = f.webkitRelativePath || f.name, path = rp.split('/').slice(1).join('/') || f.name; list.push({ path, name: f.name, file: f }); if (i % 2000 === 1999) await yieldNow(); }
   return syncRoot(root, list);
 }
-async function linkDropped(entries) {
+export async function linkDropped(entries) {
   const out = []; for (const en of entries) {
     const root = FOLD.roots.find(r => r.mode === 'snapshot' && r.name === en.name) || newRoot(en.name, 'snapshot'); root.mode = 'snapshot';
     busyFolder(root, 'Listing ' + root.name + '…'); const list = await listEntries(en, null, [], { n: 0 }); busyFolder(root, null); out.push(await syncRoot(root, list));
@@ -2537,126 +2536,10 @@ CMD_EXTRA.push(() => S.cur && !libVisible() && appEl.dataset.mode === 'pro' && G
 ].filter(c => !c.when || c.when()) : []);
 
 // ============================================================================
-// Wiring and boot
+// Theme
 // ============================================================================
-function wire() {
-  $('#b-open').onclick = () => $('#file').click();
-  $('#file').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, { ask: true }); });
-  appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => { b.onclick = () => setTool(S.tool === b.dataset.tool ? 'view' : b.dataset.tool); });
-  syncers.push(() => appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool)));
-  $('#b-split').onclick = () => setSplit(!S.splitOn); $('#b-clip').onclick = () => setClip(S.clip ? 0 : 3);
-  $('#clip-l').onclick = () => setClip((S.clip || 0) ^ 2); $('#clip-h').onclick = () => setClip((S.clip || 0) ^ 1);   // each triangle toggles its own warning, as in Lightroom
-  for (const id of ['#b-before', '#b-before-m']) { const b = $(id); b.addEventListener('pointerdown', e => { e.preventDefault(); b.setPointerCapture(e.pointerId); setBefore(true); }); const up = () => setBefore(false); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') setBefore(true); }); b.addEventListener('keyup', up); b.addEventListener('contextmenu', e => e.preventDefault()); }
-  $('#b-cull').onclick = () => setCull(!S.cull); $('#b-fit').onclick = zoomFit; $('#b-one').onclick = () => S.zoom == null ? zoom100() : zoomFit(); $('#zoomv').onclick = () => S.zoom == null ? zoom100() : zoomFit();
-  $('#b-auto').onclick = runAuto; $('#b-undo').onclick = undo; $('#b-redo').onclick = redo;
-  $('#b-copy').onclick = copySettings; $('#b-paste').onclick = pasteSettings; $('#b-paste').disabled = true;
-  $('#b-share').onclick = openShare; $('#b-keys').onclick = openKeys; $('#b-search').onclick = () => openPalette(); $('#b-search').dataset.tip = 'Search commands, tools and panels  ' + MODK + ' K'; $('#b-about').onclick = openAbout; $('#b-export').onclick = openExport;
-  $('#b-more').onclick = e => { e.stopPropagation(); openMenu(); };
-  $('#b-mode').onclick = () => setMode(appEl.dataset.mode === 'simple' ? 'pro' : 'simple');
-  $('#mode-seg').querySelectorAll('button').forEach(b => { b.onclick = () => setMode(b.dataset.m); });
-  $('#b-claude').onclick = e => { e.stopPropagation(); toggleClaude(); };
-  $('#ask-st').addEventListener('click', e => { if (e.target.closest('button')) return; if (askShown()) askDetails(); });
-  $('#ask-more').onclick = e => { e.stopPropagation(); askDetails(); }; $('#ask-x').onclick = e => { e.stopPropagation(); askDismiss(); };
-  { let y0 = null; const st = $('#ask-st'); st.addEventListener('pointerdown', e => { y0 = askShown() ? e.clientY : null; }); let yl = 0; st.addEventListener('pointermove', e => { if (y0 == null) return; yl = e.clientY; if (yl - y0 > 18) { y0 = null; askDismiss(); } }); st.addEventListener('pointerup', () => { y0 = null; }); st.addEventListener('pointercancel', () => { if (y0 != null && yl - y0 > 8) askDismiss(); y0 = null; }); }
-  // a tap anywhere else puts the reply away
-  document.addEventListener('pointerdown', e => { if (askShown() && !e.target.closest('#ask,.dlg,#b-claude,#toast')) askDismiss(); }, true);
-  if (window.ResizeObserver) new ResizeObserver(() => placeFix()).observe($('#ask'));
-  for (const id of ['#b-claude', '#ghosttip', '#crit']) { $(id).addEventListener('pointerdown', e => e.stopPropagation()); }
-  $('#b-theme').onclick = () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light');
-  $('#b-lib').onclick = () => openLibrary(); $('#b-sound').onclick = () => setSound(!SFX.on); setSound(SFX.on);
-  ['#invite', '#readout'].forEach(q => $(q).addEventListener('pointerdown', e => e.stopPropagation()));
-  $('#scope-mode').querySelectorAll('button').forEach(b => { b.onclick = () => setScope(b.dataset.m); });
-  $('#scope-c').addEventListener('click', () => { if (isPhone()) setScope(S.scope === 'hist' ? 'wave' : 'hist'); });
-  // drag-drop and paste
-  let dragN = 0;
-  window.addEventListener('dragenter', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) { dragN++; $('#drop').hidden = false; e.preventDefault(); } });
-  window.addEventListener('dragover', e => { if (e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
-  window.addEventListener('dragleave', () => { dragN = Math.max(0, dragN - 1); if (!dragN) $('#drop').hidden = true; });
-  window.addEventListener('drop', e => { e.preventDefault(); dragN = 0; $('#drop').hidden = true; const dt = e.dataTransfer; if (!dt) return;
-    // a dropped folder: read its entries now (they are only valid during the event), then walk them
-    const dirs = [], loose = []; try { for (const it of [...(dt.items || [])]) { if (it.kind !== 'file') continue; const en = it.webkitGetAsEntry && it.webkitGetAsEntry(); if (en && en.isDirectory) dirs.push(en); else { const f = it.getAsFile && it.getAsFile(); if (f) loose.push(f); } } } catch (err) {}
-    if (dirs.length) { if (!libVisible()) openLibrary(); linkDropped(dirs); if (loose.length) openFiles(loose, { ask: true }); return; }
-    const f = loose.length ? loose : [...(dt.files || [])]; if (f.length) openFiles(f, { ask: true }); });
-  window.addEventListener('paste', e => { const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) { const tx = e.clipboardData && e.clipboardData.getData('text'); if (tx) return; } const fs = e.clipboardData ? [...e.clipboardData.files].filter(f => /^image\//.test(f.type)) : []; if (fs.length) { e.preventDefault(); openFiles(fs, { ask: true }); } });
-  // ask box
-  const ai = $('#ask-in');
-  ai.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); askClaude(ai.value); } if (e.key === 'Escape') { ai.blur(); if (S.claudeOpen) toggleClaude(false); } });
-  ai.addEventListener('focus', () => { if (!askIsBusy()) { $('#ask-sug').hidden = false; placeFix(); $('#ask-priv').hidden = false; $('#ask-priv').textContent = 'Asking sends your request and a small (768 px) copy of this edit to Claude. The full-size photo stays in this page.'; } });
-  ai.addEventListener('blur', () => { setTimeout(() => { if (document.activeElement !== ai) { if (!askIsBusy()) $('#ask-priv').hidden = true; } }, 120); });
-  $('#ask-point').onclick = () => armPoint();
-  document.addEventListener('pointerdown', e => { if ($('#ghosttip').hidden && state.ghostT) ghostArm(); }, true);   // any touch restarts the idle clock
-  $('#ask-go').onclick = () => { if (askIsBusy() && state.askCtl) state.askCtl.abort(); else askClaude(ai.value); };
-  // layout changes
-  const onResize = () => { layout(); S.pan = [0, 0]; if (S.zoom != null) clampPan(); invalidate(2); };
-  if (window.ResizeObserver) new ResizeObserver(() => { invalidate(2); }).observe(viewEl);
-  window.addEventListener('resize', onResize); phoneMQ.addEventListener ? phoneMQ.addEventListener('change', onResize) : phoneMQ.addListener(onResize);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) schedule(); });
-  document.addEventListener('pointerdown', e => { const m = $('#menu'); if (m && !m.contains(e.target)) m.remove(); });
-  if (GL) {
-    E.onlost = () => { busy(true, 'The graphics context was lost. Restoring…', 0); };
-    E.onrestored = () => {
-      drawView.key = ''; for (const p of [mainPipe, thumbPipe]) { p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null; p.G = []; p.D = []; p.B = []; p.Uc = []; p.w = p.h = 0; }
-      state.uploaded = []; state.lutKey = ''; state.lastPipeKey = '';
-      for (const img of S.imgs) { img.dbk = img.stp = img.imp = img.tmo = null; if (img.kind === 'demo') { const d = DEMO[img.key], s = 384 / Math.max(d.w, d.h); img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true); img.full = false; img.upgrading = false; } else img.src = E.sourceFrom(img.bitmap, img.w, img.h); }
-      busy(false); invalidate(0); if (S.cur.kind === 'demo') upgradeDemo(S.cur);
-    };
-  }
-}
-function openMenu() {
-  const old = $('#menu'); if (old) { old.remove(); return; }
-  const m = el('div'); m.id = 'menu'; m.style.right = 'max(8px, env(safe-area-inset-right, 0px))'; m.style.top = '50px';
-  const it = (ic, label, fn, id, off) => { const b = el('button'); b.type = 'button'; if (id) b.id = id; b.append(icon(ic), el('span', null, label)); if (off) b.disabled = true; b.onclick = () => { m.remove(); fn(); }; m.appendChild(b); return b; };
-  const sep = () => m.appendChild(el('div', 'msep'));
-  const ph = isPhone(), K = (b, k) => { if (!ph && b) b.appendChild(el('kbd', null, k)); };
-  if (ph) it('export', 'Export', openExport);
-  // the edits on this photo: copy, paste, reset, and the photo itself
-  K(it('copy', 'Copy edits', () => copySettings(), 'm-copy', !S.cur), MODK + ' Shift C');
-  K(it('paste', 'Paste edits', () => pasteSettings(), 'm-paste', !S.clipP || !S.cur), MODK + ' Shift V');
-  it('reset', 'Reset edits', resetEdits, 'm-reset', !S.cur || !edited(S.cur));
-  const del = it('trash', S.cur && S.cur.dbid ? 'Delete photo' : 'Remove photo', () => deletePhoto(), 'm-del', !S.cur || (!S.cur.dbid && S.imgs.length < 2)); del.classList.add('danger');
-  sep();
-  if (ph) {
-    it('split', S.splitOn ? 'Hide before / after split' : 'Before / after split', () => setSplit(!S.splitOn)); it('clip', S.clip ? 'Hide clipping warnings' : 'Clipping warnings', () => setClip(S.clip ? 0 : 3));
-    it('one', S.zoom == null ? 'Zoom to 100%' : 'Zoom to fit', () => S.zoom == null ? zoom100() : zoomFit());
-  }
-  it('sound', SFX.on ? 'Sound off' : 'Sound on', () => setSound(!SFX.on));
-  it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
-  it('link', 'Share the recipe', openShare); if (window.__vignetteRelay) it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); if (window.__pwa && window.__pwa.canInstall()) it('export', 'Install app', () => window.__pwa.install(), 'm-install'); it('info', 'About', openAbout);
-  appEl.appendChild(m);
-}
-function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }
-function boot() {
-  window.addEventListener('offline', () => toast('You are offline. Editing keeps working; the agent relay is paused.', 3600));
-  window.addEventListener('online', () => toast('Back online'));
-  setTheme(store.get('theme', 'dark'));
-  buildLeft(); buildDevelop(); buildMasks(); buildLayers(); buildGeo(); buildFrameSection(); buildTabs(); buildSimple(); wire();
-  setMode(store.get('mode', isPhone() ? 'simple' : 'pro'), true);
-  if (!GL) { document.querySelectorAll('[data-gl]').forEach(e => { e.hidden = true; }); appEl.querySelectorAll('#g-tools [data-tool="brush"],#g-tools [data-tool="linear"],#g-tools [data-tool="radial"],#b-clip,#b-one').forEach(b => { b.hidden = true; }); }
-  const tb = performance.now();
-  // the three sample photographs decode first (a few tens of ms); the procedural scenes are only a fallback and a test fixture
-  let fromHash = false; const h = location.hash;
-  layout(); renderPresets();
-  const ready = addSamples().then(n => { if (!n) addDemo('ridge', false); }, () => addDemo('ridge', false)).then(() => {
-    const first = S.imgs.find(i => i.key === (isPhone() ? 'portrait' : 'skyline')) || S.imgs[0];
-    selectImage(first); renderStrip();
-    if (h && /^#r[0-9u]-/.test(h)) fromHash = applyCode(h, true);
-    if (h && /^#p-/.test(h)) { importPresetCode(h); fromHash = true; }
-    if (fromHash && !/^#p-/.test(h)) hint('Opened from a shared recipe', 4000);
-    else if (S.cur && S.cur.kind === 'demo') startIntro();
-    $('#b-claude').hidden = false; syncClaudeUI();
-    return libBoot().then(n => { if (!n && !S.lib.length && !store.get('inviteOff', false) && !fromHash && S.cur && (S.cur.kind === 'sample' || S.cur.kind === 'demo')) showInvite(); }, e => { console.warn(e); });
-  });
-  LIB.ready = ready;
-  if (!GL) toast('This browser has no WebGL2: running the reduced canvas pipeline', 4200);
-  // capabilities arrive later, or never; the page is complete without them
-  const cl = window.claude;
-  if (cl && typeof cl.use === 'function') {
-    try { cl.use('sample').then(s => { if (s && !S.sample) { S.sample = s; showAsk(true); } }, () => {}); } catch (e) {}
-    try { cl.use('downloads').then(d => { if (d && !S.downloads) S.downloads = d; }, () => {}); } catch (e) {}
-  }
-}
-boot();
-window.__bootMs = performance.now();
+export function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }
+
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 window.__app = {
   openInfo, fileFacts, exifSegment, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
@@ -2680,4 +2563,3 @@ window.__app = {
 // ---- agent hooks (js/ui/agent-hooks.js): agent/vignette-webmcp.js imports them; the tests read the same object here
 bindAgentHooks({ openFiles, REDUCE_MOTION0 });
 window.__vignetteAgent = agentHooks;
-})();
