@@ -111,3 +111,6 @@ jobs:
       - name: WebMCP on document and navigator modelContext
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/webmcp-native-e2e.mjs ${{ matrix.browser }}
+      - name: Pointer handling on the photo
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/pointer-e2e.mjs ${{ matrix.browser }}
