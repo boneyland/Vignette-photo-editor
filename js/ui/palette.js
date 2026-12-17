@@ -13,11 +13,12 @@ import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
 import { openCarousel } from './templates.js';
 import { openVibe } from './vibe.js';
+import { deletePhoto, resetEdits } from './photo-menu.js';
 import { closeDialog, copySettings, openAbout, openDialog, openExport, openShare, pasteSettings, runAuto } from './actions.js';
 
 // handed over by bindPalette(): they live in vignette.js
-let applyDevelop, closeLibrary, compareBase, deletePhoto, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, resetEdits, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible;
-export function bindPalette(o) { ({ applyDevelop, closeLibrary, compareBase, deletePhoto, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, resetEdits, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible } = o); }
+let applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible;
+export function bindPalette(o) { ({ applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible } = o); }
 
 // ---- keyboard first: command palette, copy and paste by group, the shortcuts sheet -------------------------------
 export const CMD_EXTRA = [];   // other modules add their own commands: functions that return a list
