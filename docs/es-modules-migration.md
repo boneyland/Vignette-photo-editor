@@ -25,7 +25,7 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
 7. When a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
 8. Update `docs/architecture.md` in the same PR as each extraction.
-9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox. Only the plan and its inventory (`docs/es-modules-*.md`) are docs-only and may go straight to `main`; the step's own PR updates them when it changes code.
+9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox. The step's own PR updates docs/es-modules-migration.md.
 
 ## Models and how to run a step
 
