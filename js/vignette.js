@@ -39,7 +39,7 @@ const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 bindStacking({ toast, busy, makeImage, decodeOriginal, openFiles, renderSnaps, renderHistory, compareBase, SRC_MAX });
 bindExport({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal });
 bindFrames({ toast, dial, maxCrop, shimmer });
-bindInteractions({ endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote });
+bindInteractions({ endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote, hHeld });
 bindMasks({ toast, endIntro, hint, cropTab, addDetected, blurBackground, selectByDescription, buildMaskEdge, autoLevel });
 
 state.P = newP();
@@ -1935,8 +1935,9 @@ function togglePanels(withStrip) { const c = appEl.classList, any = !c.contains(
 $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.classList.contains('hide-r'));
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
 { let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
-let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;
-function hPanNote() { if (hDown) hPanned = true; }   // spaceDown now means: H is held for panning
+let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
+function hPanNote() { if (hDown) hPanned = true; }
+function hHeld() { return !!hDown; }
 function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
 function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
   if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }

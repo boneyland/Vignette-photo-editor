@@ -11,8 +11,8 @@ import { selMask, setTool, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorA
 import { drawLayerBox, layerDown, layerMove } from './layers-panel.js';
 import { commit } from '../app/history.js';
 // handed over by vignette.js (they live in the intro, the keyboard, the strip, the detection tools and the toasts, which have not moved yet)
-let endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote;
-export function bindInteractions(o) { ({ endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote } = o); }
+let endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote, hHeld;
+export function bindInteractions(o) { ({ endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote, hHeld } = o); }
 // ---- pointer handling on the photo ------------------------------------------------------------------------
 const ptrs = new Map(); let gest = null, hover = null, lastTapT = 0, lastTapP = [0, 0];
 export const hoverAt = () => hover;
@@ -32,7 +32,7 @@ viewEl.addEventListener('pointerdown', e => {
   }
   if (ptrs.size > 2) return;
   const [x, y] = p, now = performance.now();
-  const panNow = e.button === 1 || !!hDown;
+  const panNow = e.button === 1 || hHeld();
   if (panNow) hPanNote();
   if (panNow) { gest = { kind: 'pan', p0: p, pan0: S.pan.slice(), lt: performance.now(), lp: p, v: [0, 0] }; viewEl.classList.add('panning'); return; }
   // double click / tap: fit <-> 100%
