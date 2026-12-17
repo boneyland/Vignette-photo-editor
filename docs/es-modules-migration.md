@@ -168,7 +168,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | [x] | 3.12 `ui/palette.js`: the command palette (`CMD_EXTRA`, `MODK`, `commands`, `showPanel`, `fuzzy`, `openPalette`) and the shortcuts sheet (`openKeys` and its Ctrl K listener). Do first of 3.12–3.16: the later sections push onto `CMD_EXTRA`. | Split | 2699–2835, 2895–2916 | e2e | #47 |
 | [x] | 3.13 `ui/photo-menu.js`: reset, delete and paste onto many (`edited`, `resetEdits`, `deletePhoto`, `pasteMany`, `resetMany`) and the ⋯ menu (`photoMenu`, `moreBtn`). | Sonnet | 2836–2894 | e2e | #48 |
 | [x] | 3.14 `ui/cull.js`: compare and survey (`focusSharp`, `sharpBadges`, `claudeCull`, `cmpShell`, `openCompare`, `openSurvey`). | Sonnet | 2917–3075 | e2e | #49 |
-| [x] | 3.15 `ui/batch.js`: conversational batch editing in the library (`batch*`, `LIBU`, `buildLibAsk`, `openBatch`). | Sonnet | 3076–3252 | e2e | PR_NUM |
+| [x] | 3.15 `ui/batch.js`: conversational batch editing in the library (`batch*`, `LIBU`, `buildLibAsk`, `openBatch`). | Sonnet | 3076–3252 | e2e | #51 |
 | [ ] | 3.16 `ui/refine.js`: refined masks (guided filter, `bandSolve`, `refineRaster`, `applyEdge`, `addDetected`, the snapping brush, overlay modes, `buildMaskEdge`). `showMasksPanel` reads the reassigned `mtab` and `rtab`, so it stays and is handed over. | Sonnet | 3253–3411 | e2e | |
 
 ### Phase 4: tools, boot, cleanup
