@@ -176,7 +176,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | Done | Step | Model | Notes | PR |
 |---|---|---|---|---|
 | [x] | 4.1 `ui/tools.js` (planned as `app/tools.js`): move `makeTools()` (shared by the in-app panel and agents). | Split | Check `agent/vignette-webmcp.js` and `test:webmcp-native`. | #55 |
-| [x] | 4.2 `agent/vignette-webmcp.js` to a module that imports the tools instead of reading globals. | Opus | `test:relay-e2e`, `test:relay`. | #PR |
+| [x] | 4.2 `agent/vignette-webmcp.js` to a module that imports the tools instead of reading globals. | Opus | `test:relay-e2e`, `test:relay`. | #56 |
 | [ ] | 4.3 Move `wire()` and boot into `main.js`; remove the IIFE wrapper. `vignette.js` should be gone or tiny. | Sonnet | 10344–10506 | |
 | [ ] | 4.4 Remove the leftover `window.*` globals and fix `AGENTS.md`, `README.md` and this doc. Run the full suite once in both browsers. | Sonnet | | |
 | [ ] | 4.5 Shrink the `bind*()` calls. First delete every argument that has become a plain import (a module's `bind*` still hands over names that are now exported by a module it could import, for example in `bindClaude()`, `bindMasks()` and `bindActions()`). For the edges that must stay (an import would be a cycle, or `app/` would reach up into `ui/`), replace the per-module `bind*()` functions with one `core/hooks.js` of named slots (`hooks.toast` and so on) that `main.js` fills once, and that throws by name when an unfilled hook is called. No behaviour change; run the full suite in both browsers. | Opus | | |
