@@ -17,41 +17,8 @@ permissions:
   contents: read
 
 jobs:
-  # paths-ignore above is judged on the whole PR diff, so once a PR has code in it a docs-only push would run everything.
-  # For a push to a PR, look at just the files that push changed; if they are all docs, skip the jobs below (a skipped
-  # job counts as passing). Any other event, a force-push or a failed lookup runs everything.
-  changes:
-    name: Which files changed
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - id: diff
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
-        run: |
-          code=true
-          if [ "$EVENT" = pull_request ] && [ "$ACTION" = synchronize ]; then
-            if files=$(gh api "repos/$REPO/compare/$BEFORE...$AFTER" --paginate --jq '.files[].filename') && [ -n "$files" ]; then
-              if ! printf '%s\n' "$files" | grep -qvE '(\.md|^\.claude/.*)$'; then code=false; fi
-              echo "changed in this push:"; printf '%s\n' "$files"
-            fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   quick:
     name: Quick checks (Node, no browser)
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -69,8 +36,6 @@ jobs:
 
   browser:
     name: Browser e2e (${{ matrix.browser }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
