@@ -175,7 +175,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 
 | Done | Step | Model | Notes | PR |
 |---|---|---|---|---|
-| [x] | 4.1 `ui/tools.js` (planned as `app/tools.js`): move `makeTools()` (shared by the in-app panel and agents). | Split | Check `agent/vignette-webmcp.js` and `test:webmcp-native`. | #PR |
+| [x] | 4.1 `ui/tools.js` (planned as `app/tools.js`): move `makeTools()` (shared by the in-app panel and agents). | Split | Check `agent/vignette-webmcp.js` and `test:webmcp-native`. | #55 |
 | [ ] | 4.2 `agent/vignette-webmcp.js` to a module that imports the tools instead of reading globals. | Opus | `test:relay-e2e`, `test:relay`. | |
 | [ ] | 4.3 Move `wire()` and boot into `main.js`; remove the IIFE wrapper. `vignette.js` should be gone or tiny. | Sonnet | 10344–10506 | |
 | [ ] | 4.4 Remove the leftover `window.*` globals and fix `AGENTS.md`, `README.md` and this doc. Run the full suite once in both browsers. | Sonnet | | |
