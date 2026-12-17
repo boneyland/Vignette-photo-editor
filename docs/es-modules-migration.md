@@ -163,7 +163,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | [x] | 3.7 `ui/vibe.js`: match a vibe. | Sonnet | 7553–7862 | e2e | #42 |
 | [x] | 3.8 `ui/templates.js`: story and carousel templates. | Sonnet | 7863–8253 | e2e | #43 |
 | [x] | 3.9 `ui/simple.js`: simple mode. | Sonnet | 5384–5819 | e2e | #44 |
-| [x] | 3.10 `ui/actions.js` (planned as `app/actions.js`): Auto, copy and paste, share link, dialogs. | Split | 8254–8814 | e2e | #PR |
+| [x] | 3.10 `ui/actions.js` (planned as `app/actions.js`): Auto, copy and paste, share link, dialogs. | Split | 8254–8814 | e2e | #45 |
 | [ ] | 3.11 `ui/onboarding.js`: the first thirty seconds, captions, "Develop it for me". | Split | 9122–10280 | e2e | |
 
 ### Phase 4: tools, boot, cleanup
