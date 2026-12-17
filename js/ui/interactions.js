@@ -8,11 +8,12 @@ import { E, GL } from '../app/gl.js';
 import { ovc, viewEl, appEl, coarse, DPR, syncers, syncAll, cropMode, invalidate, schedule, viewSize, fullOut, curZoom, viewRect, clampPan, syncMasks, renderWith, showOverlayNow, tweenTo, cancelTweens } from '../app/render.js';
 import { rrect, MONO_STACK, frameOnScreen, drawFrameOverlay } from './frames.js';
 import { selMask, setTool, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorAt, setZoom, zoomFit, zoom100, brushRadiusSrc, stamp, gizmoHit, radialHandles, cropHit, dragCrop } from './masks.js';
+import { snapStroke } from './refine.js';
 import { drawLayerBox, layerDown, layerMove } from './layers-panel.js';
 import { commit } from '../app/history.js';
 // handed over by vignette.js (they live in the intro, the keyboard, the strip, the detection tools and the toasts, which have not moved yet)
-let endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote, hHeld;
-export function bindInteractions(o) { ({ endIntro, hideInvite, readoutAt, sfx, renderStrip, snapStroke, toast, objectAt, hint, hPanNote, hHeld } = o); }
+let endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld;
+export function bindInteractions(o) { ({ endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld } = o); }
 // ---- pointer handling on the photo ------------------------------------------------------------------------
 const ptrs = new Map(); let gest = null, hover = null, lastTapT = 0, lastTapP = [0, 0];
 export const hoverAt = () => hover;

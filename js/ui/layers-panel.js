@@ -11,9 +11,10 @@ import { commit } from '../app/history.js';
 import { uid, dbPut } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { setTool, scr2src, src2scr } from './masks.js';
+import { refineRaster } from './refine.js';
 // handed over by vignette.js (they live in the layer textures, the panels and the detection tools, which have not moved yet)
-let toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex, refineRaster;
-export function bindLayersPanel(o) { ({ toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex, refineRaster } = o); }
+let toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex;
+export function bindLayersPanel(o) { ({ toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex } = o); }
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n => String(n || 'Layer').replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Layer';
 // a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
