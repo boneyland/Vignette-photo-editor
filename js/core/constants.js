@@ -5,3 +5,4 @@ export const LUT_N = 1024;
 export const FILM_W = 5.0;        // scene value that maps to display white
 export const PIVOT = 0.21716;     // scene value of display 18% grey = invFilm(0.18)
 export const APP_NAME = 'Vignette';   // the one place the name lives (build.sh puts it in <title> too)
+export const LOOK_AMT0 = 70;   // a new look lands at 70%: visible, not overpowering
