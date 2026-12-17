@@ -9,6 +9,9 @@
 //    disagree on where it lives (newer builds: document.modelContext; older ones, such as Opera with the WebMCP flag:
 //    navigator.modelContext), so the tools go on both, once each.
 // See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
+// A module, imported by js/main.js after the editor: it takes the editor's hooks from js/ui/agent-hooks.js.
+import { agentHooks } from '../js/ui/agent-hooks.js';
+
 (() => {
   'use strict';
   const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
@@ -21,7 +24,7 @@
   const NATIVE_DOC = document.modelContext || null;
   const NATIVE_NAV = (typeof navigator !== 'undefined' && navigator.modelContext) || null;
   const NATIVE = !!(NATIVE_DOC || NATIVE_NAV);
-  const here = document.currentScript && document.currentScript.src ? document.currentScript.src : location.href;
+  const here = import.meta.url;
   const root = new URL('../', here);
   const params = new URLSearchParams(location.search);
   const relayPort = params.get('relay') || '9333';
@@ -50,7 +53,7 @@
   let toolsP = null;
   const getTools = () => toolsP || (toolsP = buildTools());
   async function buildTools() {
-    const A = window.__vignetteAgent;
+    const A = agentHooks;
     if (!A) throw new Error('editor hooks missing; tools not offered');
     try { await A.ready(); } catch (e) {}
     const folders = await hasFolders();
