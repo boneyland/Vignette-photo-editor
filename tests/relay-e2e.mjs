@@ -122,6 +122,7 @@ async function autoSuite(browser) {
     return { context, page };
   };
   const codeOf = async page => {
+    await page.bringToFront(); // two tabs are open; a background tab in headed Firefox never settles for click()
     if (!(await page.$('#relay-code'))) { await page.click('#b-more'); await page.click('#m-relay'); }
     await page.waitForFunction(() => /^[A-Z2-9]{4}-[A-Z2-9]{4}$/.test(document.querySelector('#relay-code').textContent), null, { timeout: 10000 });
     return page.$eval('#relay-code', e => e.textContent);
