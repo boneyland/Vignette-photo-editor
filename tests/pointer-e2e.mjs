@@ -82,7 +82,7 @@ async function run(name) {
     await drag(0, 0, 450); clean('Simple: a still hold compares with the original');
     await m.dblclick(cx, cy); await sleep(150); clean('Simple: a double tap');
     await ptr('pointerdown', 1, cx, cy); await sleep(300); await ptr('pointermove', 1, cx + 50, cy + 20); await ptr('pointerup', 1, cx + 50, cy + 20); await sleep(60); clean('Simple: a finger hold, then a drag');
-  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { await browser.close(); await new Promise(r => { srv.once('exit', r); srv.kill(); setTimeout(r, 3000); }); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
