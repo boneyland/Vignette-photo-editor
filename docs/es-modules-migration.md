@@ -154,7 +154,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 
 | Done | Step | Model | Approx. lines (now) | Extra suite | PR |
 |---|---|---|---|---|---|
-| [ ] | 3.1 `ui/components.js`: slider and shared panel components. | Sonnet | 4895–5383 | e2e | |
+| [x] | 3.1 `ui/components.js`: slider and shared panel components. | Sonnet | 4895–5383 | e2e | PR |
 | [ ] | 3.2 `ui/frames.js`: frames, borders, date stamp, text. | Sonnet | 5820–6066 | e2e | |
 | [ ] | 3.3 `ui/masks.js`: masks, geometry, viewport tools, overlay. | Sonnet | 6067–6190 | e2e | |
 | [ ] | 3.4 `ui/layers-panel.js`: image, text and shape layer UI. | Sonnet | 6191–6819 | `test:layers`, `test:vector-layers` | |
