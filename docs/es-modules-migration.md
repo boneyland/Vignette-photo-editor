@@ -159,7 +159,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | [x] | 3.3 `ui/masks.js`: masks, geometry, viewport tools, overlay. | Sonnet | 6067–6190 | e2e | #37 |
 | [x] | 3.4 `ui/layers-panel.js`: image, text and shape layer UI. | Sonnet | 6191–6819 | `test:layers`, `test:vector-layers` | #38 |
 | [x] | 3.5 `ui/interactions.js`: pointer handlers, overlay, hold to compare, touch, spring, steerable looks. | Sonnet | 6820–7134 | e2e | #39 |
-| [x] | 3.6 `ui/claude.js`: in-app Claude panel. | Sonnet | 7135–7552 | e2e | PR_NUM |
+| [x] | 3.6 `ui/claude.js`: in-app Claude panel. | Sonnet | 7135–7552 | e2e | #41 |
 | [ ] | 3.7 `ui/vibe.js`: match a vibe. | Sonnet | 7553–7862 | e2e | |
 | [ ] | 3.8 `ui/templates.js`: story and carousel templates. | Sonnet | 7863–8253 | e2e | |
 | [ ] | 3.9 `ui/simple.js`: simple mode. | Sonnet | 5384–5819 | e2e | |
