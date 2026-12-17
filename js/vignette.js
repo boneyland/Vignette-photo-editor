@@ -23,6 +23,7 @@ import { syncAskPanel, toggleClaude, showAsk, askUI, askShown, askDismiss, askDe
 import { openStory, openCarousel, bindTemplates } from './ui/templates.js';
 import { SFX, sfx, setSound, dial, stripLooks, lookThumbDone, buildCells, layoutStrip, glideTo, nudgeStrip, buildSimple, setSTool, LEAK_NAMES, setMode, showInvite, inviteThumbs, hideInvite, bindSimple } from './ui/simple.js';
 import { MY_FAM, loadSavedLooks, makeVibe, openVibe, wireVibeDrop, attachPhotoLooks, persistPhotoLooks, bindVibe } from './ui/vibe.js';
+import { bindPhotoMenu, edited, resetEdits, deletePhoto, pasteMany, resetMany, photoMenu, moreBtn } from './ui/photo-menu.js';
 import { runAuto, openDialog, closeDialog, openAbout, openRelay, recipeCode, applyCode, openShare, renderCanvas, fmtBytes, openExport, CLIP_DEFAULT, groupList, copySettings, pasteGroups, pasteSettings, bindActions } from './ui/actions.js';
 import { commit, afterChange, dropReward, setP, goHist, undo, redo, persist, fmtVal, bindHistory } from './app/history.js';
 import { cap, ctaChips, syncCta, sceneGuess, developShow, subjectLift, fixRecipe, showTools, ruleVersions, threeVersions, canReplay, exportReplay, blurBackground, autoLevel, setProof, fileFacts, openInfo, readoutExtra, bindOnboarding } from './ui/onboarding.js';
@@ -2697,66 +2698,8 @@ function drawExtra() { // heal circles, drawn over the overlay canvas
 }
 // Q heal, P soft proof
 window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || state.dlgEl || libVisible()) return; const k = e.key.toLowerCase(); if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal'); else if (k === 'p' && GL) setProof(!S.proof); });
-bindPalette({ applyDevelop, closeLibrary, compareBase, deletePhoto, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, resetEdits, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible });
-
-// ---- reset, delete, and the same on many photos from the library ------------------------------------------------
-// has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)
-function edited(img) { const p = img === S.cur ? state.P : img.P; return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.spots || []).length > 0); }
-// back to the photo as it came in: one undo step, so Undo brings everything back
-function resetEdits() {
-  if (!S.cur) return; if (!edited(S.cur)) { toast('No edits on this photo yet'); return; }
-  cancelTweens(); setP(newP()); S.cropManual = false; S.textSel = -1; commit('Reset edits'); toast('Edits reset. Undo brings them back.', 2600);
-}
-// a library photo is deleted from this device after a confirmation; a sample is just taken out of the strip
-function deletePhoto(img) {
-  img = img || S.cur; if (!img) return;
-  if (img.dbid && S.lib.indexOf(img) >= 0) { libDeleteDialog([img]); return; }
-  if (S.imgs.length < 2) { toast('This is the only photo open'); return; }
-  closeImage(img); toast('Removed ' + img.name + ' from this session');
-}
-function pasteMany(list) {
-  if (!S.clipP) { toast('Nothing copied yet'); return; } if (!list.length) return;
-  const on = new Set(S.clipGroups || CLIP_DEFAULT), b = el('div');
-  b.append(el('p', 'note', 'Paste these groups' + (S.clipFrom ? ' from ' + S.clipFrom : '') + ' onto ' + (list.length === 1 ? list[0].name : list.length + ' photos') + '. Each photo keeps its own history, so Undo on a photo takes its paste back.'), groupList(on, recipeDiff(S.clipP), S.clipGroups));
-  const ft = el('div', 'ft'), go = el('button', 'btn pri', list.length === 1 ? 'Paste' : 'Paste onto ' + list.length); go.type = 'button'; go.id = 'lib-paste-go'; ft.appendChild(go);
-  go.onclick = () => { const g = [...on]; S.clipGroups = g; const n = applySync({ P: S.clipP, name: S.clipFrom || 'copied edits' }, list, g, 'Paste edits'); closeDialog(); renderLibrary(); toast('Pasted onto ' + n + (n === 1 ? ' photo' : ' photos')); };
-  openDialog('Paste edits', b, ft); go.focus();
-}
-function resetMany(list) {
-  const todo = list.filter(edited); if (!todo.length) { toast(list.length === 1 ? 'No edits on this photo yet' : 'No edits on these photos yet'); return; }
-  const b = el('div'); b.appendChild(el('p', 'note', 'Put ' + (todo.length === 1 ? todo[0].name : todo.length + ' photos') + ' back the way ' + (todo.length === 1 ? 'it' : 'they') + ' came in: develop, crop, masks, heal spots, frame and text. Each photo keeps its history, so Undo on a photo brings its edits back.'));
-  const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Reset ' + (todo.length === 1 ? 'edits' : todo.length + ' photos')); go.type = 'button'; go.id = 'lib-reset-go'; ft.appendChild(go);
-  go.onclick = () => { for (const img of todo) { if (img === S.cur) { cancelTweens(); setP(newP()); S.cropManual = false; commit('Reset edits'); } else { img.P = newP(); img.hist.push({ label: 'Reset edits', P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libSave(img); libDirty(img); } closeDialog(); renderLibrary(); toast('Reset ' + todo.length + (todo.length === 1 ? ' photo' : ' photos')); };
-  openDialog('Reset edits?', b, ft); go.focus();
-}
-
-// ---- the ⋯ on a filmstrip thumbnail or a library tile: the same edit actions for that one photo ----------------
-function photoMenu(img, anchor) {
-  const old = $('#menu'); const again = old && old._img === img; if (old) old.remove(); if (again || !img) return;
-  const m = el('div'); m.id = 'menu'; m.classList.add('pmenu'); m._img = img; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', img.name);
-  const it = (ic, label, fn, id, off) => { const b = el('button'); b.type = 'button'; b.id = id; b.setAttribute('role', 'menuitem'); b.append(icon(ic), el('span', null, label)); if (off) b.disabled = true; b.onclick = e => { e.stopPropagation(); m.remove(); fn(); }; m.appendChild(b); return b; };
-  m.appendChild(el('div', 'mhead', img.name));
-  const isCur = img === S.cur, inLib = !!img.dbid && S.lib.indexOf(img) >= 0;
-  if (!isCur) it('open', 'Open', () => inLib ? libOpen(img) : openImg(img), 'pm-open');
-  it('copy', 'Copy edits', () => copySettings(null, img), 'pm-copy');
-  it('paste', 'Paste edits', () => isCur ? pasteSettings() : pasteMany([img]), 'pm-paste', !S.clipP);
-  it('reset', 'Reset edits', () => isCur ? resetEdits() : resetMany([img]), 'pm-reset', !edited(img));
-  m.appendChild(el('div', 'msep'));
-  it('trash', inLib ? 'Delete photo' : 'Remove photo', () => deletePhoto(img), 'pm-del', !inLib && S.imgs.length < 2).classList.add('danger');
-  m.style.position = 'fixed'; m.style.visibility = 'hidden'; appEl.appendChild(m);
-  const a = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight, W = innerWidth, H = innerHeight;
-  let x = Math.min(Math.max(8, a.right - w), W - w - 8), y = a.bottom + 6; if (y + h > H - 8) y = Math.max(8, a.top - h - 6);
-  m.style.left = x + 'px'; m.style.top = y + 'px'; m.style.right = 'auto'; m.style.visibility = '';
-  m.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); m.remove(); anchor.focus(); } });
-  const f = m.querySelector('button:not(:disabled)'); if (f) f.focus({ preventScroll: true });
-}
-// the ⋯ button itself; pointer events stop here so a long press or a tile tap underneath does not fire
-function moreBtn(img, cls) {
-  const b = el('button', cls); b.type = 'button'; b.appendChild(icon('more')); b.setAttribute('aria-label', 'More for ' + img.name); b.setAttribute('aria-haspopup', 'menu');
-  b.addEventListener('pointerdown', e => e.stopPropagation()); b.addEventListener('pointerup', e => e.stopPropagation());
-  b.onclick = e => { e.stopPropagation(); e.preventDefault(); photoMenu(img, b); }; b.onkeydown = e => e.stopPropagation();
-  return b;
-}
+bindPalette({ applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible });
+bindPhotoMenu({ toast, libDeleteDialog, closeImage, applySync, renderLibrary, libOpen, openImg });
 
 // ---- compare and survey, for culling ----------------------------------------------------------------------------
 // Compare: the select on the left, a candidate on the right, zoom and pan locked together. Survey: up to twelve tiled,
