@@ -12,4 +12,4 @@ Faster checks without a browser: `test:impulse`, `test:descreen`, `test:auto`, `
 
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
-- CI (`.github/workflows/test.yml`) runs the quick checks, then every browser suite in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1`, which puts Chromium's WebGL on Mesa llvmpipe instead of SwiftShader (`tests/chrome-gl.mjs`, 2-3× faster there) and tolerates the GPU-less failures listed in `tests/software-gl-known-failures.txt`.
+- CI (`.github/workflows/test.yml`) runs the quick checks, then every browser suite in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1`, which puts Chromium's WebGL on Mesa llvmpipe instead of SwiftShader (`tests/chrome-gl.mjs`, 2-3× faster there) and tolerates the GPU-less failures listed in `tests/software-gl-known-failures.txt`. A push to a PR that changes only docs (`*.md`, `.claude/`) skips the test jobs (the `changes` job looks at that push's files, since `paths-ignore` judges the whole PR), and the Gemini review runs when a PR opens or reopens, not on every push.

@@ -1,8 +1,9 @@
 name: Gemini PR Review
 
+# Reviews when the PR opens or reopens, not on every push (each run posts a new comment). To review again, close and reopen the PR.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, reopened]
 
 concurrency:
   group: gemini-review-${{ github.event.pull_request.number }}
