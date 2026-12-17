@@ -165,7 +165,7 @@ Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechan
 | [x] | 3.9 `ui/simple.js`: simple mode. | Sonnet | 5384–5819 | e2e | #44 |
 | [x] | 3.10 `ui/actions.js` (planned as `app/actions.js`): Auto, copy and paste, share link, dialogs. | Split | 8254–8814 | e2e | #45 |
 | [x] | 3.11 `ui/onboarding.js`: the first thirty seconds, captions, "Develop it for me". | Split | 2657–3036 | e2e, `test:pointer`, `test:photo-info` | #46 |
-| [x] | 3.12 `ui/palette.js`: the command palette (`CMD_EXTRA`, `MODK`, `commands`, `showPanel`, `fuzzy`, `openPalette`) and the shortcuts sheet (`openKeys` and its Ctrl K listener). Do first of 3.12–3.16: the later sections push onto `CMD_EXTRA`. | Split | 2699–2835, 2895–2916 | e2e || #47 |
+| [x] | 3.12 `ui/palette.js`: the command palette (`CMD_EXTRA`, `MODK`, `commands`, `showPanel`, `fuzzy`, `openPalette`) and the shortcuts sheet (`openKeys` and its Ctrl K listener). Do first of 3.12–3.16: the later sections push onto `CMD_EXTRA`. | Split | 2699–2835, 2895–2916 | e2e | #47 |
 | [ ] | 3.13 `ui/photo-menu.js`: reset, delete and paste onto many (`edited`, `resetEdits`, `deletePhoto`, `pasteMany`, `resetMany`) and the ⋯ menu (`photoMenu`, `moreBtn`). | Sonnet | 2836–2894 | e2e | |
 | [ ] | 3.14 `ui/cull.js`: compare and survey (`focusSharp`, `sharpBadges`, `claudeCull`, `cmpShell`, `openCompare`, `openSurvey`). | Sonnet | 2917–3075 | e2e | |
 | [ ] | 3.15 `ui/batch.js`: conversational batch editing in the library (`batch*`, `LIBU`, `buildLibAsk`, `openBatch`). | Sonnet | 3076–3252 | e2e | |
