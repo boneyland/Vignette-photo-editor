@@ -1,4 +1,5 @@
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
+import { openFiles, setSplit, setClip, setBefore, setCull, toast, openLibrary, setScope, libVisible, linkDropped, armPoint, ghostArm, layout, busy, drawView, upgradeDemo, buildLeft, buildDevelop, buildTabs, renderPresets, addSamples, addDemo, selectImage, renderStrip, importPresetCode, hint, startIntro, syncClaudeUI, libBoot, setTheme } from './vignette.js';
 import { $, el, icon } from './core/util.js';
 import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedule, mainPipe, thumbPipe } from './app/render.js';
 import { setTool, zoomFit, zoom100, buildMasks, buildGeo } from './ui/masks.js';
@@ -13,7 +14,6 @@ import { DEMO } from './core/demo.js';
 import { resetEdits, edited, deletePhoto } from './ui/photo-menu.js';
 import { buildLayers } from './ui/layers-panel.js';
 import { buildFrameSection } from './ui/frames.js';
-import { openFiles, setSplit, setClip, setBefore, setCull, toast, openLibrary, setScope, libVisible, linkDropped, armPoint, ghostArm, layout, busy, drawView, upgradeDemo, buildLeft, buildDevelop, buildTabs, renderPresets, addSamples, addDemo, selectImage, importPresetCode, hint, startIntro, syncClaudeUI, libBoot, setTheme } from './vignette.js';
 import '../agent/vignette-webmcp.js';   // the agent tools (WebMCP and the relays), after the editor has set up its hooks
 
 // ============================================================================

@@ -1341,7 +1341,7 @@ async function openImg(img) {
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   if (img.dbid) libTrimOpen(img); selectImage(img); renderStrip();
 }
-function renderStrip() {
+export function renderStrip() {
   const st = $('#strip'); st.textContent = '';
   for (const img of stripList()) {
     const t = el('div', 'th-i' + (img === S.cur ? ' on' : '')); t.tabIndex = 0; t.setAttribute('role', 'button'); t.setAttribute('aria-label', img.name);
