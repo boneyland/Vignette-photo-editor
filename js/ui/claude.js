@@ -1,5 +1,5 @@
 // The in-app Claude panel: the ask bar on the photo, its reply line and details, asking Claude (askClaude), the state and
-// rendition it is shown, and a test double for the `sample` capability. makeTools() stays in vignette.js until step 4.1.
+// rendition it is shown, and a test double for the `sample` capability. makeTools() is in js/ui/tools.js.
 import { APP_NAME } from '../core/constants.js';
 import { $, el, icon } from '../core/util.js';
 import { S, store, __last, state } from '../core/state.js';
