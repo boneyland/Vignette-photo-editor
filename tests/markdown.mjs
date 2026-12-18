@@ -59,7 +59,7 @@ export function checkMarkdown(file, text, readFile) {
     }
     // a table: a run of lines starting with |, judged at its first line
     if (TABLE.test(line) && !TABLE.test(prev)) {
-      let end = i; while (end + 1 < lines.length && TABLE.test(lines[end + 1])) end++;
+      let end = i; while (end + 1 < lines.length && (TABLE.test(lines[end + 1]) || end === i && DELIM.test(lines[end + 1]) && lines[end + 1].includes('|'))) end++;   // the delimiter row may leave out its outer pipes
       const rows = lines.slice(i, end + 1);
       if (prev.trim() && !/^ {0,3}#{1,6}(\s|$)/.test(prev)) bad(n, `table right under ${LIST.test(prev) || blockHasList ? 'a list item' : 'a line of text'}: add a blank line before it, or it renders as part of that`);
       if (rows.length < 2 || !DELIM.test(rows[1])) bad(n + 1, 'table has no |---|---| delimiter row under its header, so it renders as plain text');
@@ -88,7 +88,7 @@ export function checkMarkdown(file, text, readFile) {
 }
 
 // `npm run lint:md`: every tracked .md file, as committed in the working tree
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const tracked = execFileSync('git', ['ls-files', '-z'], { cwd: root }).toString().split('\0').filter(Boolean);
   const dirs = new Set(tracked.flatMap(f => f.split('/').slice(0, -1).map((_, k, a) => a.slice(0, k + 1).join('/'))));

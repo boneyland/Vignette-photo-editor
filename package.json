@@ -6,6 +6,7 @@
     "start": "node serve.mjs",
     "lint": "eslint .",
     "lint:md": "node tests/markdown.mjs",
+    "test:markdown": "node tests/markdown-cases.mjs",
     "check:staged": "node tests/pre-commit.mjs",
     "relay": "webmcp-local-relay --widget-origin http://localhost:8080,http://127.0.0.1:8080",
     "browsers": "playwright install chromium firefox",
