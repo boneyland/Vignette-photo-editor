@@ -4,17 +4,17 @@
 //  3. import only from its own layer or one below: ui/ > app/ > core/ > gpu/ (docs/es-modules-migration.md, "Layering"),
 //     except that gpu/ may import core/constants.js and core/util.js (leaf modules: step 1.2 put the shaders' constants there),
 //     and the standalone modules at js/ top level (layers, formats, stack, superres, their workers) import none of them,
-//  4. read only hooks.NAME that core/hooks.js has a slot for, and leave no slot unread.
+//  4. read only hooks.NAME that core/hooks.js has a slot for, and leave no slot unread (the slots are read by importing it).
 // A module that needs a name from a layer above, or one an import would close a cycle with, reads it through core/hooks.js.
 // Run with `npm run test:imports`; CI runs it with the quick checks. `--graph` prints the module-to-module edges.
 import * as espree from 'espree';
 import * as evk from 'eslint-visitor-keys';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const rel = f => path.relative(root, f);
+const rel = f => path.relative(root, f).split(path.sep).join('/');   // forward slashes on Windows too: the layer rules compare them
 const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkDir(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
 const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'agent'))].sort();
 
@@ -97,12 +97,10 @@ for (const [f, m] of mods) {
 
 // 4. hooks: every read has a slot, every slot is read
 {
-  const hooksFile = path.join(root, 'js/core/hooks.js');
-  const src = fs.readFileSync(hooksFile, 'utf8');
-  const block = src.match(/const SLOTS = \[([\s\S]*?)\]\.join/);
-  if (!block) fail('js/core/hooks.js: no `const SLOTS = [...].join` list to read the slots from');
-  else {
-    const slots = new Set([...block[1].matchAll(/'([^']*)'/g)].flatMap(x => x[1].split(' ')).filter(Boolean));
+  // the slots as the page sees them: core/hooks.js has no imports and no browser APIs, so it loads in Node as it is
+  let slots = null;
+  try { slots = new Set(Object.keys((await import(pathToFileURL(path.join(root, 'js/core/hooks.js')).href)).hooks)); } catch (e) { fail(`js/core/hooks.js: cannot load it in Node to read its slots: ${e.message}`); }
+  if (slots) {
     const read = new Set();
     for (const [f, m] of mods) for (const r of m.hookReads) { read.add(r.name); if (!slots.has(r.name)) fail(`${rel(f)}:${r.line}: reads hooks.${r.name}, which core/hooks.js has no slot for`); }
     for (const s of slots) if (!read.has(s)) fail(`js/core/hooks.js: slot ${s} is never read: remove it (and its fill in js/wiring.js)`);
