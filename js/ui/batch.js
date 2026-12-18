@@ -39,7 +39,7 @@ async function batchSheet(list) {
   const n = list.length, cols = Math.ceil(Math.sqrt(n * 1.4)), rows = Math.ceil(n / cols), cw = Math.min(220, Math.floor(1100 / cols)), ch = Math.round(cw * 0.75);
   const c = document.createElement('canvas'); c.width = cols * cw; c.height = rows * ch; const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, c.width, c.height);
   for (let i = 0; i < n; i++) {
-    const blob = list[i].lib.thumb || list[i].lib.thumb0; if (!blob) continue; const b = await createImageBitmap(blob);
+    const blob = list[i].lib.thumb || list[i].lib.thumb0; if (!blob) continue; let b; try { b = await createImageBitmap(blob); } catch (e) { continue; }
     const s = Math.min((cw - 8) / b.width, (ch - 8) / b.height), w = b.width * s, h = b.height * s, X = (i % cols) * cw + (cw - w) / 2, Y = Math.floor(i / cols) * ch + (ch - h) / 2;
     x.drawImage(b, X, Y, w, h); if (b.close) b.close(); x.fillStyle = 'rgba(0,0,0,.72)'; x.fillRect(X, Y, 30, 24); x.fillStyle = '#fff'; x.font = 'bold 16px sans-serif'; x.fillText(String(i + 1), X + 6, Y + 18);
   }
@@ -190,7 +190,7 @@ export async function openBatch(text) {
   }
   cnt(); __last.batch = { by, summary: plan.summary, ops: plan.ops.map(o => Object.assign({}, o)), rows: rows.map(e => ({ name: e.img.name, notes: e.notes })) };
   go.onclick = async () => { go.disabled = true; msg.textContent = 'Applying…'; const label = 'Batch: ' + (plan.summary || text).slice(0, 48); const m = await batchApply(rows.filter(e => use.has(e)), label); closeDialog(); toast('Applied to ' + use.size + (use.size === 1 ? ' photo' : ' photos') + '. ' + (m ? m + '. ' : '') + 'Undo batch is beside the box.', 3600); };
-  for (const e of rows) { if (!state.dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; const src = cv || (await createImageBitmap(e.img.lib.thumb || e.img.lib.thumb0)); e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
+  for (const e of rows) { if (!state.dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; let src = cv; if (!src) { const tb = e.img.lib.thumb || e.img.lib.thumb0; try { src = tb ? await createImageBitmap(tb) : null; } catch (er) { src = null; } } if (!src) continue; e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
 }
 
 CMD_EXTRA.push(() => hooks.libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);
