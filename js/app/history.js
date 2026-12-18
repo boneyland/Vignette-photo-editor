@@ -4,9 +4,10 @@ import { store, S, state } from '../core/state.js';
 import { cloneP, rangeOf, recipeDiff } from '../core/model.js';
 import { libSave, libDirty } from './library.js';
 import { syncers, syncAll, invalidate, cancelTweens, queueThumb } from './render.js';
+import { sampleStore } from './photos.js';
 // what the history reads from the editor above it: set once by js/vignette.js before anything runs (bindHistory)
-let toast = null, sampleStore = null, syncModDots = null, renderHistory = null, hideInvite = null, syncCta = null;
-export function bindHistory(o) { ({ toast, sampleStore, syncModDots, renderHistory, hideInvite, syncCta } = o); }
+let toast = null, syncModDots = null, renderHistory = null, hideInvite = null, syncCta = null;
+export function bindHistory(o) { ({ toast, syncModDots, renderHistory, hideInvite, syncCta } = o); }
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur; if (!I) return;

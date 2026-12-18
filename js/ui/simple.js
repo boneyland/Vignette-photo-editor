@@ -9,6 +9,7 @@ import { GL } from '../app/gl.js';
 import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse } from '../app/render.js';
 import { commit, fmtVal } from '../app/history.js';
 import { renderTiledSync } from '../app/export.js';
+import { selectImage } from '../app/photos.js';
 import { seg, ibtn } from './components.js';
 import { buildFramePane } from './frames.js';
 import { setTool, maxCrop, refitCrop, buildToolbar2 } from './masks.js';
@@ -16,9 +17,9 @@ import { shimmer } from './interactions.js';
 import { MY_FAM, wireVibeDrop, openVibe } from './vibe.js';
 
 // handed over by bindSimple(): they live in vignette.js (the intro, the look thumbnails, the on-photo hint, the
-// background blur, auto level, the split view, the layout, the Develop button, folders, the toast, photo selection)
-let endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast, selectImage;
-export function bindSimple(o) { ({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast, selectImage } = o); }
+// background blur, auto level, the split view, the layout, the Develop button, folders, the toast)
+let endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast;
+export function bindSimple(o) { ({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast } = o); }
 
 const INK = () => appEl.dataset.theme === 'light' ? '20,20,20' : '255,255,255';
 // ============================================================================
