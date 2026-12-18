@@ -336,6 +336,7 @@ import { agentLinks } from '../js/core/agent-links.js';
     newSession: () => { sessionSecret(true); return connect(); }
   };
 
+  // registered once per page: the tool list is built once (getTools() caches it), so a later start() has nothing new to add
   let webmcpStart = null;
   async function start() {
     await findAuto();
