@@ -1,5 +1,7 @@
 // The page's import graph, without a browser: every ES module under js/ and agent/ must
-//  1. import only files that exist, and only names those files export (a browser fails to load the page otherwise),
+//  1. import only files that exist, by a relative path (no import map; the page may be served from a subfolder), and only names those files export
+//     (a browser fails to load the page otherwise); import('...') with a literal path counts too, for the file and the layers,
+//     but not for cycles: it runs after both modules have loaded. A computed import(path), as for the RAW decoder in lib/, is not checked.
 //  2. form no import cycle (docs/es-modules-migration.md, rule 4),
 //  3. import only from its own layer or one below: ui/ > app/ > core/ > gpu/ (docs/es-modules-migration.md, "Layering"),
 //     except that gpu/ may import core/constants.js and core/util.js (leaf modules: step 1.2 put the shaders' constants there),
@@ -29,7 +31,9 @@ const boundNames = p => !p ? [] : p.type === 'Identifier' ? [p.name] : p.type ==
 
 const failures = [];
 const fail = msg => failures.push(msg);
-const mods = new Map();   // file -> { imports: [{ to, names, line }], exports: Set, hookReads: [{ name, line }], star: [] }
+// a specifier to a file path; null (and a failure) for one that is not relative, which the page could not load
+const resolve = (f, spec, line) => { if (/^\.\.?\//.test(spec)) return path.resolve(path.dirname(f), spec); fail(`${rel(f)}:${line}: imports '${spec}', which is not a relative path: use one (the page has no import map for a bare name, and an absolute path breaks when the page is served from a subfolder)`); return null; };
+const mods = new Map();   // file -> { imports: [{ to, names, line, dynamic }], exports: Set, hookReads: [{ name, line }], star: [] }
 for (const f of files) {
   const src = fs.readFileSync(f, 'utf8');
   let ast;
@@ -37,7 +41,7 @@ for (const f of files) {
   const m = { imports: [], exports: new Set(), hookReads: [], star: [], hooksLocal: null };
   for (const n of ast.body) {
     if (n.type === 'ImportDeclaration') {
-      const to = path.resolve(path.dirname(f), n.source.value);
+      const to = resolve(f, n.source.value, n.loc.start.line); if (!to) continue;
       m.imports.push({ to, names: n.specifiers.filter(s => s.type === 'ImportSpecifier').map(s => s.imported.name), line: n.loc.start.line });
       for (const s of n.specifiers) if (s.type === 'ImportSpecifier' && s.imported.name === 'hooks' && to === path.join(root, 'js/core/hooks.js')) m.hooksLocal = s.local.name;
     } else if (n.type === 'ExportNamedDeclaration') {
@@ -45,14 +49,15 @@ for (const f of files) {
       if (d && d.id) m.exports.add(d.id.name);
       if (d && d.declarations) for (const v of d.declarations) for (const name of boundNames(v.id)) m.exports.add(name);
       for (const s of n.specifiers || []) m.exports.add(s.exported.name);
-      if (n.source) m.imports.push({ to: path.resolve(path.dirname(f), n.source.value), names: n.specifiers.map(s => s.local.name), line: n.loc.start.line });
+      if (n.source) { const to = resolve(f, n.source.value, n.loc.start.line); if (to) m.imports.push({ to, names: n.specifiers.map(s => s.local.name), line: n.loc.start.line }); }
     } else if (n.type === 'ExportDefaultDeclaration') m.exports.add('default');
-    else if (n.type === 'ExportAllDeclaration') m.star.push(path.resolve(path.dirname(f), n.source.value));
+    else if (n.type === 'ExportAllDeclaration') { const to = resolve(f, n.source.value, n.loc.start.line); if (to) { m.star.push(to); m.imports.push({ to, names: [], line: n.loc.start.line }); } }
   }
-  if (m.hooksLocal) {
+  {
     const visit = node => {
       if (!node || typeof node.type !== 'string') return;
-      if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && node.object.name === m.hooksLocal) {
+      if (node.type === 'ImportExpression' && node.source.type === 'Literal' && typeof node.source.value === 'string') { const to = resolve(f, node.source.value, node.loc.start.line); if (to) m.imports.push({ to, names: [], line: node.loc.start.line, dynamic: true }); }
+      if (m.hooksLocal && node.type === 'MemberExpression' && node.object.type === 'Identifier' && node.object.name === m.hooksLocal) {
         if (node.computed) fail(`${rel(f)}:${node.loc.start.line}: hooks[...] read with a computed name: use hooks.NAME`);
         else m.hookReads.push({ name: node.property.name, line: node.loc.start.line });
       }
@@ -75,7 +80,7 @@ for (const [f, m] of mods) for (const imp of m.imports) {
 // 2. no cycles (Tarjan's strongly connected components; each component of more than one module is a cycle)
 {
   let idx = 0; const index = new Map(), low = new Map(), on = new Set(), stack = [];
-  const edges = f => (mods.get(f) ? mods.get(f).imports.map(i => i.to) : []).filter(t => mods.has(t));
+  const edges = f => (mods.get(f) ? mods.get(f).imports.filter(i => !i.dynamic).map(i => i.to) : []).filter(t => mods.has(t));
   const strong = v => {
     index.set(v, idx); low.set(v, idx); idx++; stack.push(v); on.add(v);
     for (const w of edges(v)) { if (!index.has(w)) { strong(w); low.set(v, Math.min(low.get(v), low.get(w))); } else if (on.has(w)) low.set(v, Math.min(low.get(v), index.get(w))); }
