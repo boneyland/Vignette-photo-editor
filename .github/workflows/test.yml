@@ -27,6 +27,7 @@ jobs:
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run lint
+      - run: npm run test:imports
       - run: npm run test:impulse
       - run: npm run test:auto
       - run: npm run test:stack

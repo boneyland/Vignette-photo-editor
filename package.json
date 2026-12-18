@@ -10,6 +10,7 @@
     "test": "node tests/agent-e2e.mjs",
     "test:chromium": "node tests/agent-e2e.mjs chromium",
     "test:firefox": "node tests/agent-e2e.mjs firefox",
+    "test:imports": "node tests/imports.mjs",
     "test:impulse": "node tests/impulse.mjs",
     "test:auto": "node tests/auto-detect.mjs",
     "test:descreen": "node tests/descreen.mjs",
@@ -37,6 +38,8 @@
     "@mcp-b/webmcp-local-relay": "7.0.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "eslint": "9.39.5",
+    "eslint-visitor-keys": "4.2.1",
+    "espree": "10.4.0",
     "globals": "17.15.0",
     "playwright": "1.66.0",
     "ws": "8.23.2"
