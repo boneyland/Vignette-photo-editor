@@ -1,20 +1,21 @@
-import { DEMO, DEMO_ORDER } from './core/demo.js';
+import { DEMO_ORDER } from './core/demo.js';
 import { VL } from './layers.js';
 import { MAXM, MASK_RES, LUT_N, PIVOT, APP_NAME, APP_SLUG, LOOK_AMT0 } from './core/constants.js';
 import { clamp, lerp, $, el, icon, sub } from './core/util.js';
 import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
-import { bindModel, DEF, DEVELOP_KEYS, FRAME_ASPECTS, FRAME_STYLES, HSL_BANDS, HSL_HUES, I3, LOOKS, MAX_SPOTS, MOODS, NAMES, TEXT_FONTS, aspectValue, autoParams, b62dec, b62enc, boxBlur, buildLut, cloneP, computeStats, cropInside, decodeRecipe, effective, encodeRecipe, film, finishMask, fitCrop, frameSize, geoMatrix, hueCss, invFilm, isIdentCurve, keepLargest, lookById, m3ap, m3inv, moodOf, newMask, newP, oklab, outSize, paramCurve, printLevels, printPeaks, printRange, printTone, rangeOf, recipeDiff, sanitizeRecipe, skinMask, splineEval, statsImg, subjectMask, toLin, toSRGB, upsampleMask, wbFromColor, wbGain } from './core/model.js';
+import { bindModel, DEF, DEVELOP_KEYS, FRAME_ASPECTS, FRAME_STYLES, HSL_BANDS, HSL_HUES, I3, LOOKS, MAX_SPOTS, MOODS, NAMES, TEXT_FONTS, aspectValue, autoParams, b62dec, b62enc, boxBlur, buildLut, cloneP, computeStats, cropInside, decodeRecipe, effective, encodeRecipe, film, finishMask, fitCrop, frameSize, geoMatrix, hueCss, invFilm, isIdentCurve, keepLargest, lookById, m3ap, m3inv, moodOf, newMask, newP, oklab, outSize, paramCurve, printLevels, printPeaks, printRange, printTone, rangeOf, recipeDiff, sanitizeRecipe, skinMask, splineEval, subjectMask, toLin, toSRGB, upsampleMask, wbFromColor, wbGain } from './core/model.js';
 import { skyMask, findHorizon, healSource, readExif, exifLine } from './core/analysis.js';
 import { glc, E, GL } from './app/gl.js';
 import { screenEst, descreenRows, screenFor } from './app/cleanup.js';
-import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncers, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, freeImpulse, freeStripes, freeDeblock, HDR_KEYS, HDR_ONE_CLICK, freeTone, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, queueThumb, queueLooks, bindRender } from './app/render.js';
-import { LABELS, labelCol, uid, libOpenDB, libTx, dbPut, dbGet, dbDel, dbAll, libMeta, imgFromRec, libSave, smallCanvas, blobOf, libAdd, libDirty, libQueue, libCanvas, bindLibrary } from './app/library.js';
-import { RAW_RX, isRawName, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, fitRawCurve } from './app/raw.js';
+import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncers, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, freeImpulse, freeStripes, freeDeblock, HDR_KEYS, HDR_ONE_CLICK, freeTone, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, queueThumb, bindRender } from './app/render.js';
+import { LABELS, labelCol, uid, libOpenDB, libTx, dbPut, dbGet, dbDel, dbAll, libMeta, imgFromRec, libSave, smallCanvas, blobOf, libDirty, libQueue, libCanvas, bindLibrary } from './app/library.js';
+import { RAW_RX, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, fitRawCurve } from './app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, applyCov, TIFF_RX, HEIF_RX, SVG_RX, isSvgFile, svgDoc, svgSize, svgMax, svgOpts, isTiffFile, isHeifFile } from './app/formats.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, baseFor, freeBase, bindStacking } from './app/stacking.js';
 import { canvasBlob, composePair, exifSegment, exportDims, exportName, renderExport, renderTiledSync, bindExport } from './app/export.js';
 import { crc32, makeZip } from './app/zip.js';
-import { paintDemo2D, cpuRender, render2D, view2D, small2D } from './app/fallback2d.js';
+import { SRC_MAX, makeImage, setProxy, demoPlaceholder, SAMPLE_SWAP, addSample, addDemo, openFiles, closeImage, selectImage, bindPhotos } from './app/photos.js';
+import { cpuRender, render2D, view2D, small2D } from './app/fallback2d.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, syncModDots, SEC, lumHist } from './ui/components.js';
 import { frameLayout, rrect, MONO_STACK, frameOnScreen, drawFrameOverlay, composeFrame, loadFonts, buildFramePane, addText, TPL, applyTemplate, refreshTemplateTiles, buildFrameSection, bindFrames } from './ui/frames.js';
 import { selMask, setTool, buildToolbar2, addMask, buildMasks, maxCrop, buildGeo, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorAt, setZoom, zoomFit, zoom100, brushRadiusSrc, stamp, gizmoHit, radialHandles, cropHit, dragCrop, bindMasks } from './ui/masks.js';
@@ -40,15 +41,14 @@ bindModel({ E, GL, layerTex, screenFor });
 bindRender({ busy, frame, baseFor, freeBase, frameLayout, render2D });
 bindLibrary({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov });
 // ============================================================================
-// App core: state, photos, render scheduling, history, thumbnails, scopes.
+// App core: state, render scheduling, thumbnails, scopes (the photos are in js/app/photos.js, the history in js/app/history.js).
 // ============================================================================
 const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
 // ?instant=1 in the address, the set_instant agent tool or the OS's reduced-motion setting; a hidden tab is instant while an agent works
 state.instantMode = REDUCE_MOTION0 || /^(1|true|on|yes)?$/i.test(new URLSearchParams(location.search).get('instant') ?? 'no');
 state.reduceMotion = state.instantMode;
-const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
-bindStacking({ toast, busy, makeImage, decodeOriginal, openFiles, renderSnaps, renderHistory, compareBase, SRC_MAX });
+bindStacking({ toast, busy, decodeOriginal, renderSnaps, renderHistory, compareBase });
 bindExport({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal });
 bindFrames({ toast, dial, maxCrop, shimmer });
 bindTemplates({ APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas });
@@ -64,176 +64,7 @@ state.dirtyStage = 3; state.raf = 0; let scopeDirty = false, lastScope = 0;
 export function toast(msg, ms) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms || 2200); }
 export function busy(on, label, frac) { const b = $('#busy'); if (on) { b.hidden = false; $('#busy-t').textContent = label || 'Rendering'; $('#busy-b').style.width = Math.round((frac || 0) * 100) + '%'; } else b.hidden = true; }
 
-// ---- photos ---------------------------------------------------------------------
-let imgSeq = 1;
-function makeImage(o) {
-  return Object.assign({ id: imgSeq++, name: 'Photo', kind: 'user', w: 1, h: 1, src: null, proxy: null, stats: null, P: newP(), hist: [], hi: -1, snaps: [], thumb: null, full: true }, o);
-}
-function setProxy(img) {
-  const long = 320, s = long / Math.max(img.w, img.h), w = Math.max(8, Math.round(img.w * s)), h = Math.max(8, Math.round(img.h * s));
-  let px;
-  if (GL) px = E.readSource(img.src, w, h);
-  else { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(img.bitmap, 0, 0, w, h); px = x.getImageData(0, 0, w, h).data; }
-  img.proxy = { px, w, h }; img.stats = computeStats(px, w, h); statsImg.set(img.stats, img);
-}
-// The starting grade each built-in photo opens with: deliberately half finished.
-const DEMO_GRADE = {
-  ridge: { exposure: 0.45, contrast: 16, highlights: -62, shadows: 44, whites: 8, blacks: -22, dehaze: 40, temp: 8, tint: 4, vibrance: 30, clarity: 14, texture: 6, vignette: -12, look: 'saturday', lookAmt: 45,
-    masks: [{ type: 'linear', name: 'Sky', p0: [0.5, 0.05], p1: [0.5, 0.5], adj: { exposure: -0.35, dehaze: 18, contrast: 10 } }] },
-  bust: { exposure: 1.25, contrast: 4, highlights: -88, shadows: 62, whites: -24, blacks: -6, temp: 6, vibrance: 14, nr: 20, nrColor: 30, look: 'pacific', lookAmt: 55,
-    masks: [{ type: 'radial', name: 'Figure', c: [0.5, 0.5], r: [0.42, 0.5], feather: 80, adj: { exposure: 0.7, contrast: 8, clarity: 8 } }] },
-  still: { exposure: 0.75, contrast: 14, temp: 16, tint: 3, shadows: 16, highlights: -14, vibrance: 20, texture: 14, vignette: -20, look: 'verde', lookAmt: 40 }
-};
-// A small placeholder of a built-in photo: quick to render, enough for the filmstrip and a first view.
-function demoPlaceholder(img, long) {
-  if (img.src || !GL) return;
-  const d = DEMO[img.key], s = (long || 384) / Math.max(d.w, d.h), w = Math.round(d.w * s), h = Math.round(d.h * s);
-  E.freeTex(E.renderScene(img.key, d.fs, 8, 8, true).tex); E.gl.finish();       // compile outside the timing
-  const t0 = performance.now(); img.src = E.renderScene(img.key, d.fs, w, h, true);
-  const one = new Uint8Array(4); E.readSource(img.src, 1, 1);                        // forces the GPU to finish
-  img.cost = (performance.now() - t0) / (w * h);
-  setProxy(img);
-}
-// ---- the sample photographs (real JPEGs from Unsplash, in samples/) ---------------------------------------
-const SAMPLE_ORDER = ['portrait', 'skyline', 'waterfall', 'beach', 'camera'];
-const SAMPLE_META = {
-  portrait: { name: 'Portrait', about: 'a woman in a red patterned blouse, soft beige room' },
-  skyline: { name: 'Manhattan', about: 'a Manhattan street looking toward One World Trade Center: red-brick walk-ups, a glass tower, the Manhattan Bridge overpass, a yellow cab and two cyclists, under a pale cloudy sky' },
-  waterfall: { name: 'Waterfall', about: 'a twin waterfall in rainforest, from the air' },
-  beach: { name: 'Beach', about: 'a Caribbean beach framed by two leaning palms: a tan umbrella over two wicker loungers and a small table, turquoise sea, pale blue sky, sea-grape leaves in the foreground' },
-  camera: { name: 'Camera', about: 'flash-lit portrait of a person in a grey suit jacket hiding their face behind a cream compact film camera with a red lens ring, white wall' } };
-// a sample whose photo was swapped gets a new storage name, so a recipe saved for the old photo is not laid on the new one
-const SAMPLE_REV = { skyline: '.nyc2', beach: '.v2' }, sampleStore = key => 'img2.' + key + (SAMPLE_REV[key] || '');
-// here, not with bindRender at the top: sampleStore is a const, so it cannot be handed over before this line
-bindHistory({ toast, sampleStore, syncModDots, renderHistory, hideInvite, syncCta });
-// who took each sample (from Robert's Unsplash file names); the two older ones are credited to Unsplash until their names are known
-const SAMPLE_BY = { skyline: 'Getty Images', beach: 'Luigi Comba', camera: 'Natalia Blauth' };
-const sampleCredit = key => SAMPLE_BY[key] ? 'Photo by ' + SAMPLE_BY[key] + ' on Unsplash' : 'Photo from Unsplash';
-const SAMPLE_SWAP = {};   // swapSample(key, base64) puts another JPEG in place of a sample's file
-const sampleURL = key => SAMPLE_SWAP[key] ? 'data:image/jpeg;base64,' + SAMPLE_SWAP[key] : 'samples/' + key + '.jpg';
-async function decodeSample(key) {
-  try { const r = await fetch(sampleURL(key)); if (!r.ok) throw new Error('HTTP ' + r.status); return await createImageBitmap(await r.blob()); }
-  catch (e) { return await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = sampleURL(key); }); }   // an older browser: an Image element
-}
-async function addSample(key) {
-  const bmp = await decodeSample(key), bw = bmp.naturalWidth || bmp.width, bh = bmp.naturalHeight || bmp.height;
-  let w = bw, h = bh, src = bmp;
-  if (Math.max(w, h) > SRC_MAX || !(bmp instanceof ImageBitmap)) { const k = Math.min(1, SRC_MAX / Math.max(w, h)); w = Math.round(w * k); h = Math.round(h * k); const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(bmp, 0, 0, w, h); src = c; }
-  const img = makeImage({ key, name: SAMPLE_META[key].name, kind: 'sample', w, h, bitmap: src, origW: bw, origH: bh });
-  if (GL) { img.src = E.sourceFrom(src, w, h); setProxy(img); }
-  else { const c = smallCanvas(src, w, h, 320), x = c.getContext('2d', { willReadFrequently: true }); img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); }
-  const saved = store.get(sampleStore(key), null);
-  img.P = sanitizeRecipe(saved && saved.P ? saved.P : {});
-  if (saved && Array.isArray(saved.snaps)) img.snaps = saved.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: sanitizeRecipe(s.P) }));
-  img.hist = [{ label: saved && saved.P ? 'Restored from last visit' : 'Opened', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
-  return img;
-}
-export async function addSamples() {
-  const got = await Promise.all(SAMPLE_ORDER.map(k => addSample(k).catch(e => { console.warn(e); return null; })));
-  for (const img of got) if (img) S.imgs.push(img);
-  return got.filter(Boolean).length;
-}
-export function addDemo(key, lazy) {
-  const d = DEMO[key];
-  const img = makeImage({ key, name: d.name, kind: 'demo', w: d.w, h: d.h, full: false });
-  if (GL) { if (!lazy) demoPlaceholder(img, 200); }
-  else { img.bitmap = paintDemo2D(key, d.w / 2, d.h / 2); img.w = img.bitmap.width; img.h = img.bitmap.height; img.full = true; setProxy(img); }
-  const saved = store.get('img2.' + key, null);
-  img.P = sanitizeRecipe(saved && saved.P ? saved.P : DEMO_GRADE[key]);
-  if (saved && Array.isArray(saved.snaps)) img.snaps = saved.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: sanitizeRecipe(s.P) }));
-  img.hist = [{ label: saved && saved.P ? 'Restored from last visit' : 'Opening grade', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
-  S.imgs.push(img); return img;
-}
-// Render the full-size version of a built-in photo, in strips, then swap it in.
-export function upgradeDemo(img) {
-  if (!GL || img.full || img.upgrading) return;
-  img.upgrading = true;
-  const d = DEMO[img.key]; let w = d.w, h = d.h;
-  const est = img.cost * w * h;                       // ms, from the placeholder render
-  if (est > 7000) { const k = Math.max(Math.sqrt(7000 / est), 960 / Math.max(w, h)); w = Math.round(w * k / 2) * 2; h = Math.round(h * k / 2) * 2; }
-  const show = () => S.cur === img;
-  E.renderScene(img.key, d.fs, w, h, false, f => { if (show() && est > 400) busy(true, 'Rendering the full-size frame', f); }).then(src => {
-    E.freeTex(img.src.tex); img.src = src; img.trans = null; img.w = w; img.h = h; img.full = true; img.upgrading = false; setProxy(img);
-    if (show()) { busy(false); invalidate(0); queueLooks(); renderStrip(); }
-    queueThumb(img);
-  });
-}
-// resolves the first photo opened (undefined if none could be: errors are toasted, not thrown)
-// o.ask: a single SVG asks the size to open it at (the file picker, drop and paste); otherwise it opens at its default size
-export async function openFiles(files, o) {
-  let first = null, n = 0; files = [...files]; o = o || {};
-  const many = files.length > 1;
-  for (let fi = 0; fi < files.length; fi++) {
-    const f = files[fi];
-    const isRaw = f && isRawName(f.name);
-    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?|svg)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
-    try {
-      const svg = !isRaw && await isSvgFile(f); let svgLong = 0;
-      if (svg && !many && o.ask) { svgLong = await svgSizeDialog(f); if (!svgLong) continue; }
-      busy(true, (many ? 'Importing ' + (fi + 1) + ' of ' + files.length : (isRaw ? 'Developing ' : 'Opening ') + (f.name || 'photo')), many ? (fi + 0.5) / files.length : 0.3);
-      const dec = await decodeOriginal(f, SRC_MAX, first || svgLong ? Object.assign(first ? { eightBit: true } : {}, svgLong ? { svgLong } : null) : null); let bmp = dec.bmp;
-      const fsrc = GL && !first ? sourceOfDecoded(dec, SRC_MAX) : null;   // a RAW or 16-bit TIFF, developed in float on the GPU
-      let w = fsrc ? fsrc.w : bmp.width, h = fsrc ? fsrc.h : bmp.height, src = bmp, scaled = (fsrc ? fsrc.scaled : false) || !!dec.binned;
-      if (!fsrc && Math.max(w, h) > SRC_MAX) { const k = SRC_MAX / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, w, h); src = c; scaled = true; }
-      const name = (f.name || 'Pasted photo').replace(/\.[a-z0-9]+$/i, '');
-      const img = makeImage({ name, kind: 'user', w, h, bitmap: src, origW: dec.size ? dec.size[0] : bmp.width, origH: dec.size ? dec.size[1] : bmp.height });
-      if (dec.exif) img.exif = dec.exif; else if (/jpe?g$/i.test(f.type || '') || /\.jpe?g$/i.test(f.name || '')) { try { img.exif = readExif(await f.slice(0, 393216).arrayBuffer()); } catch (e) {} }
-
-      if (GL && !first) { img.src = fsrc ? fsrc.src : E.sourceFrom(src, w, h); setAlpha(img, dec); }
-      if (GL && !first) setProxy(img); else { const c = smallCanvas(src, w, h, 320), x = c.getContext('2d', { willReadFrequently: true }); img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); }
-      img.hist = [{ label: 'Opened', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
-      await libAdd(img, f);
-      if (!first) { first = img; img.fresh = true; S.imgs.push(img); } else { if (img.bitmap && img.bitmap.close) img.bitmap.close(); img.bitmap = null; }
-      n++;
-      if (isRaw && dec.preview && !many) toast('Opened the camera\'s built-in preview of this RAW file: its sensor data could not be developed here', 4200);
-      else if (isRaw && !many) toast('Developed the ' + ((dec.exif && dec.exif.raw) || 'RAW') + ' file' + (dec.exif && dec.exif.model ? ' from the ' + [dec.exif.make, dec.exif.model].filter(Boolean).join(' ').replace(/^(\S+) \1/i, '$1') : '') + (scaled || dec.size && dec.size[0] > w ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (svg && !many) toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + (img.origW > w ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (dec.profile && !many) toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (scaled && !many) toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
-    } catch (e) { console.warn(e); toast('Could not decode ' + (f.name || 'that image')); }
-  }
-  busy(false); syncLibButton();
-  if (!first) return;
-  hideInvite(true);
-  if (many && libVisible()) { renderLibrary(); for (const i of S.lib) if (i.lib.stale) libQueue(i); toast(n + ' photos added to your library'); libTrimOpen(S.cur); return first; }
-  libTrimOpen(first); selectImage(first); renderStrip(); store.set('lastPhoto', first.dbid);
-  if (many) toast(n + ' photos added to your library. Press the grid to see them all.', 3600);
-  else if (isPhone() && appEl.dataset.mode !== 'simple') setMobileTab('light');
-  openedHint(many ? 3600 : 0);
-  if (libVisible()) closeLibrary();
-  return first;   // the photo now open, or undefined when none could be
-}
-function closeImage(img, quiet) {
-  const i = S.imgs.indexOf(img);
-  if (img.dbid) {   // one of your photos: it leaves the filmstrip (it stays in the library with its edits)
-    S.closed.add(img);
-    if (i >= 0) {
-      if (S.cur === img) { const o = S.imgs[i - 1] || S.imgs[i + 1];
-        if (o) { selectImage(o); libUnload(img); }
-        else { if (!quiet) renderStrip(); if (!libVisible()) $('#b-lib').click(); return; } }   // the last open photo: go to the library to pick the next
-      else libUnload(img);
-    }
-    if (!quiet) renderStrip(); return;
-  }
-  if (i < 0) return;
-  S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex);
-  if (img.bitmap && img.bitmap.close) img.bitmap.close();
-  if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
-  if (!quiet) renderStrip();
-}
-export function selectImage(img) {
-  if (!img) return;
-  endIntro(); demoPlaceholder(img);
-  if (S.tool !== 'view') setTool('view');
-  attachPhotoLooks(img);
-  S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; state.snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
-  state.maskSeq = Math.max(state.maskSeq, ...state.P.masks.map(m => m.id + 1), 1);
-  syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
-  if (img.kind === 'demo' && !img.full) upgradeDemo(img);
-  if (img.fresh) { img.fresh = false; lightUp(); }
-  S.scrub = null; S.textSel = -1; S.layerSel = null; store.set('lastPhoto', img.dbid || null); if (S.cull) syncCullBadge();
-  ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) showAsk(true);
-}
+bindHistory({ toast, syncModDots, renderHistory, hideInvite, syncCta });
 
 state.lastPipeKey = ''; state.snapKey = ''; let snapSeq = 0;
 function compareSnap(snap) {
@@ -431,6 +262,7 @@ export function openLibrary() {
 }
 function closeLibrary() { if (!LIB.el || LIB.el.hidden) return; LIB.el.hidden = true; appEl.classList.remove('lib-on'); setLibSelecting(false); invalidate(0); }
 export const libVisible = () => !!(LIB.el && !LIB.el.hidden);
+bindPhotos({ toast, busy, svgSizeDialog, syncLibButton, libVisible, renderLibrary, libTrimOpen, renderStrip, setMobileTab, closeLibrary, libUnload, renderHistory, renderSnaps, openedHint, endIntro, syncCullBadge, ghostArm, lightUp, setTool, attachPhotoLooks, showAsk, hideInvite });
 // the Library button is a toggle: pressed while the Library is showing, it goes back to the photo being edited
 document.getElementById('b-lib').addEventListener('click', e => { if (libVisible() && S.cur) { e.stopImmediatePropagation(); e.preventDefault(); closeLibrary(); } }, true);
 function syncLibNote() { if (LIB.noteEl) { LIB.noteEl.textContent = LIB.note; LIB.noteEl.hidden = !LIB.note; } }
@@ -1409,7 +1241,7 @@ export function layout() {
   if (!GL) for (const id in SEC) if (SEC[id].glOnly) { SEC[id].el.hidden = true; const t = $('#mtabs').querySelector('[data-tab="' + id + '"]'); if (t) t.hidden = true; }
   drawCurve(); wheelDraws.forEach(f => f()); invalidate(2);
 }
-bindSimple({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast, selectImage });
+bindSimple({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast });
 // ============================================================================
 // Image layers: pictures over the photo with blend modes, opacity, placement and a mask (see js/layers.js). The
 // originals are kept in the library's blob store; the recipe holds only their keys, so undo, snapshots and the library
@@ -2455,13 +2287,13 @@ setTimeout(() => CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Add
 // ============================================================================
 // Claude as retoucher: the editing tools (makeTools) are in js/ui/tools.js. Auto, copy/paste, share link, export and the dialogs are in js/ui/actions.js
 // ============================================================================
-bindActions({ LV, SAMPLE_ORDER, SRC_MAX, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, selectImage, subjectLift, toast, writeAlt });
+bindActions({ LV, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, subjectLift, toast, writeAlt });
 bindTools({ P1000, outToSrc, growRegion, placeGrown, renderStrip });
 // ============================================================================
 // The first thirty seconds, and the parts people share: now js/ui/onboarding.js. What stays here: the heal tool's
 // pointer handling and drawExtra, and the Q and P keys (their listener order matters).
 // ============================================================================
-bindOnboarding({ applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, sampleCredit, sampleURL, toast });
+bindOnboarding({ applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, toast });
 let healHover = null, healDrag = null;
 viewEl.addEventListener('pointermove', e => { if (S.tool !== 'heal') return; const r = viewEl.getBoundingClientRect(); healHover = [e.clientX - r.left, e.clientY - r.top];
   if (healDrag) { const s = scr2src(healHover[0], healHover[1]), o = healDrag.o, d = [s[0] - healDrag.s0[0], s[1] - healDrag.s0[1]]; if (Math.hypot(d[0], d[1]) > 0.002) healDrag.moved = true;
@@ -2499,7 +2331,7 @@ function drawExtra() { // heal circles, drawn over the overlay canvas
 // Q heal, P soft proof
 window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || state.dlgEl || libVisible()) return; const k = e.key.toLowerCase(); if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal'); else if (k === 'p' && GL) setProof(!S.proof); });
 bindPalette({ applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible });
-bindPhotoMenu({ toast, libDeleteDialog, closeImage, applySync, renderLibrary, libOpen, openImg });
+bindPhotoMenu({ toast, libDeleteDialog, applySync, renderLibrary, libOpen, openImg });
 
 bindCull({ toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary });
 CMD_EXTRA.push(() => {
@@ -2544,5 +2376,5 @@ window.__app = {
   addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
 };
 // ---- agent hooks (js/ui/agent-hooks.js): agent/vignette-webmcp.js imports them; the tests read the same object here
-bindAgentHooks({ openFiles, REDUCE_MOTION0 });
+bindAgentHooks({ REDUCE_MOTION0 });
 window.__vignetteAgent = agentHooks;

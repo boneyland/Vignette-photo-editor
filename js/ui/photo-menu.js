@@ -6,11 +6,12 @@ import { cloneP, newP, recipeDiff } from '../core/model.js';
 import { appEl, cancelTweens } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
+import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
 
 // handed over by bindPhotoMenu(): they live in vignette.js
-let toast, libDeleteDialog, closeImage, applySync, renderLibrary, libOpen, openImg;
-export function bindPhotoMenu(o) { ({ toast, libDeleteDialog, closeImage, applySync, renderLibrary, libOpen, openImg } = o); }
+let toast, libDeleteDialog, applySync, renderLibrary, libOpen, openImg;
+export function bindPhotoMenu(o) { ({ toast, libDeleteDialog, applySync, renderLibrary, libOpen, openImg } = o); }
 
 // ---- reset, delete, and the same on many photos from the library ------------------------------------------------
 // has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)

@@ -13,6 +13,7 @@ import { commit, setP } from '../app/history.js';
 import { dbGet } from '../app/library.js';
 import { RAW_RX, headBytes } from '../app/raw.js';
 import { cornerMark, exportOutDims, fileBase, fullOutSize, rawOf } from '../app/export.js';
+import { sampleCredit, sampleURL } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { maxCrop, refitCrop, setTool } from './masks.js';
 import { bez, edgeGlow, shimmer } from './interactions.js';
@@ -20,8 +21,8 @@ import { ADJ_DOC, askClaude, renditionBlob, showAsk } from './claude.js';
 import { EXP, autoTilt, closeDialog, fmtBytes, openDialog, renderCanvas } from './actions.js';
 
 // handed over by bindOnboarding(): they live in vignette.js
-let applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, sampleCredit, sampleURL, toast;
-export function bindOnboarding(o) { ({ applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, sampleCredit, sampleURL, toast } = o); }
+let applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, toast;
+export function bindOnboarding(o) { ({ applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, toast } = o); }
 
 // ============================================================================
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me",
