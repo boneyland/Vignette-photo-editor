@@ -15,7 +15,6 @@ import { lookThumbDone, inviteThumbs } from './simple.js';
 import { readoutExtra } from './onboarding.js';
 import { setSplit } from './keyboard.js';
 import { drawCurve, lookCanvas, renderSnaps } from './panels.js';
-import { busy } from './toast.js';
 import { stepIntro } from './intro.js';
 import { drawExtra } from './heal.js';
 

@@ -4,10 +4,9 @@ import { readExif } from '../core/analysis.js';
 import { dbPut, dbGet, libSave } from './library.js';
 import { invalidate, freeImpulse, freeStripes, freeDeblock, freeTone } from './render.js';
 import { SRC_MAX, makeImage, openFiles } from './photos.js';
+import { decodeOriginal } from './formats.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindStacking(), because app/ cannot import what lives above it
-let toast = null, busy = null, decodeOriginal = null, renderSnaps = null, renderHistory = null, compareBase = null;
-export function bindStacking(o) { ({ toast, busy, decodeOriginal, renderSnaps, renderHistory, compareBase } = o); }
 // ============================================================================
 // Stacking: several shots of the same scene, lined up on one of them and merged pixel by pixel, so noise falls by about
 // the square root of the number of shots. The work is js/stack.js, run in js/stack-worker.js (on the page if workers
@@ -71,7 +70,7 @@ export async function stackPhotos(srcs, o) {
     job = await stackJob();
     for (let i = 0; i < N; i++) {
       const s = srcs[i];
-      busy(true, 'Reading ' + (i + 1) + ' of ' + N, 0.4 * i / N);
+      hooks.busy(true, 'Reading ' + (i + 1) + ' of ' + N, 0.4 * i / N);
       let dec = null, blob = null; try { blob = s.blob || await s.get(); if (blob) dec = await decodeOriginal(blob, SRC_MAX, { eightBit: true }); } catch (e) { console.warn(e); }
       if (!dec) { if (i === o.ref) throw new Error('the reference photo, ' + s.name + ', could not be read'); skipped.push(s.name + ' (could not be read)'); continue; }
       if (!s.exif) { s.exif = dec.exif || null; if (!s.exif && (/jpe?g$/i.test(blob.type || '') || /\.jpe?g$/i.test(s.name || ''))) { try { s.exif = readExif(await blob.slice(0, 393216).arrayBuffer()); } catch (e) {} } }
@@ -92,23 +91,23 @@ export async function stackPhotos(srcs, o) {
     }
     if (used.length < 2) throw new Error('fewer than two of the photos could be read' + (skipped.length ? ': ' + skipped.join(', ') : ''));
     const method = STACK_METHODS.some(m => m[0] === o.method) ? o.method : 'robust';
-    const r = await job.run({ method, ref: refAt >= 0 ? refAt : undefined, scale: SR || undefined }, p => busy(true,
+    const r = await job.run({ method, ref: refAt >= 0 ? refAt : undefined, scale: SR || undefined }, p => hooks.busy(true,
       p.stage === 'align' ? 'Lining up ' + p.done + ' of ' + p.of : p.stage === 'refine' ? 'Lining up ' + (p.done + 1) + ' of ' + p.of + ' to a fraction of a pixel'
         : p.stage === 'merge' ? (SR ? 'Building the ' + SR + '× picture' : 'Merging ' + used.length + ' shots') : 'Saving the stack',
       SR ? (p.stage === 'align' ? 0.4 + 0.1 * p.done / p.of : p.stage === 'refine' ? 0.5 + 0.1 * (p.done + 1) / p.of : p.stage === 'merge' ? 0.6 + 0.37 * p.done / p.of : 0.97)
         : p.stage === 'align' ? 0.4 + 0.2 * p.done / p.of : p.stage === 'merge' ? 0.6 + 0.35 * p.done / p.of : 0.97));
     const ref = used[r.report.reference], name = ref.name + (SR ? ' (' + SR + '× from ' + r.report.used + ')' : ' (stack of ' + r.report.used + ')');
-    busy(true, SR ? 'Opening the ' + SR + '× picture' : 'Opening the stack', 0.99);
+    hooks.busy(true, SR ? 'Opening the ' + SR + '× picture' : 'Opening the stack', 0.99);
     // the reference shot as the merge saw it (W x H), kept with a super-resolution so it can be compared with it
     let base = null; if (SR) { try { base = await stackBase(ref, W, H); } catch (e) { console.warn('base photo', e); } }
     const img = await openFiles([new File([r.tif], name + '.tif', { type: 'image/tiff' })]);
     if (!img) throw new Error('the stacked photo was made but could not be opened');
-    if (base && img.dbid) { await dbPut('blobs', base, img.dbid + '.base'); img.lib.base = { w: W, h: H, scale: SR, name: ref.name }; renderSnaps(); }
+    if (base && img.dbid) { await dbPut('blobs', base, img.dbid + '.base'); img.lib.base = { w: W, h: H, scale: SR, name: ref.name }; hooks.renderSnaps(); }
     // the reference's camera, lens, exposure and date; not its orientation (already applied) or RAW format (this is a TIFF)
     if (ref.exif) { const e = Object.assign({}, ref.exif); delete e.orientation; delete e.raw; img.exif = Object.assign({}, img.exif, e); }
-    img.hist[0].label = (SR ? 'Super-resolution ' + SR + '× from ' : 'Stacked from ') + r.report.used + ' photos'; libSave(img); renderHistory();
+    img.hist[0].label = (SR ? 'Super-resolution ' + SR + '× from ' : 'Stacked from ') + r.report.used + ' photos'; libSave(img); hooks.renderHistory();
     return { report: r.report, skipped, photo: { name: img.name, width: img.w, height: img.h } };
-  } finally { STACK.busy = false; busy(false); if (job) job.free(); }
+  } finally { STACK.busy = false; hooks.busy(false); if (job) job.free(); }
 }
 async function stackBase(s, W, H) {
   const blob = s.blob || await s.get(), dec = await decodeOriginal(blob, SRC_MAX, { eightBit: true }), bmp = dec.bmp;
@@ -151,7 +150,7 @@ export function baseFor(img) {
     if (S.baseCmp !== me) return;
     me.b = makeImage({ name: img.lib.base.name, kind: 'base', w: img.w, h: img.h, origW: img.origW, origH: img.origH, stats: img.stats, exif: img.exif, bitmap: c, src: E.sourceFrom(c, img.w, img.h) });
     state.snapKey = ''; invalidate(0);
-  })().catch(e => { console.warn(e); if (S.baseCmp === me) { toast('Could not show the base photo: ' + e.message, 4000); compareBase(false); } });
+  })().catch(e => { console.warn(e); if (S.baseCmp === me) { hooks.toast('Could not show the base photo: ' + e.message, 4000); hooks.compareBase(false); } });
   return null;
 }
 export function freeBase() {

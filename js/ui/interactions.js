@@ -11,9 +11,8 @@ import { selMask, setTool, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorA
 import { snapStroke } from './refine.js';
 import { drawLayerBox, layerDown, layerMove } from './layers-panel.js';
 import { commit } from '../app/history.js';
-// handed over by vignette.js (they live in the intro, the keyboard, the strip, the detection tools and the toasts, which have not moved yet)
-let endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld;
-export function bindInteractions(o) { ({ endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld } = o); }
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 // ---- pointer handling on the photo ------------------------------------------------------------------------
 const ptrs = new Map(); let gest = null, hover = null, lastTapT = 0, lastTapP = [0, 0];
 export const hoverAt = () => hover;
@@ -21,7 +20,7 @@ const vpos = e => { const r = viewEl.getBoundingClientRect(); return [e.clientX 
 viewEl.addEventListener('pointerdown', e => {
   if (e.target.closest('#ask,#toolbar2,#scope')) return;
   if (e.pointerType === 'mouse' && e.button > 1) return;
-  e.preventDefault(); endIntro(); hideInvite(true); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  e.preventDefault(); hooks.endIntro(); hooks.hideInvite(true); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
   viewEl.setPointerCapture(e.pointerId);
   const p = vpos(e); ptrs.set(e.pointerId, p);
   if (ptrs.size === 2) { // pinch: abandon whatever one finger had started
@@ -33,8 +32,8 @@ viewEl.addEventListener('pointerdown', e => {
   }
   if (ptrs.size > 2) return;
   const [x, y] = p, now = performance.now();
-  const panNow = e.button === 1 || hHeld();
-  if (panNow) hPanNote();
+  const panNow = e.button === 1 || hooks.hHeld();
+  if (panNow) hooks.hPanNote();
   if (panNow) { gest = { kind: 'pan', p0: p, pan0: S.pan.slice(), lt: performance.now(), lp: p, v: [0, 0] }; viewEl.classList.add('panning'); return; }
   // double click / tap: fit <-> 100%
   if ((S.tool === 'view') && now - lastTapT < 320 && Math.hypot(x - lastTapP[0], y - lastTapP[1]) < 24) { lastTapT = 0; if (steerResetTap()) { gest = null; return; } if (S.zoom == null) zoom100(x, y); else zoomFit(); gest = null; return; }
@@ -68,14 +67,14 @@ viewEl.addEventListener('pointerdown', e => {
 viewEl.addEventListener('pointermove', e => {
   const p = vpos(e); hover = p;
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
-  if (!gest) { if (e.pointerType === 'mouse' && S.cur) { const o = scr2out(p[0], p[1]); readoutAt(cropMode() ? null : o[0], o[1]); if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule(); } return; }
+  if (!gest) { if (e.pointerType === 'mouse' && S.cur) { const o = scr2out(p[0], p[1]); hooks.readoutAt(cropMode() ? null : o[0], o[1]); if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule(); } return; }
   const [x, y] = p;
   if (gest.kind === 'wipe2') return;
   if (gest.kind === 'pinch') { if (ptrs.size < 2) return; const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     if (!gest.moved && (Math.abs(d - gest.d0) > 12 || Math.hypot(mid[0] - gest.mid[0], mid[1] - gest.mid[1]) > 12)) { gest.moved = true; clearTimeout(gest.cmp); }
     if (!gest.moved) return;
     if (S.tool !== 'crop') { let z = gest.z0 * d / gest.d0; const one = 1 / DPR();
-      if (Math.abs(z / one - 1) < 0.07) { z = one; if (!gest.det) { gest.det = true; sfx('detent'); badge('100%'); } } else gest.det = false;
+      if (Math.abs(z / one - 1) < 0.07) { z = one; if (!gest.det) { gest.det = true; hooks.sfx('detent'); badge('100%'); } } else gest.det = false;
       setZoom(z, mid[0], mid[1]); if (S.zoom != null) { S.pan[0] += mid[0] - gest.mid[0]; S.pan[1] += mid[1] - gest.mid[1]; clampPan(); } gest.mid = mid; schedule(); } return; }
   if (gest.kind === 'pan') { S.pan = [gest.pan0[0] + x - gest.p0[0], gest.pan0[1] + y - gest.p0[1]]; clampPan(); const now = performance.now(), dt = Math.max(1, now - gest.lt); gest.v = [gest.v[0] * 0.5 + (x - gest.lp[0]) / dt * 0.5, gest.v[1] * 0.5 + (y - gest.lp[1]) / dt * 0.5]; gest.lt = now; gest.lp = p; schedule(); return; }
   if (directMove(gest, x, y, e)) return;
@@ -110,16 +109,16 @@ function endPtr(e) {
   gest = null;
   if (directUp(g)) { schedule(); return; }
   if (g.kind === 'pan' && performance.now() - g.lt < 60 && Math.hypot(g.v[0], g.v[1]) > 0.15 && !state.reduceMotion) { S.panV = g.v.slice(); schedule(); }
-  if (g.kind === 'crop' && g.moved) { commit('Crop'); renderStrip(); }
+  if (g.kind === 'crop' && g.moved) { commit('Crop'); hooks.renderStrip(); }
   if (g.kind === 'brush') { if (g.alt) S.brush.erase = !S.brush.erase; const m = selMask(); if (S.brush.snap && m) snapStroke(m, g.pre, g.path); else if (m && m.base) { m.base = m.raster; m.edgeShift = 0; m.edgeFeather = 0; } commit((S.brush.erase ? 'Brush erase' : 'Brush stroke') + (S.brush.snap ? ', snapped' : '')); }
   if (g.kind === 'draw' && g.moved) commit(selMask().name + ' placed');
   if (g.kind === 'gizmo' && g.moved) commit(selMask().name + ' moved');
   schedule();
 }
 viewEl.addEventListener('pointerup', endPtr); viewEl.addEventListener('pointercancel', endPtr);
-viewEl.addEventListener('pointerleave', () => { hover = null; readoutAt(null); schedule(); });
+viewEl.addEventListener('pointerleave', () => { hover = null; hooks.readoutAt(null); schedule(); });
 viewEl.addEventListener('wheel', e => {
-  if (e.target.closest('#ask')) return; e.preventDefault(); endIntro(); if (S.tool === 'crop') return;
+  if (e.target.closest('#ask')) return; e.preventDefault(); hooks.endIntro(); if (S.tool === 'crop') return;
   const p = vpos(e); const k = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0018)); setZoom(curZoom() * k, p[0], p[1]);
 }, { passive: false });
 
@@ -393,7 +392,7 @@ function directDown(e, x, y) {
   if (S.tool === 'layer') return layerDown(x, y);
   if (S.tool === 'target') { if (!GL) return { kind: 'none' }; return targetStart(x, y) || { kind: 'none' }; }
   if (S.tool === 'paint') return paintStart(x, y, e) || { kind: 'none' };
-  if (S.tool === 'object') { const r = viewRect(), u = (x - r[0]) / r[2], v = (y - r[1]) / r[3]; if (u >= 0 && u <= 1 && v >= 0 && v <= 1) objectAt(u, v); return { kind: 'none' }; }
+  if (S.tool === 'object') { const r = viewRect(), u = (x - r[0]) / r[2], v = (y - r[1]) / r[3]; if (u >= 0 && u <= 1 && v >= 0 && v <= 1) hooks.objectAt(u, v); return { kind: 'none' }; }
   if (S.tool === 'frame') { const h = [...state.textHits].reverse().find(t => x >= t.r[0] && x <= t.r[0] + t.r[2] && y >= t.r[1] && y <= t.r[1] + t.r[3]);
     if (h) { const f = frameOnScreen(), o = f ? f.o : viewRect(); S.textSel = h.i; S.fsub = 'text'; S.syncFrameSub && S.syncFrameSub(); syncAll(); return { kind: 'text', i: h.i, x0: x, y0: y, p0: [state.P.text[h.i].x, state.P.text[h.i].y], o, moved: false }; }
     if (S.textSel >= 0 && S.fsub === 'text') { S.textSel = -1; S.fsub = 'style'; S.syncFrameSub && S.syncFrameSub(); syncAll(); schedule(); } }
@@ -469,7 +468,7 @@ function steerable() { return appEl.dataset.mode === 'simple' && S.zoom == null 
 // a double tap on a steered look resets strength and mood (on an unsteered look it still zooms, as everywhere else)
 function steerResetTap() {
   if (!steerable() || (state.P.lookAmt === LOOK_AMT0 && !state.P.lookMood)) return false;
-  state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; invalidate(1); syncAll(); commit('Steer reset'); hint('Back to ' + LOOK_AMT0 + '%, mood 0', 1200); return true;
+  state.P.lookAmt = LOOK_AMT0; state.P.lookMood = 0; invalidate(1); syncAll(); commit('Steer reset'); hooks.hint('Back to ' + LOOK_AMT0 + '%, mood 0', 1200); return true;
 }
 function steerTap(g) {}
 function topClear() { const t = $('#top'), v = viewEl.getBoundingClientRect(); if (!t) return 0; const r = t.getBoundingClientRect(); return Math.max(0, r.bottom - v.top); }
@@ -490,4 +489,4 @@ function drawSteer(x) {
   x.restore();
 }
 // the first time a look is on in Simple, say once that the photo itself steers it
-syncers.push(() => { if (state.P.look !== 'none' && appEl.dataset.mode === 'simple' && S.stool === 'looks' && !S.intro && !$('#invite:not([hidden])') && !store.get('steerHint', false)) { store.set('steerHint', true); setTimeout(() => hint('Drag on the photo to steer the look: sideways strength, up and down ' + moodOf(lookById(state.P.look)).up.toLowerCase() + ' or ' + moodOf(lookById(state.P.look)).down.toLowerCase(), 3600), 900); } });
+syncers.push(() => { if (state.P.look !== 'none' && appEl.dataset.mode === 'simple' && S.stool === 'looks' && !S.intro && !$('#invite:not([hidden])') && !store.get('steerHint', false)) { store.set('steerHint', true); setTimeout(() => hooks.hint('Drag on the photo to steer the look: sideways strength, up and down ' + moodOf(lookById(state.P.look)).up.toLowerCase() + ' or ' + moodOf(lookById(state.P.look)).down.toLowerCase(), 3600), 900); } });

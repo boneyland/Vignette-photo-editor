@@ -17,10 +17,9 @@ import { moreBtn } from './photo-menu.js';
 import { openDialog } from './actions.js';
 import { openInfo } from './onboarding.js';
 import { libLoad, libTrimOpen } from './library.js';
-// upward edges, handed over by vignette.js (the toast, the busy bar and the hint line, the snapshot and base-photo
-// compare, the reference look and Claude's preset names)
-let toast, busy, hint, compareSnap, compareBase, openReference, suggestPresetName;
-export function bindPanels(o) { ({ toast, busy, hint, compareSnap, compareBase, openReference, suggestPresetName } = o); }
+import { toast, busy } from './toast.js';
+import { hint } from './intro.js';
+import { hooks } from '../core/hooks.js';
 // ---- Light / Colour / Detail / Effects ------------------------------------------------------
 export function buildDevelop() {
   let b = section('light', 'Light', { home: 'r:develop', keys: ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade'], reset: () => resetKeys(SEC.light.keys, 'Light') });
@@ -161,7 +160,7 @@ function buildHSL() {
   function rebuild() {
     for (const s of sls) { const i = syncers.indexOf(s.sync); if (i >= 0) syncers.splice(i, 1); } sls.length = 0; list.textContent = '';
     HSL_BANDS.forEach((name, i) => {
-      const h = HSL_HUES[i], pv = HSL_HUES[(i + 7) % 8], nx = HSL_HUES[(i + 1) % 8];
+      const h = HSL_HUES[i];
       const grad = S.hsl === 0 ? `linear-gradient(90deg,${hueCss(h - 36)},${hueCss(h)},${hueCss(h + 36)})` : S.hsl === 1 ? `linear-gradient(90deg,#777,${hueCss(h, 0.7, 0.19)})` : `linear-gradient(90deg,${hueCss(h, 0.3, 0.1)},${hueCss(h, 0.9, 0.1)})`;
       const m = S.hsl;
       const s = slider({ id: 'hsl-' + m + '-' + i, label: name, name: name + ' ' + ['hue', 'saturation', 'luminance'][m], min: -100, max: 100, grad, get: () => state.P.hsl[i][m], set: v => { state.P.hsl[i][m] = v; invalidate(1); } });
@@ -228,19 +227,19 @@ export function buildLeft() {
   const pb = el('button', 'btn ln', 'Save'); pb.type = 'button';
   const save = () => { const name = pin.value.trim() || 'Preset ' + (S.presets.length + 1); const d = recipeDiff(state.P); delete d.geo; delete d.masks; delete d.spots; delete d.frame; delete d.text; S.presets.push({ name, P: d, group: (pgrp.value || '').trim().slice(0, 24) }); store.set('presets', S.presets); pin.value = ''; renderPresets(); toast('Preset saved'); };
   pb.onclick = save; pin.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') save(); });
-  const nmB = ibtn('sparkle', 'Let Claude name it', () => suggestPresetName(pin)); nmB.dataset.claude = '1'; nmB.hidden = !S.sample; nmB.id = 'preset-ai';
+  const nmB = ibtn('sparkle', 'Let Claude name it', () => hooks.suggestPresetName(pin)); nmB.dataset.claude = '1'; nmB.hidden = !S.sample; nmB.id = 'preset-ai';
   f.append(pin, nmB, pb); b.appendChild(f);
   const fg2 = el('div', 'field'), pgrp = el('input'); pgrp.type = 'text'; pgrp.id = 'preset-group'; pgrp.placeholder = 'Group (optional)'; pgrp.maxLength = 24; pgrp.addEventListener('keydown', e => e.stopPropagation()); fg2.appendChild(pgrp); b.appendChild(fg2);
   const fg3 = el('div', 'field'), pimp = el('input'); pimp.type = 'text'; pimp.id = 'preset-import'; pimp.placeholder = 'Paste a preset link to import it'; pimp.maxLength = 4000;
   const ib = el('button', 'btn ln', 'Import'); ib.type = 'button'; ib.id = 'preset-import-go'; const imp = () => { if (importPresetCode(pimp.value)) pimp.value = ''; else toast('That is not a ' + APP_NAME + ' preset link'); };
   ib.onclick = imp; pimp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') imp(); }); fg3.append(pimp, ib); b.appendChild(fg3);
-  const refB = el('button', 'btn ln'); refB.type = 'button'; refB.id = 'b-reference'; refB.append(icon('sparkle'), el('span', null, 'Look from a reference photo')); refB.title = 'Pick a photo whose look you love: its grade is measured and copied onto this one'; refB.onclick = () => openReference(); refB.style.marginTop = '4px'; b.appendChild(refB);
+  const refB = el('button', 'btn ln'); refB.type = 'button'; refB.id = 'b-reference'; refB.append(icon('sparkle'), el('span', null, 'Look from a reference photo')); refB.title = 'Pick a photo whose look you love: its grade is measured and copied onto this one'; refB.onclick = () => hooks.openReference(); refB.style.marginTop = '4px'; b.appendChild(refB);
   b.appendChild(el('p', 'note', 'A preset stores the develop settings (not crop, masks or frames). Saved in this browser; the link button copies one as a link anyone can import.'));
 
   b = section('history', 'History', { home: 'l:history', plain: true });
   const hl = el('div', 'list'); hl.id = 'hist-list'; b.appendChild(hl);
   const rr = el('div', 'field'); const rb = el('button', 'btn ln', 'Reset all adjustments'); rb.type = 'button';
-  rb.onclick = () => { const g = state.P.geo; setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
+  rb.onclick = () => { setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
 
   b = section('snaps', 'Snapshots', { home: 'l:snaps', plain: true });
   const sl = el('div', 'list'); sl.id = 'snap-list'; b.appendChild(sl);
@@ -297,12 +296,12 @@ export function renderSnaps() {
   const sl = $('#snap-list'); if (!sl || !S.cur) return; sl.textContent = ''; const I = S.cur;
   const bs = GL && I.lib && I.lib.base;
   if (bs) { const on = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn), li = el('div', 'li snap-base' + (on ? ' cmp' : '')); li.append(el('span', 'nm', 'Base photo, bicubic ' + bs.scale + '×'));
-    const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the base photo, enlarged by bicubic, in a split view', () => compareBase()); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb);
-    li.onclick = e => { if (e.target === li || e.target.classList.contains('nm')) compareBase(); }; sl.appendChild(li); }
+    const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the base photo, enlarged by bicubic, in a split view', () => hooks.compareBase()); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb);
+    li.onclick = e => { if (e.target === li || e.target.classList.contains('nm')) hooks.compareBase(); }; sl.appendChild(li); }
   if (!I.snaps.length && !bs) sl.appendChild(el('p', 'note', 'No snapshots of this photo yet.'));
   I.snaps.forEach((s, i) => { const on = !!(S.cmpSnap && S.cmpSnap.snap === s && S.splitOn), li = el('div', 'li' + (on ? ' cmp' : '')); li.append(el('span', 'nm', s.name));
-    if (GL) { const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the current edit in a split view', () => compareSnap(s)); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb); }
-    li.appendChild(ibtn('trash', 'Delete snapshot', () => { I.snaps.splice(i, 1); if (S.cmpSnap && S.cmpSnap.snap === s) compareSnap(null); renderSnaps(); persist(); })); li.onclick = () => { cancelTweens(); setP(cloneP(s.P)); commit('Snapshot: ' + s.name); }; sl.appendChild(li); });
+    if (GL) { const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the current edit in a split view', () => hooks.compareSnap(s)); cb.classList.add('snap-cmp'); cb.classList.toggle('on', on); cb.setAttribute('aria-pressed', on ? 'true' : 'false'); li.appendChild(cb); }
+    li.appendChild(ibtn('trash', 'Delete snapshot', () => { I.snaps.splice(i, 1); if (S.cmpSnap && S.cmpSnap.snap === s) hooks.compareSnap(null); renderSnaps(); persist(); })); li.onclick = () => { cancelTweens(); setP(cloneP(s.P)); commit('Snapshot: ' + s.name); }; sl.appendChild(li); });
 }
 
 // ---- filmstrip ------------------------------------------------------------------------------------------

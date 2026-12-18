@@ -12,10 +12,8 @@ import { addLayer } from './layers-panel.js';
 import { stateForClaude, renditionBlob } from './claude.js';
 import { showTools } from './onboarding.js';
 import { makeTools } from './tools.js';
+import { REDUCE_MOTION0 } from './view.js';
 
-// handed over by bindAgentHooks(): they live in vignette.js
-let REDUCE_MOTION0;
-export function bindAgentHooks(o) { ({ REDUCE_MOTION0 } = o); }
 
 // ---- agent hooks: what agent/vignette-webmcp.js needs to offer the editor's tools to any AI agent over WebMCP ------
 export const agentHooks = {

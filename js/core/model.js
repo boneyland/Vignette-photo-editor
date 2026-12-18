@@ -3,10 +3,8 @@ import { MAXM, MASK_RES, LUT_N, FILM_W } from './constants.js';
 import { clamp } from './util.js';
 import { S, state, __last } from './state.js';
 import { VL } from '../layers.js';
+import { hooks } from './hooks.js';
 
-// what the model reads from the app above it: set once by js/vignette.js before anything runs (bindModel)
-let E = null, GL = false, layerTex = () => null, screenFor = () => null;
-export function bindModel(o) { ({ E, GL, layerTex, screenFor } = o); }
 // ============================================================================
 // Model: the edit recipe, looks, colour maths shared with the shaders,
 // geometry, curves, image statistics, automatic masks, share links.
@@ -304,7 +302,7 @@ export function buildUniforms(img, P, o) {
   const geo = P.geo;
   { let GM = geoMatrix(img, geo, o.full); if (o.tile) GM = m3mul(GM, [o.tile[2], 0, o.tile[0], 0, o.tile[3], o.tile[1], 0, 0, 1]); u.H = m3gl(GM); }
   const [ow, oh] = outSize(img, geo, o.full); u.fullW = ow; u.fullH = oh; u.scale = o.scale;
-  u.srcAspect = img.w / img.h; u.alphaTex = GL && img.alphaTex || null;
+  u.srcAspect = img.w / img.h; u.alphaTex = hooks.GL && img.alphaTex || null;
   u.ca = e.ca / 100 * 0.014;
   u.nr = [e.nr / 100, e.nrColor / 100]; u.deband = (e.deband || 0) / 100; u.mot = (e.mottle || 0) / 100; u.moire = (e.moire || 0) / 100;
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
@@ -317,7 +315,7 @@ export function buildUniforms(img, P, o) {
   u.sharpOn = e.sharpen > 0 || P.masks.some(m => m.on !== false && m.adj && m.adj.sharpen);
   u.lens = [(e.lensDist || 0) / 100, (e.lensVig || 0) / 100, (e.defringeP || 0) / 100, (e.defringeG || 0) / 100];
   u.tile = o.tile || null; u.longPx = o.longPx || 0;
-  u.hasTrans = !!(img.trans && GL && E.transFor === img.id + ':' + img.trans.k);
+  u.hasTrans = !!(img.trans && hooks.GL && hooks.E.transFor === img.id + ':' + img.trans.k);
   u.air = img.stats ? img.stats.air : [0.9, 0.9, 0.9];
   u.sat = e.saturation / 100; u.vib = e.vibrance / 100;
   u.hsl = new Float32Array(24); { const Lh = e._a > 0 && e._look.hsl; P.hsl.forEach((b, i) => { for (let j = 0; j < 3; j++) u.hsl[i * 3 + j] = clamp(b[j] + (Lh ? Lh[i][j] * e._a : 0), -100, 100) / 100; }); }
@@ -355,7 +353,7 @@ export function buildUniforms(img, P, o) {
   }
   const sp = P.spots || []; u.ns = Math.min(MAX_SPOTS, sp.length); u.SP = new Float32Array(MAX_SPOTS * 4); u.SS = new Float32Array(MAX_SPOTS * 4);
   for (let i = 0; i < u.ns; i++) { u.SP.set([sp[i].x, sp[i].y, sp[i].r, sp[i].c ? 1 : sp[i].g], i * 4); u.SS.set([sp[i].dx, sp[i].dy, sp[i].c ? 1 : 0, 0], i * 4); }
-  u.layers = GL && P.layers && P.layers.length ? VL.uniforms(P.layers, P.masks, u.srcAspect, o.layerTex || (L => layerTex(L, img)), m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
+  u.layers = hooks.GL && P.layers && P.layers.length ? VL.uniforms(P.layers, P.masks, u.srcAspect, o.layerTex || (L => hooks.layerTex(L, img)), m => !(isRaster(m) && (!m.raster || o.noRaster))) : [];
   u._e = e;
   return u;
 }
@@ -379,8 +377,8 @@ export function computeStats(px, w, h) {
   // airlight: mean colour of the haziest 0.5% (highest dark channel)
   const dh = new Uint32Array(256); for (let i = 0; i < n; i++) dh[dark[i]]++;
   let thr = 255, acc = 0; for (; thr > 0; thr--) { acc += dh[thr]; if (acc > n * 0.005) break; }
-  let ar = 0, ag = 0, ab = 0, an = 0, dsum = 0;
-  for (let i = 0; i < n; i++) { dsum += dark[i]; if (dark[i] >= thr) { ar += toLin(px[i * 4] / 255); ag += toLin(px[i * 4 + 1] / 255); ab += toLin(px[i * 4 + 2] / 255); an++; } }
+  let ar = 0, ag = 0, ab = 0, an = 0;
+  for (let i = 0; i < n; i++) { if (dark[i] >= thr) { ar += toLin(px[i * 4] / 255); ag += toLin(px[i * 4 + 1] / 255); ab += toLin(px[i * 4 + 2] / 255); an++; } }
   const air = an ? [ar / an, ag / an, ab / an].map(v => clamp(v, 0.35, 1)) : [0.9, 0.9, 0.9];
   let lo = 0, hi = 0; for (let i = 0; i < 40; i++) lo += hist[i]; for (let i = 216; i < 256; i++) hi += hist[i];
   let dmed = 0; acc = 0; for (let i = 0; i < 256; i++) { acc += dh[i]; if (acc >= n * 0.3) { dmed = i / 255; break; } }
@@ -508,11 +506,11 @@ function stripeEst(px, w, h) {
 export const cpuReadable = src => !!src && (!src.hdr || !!src.fmt);
 function fullTails(st) {
   const img = statsImg.get(st); if (!img) return null;
-  const key = GL ? img.src : img.bitmap; if (!key) return null;
+  const key = hooks.GL ? img.src : img.bitmap; if (!key) return null;
   const c = tailCache.get(st); if (c && c.k === key) return c.t;
   let px, w, h;
   try {
-    if (GL) { w = img.src.w; h = img.src.h || Math.round(img.src.w * img.h / img.w); px = E.readSource(img.src, w, h); }
+    if (hooks.GL) { w = img.src.w; h = img.src.h || Math.round(img.src.w * img.h / img.w); px = hooks.E.readSource(img.src, w, h); }
     else { w = img.bitmap.width; h = img.bitmap.height; const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(img.bitmap, 0, 0); px = x.getImageData(0, 0, w, h).data; }
   } catch (e) { return null; }
   if (!px || !w || !h || px.length < w * h * 4) return null;
@@ -526,7 +524,7 @@ function fullTails(st) {
   try { const bl = blotchEst(px, w, h); if (bl != null) t.blotch = bl; } catch (e) {}
   try { if (!(img.src && img.src.hdr) && Math.abs((img.origW || img.w) - img.w) <= 1) { const bk = blockEst(px, w, h); if (bk != null) t.block = bk; } } catch (e) {}   // the grid is only where it was saved: not after a resize, not in a RAW
   try { const im = impulseEst(px, w, h); if (im) { t.imp = im.r; t.impX = im.x; } } catch (e) {}
-  if (GL && cpuReadable(img.src)) { const sc = screenFor(img, img.src, px, w, h); if (sc) t.screen = { pitch: sc.pitch, screens: sc.fund.length / 2, share: sc.share }; }
+  if (hooks.GL && cpuReadable(img.src)) { const sc = hooks.screenFor(img, img.src, px, w, h); if (sc) t.screen = { pitch: sc.pitch, screens: sc.fund.length / 2, share: sc.share }; }
   try { const sp = stripeEst(px, w, h); if (sp) { t.stripeR = sp.r; t.stripeC = sp.c; } } catch (e) {}
   if (img.exif && img.exif.iso) t.iso = img.exif.iso;
   if (img.exif && img.exif.raw) t.raw = true;

@@ -12,10 +12,8 @@ import { smallCanvas, libAdd, libQueue } from './library.js';
 import { isRawName, sourceOfDecoded } from './raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, isSvgFile } from './formats.js';
 import { paintDemo2D } from './fallback2d.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindPhotos(), because app/ cannot import what lives above it (vignette.js and ui/)
-let toast, busy, svgSizeDialog, syncLibButton, libVisible, renderLibrary, libTrimOpen, renderStrip, setMobileTab, closeLibrary, libUnload, renderHistory, renderSnaps, openedHint, endIntro, syncCullBadge, ghostArm, lightUp, setTool, attachPhotoLooks, showAsk, hideInvite;
-export function bindPhotos(o) { ({ toast, busy, svgSizeDialog, syncLibButton, libVisible, renderLibrary, libTrimOpen, renderStrip, setMobileTab, closeLibrary, libUnload, renderHistory, renderSnaps, openedHint, endIntro, syncCullBadge, ghostArm, lightUp, setTool, attachPhotoLooks, showAsk, hideInvite } = o); }
 
 export const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 // ---- photos ---------------------------------------------------------------------
@@ -44,7 +42,7 @@ export function demoPlaceholder(img, long) {
   const d = DEMO[img.key], s = (long || 384) / Math.max(d.w, d.h), w = Math.round(d.w * s), h = Math.round(d.h * s);
   E.freeTex(E.renderScene(img.key, d.fs, 8, 8, true).tex); E.gl.finish();       // compile outside the timing
   const t0 = performance.now(); img.src = E.renderScene(img.key, d.fs, w, h, true);
-  const one = new Uint8Array(4); E.readSource(img.src, 1, 1);                        // forces the GPU to finish
+  E.readSource(img.src, 1, 1);                        // forces the GPU to finish
   img.cost = (performance.now() - t0) / (w * h);
   setProxy(img);
 }
@@ -104,9 +102,9 @@ export function upgradeDemo(img) {
   const est = img.cost * w * h;                       // ms, from the placeholder render
   if (est > 7000) { const k = Math.max(Math.sqrt(7000 / est), 960 / Math.max(w, h)); w = Math.round(w * k / 2) * 2; h = Math.round(h * k / 2) * 2; }
   const show = () => S.cur === img;
-  E.renderScene(img.key, d.fs, w, h, false, f => { if (show() && est > 400) busy(true, 'Rendering the full-size frame', f); }).then(src => {
+  E.renderScene(img.key, d.fs, w, h, false, f => { if (show() && est > 400) hooks.busy(true, 'Rendering the full-size frame', f); }).then(src => {
     E.freeTex(img.src.tex); img.src = src; img.trans = null; img.w = w; img.h = h; img.full = true; img.upgrading = false; setProxy(img);
-    if (show()) { busy(false); invalidate(0); queueLooks(); renderStrip(); }
+    if (show()) { hooks.busy(false); invalidate(0); queueLooks(); hooks.renderStrip(); }
     queueThumb(img);
   });
 }
@@ -118,11 +116,11 @@ export async function openFiles(files, o) {
   for (let fi = 0; fi < files.length; fi++) {
     const f = files[fi];
     const isRaw = f && isRawName(f.name);
-    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?|svg)$/i.test(f.name || '')) { toast('That file is not an image this browser can read'); continue; }
+    if (!f || !isRaw && !/^image\//.test(f.type || '') && !/\.(jpe?g|png|webp|gif|avif|bmp|heic|heif|hif|tiff?|svg)$/i.test(f.name || '')) { hooks.toast('That file is not an image this browser can read'); continue; }
     try {
       const svg = !isRaw && await isSvgFile(f); let svgLong = 0;
-      if (svg && !many && o.ask) { svgLong = await svgSizeDialog(f); if (!svgLong) continue; }
-      busy(true, (many ? 'Importing ' + (fi + 1) + ' of ' + files.length : (isRaw ? 'Developing ' : 'Opening ') + (f.name || 'photo')), many ? (fi + 0.5) / files.length : 0.3);
+      if (svg && !many && o.ask) { svgLong = await hooks.svgSizeDialog(f); if (!svgLong) continue; }
+      hooks.busy(true, (many ? 'Importing ' + (fi + 1) + ' of ' + files.length : (isRaw ? 'Developing ' : 'Opening ') + (f.name || 'photo')), many ? (fi + 0.5) / files.length : 0.3);
       const dec = await decodeOriginal(f, SRC_MAX, first || svgLong ? Object.assign(first ? { eightBit: true } : {}, svgLong ? { svgLong } : null) : null); let bmp = dec.bmp;
       const fsrc = GL && !first ? sourceOfDecoded(dec, SRC_MAX) : null;   // a RAW or 16-bit TIFF, developed in float on the GPU
       let w = fsrc ? fsrc.w : bmp.width, h = fsrc ? fsrc.h : bmp.height, src = bmp, scaled = (fsrc ? fsrc.scaled : false) || !!dec.binned;
@@ -137,22 +135,22 @@ export async function openFiles(files, o) {
       await libAdd(img, f);
       if (!first) { first = img; img.fresh = true; S.imgs.push(img); } else { if (img.bitmap && img.bitmap.close) img.bitmap.close(); img.bitmap = null; }
       n++;
-      if (isRaw && dec.preview && !many) toast('Opened the camera\'s built-in preview of this RAW file: its sensor data could not be developed here', 4200);
-      else if (isRaw && !many) toast('Developed the ' + ((dec.exif && dec.exif.raw) || 'RAW') + ' file' + (dec.exif && dec.exif.model ? ' from the ' + [dec.exif.make, dec.exif.model].filter(Boolean).join(' ').replace(/^(\S+) \1/i, '$1') : '') + (scaled || dec.size && dec.size[0] > w ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (svg && !many) toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + (img.origW > w ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (dec.profile && !many) toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
-      else if (scaled && !many) toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
-    } catch (e) { console.warn(e); toast('Could not decode ' + (f.name || 'that image')); }
+      if (isRaw && dec.preview && !many) hooks.toast('Opened the camera\'s built-in preview of this RAW file: its sensor data could not be developed here', 4200);
+      else if (isRaw && !many) hooks.toast('Developed the ' + ((dec.exif && dec.exif.raw) || 'RAW') + ' file' + (dec.exif && dec.exif.model ? ' from the ' + [dec.exif.make, dec.exif.model].filter(Boolean).join(' ').replace(/^(\S+) \1/i, '$1') : '') + (scaled || dec.size && dec.size[0] > w ? ', working at ' + w + ' × ' + h : ''), 3200);
+      else if (svg && !many) hooks.toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + (img.origW > w ? ', working at ' + w + ' × ' + h : ''), 3200);
+      else if (dec.profile && !many) hooks.toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
+      else if (scaled && !many) hooks.toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
+    } catch (e) { console.warn(e); hooks.toast('Could not decode ' + (f.name || 'that image')); }
   }
-  busy(false); syncLibButton();
+  hooks.busy(false); hooks.syncLibButton();
   if (!first) return;
-  hideInvite(true);
-  if (many && libVisible()) { renderLibrary(); for (const i of S.lib) if (i.lib.stale) libQueue(i); toast(n + ' photos added to your library'); libTrimOpen(S.cur); return first; }
-  libTrimOpen(first); selectImage(first); renderStrip(); store.set('lastPhoto', first.dbid);
-  if (many) toast(n + ' photos added to your library. Press the grid to see them all.', 3600);
-  else if (isPhone() && appEl.dataset.mode !== 'simple') setMobileTab('light');
-  openedHint(many ? 3600 : 0);
-  if (libVisible()) closeLibrary();
+  hooks.hideInvite(true);
+  if (many && hooks.libVisible()) { hooks.renderLibrary(); for (const i of S.lib) if (i.lib.stale) libQueue(i); hooks.toast(n + ' photos added to your library'); hooks.libTrimOpen(S.cur); return first; }
+  hooks.libTrimOpen(first); selectImage(first); hooks.renderStrip(); store.set('lastPhoto', first.dbid);
+  if (many) hooks.toast(n + ' photos added to your library. Press the grid to see them all.', 3600);
+  else if (isPhone() && appEl.dataset.mode !== 'simple') hooks.setMobileTab('light');
+  hooks.openedHint(many ? 3600 : 0);
+  if (hooks.libVisible()) hooks.closeLibrary();
   return first;   // the photo now open, or undefined when none could be
 }
 export function closeImage(img, quiet) {
@@ -161,30 +159,30 @@ export function closeImage(img, quiet) {
     S.closed.add(img);
     if (i >= 0) {
       if (S.cur === img) { const o = S.imgs[i - 1] || S.imgs[i + 1];
-        if (o) { selectImage(o); libUnload(img); }
-        else { if (!quiet) renderStrip(); if (!libVisible()) $('#b-lib').click(); return; } }   // the last open photo: go to the library to pick the next
-      else libUnload(img);
+        if (o) { selectImage(o); hooks.libUnload(img); }
+        else { if (!quiet) hooks.renderStrip(); if (!hooks.libVisible()) $('#b-lib').click(); return; } }   // the last open photo: go to the library to pick the next
+      else hooks.libUnload(img);
     }
-    if (!quiet) renderStrip(); return;
+    if (!quiet) hooks.renderStrip(); return;
   }
   if (i < 0) return;
   S.imgs.splice(i, 1); freeDeblock(img); freeStripes(img); freeImpulse(img); freeTone(img); freeAlpha(img); if (GL && img.src) E.freeTex(img.src.tex);
   if (img.bitmap && img.bitmap.close) img.bitmap.close();
   if (S.cur === img) selectImage(S.imgs[Math.max(0, i - 1)]);
-  if (!quiet) renderStrip();
+  if (!quiet) hooks.renderStrip();
 }
 export function selectImage(img) {
   if (!img) return;
-  endIntro(); demoPlaceholder(img);
-  if (S.tool !== 'view') setTool('view');
-  attachPhotoLooks(img);
+  hooks.endIntro(); demoPlaceholder(img);
+  if (S.tool !== 'view') hooks.setTool('view');
+  hooks.attachPhotoLooks(img);
   S.closed.delete(img); S.cur = img; state.P = img.P; S.cmpSnap = null; state.snapKey = ''; S.sel = state.P.masks.length ? 0 : -1; S.zoom = null; S.pan = [0, 0]; state.uploaded = [];
   state.maskSeq = Math.max(state.maskSeq, ...state.P.masks.map(m => m.id + 1), 1);
-  syncAll(); renderStrip(); renderHistory(); renderSnaps(); invalidate(0); queueLooks();
+  syncAll(); hooks.renderStrip(); hooks.renderHistory(); hooks.renderSnaps(); invalidate(0); queueLooks();
   if (img.kind === 'demo' && !img.full) upgradeDemo(img);
-  if (img.fresh) { img.fresh = false; lightUp(); }
-  S.scrub = null; S.textSel = -1; S.layerSel = null; store.set('lastPhoto', img.dbid || null); if (S.cull) syncCullBadge();
-  ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) showAsk(true);
+  if (img.fresh) { img.fresh = false; hooks.lightUp(); }
+  S.scrub = null; S.textSel = -1; S.layerSel = null; store.set('lastPhoto', img.dbid || null); if (S.cull) hooks.syncCullBadge();
+  hooks.ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) hooks.showAsk(true);
 }
 // the recipe of a photo, live for the open one (state.P) and stored for the others
 export const curP = img => img === S.cur ? state.P : img.P;

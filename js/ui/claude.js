@@ -11,10 +11,10 @@ import { cpuRender } from '../app/fallback2d.js';
 import { goHist } from '../app/history.js';
 import { setTool } from './masks.js';
 import { layerMaskHead } from './layers-panel.js';
+import { toast } from './toast.js';
+import { layersReady } from '../app/layer-tex.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindClaude(): they live in vignette.js (they need the panels, dialogs and tools there)
-let toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, pointNote, scopeFresh, showTools, syncClaudeUI, syncCta, vecState;
-export function bindClaude(o) { ({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, pointNote, scopeFresh, showTools, syncClaudeUI, syncCta, vecState } = o); }
 // whether a request is running (for the keyboard and the ghost tip), and a reset for the test double
 export const askIsBusy = () => askBusy;
 export function askReset() { askNoImg = askNoTools = false; askCool = 0; askRepairs = 0; }
@@ -38,16 +38,16 @@ export function syncAskPanel() {
 }
 export function toggleClaude(force) {
   if (force == null && isPhone() && askShown() && S.claudeOpen) { askDismiss(); setTimeout(() => $('#ask-in').focus(), 30); return; }   // the reply is in the way of the field: put it away first
-  if (!S.sample) { developShow(); return; }   // without Claude the one button is the rule-based Fix it, and says so
+  if (!S.sample) { hooks.developShow(); return; }   // without Claude the one button is the rule-based Fix it, and says so
   const was = S.claudeOpen; S.claudeOpen = force == null ? !S.claudeOpen : !!force; store.set('claudeOpen', S.claudeOpen);
-  ghostClear(); syncAskPanel();
+  hooks.ghostClear(); syncAskPanel();
   const a = $('#ask');
   if (S.claudeOpen && !was) { if (!state.reduceMotion) { a.classList.remove('opening'); void a.offsetWidth; a.classList.add('opening'); setTimeout(() => a.classList.remove('opening'), 260); } if (!coarse) setTimeout(() => $('#ask-in').focus(), 30); }
   if (!S.claudeOpen && document.activeElement === $('#ask-in')) $('#ask-in').blur();
 }
 export function showAsk(on) {
-  const a = $('#ask'); syncClaudeUI(); if (!on) { a.hidden = true; placeFix(); return; } a.classList.add('has-hint'); hint(null);
-  const sg = $('#ask-sug'); sg.textContent = ''; sg.hidden = false; ctaChips(sg); syncCta(); (ASK_SUG_FOR[S.cur && S.cur.key] || ASK_SUG).forEach(t => { const c = el('button', 'chip', t); c.type = 'button'; c.onpointerdown = e => e.preventDefault(); c.onclick = () => { $('#ask-in').value = t; askClaude(t); }; sg.appendChild(c); });
+  const a = $('#ask'); hooks.syncClaudeUI(); if (!on) { a.hidden = true; placeFix(); return; } a.classList.add('has-hint'); hooks.hint(null);
+  const sg = $('#ask-sug'); sg.textContent = ''; sg.hidden = false; hooks.ctaChips(sg); hooks.syncCta(); (ASK_SUG_FOR[S.cur && S.cur.key] || ASK_SUG).forEach(t => { const c = el('button', 'chip', t); c.type = 'button'; c.onpointerdown = e => e.preventDefault(); c.onclick = () => { $('#ask-in').value = t; askClaude(t); }; sg.appendChild(c); });
   syncAskPanel(); requestAnimationFrame(placeFix);
 }
 export function askUI(o) { // o: {busy, text, steps, btn:[label, fn], priv}
@@ -79,7 +79,7 @@ export function askDetails() {
   if (tail) parts[parts.length - 1] = parts[parts.length - 1].slice(0, tail.index);
   const ch = parts.map(x => x.trim()).filter(Boolean); if (ch.length) { b.appendChild(el('b', null, 'Changes')); const ul = el('ul'); ch.forEach(c => ul.appendChild(el('li', null, c))); b.appendChild(ul); }
   if (tail) b.appendChild(el('p', 'meta', tail[1]));
-  openDialog('Claude', b); state.dlgEl.classList.add('ask-d');
+  hooks.openDialog('Claude', b); state.dlgEl.classList.add('ask-d');
 }
 // Fix it and Ideas always sit above the ask bar, whatever its height, so the bar never swallows their taps
 export function placeFix() {
@@ -100,7 +100,7 @@ export async function renditionBlob(long) {
 }
 const fitWH = long => { const [ow, oh] = outSize(S.cur, state.P.geo), s = Math.min(1, long / Math.max(ow, oh)); return [Math.round(ow * s), Math.round(oh * s)]; };
 function renderedStats() { // tonal facts about the current result, for Claude to check its own work
-  const d = scopeFresh(); if (!d) return null; const { px } = d, h = new Uint32Array(256); let n = 0, r = 0, g = 0, b = 0, ch = 0, cl = 0;
+  const d = hooks.scopeFresh(); if (!d) return null; const { px } = d, h = new Uint32Array(256); let n = 0, r = 0, g = 0, b = 0, ch = 0, cl = 0;
   for (let i = 0; i < px.length; i += 4) { const y = (px[i] * 54 + px[i + 1] * 183 + px[i + 2] * 19) >> 8; h[y]++; n++; r += px[i]; g += px[i + 1]; b += px[i + 2]; if (px[i] >= 254 || px[i + 1] >= 254 || px[i + 2] >= 254) ch++; if (px[i] <= 1 && px[i + 1] <= 1 && px[i + 2] <= 1) cl++; }
   const pct = p => { let a = 0; for (let i = 0; i < 256; i++) { a += h[i]; if (a >= n * p) return Math.round(i / 2.55); } return 100; };
   return { luminance_percentiles_0_100: { p1: pct(0.01), p10: pct(0.1), p50: pct(0.5), p90: pct(0.9), p99: pct(0.99) }, mean_rgb_0_100: [r, g, b].map(v => Math.round(v / n / 2.55)), clipped_highlights_percent: +(ch / n * 100).toFixed(2), clipped_shadows_percent: +(cl / n * 100).toFixed(2) };
@@ -108,7 +108,7 @@ function renderedStats() { // tonal facts about the current result, for Claude t
 export function stateForClaude() {
   const d = recipeDiff(state.P), o = {}; for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
   return { settings_changed_from_neutral: o, crop_aspect: state.P.geo.aspect, straighten_degrees: state.P.geo.angle, masks: state.P.masks.map((m, i) => ({ index: i, type: m.type, name: m.name, on: m.on, invert: m.invert, ...(m.layer != null ? { shapes_layer: state.P.layers.findIndex(l => l.id === m.layer) } : { adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) }) })),
-    layers: state.P.layers.map((L, i) => { const h = layerMaskHead(L); return Object.assign({ index: i, kind: L.kind || 'image', name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: state.P.masks[h].type, index: h, invert: state.P.masks[h].invert } : null }, vecState(L)); }),
+    layers: state.P.layers.map((L, i) => { const h = layerMaskHead(L); return Object.assign({ index: i, kind: L.kind || 'image', name: L.name, visible: L.on, blend: L.blend, opacity: L.opacity, center: [+L.x.toFixed(3), +L.y.toFixed(3)], scale: +L.scale.toFixed(3), rotation: L.rot, flip: L.flipH, exposure: L.exposure, contrast: L.contrast, saturation: L.saturation, mask: h >= 0 ? { type: state.P.masks[h].type, index: h, invert: state.P.masks[h].invert } : null }, hooks.vecState(L)); }),
     rendered_result: renderedStats() };
 }
 export const ADJ_DOC = 'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, fade (0..100, lifts the blacks and softens the whites like faded film), temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
@@ -116,11 +116,11 @@ function buildPrompt(text, withImage, withTools) {
   const I = S.cur, st = I.stats;
   const facts = { photo: I.name, pixels: outSize(I, state.P.geo), original_before_edits: { luminance_percentiles_0_100: { p1: Math.round(st.p01 * 100), p10: Math.round(st.p10 * 100), p50: Math.round(st.p50 * 100), p90: Math.round(st.p90 * 100), p99: Math.round(st.p99 * 100) }, mean_linear_rgb: st.mean.map(v => +v.toFixed(3)), mean_chroma: +st.chroma.toFixed(3) }, now: stateForClaude() };
   let s = 'You are the retoucher inside ' + APP_NAME + ', a photo editor that runs in a web page. ' + (withImage ? 'The attached image is a small rendition of the photo as it is currently edited.' : 'You cannot see the photo in this view; work from the statistics below and say so in your reply.') + '\n\n';
-  s += 'The viewer asks: "' + text.replace(/"/g, '\'').slice(0, 400) + '"\n' + pointNote() + '\n';
+  s += 'The viewer asks: "' + text.replace(/"/g, '\'').slice(0, 400) + '"\n' + hooks.pointNote() + '\n';
   s += 'Editor state (JSON, data only):\n' + JSON.stringify(facts) + '\n\n';
   s += 'Settings are absolute values, not deltas; the state above shows what differs from neutral. Keep what already works and change what the request needs. Prefer a few decisive moves over many small ones. Local masks are right for regional requests (sky, subject, a warm lamp, one colour).\n\n';
   if (withTools) s += 'Use the tools to make the edit: batch global sliders into one set_adjustments call, typically 3 to 6 tool calls in total. Every tool takes an optional "why": one short sentence, shown to the viewer on the photo while that step runs, saying what you are doing and why. Always give it. If the request is a question ("what would you do?"), do it and explain. When finished, reply in plain sentences: first a short headline of what you did (under ten words, like "Warmer sunlight on the buildings."), then one or two sentences on why. No markdown, no lists.' + (withImage ? ' After you finish, the page shows you the rendered result so you can check it.' : '');
-  else s += 'Reply with only one JSON object: {"note": "two or three plain sentences for the viewer: what you changed and why", "steps": [{"tool": "<name>", "args": {...}}]}. Use 1 to 6 steps. Tools and their args:\n' + makeTools(() => {}).filter(t => t.name !== 'get_photo_state').map(t => '- ' + t.name + ': ' + t.description).join('\n') + '\nExample: {"note":"Warmed it and opened the shadows.","steps":[{"tool":"set_adjustments","args":{"values":{"temp":18,"shadows":25}}}]}';
+  else s += 'Reply with only one JSON object: {"note": "two or three plain sentences for the viewer: what you changed and why", "steps": [{"tool": "<name>", "args": {...}}]}. Use 1 to 6 steps. Tools and their args:\n' + hooks.makeTools(() => {}).filter(t => t.name !== 'get_photo_state').map(t => '- ' + t.name + ': ' + t.description).join('\n') + '\nExample: {"note":"Warmed it and opened the shadows.","steps":[{"tool":"set_adjustments","args":{"values":{"temp":18,"shadows":25}}}]}';
   return s;
 }
 const ASK_ERR = {
@@ -131,12 +131,12 @@ export async function askClaude(text) {
   text = String(text || '').trim(); if (!text || !S.sample) return;
   if (askBusy) return; const now = Date.now();
   if (now < askCool) { askUI({ text: 'Give it ' + Math.ceil((askCool - now) / 1000) + ' more seconds before asking again.' }); return; }
-  endIntro(); if (S.tool !== 'view') setTool('view');
+  hooks.endIntro(); if (S.tool !== 'view') setTool('view');
   askBusy = true; askLastText = text; state.askCtl = new AbortController(); const ctl = state.askCtl, sample = S.sample;
   const steps = [], t0 = Date.now(), hi0 = S.cur.hi, img0 = S.cur;
   const log = s => { steps.push(s); askUI({ busy: true, text: stream || 'Working…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] }); };
   let stream = '';
-  $('#ask-sug').hidden = true; syncCta();
+  $('#ask-sug').hidden = true; hooks.syncCta();
   askUI({ busy: true, text: 'Thinking…', steps: '', btn: ['Stop', () => ctl.abort()], priv: '' });
   const rec = __last.ask = { text, steps, outcome: 'running', mode: null, reply: null, code: null };
   try {
@@ -148,12 +148,12 @@ export async function askClaude(text) {
     const prompt = buildPrompt(text, !!blob, canTools), opts = { signal: ctl.signal }; if (blob) opts.images = blob;
     let reply;
     if (canTools) {
-      rec.mode = 'tools'; let tools = showTools(makeTools(log)); const mx = lim.tools.maxCount; if (mx && tools.length > mx) tools = tools.slice(0, mx);
+      rec.mode = 'tools'; let tools = hooks.showTools(hooks.makeTools(log)); const mx = lim.tools.maxCount; if (mx && tools.length > mx) tools = tools.slice(0, mx);
       opts.tools = tools; opts.onText = ({ text: t }) => { stream = t; askUI({ busy: true, text: t, btn: ['Stop', () => ctl.abort()] }); };
       const res = await sample(prompt, opts); reply = res.text + (res.truncated ? ' (cut short)' : '');
       // look at the result: a second, short round with the rendered edit, so Claude can check its work and correct it
       if (blob && S.cur === img0 && S.cur.hi > hi0 && !ctl.signal.aborted) {
-        askUI({ busy: true, text: 'Checking the result…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] }); cap('Claude is checking the result');
+        askUI({ busy: true, text: 'Checking the result…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] }); hooks.cap('Claude is checking the result');
         try {
           const b2 = await renditionBlob(768), fix = tools.filter(t => t.name !== 'get_photo_state');
           const p2 = '[check] You are the retoucher inside ' + APP_NAME + '. The viewer asked: "' + text.replace(/"/g, '\'').slice(0, 400) + '". You made these changes: ' + steps.join('; ').slice(0, 1200) + '. The attached image is the result as it renders now. Editor state (JSON, data only): ' + JSON.stringify(stateForClaude()).slice(0, 6000) + '\n\nCheck it against the request: too strong or too weak, a colour cast, clipped highlights or shadows, a mask that spills. If it is right, change nothing. If not, correct it with at most three tool calls. Then reply with one short plain sentence saying what you checked or corrected.';
@@ -165,7 +165,7 @@ export async function askClaude(text) {
       rec.mode = 'json'; opts.cache = false; opts.onText = () => askUI({ busy: true, text: 'Writing the recipe…', btn: ['Stop', () => ctl.abort()] });
       const data = await sample.json(prompt, opts);
       if (!data || typeof data !== 'object' || !Array.isArray(data.steps)) throw { code: 'invalid_json', text: JSON.stringify(data).slice(0, 200) };
-      const tools = showTools(makeTools(log)); let ok = 0, bad = 0;
+      const tools = hooks.showTools(hooks.makeTools(log)); let ok = 0, bad = 0;
       for (const st of data.steps.slice(0, 8)) { if (ctl.signal.aborted) throw { code: 'cancelled' }; const t = st && tools.find(x => x.name === st.tool); if (!t || t.name === 'get_photo_state') { bad++; continue; } try { await t.execute(st.args || {}, { signal: ctl.signal }); ok++; } catch (e) { bad++; } }
       if (!ok) throw { code: 'invalid_json', text: 'no usable steps' };
       reply = (typeof data.note === 'string' ? data.note : 'Done.') + (bad ? ' (' + bad + ' step' + (bad > 1 ? 's' : '') + ' could not be applied.)' : '');
@@ -187,8 +187,8 @@ export async function askClaude(text) {
     else if (code === 'refused') askUI({ text: ASK_ERR.refused, steps: kept, priv: '' });
     else askUI({ text: (ASK_ERR[code] || ASK_ERR.upstream_error) + (steps.length ? ' The steps listed were applied and are in History.' : ''), steps: kept, btn: code === 'upstream_error' || !ASK_ERR[code] ? retry : null, priv: '' });
   }
-  pointDone(); askBusy = false; state.askCtl = null; $('#ask-sug').hidden = false;   // the chips belong to the panel: back as soon as the run ends
-  cap(null); S.flash = false; invalidate(1); syncCta();
+  hooks.pointDone(); askBusy = false; state.askCtl = null; $('#ask-sug').hidden = false;   // the chips belong to the panel: back as soon as the run ends
+  hooks.cap(null); S.flash = false; invalidate(1); hooks.syncCta();
 }
 // A test double for the `sample` capability. Inert unless a test calls __app.mock().
 // a reply as long as the real ones: a headline, then several sentences (used by the round-6 tests)

@@ -12,9 +12,9 @@ import { uid, dbPut } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
-// handed over by vignette.js (they live in the layer textures, the panels and the detection tools, which have not moved yet)
-let toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex;
-export function bindLayersPanel(o) { ({ toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex } = o); }
+import { toast, busy } from './toast.js';
+import { layerSource, layerTexes, trimLayerTex } from '../app/layer-tex.js';
+import { hooks } from '../core/hooks.js';
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n => String(n || 'Layer').replace(/\.[a-z0-9]+$/i, '').slice(0, 60) || 'Layer';
 // a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
@@ -36,7 +36,7 @@ export async function addLayer(file, o) {
   if (o.opacity != null && Number.isFinite(+o.opacity)) L.opacity = clamp(+o.opacity, 0, 100);
   if (o.mask) setLayerMask(L, o.mask);
   trimLayerTex(); syncAll(); invalidate(0); commit('Add layer: ' + L.name + (o.preset ? ' (' + (VL.PRESETS.find(p => p.id === o.preset) || {}).name + ')' : ''));
-  if (!rtabIs('layers') && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
+  if (!hooks.rtabIs('layers') && !isPhone()) hooks.setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
   return L;
 }
 // a text or shape layer on top; o: the layer's own fields (kind, text, shape, colours, x, y, scale, ...) and blend,
@@ -52,7 +52,7 @@ export function addVectorLayer(o, label) {
   if (o.kind === 'shape' && o.w == null && L.shape === 'line') L.w = A * 0.5;
   state.P.layers.push(L); S.layerSel = L.id;
   syncAll(); invalidate(0); commit(label || 'Add ' + (L.kind === 'text' ? 'text' : 'shape') + ' layer: ' + L.name);
-  if (!rtabIs('layers') && !isPhone()) setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
+  if (!hooks.rtabIs('layers') && !isPhone()) hooks.setRightTab('layers'); else if (S.tool !== 'layer') setTool('layer', true);
   return L;
 }
 export function layerMaskHead(L) { return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op)); }
@@ -93,10 +93,10 @@ export function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
   const ch = (id, label, ic, fn) => { const c = el('button', 'chip'); c.type = 'button'; c.id = id; if (ic) c.appendChild(icon(ic)); c.appendChild(el('span', null, label)); c.onclick = fn; return c; };
   const top = el('div', 'row'); top.style.cssText = 'flex-wrap:wrap;gap:6px';
-  top.append(ch('layer-add', 'Add image…', 'plus', () => pickFile(f => addLayer(f))),
+  top.append(ch('layer-add', 'Add image…', 'plus', () => hooks.pickFile(f => addLayer(f))),
     ch('layer-add-text', 'Text', 'text', () => { const L = addVectorLayer({ kind: 'text', text: S.cur && S.cur.kind === 'demo' ? S.cur.name : 'Your words', scale: 0.08 }); if (L) setTimeout(() => { const t = $('#layer-text'); if (t && !coarse) { t.focus(); t.select(); } }, 60); }),
     ch('layer-add-shape', 'Shape', 'shape', () => addVectorLayer({ kind: 'shape', shape: 'rect' })),
-    ch('layer-double', 'Double exposure…', 'layers', () => { const L = selLayer(); if (L && !VL.isVec(L)) { if (applyLayerPreset(L, 'double')) { syncAll(); invalidate(0); commit('Layer preset: Double exposure'); } } else pickFile(f => addLayer(f, { preset: 'double' })); }));
+    ch('layer-double', 'Double exposure…', 'layers', () => { const L = selLayer(); if (L && !VL.isVec(L)) { if (applyLayerPreset(L, 'double')) { syncAll(); invalidate(0); commit('Layer preset: Double exposure'); } } else hooks.pickFile(f => addLayer(f, { preset: 'double' })); }));
   b.appendChild(top);
   const list = el('div', 'list'); list.id = 'layer-list'; list.style.marginTop = '10px'; b.appendChild(list);
   const ed = el('div'); ed.id = 'layer-edit'; b.appendChild(ed);
@@ -159,13 +159,13 @@ export function buildLayers() {
   ed.appendChild(sub('Mask'));
   const mk = el('select', 'lsel-s'); mk.id = 'layer-mask'; mk.setAttribute('aria-label', 'Layer mask'); LAYER_MASKS.forEach(([v, n]) => { const o = el('option', null, n); o.value = v; mk.appendChild(o); });
   mk.onchange = () => { const L = selLayer(); if (!L) return; const m = setLayerMask(L, mk.value); if (!m) { syncAll(); return; } S.overlay = mk.value !== 'none'; syncAll(); invalidate(0); commit(mk.value === 'none' ? 'Layer mask removed' : 'Layer mask: ' + mk.selectedOptions[0].textContent);
-    if (mk.value === 'brush') { setTool('brush'); hint('Paint where the layer should show. Alt erases.', 4200); } };
+    if (mk.value === 'brush') { setTool('brush'); hooks.hint('Paint where the layer should show. Alt erases.', 4200); } };
   row('Shape', mk);
   const mr = el('div', 'row'); mr.style.cssText = 'flex-wrap:wrap;gap:6px;margin:6px 0';
   const lmask = () => { const L = selLayer(), h = L ? layerMaskHead(L) : -1; return h >= 0 ? state.P.masks[h] : null; };
   const cInv = ch('layer-mask-invert', 'Invert', 'invert', () => { const m = lmask(); if (!m) return; m.invert = !m.invert; syncAll(); invalidate(0); commit('Layer mask ' + (m.invert ? 'inverted' : 'not inverted')); });
   const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); setTool(S.tool === 'brush' ? 'layer' : 'brush'); });
-  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); S.overlay = true; if (isPhone()) setMobileTab('masks'); else setRightTab('masks'); syncAll(); invalidate(1); });
+  const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => { const m = lmask(); if (!m) return; S.sel = state.P.masks.indexOf(m); S.overlay = true; if (isPhone()) hooks.setMobileTab('masks'); else hooks.setRightTab('masks'); syncAll(); invalidate(1); });
   mr.append(cInv, cPaint, cEdit); ed.appendChild(mr);
   const psSub = sub('Presets'); ed.appendChild(psSub);
   const ps = el('div', 'row'); ps.style.cssText = 'flex-wrap:wrap;gap:6px';
@@ -177,7 +177,7 @@ export function buildLayers() {
     state.P.text.map((t, i) => [t, i]).reverse().forEach(([t, i]) => {
       const li = rowOf('lay text', 'text', String(t.t).split('\n')[0].slice(0, 40) || 'Text', false); li.title = 'Text layer: edit it in Frame';
       li.appendChild(ibtn(t.hide ? 'eyeoff' : 'eye', t.hide ? 'Show text' : 'Hide text', () => { if (t.hide) delete t.hide; else t.hide = true; syncAll(); schedule(); commit('Text ' + (t.hide ? 'hidden' : 'shown')); }));
-      li.onclick = () => { S.textSel = i; S.fsub = 'text'; if (isPhone()) setMobileTab('frame'); else setRightTab('frame'); syncAll(); schedule(); };
+      li.onclick = () => { S.textSel = i; S.fsub = 'text'; if (isPhone()) hooks.setMobileTab('frame'); else hooks.setRightTab('frame'); syncAll(); schedule(); };
       list.appendChild(li);
     });
     const sl = selLayer();

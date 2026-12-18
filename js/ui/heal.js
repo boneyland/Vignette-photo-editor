@@ -1,11 +1,11 @@
 // The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
 // Listener order matters: wiring.js imports this module after every other one.
-import { clamp, $ } from '../core/util.js';
+import { clamp } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { MAX_SPOTS } from '../core/model.js';
 import { healSource } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
-import { ovc, viewEl, DPR, invalidate, schedule, viewRect } from '../app/render.js';
+import { ovc, viewEl, DPR, invalidate, schedule } from '../app/render.js';
 import { setTool, scr2src, src2scr } from './masks.js';
 import { commit } from '../app/history.js';
 import { setProof } from './onboarding.js';
@@ -37,7 +37,7 @@ viewEl.addEventListener('pointerdown', e => {
 }, true);
 export function drawExtra() { // heal circles, drawn over the overlay canvas
   if (S.tool !== 'heal' || !S.cur) return; const x = ovc.getContext('2d'), d = DPR(); x.save(); x.setTransform(d, 0, 0, d, 0, 0);
-  const vr = viewRect(), rad = r => { const a = src2scr([0.5, 0.5]), b = src2scr([0.5, 0.5 + r]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
+  const rad = r => { const a = src2scr([0.5, 0.5]), b = src2scr([0.5, 0.5 + r]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
   x.lineWidth = 1.2;
   for (const o of state.P.spots) { const a = src2scr([o.x, o.y]), b = src2scr([o.x + o.dx, o.y + o.dy]), R = rad(o.r);
     x.strokeStyle = 'rgba(0,0,0,.6)'; x.beginPath(); x.arc(a[0], a[1], R + 1, 0, 6.2832); x.stroke();

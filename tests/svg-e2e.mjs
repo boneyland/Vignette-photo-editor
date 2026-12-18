@@ -80,7 +80,7 @@ async function run(name) {
       const a = window.__app, I = a.S.cur, px = (e, x, y) => { const c = e.canvas, d = c.getContext('2d').getImageData(Math.round(x * (c.width - 1)), Math.round(y * (c.height - 1)), 1, 1).data; return [...d]; };
       const png = await a.renderExport({ fmt: 'png', keepCanvas: true }), jpg = await a.renderExport({ fmt: 'jpg', keepCanvas: true });
       // the view: grey checks where it is transparent
-      await a.idle(); const cv = document.querySelector('#view canvas, canvas#gl, canvas'); 
+      await a.idle(); 
       return { alpha: !!I.alphaTex, pngMid: px(png, 0.5, 0.5), pngCorner: px(png, 0.05, 0.05), jpgCorner: px(jpg, 0.05, 0.05), jpgMid: px(jpg, 0.5, 0.5) };
     });
     check('it keeps its transparency: PNG exports keep the alpha, JPEG puts it on white', r.alpha && r.pngMid[0] > 230 && r.pngMid[1] < 25 && r.pngMid[3] === 255 && r.pngCorner[3] === 0 && r.jpgCorner.slice(0, 3).every(v => v > 240) && r.jpgMid[0] > 230 && r.jpgMid[1] < 25, JSON.stringify(r));

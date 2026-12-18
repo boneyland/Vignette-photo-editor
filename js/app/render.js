@@ -6,9 +6,7 @@ import { LOOKS, buildLut, buildUniforms, cpuReadable, guided, lookById, outSize,
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
 import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
-// what rendering reads from the editor above it: set once by js/vignette.js before anything runs (bindRender)
-let busy = null, frame = null, baseFor = null, freeBase = null, frameLayout = null, render2D = null;
-export function bindRender(o) { ({ busy, frame, baseFor, freeBase, frameLayout, render2D } = o); }
+import { hooks } from '../core/hooks.js';
 export const ovc = $('#ov'), viewEl = $('#view'), appEl = $('#app');
 export const phoneMQ = matchMedia('(max-width:820px), (pointer:coarse) and (max-height:500px)');   // a phone held sideways is still a phone
 export const isPhone = () => phoneMQ.matches;
@@ -16,7 +14,6 @@ export const coarse = matchMedia('(pointer:coarse)').matches;
 export const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 export const PROXY_MAX = coarse ? 1280 : 1680;
 export const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
-let lastRenderMs = 0;
 export const syncers = [];
 export const syncAll = () => { for (const f of syncers) f(); };
 export const cropMode = () => S.tool === 'crop';
@@ -24,10 +21,10 @@ export const cropMode = () => S.tool === 'crop';
 const STAGE0 = new Set(['ca', 'nr', 'nrColor', 'deblock', 'mottle', 'halo', 'impulse', 'impulseWin', 'descreen', 'moire', 'stripes', 'stripeDir', 'deband', 'hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor', 'lensDist', 'lensVig', 'defringeP', 'defringeG']), STAGE2 = new Set(['vignette', 'vigMid', 'vigRound', 'vigFeather', 'grain', 'grainSize', 'grainRough', 'dust', 'scratches', 'leak', 'leakType', 'leakRot', 'leakMode', 'diffuse', 'glow', 'tilt', 'tiltPos', 'tiltWidth', 'tiltAngle', 'motion', 'motionAngle', 'fxSeed']);
 export const stageFor = k => STAGE0.has(k) ? 0 : STAGE2.has(k) ? 2 : 1;
 export function invalidate(stage) { state.dirtyStage = Math.min(state.dirtyStage, stage == null ? 1 : stage); schedule(); }
-export function schedule() { if (!state.raf) state.raf = requestAnimationFrame(frame); }
+export function schedule() { if (!state.raf) state.raf = requestAnimationFrame(hooks.frame); }
 export const viewSize = () => [viewEl.clientWidth, viewEl.clientHeight];
 export function fullOut() { return outSize(S.cur, state.P.geo, cropMode()); }
-function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return frameLayout(ow, oh, state.P.frame); }
+function framedLayout() { if (cropMode() || !S.cur) return null; const [ow, oh] = fullOut(); return hooks.frameLayout(ow, oh, state.P.frame); }
 export function fitZoom() { const [vw, vh] = viewSize(), [ow, oh] = fullOut(), L = framedLayout(), W = L ? L.W : ow, H = L ? L.H : oh, pad = cropMode() ? (isPhone() ? 22 : 44) : L ? (isPhone() ? 14 : 34) : (isPhone() ? (appEl.dataset.mode === 'simple' ? 0 : 8) : 26); return Math.min((vw - pad * 2) / W, (vh - pad * 2) / H); }
 export const curZoom = () => S.zoom == null ? fitZoom() : S.zoom;
 export function viewRect() { // image rectangle in CSS px inside #view
@@ -85,7 +82,7 @@ async function impulsePump(img) {
   try {
     while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
       const { key, im, ds } = q.want, src = img.src, w = src.w, h = src.h;
-      const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
+      const show = S.cur === img && w * h > (ds ? 5e5 : 2e6); if (show) hooks.busy(true, ds ? 'Removing the halftone screen' : 'Removing impulse noise', 0.5);
       const px = E.readSource(src, w, h), px0 = src.hdr ? px.slice() : null, t0 = performance.now();
       let n = 0, dsr = null;
       try {
@@ -93,7 +90,7 @@ async function impulsePump(img) {
           dsr = sc ? { tiles: await descreenRun(px, w, h, Object.assign({ s: ds.s, f0: screenF0(sc) }, sc)), pitch: sc.pitch, screens: sc.fund.length / 2, ms: 0 } : { none: true };
           dsr.ms = Math.round(performance.now() - t1); }
         if (im) n = await impulseRun(px, w, h, im.k, im.R);
-      } finally { if (show) busy(false); }
+      } finally { if (show) hooks.busy(false); }
       const ms = Math.round(performance.now() - t0);
       if (img.src !== src || E.lost) continue;
       // a float source keeps its own pixels, and takes only what the clean-up changed
@@ -206,13 +203,13 @@ export function cmpSnapP() {
 }
 export function renderMain(stage) {
   const img = S.cur; if (!img) return;
-  if (!GL) { render2D(); return; }
+  if (!GL) { hooks.render2D(); return; }
   const [w, h, s] = previewSize();
   const key = img.id + ':' + img.src.w + ':' + cropMode();
   if (key !== state.lastPipeKey) { stage = 0; state.lastPipeKey = key; }
   // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
   // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
-  if (S.cmpSnap && S.cmpSnap.base && S.splitOn) baseFor(img); else if (S.baseCmp) freeBase();
+  if (S.cmpSnap && S.cmpSnap.base && S.splitOn) hooks.baseFor(img); else if (S.baseCmp) hooks.freeBase();
   const sp = cmpSnapP();
   // the base shot of a super-resolution: the current edit, so it renders whenever After does
   if (sp && S.cmpSnap.base) { const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]), st = sk === state.snapKey ? stage : 0;
@@ -221,11 +218,10 @@ export function renderMain(stage) {
     if (sk !== state.snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; state.snapKey = sk; stage = 0; } }
   syncMasks(img, state.P);
   { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
-  const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
+  const sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub, pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
   renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
   if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
-  lastRenderMs = performance.now() - t0;
 }
 export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------

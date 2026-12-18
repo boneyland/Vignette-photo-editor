@@ -5,12 +5,11 @@ import { S, state } from '../core/state.js';
 import { ASPECTS, DEF, MASK_ADJ, NAMES, aspectValue, cropInside, fitCrop, frameSize, geoMatrix, m3ap, m3inv, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, viewEl, coarse, isPhone, DPR, cropMode, viewRect, viewSize, fitZoom, clampPan, syncers, syncAll, invalidate, schedule, showOverlayNow } from '../app/render.js';
+import { appEl, viewEl, coarse, DPR, cropMode, viewRect, viewSize, fitZoom, clampPan, syncers, syncAll, invalidate, schedule, showOverlayNow } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { section, seg, slider, ibtn } from './components.js';
-// handed over by vignette.js (they live in the panels, the intro, the detection tools and the interactions, which have not moved yet)
-let toast, endIntro, hint, cropTab, addDetected, blurBackground, selectByDescription, buildMaskEdge, autoLevel;
-export function bindMasks(o) { ({ toast, endIntro, hint, cropTab, addDetected, blurBackground, selectByDescription, buildMaskEdge, autoLevel } = o); }
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 // ============================================================================
 // Masks, geometry, the viewport tools and the overlay drawn on top of the photo
 // ============================================================================
@@ -23,12 +22,12 @@ const TOOL_HINT = {
 export function setTool(t, quiet) {
   if (S.tool === t) return; const prev = S.tool;
   if (!GL && t !== 'view' && t !== 'crop' && t !== 'wb' && t !== 'frame') { if (!quiet) toast('This tool needs WebGL2, which this browser does not have'); if (S.tool !== 'view') t = 'view'; else return; }
-  endIntro(); S.tool = t; appEl.dataset.tool = t;
+  hooks.endIntro(); S.tool = t; appEl.dataset.tool = t;
   if (t === 'crop' || prev === 'crop') { S.zoom = null; S.pan = [0, 0]; }
-  if (t === 'crop') cropTab(true); else if (prev === 'crop') cropTab(false);
+  if (t === 'crop') hooks.cropTab(true); else if (prev === 'crop') hooks.cropTab(false);
   if (t === 'brush') { const m = selMask(); if (!m || m.type !== 'brush') { const i = state.P.masks.findIndex(x => x.type === 'brush'); if (i >= 0) S.sel = i; else if (!addMask('brush', true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } } }
   if ((t === 'linear' || t === 'radial') && !(selMask() && selMask().type === t)) { const i = state.P.masks.findIndex(x => x.type === t); if (i >= 0) S.sel = i; else if (!addMask(t, true)) { S.tool = 'view'; appEl.dataset.tool = 'view'; } }
-  if (!quiet) { if (S.tool !== 'view' && TOOL_HINT[S.tool]) hint(TOOL_HINT[S.tool], 4200); else hint(null); }
+  if (!quiet) { if (S.tool !== 'view' && TOOL_HINT[S.tool]) hooks.hint(TOOL_HINT[S.tool], 4200); else hooks.hint(null); }
   // only tools that change what is rendered (crop shows the whole frame, mask tools show the overlay) re-run the pipeline; a plain switch only redraws
   const re = t2 => /^(crop|brush|linear|radial|heal|pick|color|lum|subject|sky)$/.test(t2);
   buildToolbar2(); syncAll(); if (re(t) || re(prev)) invalidate(0); else schedule();
@@ -71,13 +70,13 @@ export function buildMasks() {
   [['brush', 'brush', 'Brush'], ['linear', 'linear', 'Linear'], ['radial', 'radial', 'Radial'], ['sky', 'sky', 'Sky'], ['subject', 'subject', 'Subject'], ['lum', 'lum', 'Luminance'], ['color', 'color', 'Colour']].forEach(([t, ic, name]) => {
     const bt = el('button'); bt.type = 'button'; bt.dataset.add = t; bt.append(icon(ic), el('span', null, name)); bt.onclick = () => addMask(t); add.appendChild(bt);
   });
-  { const bt = el('button'); bt.type = 'button'; bt.dataset.add = 'skin'; bt.append(icon('subject'), el('span', null, 'Skin')); bt.title = 'Skin tones, edges refined'; bt.onclick = () => addDetected('skin'); add.appendChild(bt); }
+  { const bt = el('button'); bt.type = 'button'; bt.dataset.add = 'skin'; bt.append(icon('subject'), el('span', null, 'Skin')); bt.title = 'Skin tones, edges refined'; bt.onclick = () => hooks.addDetected('skin'); add.appendChild(bt); }
   { const bt = el('button'); bt.type = 'button'; bt.dataset.add = 'object'; bt.append(icon('target'), el('span', null, 'Object')); bt.title = 'Tap an object in the photo to select it'; bt.onclick = () => setTool(S.tool === 'object' ? 'view' : 'object'); add.appendChild(bt); syncers.push(() => bt.classList.toggle('on', S.tool === 'object')); }
-  { const bt = el('button'); bt.type = 'button'; bt.dataset.add = 'blurbg'; bt.append(icon('radial'), el('span', null, 'Blur backgr.')); bt.title = 'Lens blur behind the subject'; bt.onclick = blurBackground; add.appendChild(bt); }
+  { const bt = el('button'); bt.type = 'button'; bt.dataset.add = 'blurbg'; bt.append(icon('radial'), el('span', null, 'Blur backgr.')); bt.title = 'Lens blur behind the subject'; bt.onclick = hooks.blurBackground; add.appendChild(bt); }
   b.appendChild(add);
   { const dr = el('div', 'descr'); dr.dataset.claude = '1'; dr.hidden = !S.sample; const inp = el('input', 'tin'); inp.id = 'sel-desc'; inp.placeholder = 'Select by description: the person, the red car…'; inp.maxLength = 120; inp.setAttribute('aria-label', 'Describe what to select');
     const go = el('button', 'chip'); go.type = 'button'; go.id = 'sel-go'; go.append(icon('sparkle'), el('span', null, 'Select')); const st = el('p', 'note'); st.id = 'sel-st'; st.hidden = true;
-    const run = async () => { if (!inp.value.trim() || go.disabled) return; go.disabled = true; st.hidden = false; await selectByDescription(inp.value, t => { st.textContent = t; }); go.disabled = false; };
+    const run = async () => { if (!inp.value.trim() || go.disabled) return; go.disabled = true; st.hidden = false; await hooks.selectByDescription(inp.value, t => { st.textContent = t; }); go.disabled = false; };
     go.onclick = run; inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') run(); });
     const r = el('div', 'row'); r.append(inp, go); dr.append(r, st); b.appendChild(dr); }
   const list = el('div', 'list'); list.id = 'mask-list'; list.style.marginTop = '10px'; b.appendChild(list);
@@ -130,7 +129,7 @@ export function buildMasks() {
     bw.hidden = m.type !== 'brush'; cPaint.hidden = cErase.hidden = m.type !== 'brush'; cPick.hidden = m.type !== 'color'; cRe.hidden = !(m.type === 'sky' || m.type === 'subject'); cEdit.hidden = !(m.type === 'linear' || m.type === 'radial');
   }
   syncers.unshift(sync);
-  buildMaskEdge(ed);
+  hooks.buildMaskEdge(ed);
 }
 
 // ---- geometry panel ---------------------------------------------------------------------------
@@ -151,7 +150,7 @@ export function buildGeo() {
   b.appendChild(sub('Straighten'));
   const gs = (k, label, min, max, step, dec) => slider({ id: 'geo-' + k, label, min, max, step, dec, get: () => state.P.geo[k], start: () => { cropBase = S.cropManual ? state.P.geo.crop.slice() : null; }, set: v => { state.P.geo[k] = v; refitCrop(cropBase); invalidate(0); } });
   b.appendChild(gs('angle', 'Angle', -45, 45, 0.1, 1));
-  { const r = el('div', 'row'); r.style.margin = '2px 0 8px'; const c = el('button', 'chip'); c.type = 'button'; c.id = 'b-level'; c.append(icon('fit'), el('span', null, 'Auto level')); c.onclick = autoLevel; r.appendChild(c); b.appendChild(r); }
+  { const r = el('div', 'row'); r.style.margin = '2px 0 8px'; const c = el('button', 'chip'); c.type = 'button'; c.id = 'b-level'; c.append(icon('fit'), el('span', null, 'Auto level')); c.onclick = hooks.autoLevel; r.appendChild(c); b.appendChild(r); }
   const bt = el('div', 'geo-btns');
   const gb = (ic, tip, fn) => { const x = el('button', 'btn'); x.type = 'button'; x.appendChild(icon(ic)); x.title = tip; x.setAttribute('aria-label', tip); x.onclick = fn; bt.appendChild(x); };
   const rot = d => { const g = state.P.geo; g.rot = (g.rot + d + 4) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit(d > 0 ? 'Rotate right' : 'Rotate left'); };

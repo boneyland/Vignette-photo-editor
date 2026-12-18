@@ -51,7 +51,7 @@ function page(paper, ns) { const px = new Uint8ClampedArray(W * H * 4);
     if (head || text) v = [15, 14, 16]; else if (x >= W / 2 && x < W - 80 && y > 280 && y < H - 60) { const j = ((y - 280) * 2 * W + (x - W / 2) * 2) * 4 % clean.length; v = [clean[j], clean[j + 1], clean[j + 2]]; }
     const n = gauss() * ns; px[i] = v[0] + n; px[i + 1] = v[1] + n; px[i + 2] = v[2] + n; px[i + 3] = 255; }
   return px; }
-for (const [name, px, ink] of [['page, white paper', page(250, 1.6)], ['page, grey paper (224)', page(224, 1.6)], ['page, clipped paper', page(262, 1.6)], ['page, noisy paper', page(244, 5)]]) {
+for (const [name, px] of [['page, white paper', page(250, 1.6)], ['page, grey paper (224)', page(224, 1.6)], ['page, clipped paper', page(262, 1.6)], ['page, noisy paper', page(244, 5)]]) {
   const f = printPeaks(hist(px), W * H), r = printLevels(f);
   check(name + ': a print', r && r.white > 0.85 && r.black < 0.1, `paper ${(f.paperY * 255).toFixed(0)} (${(f.paper * 100).toFixed(0)}%, narrow ${f.paperFlat.toFixed(2)}), ink ${(f.inkY * 255).toFixed(0)} (${(f.ink * 100).toFixed(0)}%, ${(f.inkFlat * 100).toFixed(0)}% of the darks), mid ${(f.mid * 100).toFixed(0)}%`);
 }

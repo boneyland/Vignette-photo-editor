@@ -6,14 +6,14 @@ import { store, S, state, __last } from '../core/state.js';
 import { boxBlur, upsampleMask, skinMask, subjectMask, newMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
-import { syncAll, syncers, invalidate, schedule, isPhone, appEl } from '../app/render.js';
+import { syncAll, syncers, invalidate, schedule, isPhone } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { slider, seg } from './components.js';
 import { selMask } from './masks.js';
+import { toast, busy } from './toast.js';
+import { geodesic } from '../core/region.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindRefine(): they live in vignette.js
-let toast, busy, geodesic, sourcePixels, showMasksPanel;
-export function bindRefine(o) { ({ toast, busy, geodesic, sourcePixels, showMasksPanel } = o); }
 
 // ---- masks, refined: edges against the full-resolution picture, feather and edge shift, a refine brush that snaps,
 // overlay modes, and a skin detector. A rough mask (Claude's boxes and points grown in the page, a detector, a brush)
@@ -21,7 +21,7 @@ export function bindRefine(o) { ({ toast, busy, geodesic, sourcePixels, showMask
 const REFINE_LONG = 1280;      // the guide is read from the full-resolution source at this long edge (the raster is 768^2)
 function refinePlanes(img) {
   if (img._rp && img._rp.src === img.src && img._rp.w) return img._rp;
-  const { px, w, h } = sourcePixels(img, Math.min(REFINE_LONG, Math.max(img.w, img.h))), n = w * h, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  const { px, w, h } = hooks.sourcePixels(img, Math.min(REFINE_LONG, Math.max(img.w, img.h))), n = w * h, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
   for (let i = 0; i < n; i++) { R[i] = px[i * 4] / 255; G[i] = px[i * 4 + 1] / 255; B[i] = px[i * 4 + 2] / 255; }
   img._rp = { src: img.src, R, G, B, w, h }; return img._rp;
 }
@@ -110,7 +110,7 @@ export function refineSel() {
 export function placeRefined(ras, name, adj) {
   if (state.P.masks.length >= MAXM) { toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.'); return null; }
   const m = newMask('brush', { name: String(name || 'Selection').slice(0, 40), raster: ras }); m.base = ras; m.refined = true; m.edgeShift = 0; m.edgeFeather = 0; if (adj) Object.assign(m.adj, adj);
-  state.P.masks.push(m); S.sel = state.P.masks.length - 1; S.overlay = true; state.uploaded = []; showMasksPanel(); syncAll(); invalidate(1); commit('Select: ' + m.name); return m;
+  state.P.masks.push(m); S.sel = state.P.masks.length - 1; S.overlay = true; state.uploaded = []; hooks.showMasksPanel(); syncAll(); invalidate(1); commit('Select: ' + m.name); return m;
 }
 export function addDetected(kind) {
   if (!S.cur || !GL) return null; let r = null, name = kind;
@@ -150,7 +150,7 @@ export function snapStroke(m, pre, path) {
 }
 // ---- overlay modes ----------------------------------------------------------------------------------------------
 const OV_MODES = [['red', 'Red'], ['bw', 'Mask'], ['edge', 'Edge']];
-export function setOvMode(v) { S.ovMode = v; store.set('ovMode', v); S.overlay = true; showMasksPanel(); syncAll(); invalidate(1); schedule(); }
+export function setOvMode(v) { S.ovMode = v; store.set('ovMode', v); S.overlay = true; hooks.showMasksPanel(); syncAll(); invalidate(1); schedule(); }
 // the editor rows for raster masks: refine, feather, shift; the overlay modes for every mask
 export function buildMaskEdge(ed) {
   const wrap = el('div', 'medge'); wrap.id = 'mask-edge';

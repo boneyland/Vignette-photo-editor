@@ -67,7 +67,7 @@ const cases = [
   ['black screen at 45 degrees, 4.2 px (newspaper)', () => scan(W, H, (x, y) => print(x, y, picture(x / W, y / H), 4.2, [45], true)), 4.2],
   ['magazine page: type and a four-colour picture, 5 px', () => page(5), 5],
 ];
-const t0 = performance.now(); let px0 = 0, ms0 = 0;
+let px0 = 0, ms0 = 0;
 for (const [name, make, pitch] of cases) {
   const px = make(), r = screenEst(px, W, H, false);
   check(name + ': screen found, pitch measured', r && Math.abs(r.pitch - pitch) < 0.06 * pitch, r ? `pitch ${r.pitch} px (printed ${pitch}), ${r.fund.length / 2} screen(s), ${r.peaks.length} peaks, in ${(r.share * 100).toFixed(0)}% of ${r.tiles} tiles` : 'none found');
@@ -102,7 +102,7 @@ for (const [name, make, pitch] of cases) {
 // done once, on the main thread, from the original. Either way, the same result as in one piece
 { const w = 1000, h = 1540, px = scan(w, h, (x, y) => print(x, y, picture(x / w, y / h), 6, CMYK)), r = screenEst(px, w, h, false);
   const o = { N: r.N, peaks: r.peaks, fund: r.fund, s: 0.6, f0: f0(r) }, ref = px.slice(); descreenRows(ref, w, h, 0, 0, h, r.N, r.peaks, r.fund, 0.6, f0(r));
-  const cmp = q => { let d = 0, nan = 0, y0 = -1; for (let i = 0; i < q.length; i++) { const e = Math.abs(q[i] - ref[i]); if (e > d) d = e; if (e > 0 && y0 < 0) y0 = Math.floor(i / 4 / w); } return { d, y0 }; };
+  const cmp = q => { let d = 0, y0 = -1; for (let i = 0; i < q.length; i++) { const e = Math.abs(q[i] - ref[i]); if (e > d) d = e; if (e > 0 && y0 < 0) y0 = Math.floor(i / 4 / w); } return { d, y0 }; };
   for (const [name, bad] of [['4 workers, a last strip of 4 rows', -1], ['4 workers, one of them fails', 1]]) {
     const q = px.slice(); setPool(fakePool(4, bad)); let err = null;
     try { await descreenRun(q, w, h, o); } catch (e) { err = e; }
