@@ -1,0 +1,237 @@
+// Pro folders, the logic: link a folder (live handle, <input webkitdirectory> or dropped), list it, keep its records, read
+// and write sidecar files, thumbnails and originals, and the photos folder that serve.mjs shares (docs/es-modules-migration.md,
+// step 4.10). Moved out of vignette.js without changes; the sidebar and the two dialogs are in ui/folders.js.
+import { RAW_RX } from './raw.js';
+import { APP_SLUG, APP_NAME } from '../core/constants.js';
+import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
+import { makeImage, curP, selectImage } from './photos.js';
+import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, blobOf, libSave, libDirty, LABELS } from './library.js';
+import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
+import { el, clamp } from '../core/util.js';
+import { appEl } from './render.js';
+import { TIFF_RX, HEIF_RX, SVG_RX, decodeOriginal } from './formats.js';
+import { readExif } from '../core/analysis.js';
+
+// handed over from vignette.js (4.13 turns these into imports or hooks)
+let toast, syncFolders, renderStrip, syncLibButton, renderLibrary, libUnload, libTile;
+export function bindFolders(o) { ({ toast, syncFolders, renderStrip, syncLibButton, renderLibrary, libUnload, libTile } = o); }
+// ---- Pro: link a folder ------------------------------------------------------------------------------------------
+// Live: a folder handle (showDirectoryPicker) kept in IndexedDB, permission asked again after a reload, Rescan, and
+// optional sidecar files next to the photos. Snapshot: a folder chosen with <input webkitdirectory> or dropped; this view
+// cannot keep a live link to it, so it says so and offers Re-link. Either way: list first, thumbnails in a queue,
+// originals decoded only when a photo is opened; thousands of files without freezing; RAW listed as unsupported.
+export const FOLD = { roots: [], files: new Map(), handles: new Map(), q: [], pumping: false, sideT: new Map() };
+export const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif|svg)$/i, RAW_EXT = RAW_RX, SIDE_EXT = '.' + APP_SLUG + '.json', OLD_SIDES = ['.brightloom.json', '.lumens.json'];   // sidecars written under the old names are still read
+export const fkey = (root, path) => root + '/' + path;
+// what this view can do: the live link needs showDirectoryPicker and a top-level (or permitted) frame
+export function folderSupport() {
+  const live = typeof window.showDirectoryPicker === 'function', framed = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+  const inp = document.createElement('input'), dir = 'webkitdirectory' in inp, drop = typeof DataTransferItem !== 'undefined' && 'webkitGetAsEntry' in DataTransferItem.prototype;
+  const r = { live, framed, fallback: dir, drop, path: live && !framed ? 'live' : live ? 'live, if this frame allows it (else the fallback)' : dir ? 'fallback (choose again to refresh)' : 'none' };
+  __last.folderSupport = r; return r;
+}
+// ---- listing ----------------------------------------------------------------------------------------------------
+export const yieldNow = () => new Promise(r => setTimeout(r, 0));
+export async function listHandle(dir, prefix, out, st) {
+  for await (const h of dir.values()) {
+    const path = prefix ? prefix + '/' + h.name : h.name;
+    if (h.kind === 'directory') { if (!h.name.startsWith('.')) await listHandle(h, path, out, st); continue; }
+    out.push({ path, name: h.name, h }); if (++st.n % 200 === 0) { st.tick && st.tick(st.n); await yieldNow(); }
+  }
+  return out;
+}
+export async function listEntries(entry, prefix, out, st) {   // a dropped folder: FileSystemDirectoryEntry, read in batches
+  if (entry.isFile) { const f = await new Promise((res, rej) => entry.file(res, rej)).catch(() => null); if (f) { out.push({ path: prefix ? prefix + '/' + entry.name : entry.name, name: entry.name, file: f }); if (++st.n % 200 === 0) { st.tick && st.tick(st.n); await yieldNow(); } } return out; }
+  if (!entry.isDirectory || entry.name.startsWith('.')) return out;
+  const rd = entry.createReader(), path = prefix == null ? '' : prefix ? prefix + '/' + entry.name : entry.name;
+  for (;;) { const batch = await new Promise((res, rej) => rd.readEntries(res, rej)).catch(() => []); if (!batch.length) break; for (const e of batch) await listEntries(e, path, out, st); }
+  return out;
+}
+// ---- a root and its records --------------------------------------------------------------------------------------
+export function folderTree(paths) {
+  const root = { name: '', path: '', n: 0, kids: new Map() };
+  for (const p of paths) { const parts = p.split('/'); parts.pop(); let node = root; root.n++;
+    for (let i = 0; i < parts.length; i++) { const sub = parts.slice(0, i + 1).join('/'); if (!node.kids.has(parts[i])) node.kids.set(parts[i], { name: parts[i], path: sub, n: 0, kids: new Map() }); node = node.kids.get(parts[i]); node.n++; } }
+  return root;
+}
+export async function syncRoot(root, list, o) {
+  o = o || {}; const T = performance.now(), byPath = new Map(), seen = new Set(), imgs = [], raw = [], side = new Map(); let skipped = 0;
+  for (const img of S.lib) if (img.lib.fsrc && img.lib.fsrc.root === root.id) byPath.set(img.lib.fsrc.path, img);
+  for (const e of list) { if (e.name.endsWith(SIDE_EXT)) side.set(e.path.slice(0, -SIDE_EXT.length), e); else if (OLD_SIDES.some(x => e.name.endsWith(x))) { const x = OLD_SIDES.find(x => e.name.endsWith(x)), k = e.path.slice(0, -x.length); if (!side.has(k)) side.set(k, e); } else if (IMG_EXT.test(e.name)) imgs.push(e); else if (RAW_EXT.test(e.name)) { raw.push(e.path); imgs.push(e); } else skipped++; }
+  // a camera shooting RAW + JPEG writes two files per photo: show the RAW, and keep the JPEG twin only if it was already in the library
+  let twins = 0; if (raw.length) { const rawBase = new Set(raw.map(p => p.replace(/\.[^./]+$/, '').toLowerCase()));
+    for (let i = imgs.length - 1; i >= 0; i--) { const e = imgs[i]; if (/\.jpe?g$/i.test(e.name) && rawBase.has(e.path.replace(/\.[^./]+$/, '').toLowerCase()) && !byPath.has(e.path)) { imgs.splice(i, 1); twins++; } } }
+  let added = 0, k = 0;
+  for (const e of imgs) {
+    seen.add(e.path); if (e.file) FOLD.files.set(fkey(root.id, e.path), e.file); if (e.h) FOLD.handles.set(fkey(root.id, e.path), e.h);
+    let img = byPath.get(e.path);
+    if (!img) {
+      img = makeImage({ name: e.name.replace(/\.[^.]+$/, '').slice(0, 80), kind: 'user', w: 1500, h: 1000 }); img.dbid = uid();
+      img.lib = libMeta({ fsrc: { root: root.id, path: e.path }, blob: null, pending: true, added: Date.now() - k }); img.hist = [{ label: 'From folder ' + root.name, P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
+      if (side.has(e.path)) img.lib.sidecar = side.get(e.path);
+      S.lib.push(img); added++; FOLD.q.push(img);
+    } else { if (img.lib.missing) { img.lib.missing = false; libTile(img); } if (!img.lib.thumb0) FOLD.q.push(img); }
+    if (++k % 400 === 0) await yieldNow();
+  }
+  // a photo gone from the server's photos folder leaves the library; elsewhere it is kept, marked missing, in case the folder comes back
+  let missing = 0; const gone = new Set(); for (const [p, img] of byPath) if (!seen.has(p)) { if (root.mode === 'server') gone.add(img); else { img.lib.missing = true; missing++; } }
+  if (gone.size) { await dropImages(gone); renderStrip(); syncLibButton(); }
+  Object.assign(root, { count: imgs.length, raw: [], rawN: raw.length, twins, skipped, missing, tree: folderTree(imgs.map(e => e.path)), scanned: Date.now() });
+  saveRoot(root); renderLibrary(); folderPump(); syncFolders();
+  __last.folderScan = { root: root.name, mode: root.mode, images: imgs.length, added, raw: raw.length, twins, skipped, missing, removed: gone.size, sidecars: side.size, ms: Math.round(performance.now() - T) };
+  return __last.folderScan;
+}
+export function saveRoot(root) {
+  const rec = { id: root.id, name: root.name, mode: root.mode, created: root.created, count: root.count, rawN: root.rawN, twins: root.twins || 0, skipped: root.skipped, missing: root.missing, scanned: root.scanned, sidecars: !!root.sidecars };
+  dbPut('folders', rec);
+  // the handle in a record of its own: if this browser cannot store it, the folder is still listed, as a snapshot
+  if (root.handle && LIB.db) libTx('folders', 'readwrite', st => st.put({ id: root.id + ':h', handle: root.handle })).then(() => { root.kept = true; }, () => { root.kept = false; syncFolders(); });
+}
+export function newRoot(name, mode, handle) { const r = { id: 'f' + uid(), name: String(name || 'Folder').slice(0, 60), mode, handle: handle || null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.push(r); return r; }
+// ---- the three ways in -------------------------------------------------------------------------------------------
+export async function addFolder() {
+  const sup = folderSupport();
+  if (sup.live) {
+    try { const h = await window.showDirectoryPicker({ id: STORE_SLUG, mode: 'read' }); return linkHandle(h); }
+    catch (e) { if (e && e.name === 'AbortError') return null; __last.folderLiveError = e && (e.name || String(e)); }   // a frame that may not show pickers: fall back
+  }
+  if (sup.fallback) return pickFolderInput();
+  toast('This browser cannot open a folder here. Select the photos instead.'); return null;
+}
+export async function linkHandle(h, existing) {
+  const root = existing || newRoot(h.name, 'live', h); root.handle = h; root.mode = 'live'; root.perm = 'granted';
+  busyFolder(root, 'Listing ' + root.name + '…'); const st = { n: 0, tick: n => busyFolder(root, 'Listing ' + root.name + '… ' + n + ' files') };
+  const list = await listHandle(h, '', [], st); busyFolder(root, null); return syncRoot(root, list);
+}
+export function pickFolderInput(relink) {
+  return new Promise(res => {
+    const inp = el('input'); inp.type = 'file'; inp.multiple = true; inp.setAttribute('webkitdirectory', ''); inp.hidden = true; inp.id = 'folder-input'; appEl.appendChild(inp);
+    inp.onchange = async () => { const files = [...inp.files]; inp.remove(); if (!files.length) { res(null); return; } res(await linkFiles(files, relink)); };
+    inp.addEventListener('cancel', () => { inp.remove(); res(null); }); inp.click();
+  });
+}
+export async function linkFiles(files, relink) {
+  const top = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Folder';
+  const root = relink || FOLD.roots.find(r => r.mode === 'snapshot' && r.name === top) || newRoot(top, 'snapshot'); root.mode = 'snapshot';
+  const list = []; for (let i = 0; i < files.length; i++) { const f = files[i], rp = f.webkitRelativePath || f.name, path = rp.split('/').slice(1).join('/') || f.name; list.push({ path, name: f.name, file: f }); if (i % 2000 === 1999) await yieldNow(); }
+  return syncRoot(root, list);
+}
+export async function linkDropped(entries) {
+  const out = []; for (const en of entries) {
+    const root = FOLD.roots.find(r => r.mode === 'snapshot' && r.name === en.name) || newRoot(en.name, 'snapshot'); root.mode = 'snapshot';
+    busyFolder(root, 'Listing ' + root.name + '…'); const list = await listEntries(en, null, [], { n: 0 }); busyFolder(root, null); out.push(await syncRoot(root, list));
+  }
+  return out;
+}
+export async function rescanRoot(root) {
+  if (root.mode === 'server') return linkServer();
+  if (root.mode !== 'live' || !root.handle) { pickFolderInput(root); return null; }
+  if (!(await ensurePerm(root, 'read'))) return null; return linkHandle(root.handle, root);
+}
+export async function ensurePerm(root, mode, quiet) {   // quiet: only look (a background job has no click to ask with)
+  const h = root.handle; if (!h || !h.queryPermission) return false;
+  try { let p = await h.queryPermission({ mode }); if (p !== 'granted' && !quiet) p = await h.requestPermission({ mode }); root.perm = p; syncFolders(); return p === 'granted'; } catch (e) { root.perm = 'denied'; syncFolders(); return false; }
+}
+// ---- originals, thumbnails, sidecars ------------------------------------------------------------------------------
+export async function folderFile(fs, quiet) {
+  const k = fkey(fs.root, fs.path); if (FOLD.files.has(k)) return FOLD.files.get(k);
+  const root = FOLD.roots.find(r => r.id === fs.root); if (root && root.mode === 'server') return serverFile(fs.path);
+  if (!root || !root.handle) return null;
+  if (root.perm !== 'granted' && !(await ensurePerm(root, 'read', quiet))) return null;
+  try { let h = FOLD.handles.get(k); if (!h) { let d = root.handle; const parts = fs.path.split('/'), name = parts.pop(); for (const p of parts) d = await d.getDirectoryHandle(p); h = await d.getFileHandle(name); FOLD.handles.set(k, h); } return await h.getFile(); }
+  catch (e) { return null; }
+}
+export async function libOriginal(img) {
+  if (img.lib.fsrc) { const f = await folderFile(img.lib.fsrc); if (!f) { const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root); toast(r && r.mode === 'snapshot' ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.' : r && r.mode === 'server' ? 'The original is not reachable: is the local server (node serve.mjs) still running?' : 'The original is not reachable: reconnect the folder in the library.', 3600); } return f; }
+  return dbGet('blobs', img.lib.blob);
+}
+export function folderPump() {
+  if (FOLD.pumping) return; FOLD.pumping = true;
+  const step = async () => {
+    const img = FOLD.q.shift(); if (!img) { FOLD.pumping = false; syncFolders(); return; }
+    try { await folderThumb(img); } catch (e) { console.warn('folder thumb', e); }
+    if (FOLD.q.length % 40 === 0) syncFolders();
+    setTimeout(step, 0);
+  };
+  step();
+}
+export async function folderThumb(img) {
+  if (S.lib.indexOf(img) < 0 || img.lib.thumb0) return; const f = await folderFile(img.lib.fsrc, true); if (!f) return;
+  const isRaw = RAW_EXT.test(f.name); let b, dec = null;
+  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name) || SVG_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
+  // a RAW's size is its developed size, not its preview's
+  const big = dec && dec.size; img.w = img.origW = big ? big[0] : b.width; img.h = img.origH = big ? big[1] : b.height; const c = smallCanvas(b, b.width, b.height, 360); if (b.close) b.close();
+  img.lib.thumb0 = await blobOf(c, 0.84); img.lib.pending = false; img.lib.stale = false;
+  if (dec && dec.exif) img.exif = dec.exif; else if (/\.jpe?g$/i.test(f.name)) { try { img.exif = readExif(await f.slice(0, 393216).arrayBuffer()); } catch (e) {} }
+  if (img.lib.sidecar) { await readSidecar(img); delete img.lib.sidecar; }
+  libSave(img); libTile(img);
+}
+export async function readSidecar(img) {
+  try { const e = img.lib.sidecar, f = e.file || (e.h && await e.h.getFile()); if (!f) return; const j = JSON.parse(await f.text()); if (!j || typeof j !== 'object') return;
+    if (j.recipe && typeof j.recipe === 'object') { img.P = sanitizeRecipe(j.recipe); img.hist.push({ label: 'From sidecar', P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; img.lib.stale = true; libDirty(img); }
+    if (Number.isFinite(j.rating)) img.lib.rating = clamp(Math.round(j.rating), 0, 5); if (j.flag === 1 || j.flag === -1 || j.flag === 0) img.lib.flag = j.flag; if (typeof j.label === 'string' && LABELS.some(l => l[0] === j.label)) img.lib.label = j.label;
+    __last.sidecarRead = (__last.sidecarRead || 0) + 1; } catch (e) {}
+}
+export function sidecarQueue(img) {
+  const fs = img.lib.fsrc, root = fs && FOLD.roots.find(r => r.id === fs.root); if (!root || !root.sidecars || root.mode !== 'live' || !root.handle) return;
+  clearTimeout(FOLD.sideT.get(img.dbid)); FOLD.sideT.set(img.dbid, setTimeout(() => writeSidecar(img, root), 900));
+}
+export async function writeSidecar(img, root) {
+  try {
+    if (root.wperm !== 'granted') { const p = await root.handle.queryPermission({ mode: 'readwrite' }); root.wperm = p; if (p !== 'granted') return; }
+    let d = root.handle; const parts = img.lib.fsrc.path.split('/'), name = parts.pop(); for (const p of parts) d = await d.getDirectoryHandle(p);
+    const fh = await d.getFileHandle(name + SIDE_EXT, { create: true }), w = await fh.createWritable();
+    await w.write(JSON.stringify({ app: APP_NAME, v: 1, recipe: recipeDiff(curP(img)), rating: img.lib.rating, flag: img.lib.flag, label: img.lib.label, saved: new Date().toISOString() }, null, 1)); await w.close();
+    __last.sidecarWrote = (__last.sidecarWrote || 0) + 1;
+  } catch (e) { __last.sidecarError = e && (e.name || String(e)); }
+}
+// take photos out of the library (not the files): their records, thumbnails and open tabs
+export async function dropImages(gone) {
+  for (const img of gone) { clearTimeout(LIB.saveT.get(img.dbid)); clearTimeout(FOLD.sideT.get(img.dbid)); LIB.memRecs.delete(img.dbid); if (img.lib.url) URL.revokeObjectURL(img.lib.url); if (img.lib.url0) URL.revokeObjectURL(img.lib.url0); }
+  const keep = S.lib.filter(i => !gone.has(i)); S.lib.length = 0; for (const i of keep) S.lib.push(i); FOLD.q = FOLD.q.filter(i => !gone.has(i)); LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
+  if (LIB.db) { try { await libTx('photos', 'readwrite', st => { for (const img of gone) st.delete(img.dbid); }); } catch (e) {} }
+  for (const img of [...S.imgs]) if (gone.has(img)) { if (S.cur === img) { const o = S.imgs.find(q => !gone.has(q)); libUnload(img); if (o) selectImage(o); } else libUnload(img); }
+}
+// ---- boot: bring the folders back ---------------------------------------------------------------------------------
+export async function loadFolders() {
+  let recs = [];
+  if (LIB.db) { try { recs = await libTx('folders', 'readonly', st => st.getAll()); } catch (e) { recs = []; } } else recs = [...LIB.memFolders.values()];
+  const hs = new Map(); for (const r of recs || []) if (r && /:h$/.test(r.id)) hs.set(r.id.slice(0, -2), r.handle);
+  for (const r of recs || []) { if (!r || /:h$/.test(r.id)) continue; const root = Object.assign({ handle: hs.get(r.id) || null, tree: null }, r); root.kept = !!root.handle;
+    if (root.mode === 'live' && root.handle) { try { root.perm = await root.handle.queryPermission({ mode: 'read' }); } catch (e) { root.perm = 'prompt'; } } else root.perm = 'none';
+    root.tree = folderTree(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id).map(i => i.lib.fsrc.path)); FOLD.roots.push(root);
+    if (root.mode === 'server') { root.perm = 'offline'; continue; }   // linkServer() below rescans it
+    if (root.perm === 'granted') rescanRoot(root); }
+  syncFolders(); linkServer();
+}
+// ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
+// Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
+// own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear, and
+// photos removed from it leave the library on the next scan (other folders keep them, marked missing).
+// Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
+export const SERVER_ROOT = 'fserver';
+export const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
+export const serverUrl = path => new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), location.href);
+export async function serverFile(path) {
+  try { const r = await fetch(serverUrl(path), { cache: 'no-store' }); if (!r.ok) return null; const b = await r.blob(); return new File([b], path.split('/').pop(), { type: b.type || '' }); }
+  catch (e) { return null; }
+}
+export async function linkServer() {
+  if (!onLocalServer() || store.get('serverFolderOff', false)) return null;
+  if (FOLD.serverScan) return FOLD.serverScan;   // one scan at a time, so a photo is never added twice
+  const run = (async () => {
+    let j = null; try { const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' }); if (r.ok) j = await r.json(); } catch (e) {}
+    let root = FOLD.roots.find(r => r.id === SERVER_ROOT);
+    if (!j || !Array.isArray(j.photos)) { if (root) { root.perm = 'offline'; syncFolders(); } return null; }   // opened from another server, or serve.mjs stopped
+    const name = String(j.folder || 'photos').split(/[\\/]/).filter(Boolean).pop() || 'photos';
+    if (!root) { root = { id: SERVER_ROOT, name, mode: 'server', handle: null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.unshift(root); }
+    Object.assign(root, { name: name.slice(0, 60), mode: 'server', perm: 'granted' });
+    const list = j.photos.filter(p => p && typeof p.path === 'string').map(p => ({ path: p.path, name: p.path.split('/').pop() }));
+    return syncRoot(root, list);
+  })();
+  FOLD.serverScan = run; try { return await run; } finally { FOLD.serverScan = null; }
+}
+export function showServerFolder() { store.del('serverFolderOff'); return linkServer(); }
+{ let t = 0; const again = () => { if (document.hidden || !FOLD.roots.some(r => r.id === SERVER_ROOT) || Date.now() - t < 1500) return; t = Date.now(); linkServer(); };
+  window.addEventListener('focus', again); document.addEventListener('visibilitychange', again); }
+export function busyFolder(root, txt) { root.busy = txt; syncFolders(); }
