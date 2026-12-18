@@ -186,3 +186,5 @@ export function selectImage(img) {
   S.scrub = null; S.textSel = -1; S.layerSel = null; store.set('lastPhoto', img.dbid || null); if (S.cull) syncCullBadge();
   ghostArm(); if (S.pointMask) { S.pointMask = null; } if (S.sample) showAsk(true);
 }
+// the recipe of a photo, live for the open one (state.P) and stored for the others
+export const curP = img => img === S.cur ? state.P : img.P;
