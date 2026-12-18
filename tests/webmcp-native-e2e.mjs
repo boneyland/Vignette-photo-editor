@@ -17,8 +17,8 @@ const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
 let failures = 0, current = '';
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (ok || !info ? '' : '  ' + info)); if (!ok) failures++; };
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.json': 'application/json' };
-const PUBLISHED = /^\/(index\.html|thumb\.png|(css|js|agent|lib|samples)\/.+)$/;
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.wasm': 'application/wasm', '.json': 'application/json' };
+const PUBLISHED = /^\/(index\.html|thumb\.png|tests\/in-page\/test-hooks\.mjs|(css|js|agent|lib|samples)\/.+)$/;
 const site = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname), rel = p === '/' ? '/index.html' : p;
   const f = path.join(APP, rel);
