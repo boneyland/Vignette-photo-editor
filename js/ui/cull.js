@@ -91,7 +91,7 @@ function cmpShell(title) {
   bar.append(el('b', null, title), el('span', 'cmp-hint')); const x = ibtn('x', 'Close  Esc', closeCmp); x.classList.add('cmp-x'); bar.appendChild(x);
   v.append(bar, body, foot); appEl.appendChild(v); return { v, bar, body, foot, hint: bar.querySelector('.cmp-hint') };
 }
-export function closeCmp() { if (!state.CV) { const o = $('#cmpv'); if (o) o.remove(); return; } state.CV.v.remove(); window.removeEventListener('keydown', state.CV.key, true); const back = state.CV.back; state.CV = null; if (libVisible()) renderLibrary(); if (back && back.focus) back.focus(); }
+export function closeCmp() { if (!state.CV) { const o = $('#cmpv'); if (o) o.remove(); return; } state.CV.v.remove(); if (state.CV.ro) state.CV.ro.disconnect(); window.removeEventListener('keydown', state.CV.key, true); const back = state.CV.back; state.CV = null; if (libVisible()) renderLibrary(); if (back && back.focus) back.focus(); }
 function flagOf(img, f) { img.lib.flag = img.lib.flag === f ? 0 : f; libSave(img); libTile(img); toast(img.name + ': ' + (img.lib.flag === 1 ? 'picked' : img.lib.flag === -1 ? 'rejected' : 'flag cleared')); }
 // ---- compare -------------------------------------------------------------------------------------------------------
 export async function openCompare(list) {
@@ -145,7 +145,7 @@ export async function openCompare(list) {
     const f = map[k.length === 1 ? k.toLowerCase() : k]; if (f) { e.preventDefault(); e.stopImmediatePropagation(); f(); }
   };
   window.addEventListener('keydown', state.CV.key, true); state.CV.draw = draw; state.CV.st = st; state.CV.zoomTo = zoomTo; state.CV.swap = doSwap; state.CV.step = step;
-  new ResizeObserver(() => state.CV && draw()).observe(sh.body);
+  sh.ro = new ResizeObserver(() => state.CV && draw()); sh.ro.observe(sh.body);
   await load(); st.badges = await sharpBadges(st.list); if (state.CV) labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
@@ -171,7 +171,7 @@ export async function openSurvey(list) {
     const cap = el('div', 'srv-cap'); cap.append(el('span', 'srv-nm', img.name), bad); fr.append(im); t.append(fr, cap, x); sh.body.appendChild(t); tiles.set(img, t);
     t.onkeydown = e => { if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); const i = st.list.indexOf(img); drop(img); const n = st.list[Math.min(i, st.list.length - 1)]; n && tiles.get(n) && tiles.get(n).focus(); } else if (e.key === 'p' || e.key === 'P') { e.stopPropagation(); flagOf(img, 1); } };
   }
-  grid(); new ResizeObserver(() => state.CV && grid()).observe(sh.body);
+  grid(); sh.ro = new ResizeObserver(() => state.CV && grid()); sh.ro.observe(sh.body);
   // sharper previews replace the thumbnails as they render
   (async () => { for (const img of st.list.slice()) { const cv = await cmpRender(img, 900); if (!state.CV || !tiles.get(img) || !cv) continue; const im = tiles.get(img).querySelector('img'); im.src = cv.toDataURL('image/jpeg', 0.88); } })();
   ask.onclick = async () => { ask.disabled = true; say.textContent = 'Sending one small contact sheet to Claude…'; try { st.claude = await claudeCull(st.list); say.textContent = 'Badges marked Claude are Claude’s opinion, not a measurement.'; st.list.forEach(badgeOf); } catch (e) { say.textContent = clMsg(e); } ask.disabled = false; };
