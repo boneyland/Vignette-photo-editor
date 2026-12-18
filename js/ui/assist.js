@@ -355,7 +355,7 @@ state.ghostT = 0;
 export function ghostClear() { clearTimeout(state.ghostT); const g = $('#ghosttip'); if (g) { g.hidden = true; g.classList.remove('out'); } const d = document.querySelector('#b-claude .gdot'); if (d) d.hidden = true; }
 // the suggestion sits on the Claude button: a small dot, and one line just above it that fades after 8 s
 export function ghostArm() { ghostClear(); if (!S.cur || appEl.dataset.mode !== 'simple') return; const I = S.cur; if (I.ghosted || I.kind === 'demo') return;
-  state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askIsBusy() || S.claudeOpen || !$('#invite').hidden || document.hidden) return; I.ghosted = true;
+  state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askIsBusy() || S.claudeOpen || !$('#invite').hidden || document.hidden || !I.stats) return; I.ghosted = true;
     const sc = sceneGuess(I.stats), id = sc.night ? 'neon' : sc.backlit ? 'pacific' : I.stats.chroma > 0.06 ? 'goldenhr' : 'verde', L = lookById(id);
     const g = $('#ghosttip'), d = document.querySelector('#b-claude .gdot'); g.textContent = 'Try ' + L.name + ': ' + (sc.night ? 'made for night light' : sc.backlit ? 'soft on backlit skin' : 'suits this light'); g.hidden = false; g.classList.remove('out'); if (d) d.hidden = false; placeFix();
     g.onclick = e => { e.stopPropagation(); ghostClear(); const i = state.SL.looks.findIndex(x => x.id === id); if (i >= 0) glideTo(i, true); };
