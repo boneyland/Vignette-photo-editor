@@ -1,5 +1,6 @@
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
-import { toast, setScope, linkDropped, armPoint, ghostArm, busy, drawView, hint, startIntro, syncClaudeUI, setTheme } from './vignette.js';
+import { toast, setScope, linkDropped, busy, drawView, hint, startIntro, setTheme } from './vignette.js';
+import { armPoint, ghostArm, syncClaudeUI } from './ui/assist.js';
 import { setSplit, setClip, setBefore } from './ui/keyboard.js';
 import { buildLeft, buildDevelop, renderPresets, renderStrip, importPresetCode } from './ui/panels.js';
 import { buildTabs, layout } from './ui/layout.js';
