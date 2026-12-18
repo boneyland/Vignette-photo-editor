@@ -129,9 +129,6 @@ const DEBUG_DIR = process.env.E2E_DEBUG_DIR;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
-// the largest Before/After difference at Fit that llvmpipe is tolerated to show. CI has seen two shapes in both browsers: 644 px with max 3,
-// and about 5,400 px with max 218-220 (a few rows of the view; not explained). The bound is the second, so it only catches worse
-const FIT_BOUND = { chromium: { differing: 6000, max: 220 }, firefox: { differing: 6000, max: 220 } };
 let current = '';
 // SOFTWARE_GL=1 (CI: no GPU, Chromium and Firefox on Mesa llvmpipe, see chrome-gl.mjs) tolerates the image-quality checks listed in
 // tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run. Only the exact name is tolerated, and only
@@ -249,7 +246,9 @@ async function runSuite(name) {
     // the view as shown: with Before on or off (Space), and how far two such screenshots are apart (mean levels)
     const shot = async on => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); document.activeElement && document.activeElement.blur(); });
       if (await page.evaluate(() => document.querySelector('#b-before').classList.contains('on')) !== on) await page.keyboard.press(' '); await sleep(700);
-      await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap')) l.style.visibility = 'hidden'; });   // the Before / After labels and the agent's caption (its dot blinks) are not the photo
+      // the Before / After labels, the agent's caption (its dot blinks) and the hint line are not the photo; the hint ("Drag any slider. Fix it
+      // with Auto.") shows for 3.6 s after the intro and then fades, so on a slow software-GL runner the first screenshot at Fit caught it
+      await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap, #hint')) l.style.visibility = 'hidden'; });
       return (await page.locator('#view').screenshot()).toString('base64'); };
     const diff = (a, b) => page.evaluate(async ([a, b]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
       const p = await px(a), q = await px(b); let d = 0, n = 0, m = 0, k = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; const rows = new Set(), at = [], W = await (async () => (await createImageBitmap(await (await fetch('data:image/png;base64,' + a)).blob())).width)(); for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; if (e && k++ < 4) at.push([(i / 4) % W, Math.floor(i / 4 / W)]); if (e) { const px_ = (i / 4) % W, py_ = Math.floor(i / 4 / W); rows.add(py_); if (px_ < x0) x0 = px_; if (px_ > x1) x1 = px_; if (py_ < y0) y0 = py_; if (py_ > y1) y1 = py_; } if (e > m) m = e; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3), differing: k, max: m, at, box: k ? [x0, y0, x1, y1] : null, rows: rows.size }; }, [a, b]);
@@ -264,7 +263,7 @@ async function runSuite(name) {
       if (d.differing) {   // Before against Before (no toggle between): if these differ too, the screenshots catch a half-drawn frame, not a Before/After difference
         d.beforeVsBefore = await diff(a, a2); d.beforeVsBefore.at = undefined;
         if (DEBUG_DIR) { fs.mkdirSync(DEBUG_DIR, { recursive: true }); for (const [n, v] of [['before', a], ['after', b], ['before2', a2]]) fs.writeFileSync(`${DEBUG_DIR}/${current}-${zl.replace(/\W/g, '')}-${n}.png`, Buffer.from(v, 'base64')); } }
-      check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d), d.differing <= FIT_BOUND[current].differing && d.max <= FIT_BOUND[current].max); }
+      check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d)); }
     await page.evaluate(() => { document.querySelector('#b-fit').click(); window.__vignetteAgent.setInstant(false); });
     // the rendered Before and After frames, pixel by pixel: every sample photo (strong reds, yellows and blues among them), unedited and
     // straightened (framing is not an edit to the colours); then a tiny exposure change, which must not move a colour by more than a level or two
@@ -324,7 +323,7 @@ async function runSuite(name) {
       const fr = () => page.evaluate(() => { const x = window.__vignetteAgent.snapCompare(); if (!x) return null; let n = 0, m = 0; for (let i = 0; i < x.snap.length; i += 4) { const e = Math.max(Math.abs(x.snap[i] - x.after[i]), Math.abs(x.snap[i + 1] - x.after[i + 1]), Math.abs(x.snap[i + 2] - x.after[i + 2])); if (e) n++; if (e > m) m = e; } return { size: x.w + 'x' + x.h, differing: n, max: m }; });
       let r = await fr(); check('the snapshot side is rendered from the snapshot, not the current edit', r && r.max > 20, JSON.stringify(r));
       // the screen: left of the line as the snapshot alone, right of it as the current edit alone (a band around the line is left out)
-      const shotV = async () => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap')) l.style.visibility = 'hidden'; }); await sleep(700); return (await page.locator('#view').screenshot()).toString('base64'); };
+      const shotV = async () => { await page.evaluate(() => { window.__vignetteAgent.setInstant(true); for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap, #hint')) l.style.visibility = 'hidden'; }); await sleep(700); return (await page.locator('#view').screenshot()).toString('base64'); };
       const band = (a, b, x0, x1) => page.evaluate(async ([a, b, x0, x1]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return [g.getImageData(0, 0, bm.width, bm.height).data, bm.width, bm.height]; };
         const [p, W, H] = await px(a), [q] = await px(b); let d = 0, n = 0, m = 0; for (let y = 0; y < H; y++) for (let x = Math.round(x0 * W); x < Math.round(x1 * W); x++) { const i = (y * W + x) * 4, e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; n++; if (e > m) m = e; } return { mean: +(d / n).toFixed(3), max: m }; }, [a, b, x0, x1]);
       const vr = await page.evaluate(() => { const r = document.querySelector('#view').getBoundingClientRect(); return [r.width, r.height]; });
