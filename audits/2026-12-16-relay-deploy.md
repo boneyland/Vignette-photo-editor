@@ -10,11 +10,11 @@ Items 1-5 opened as PRs #16-#20 on 2026-12-16 (open, not merged). Each item is o
 passes, in this order. Line numbers are at commit 3447ed9; if they have moved, find the code by the quoted evidence.
 Merging any of these deploys the hosted relay for every user (sessions drop; agents reconnect).
 
-- [ ] 1. **Bound what an unauthenticated socket can cost**: small `maxPayload` until hello is accepted, cap total tools JSON and description length, count pending sockets per address, rate-limit hellos per address, tests for each (covers M1, M2) · branch `fix/relay-hello-limits` · PR: #16 (open)
-- [ ] 2. **Client address behind Render's proxy**: a trusted-hop setting (or Render's client-address header), socket address when no proxy; stop counting properly signed expired access tokens as failures (covers M3, L5) · branch `fix/relay-client-ip` · PR: #17 (open)
-- [ ] 3. **Replay after restart**: decide between a rotation counter in refresh tokens, a shorter `REFRESH_S`, or documenting the limit in AGENTS.md (covers M4) · branch `fix/relay-replay-after-restart` · PR: #18 (open)
-- [ ] 4. **OAuth edge cases**: cap total redirect URI length at registration, accept an omitted `redirect_uri` at token time when omitted at authorize, rate-limit and quieten `/oauth/register`, OPTIONS on `/mcp` (covers L6, L7, L8, L9) · branch `fix/relay-oauth-edges` · PR: #19 (open)
-- [ ] 5. **render.yaml**: a test that runs the `buildCommand` into a temp dir and checks every `PRECACHE` file and `relay.json`; JSON-safe `relay.json`; previews and `ALLOWED_ORIGINS`; document the CSP and `PUBLIC_URL` (covers L10, L11, L12, L13) · branch `fix/render-build-test` · PR: #20 (open)
+- [x] 1. **Bound what an unauthenticated socket can cost**: small `maxPayload` until hello is accepted, cap total tools JSON and description length, count pending sockets per address, rate-limit hellos per address, tests for each (covers M1, M2) · branch `fix/relay-hello-limits` · PR: #16 (open)
+- [x] 2. **Client address behind Render's proxy**: a trusted-hop setting (or Render's client-address header), socket address when no proxy; stop counting properly signed expired access tokens as failures (covers M3, L5) · branch `fix/relay-client-ip` · PR: #17 (open)
+- [x] 3. **Replay after restart**: decide between a rotation counter in refresh tokens, a shorter `REFRESH_S`, or documenting the limit in AGENTS.md (covers M4) · branch `fix/relay-replay-after-restart` · PR: #18 (open)
+- [x] 4. **OAuth edge cases**: cap total redirect URI length at registration, accept an omitted `redirect_uri` at token time when omitted at authorize, rate-limit and quieten `/oauth/register`, OPTIONS on `/mcp` (covers L6, L7, L8, L9) · branch `fix/relay-oauth-edges` · PR: #19 (open)
+- [x] 5. **render.yaml**: a test that runs the `buildCommand` into a temp dir and checks every `PRECACHE` file and `relay.json`; JSON-safe `relay.json`; previews and `ALLOWED_ORIGINS`; document the CSP and `PUBLIC_URL` (covers L10, L11, L12, L13) · branch `fix/render-build-test` · PR: #20 (open)
 
 L14 and the rest can ride along or wait for the next audit.
 
@@ -40,6 +40,7 @@ None.
 
 ### Low
 Read from the agent's report, not re-checked unless marked.
+
 - **L5** [relay/server.mjs:171-176](../relay/server.mjs#L171): a signed but expired access token counts as a failure; after 10 a minute the client gets 429, not 401 `invalid_token`, so it may not refresh.
 - **L6** [relay/oauth.mjs:29](../relay/oauth.mjs#L29), `:148` (checked: the 8192 limit in `open()`): registration allows 10 redirect URIs of 2000 characters, the signed `client_id` embeds them (~27 KB), so a 201 registration yields a client id every later `open()` rejects. Same for a long `scope`.
 - **L7** [relay/oauth.mjs:157](../relay/oauth.mjs#L157), `:196`: `redirect_uri` omitted at authorize (one registered URI) must still be sent identically at the token request; RFC 6749 does not require it.
@@ -54,9 +55,11 @@ Read from the agent's report, not re-checked unless marked.
 Test gaps (no test reaches): a hello with huge tools, reconnect flooding, per-address pending sockets, expired token to 429, long redirect URIs, omitted `redirect_uri`, replay of a used code or refresh token after a restart, OPTIONS on `/mcp`, the real `render.yaml` build command, preview and `ALLOWED_ORIGINS` behaviour, `MAX_PER_IP` and `MAX_PAGES`, the idle sweep and `lastTools` retention, the 4 MB body limit (413), a trailing slash on `/mcp/<token>`, an `X-Forwarded-For` chain of more than two entries.
 
 ## Coverage
-| Area | Files and sections | Lines | Read in full | Not covered |
+
+| Area | Files and sections | Lines | Read in full | Not covered|
+|---|---|---|---|---|
 | relay-deploy | relay/server.mjs | 275 | yes | |
-| | relay/oauth.mjs | 221 | yes | |
+| | relay/oauth.mjs | 221 | yes | | 
 | | relay/package.json | 14 | yes | |
 | | render.yaml | 57 | yes | |
 | (context) | tests/relay.mjs, tests/relay-e2e.mjs, agent/vignette-webmcp.js (relay ranges), serve.mjs headers, sw.js `PRECACHE` | | partly | |
