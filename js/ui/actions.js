@@ -302,7 +302,7 @@ export function pasteGroups(groups, label) {
   const sp = S.clipP; if (!sp || !S.cur) return Promise.resolve();
   cancelTweens(); const tgt = {};
   for (const g of hooks.SYNC_GROUPS) if (groups.includes(g[0])) for (const k of g[2]) {
-    if (k === 'masks') { state.P.masks = state.P.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: state.maskSeq++ }))).slice(0, MAXM); syncMasks && syncMasks(); }
+    if (k === 'masks') { state.P.masks = state.P.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: state.maskSeq++ }))).slice(0, MAXM); syncMasks(S.cur, state.P); }
     else if (typeof sp[k] === 'number') tgt[k] = sp[k]; else state.P[k] = JSON.parse(JSON.stringify(sp[k]));
   }
   if (groups.includes('geo')) state.P.geo.crop = fitCrop(S.cur, state.P.geo, state.P.geo.crop);
