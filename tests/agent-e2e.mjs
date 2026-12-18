@@ -538,6 +538,11 @@ async function runSuite(name) {
       x = await call('set_instant', { on: 'yes' });
       check('set_instant refuses a non-boolean', x.r.isError, x.t.slice(0, 120)); }
 
+    // the in-app Claude panel builds its prompt and sends it (a mocked Claude: no network, no key)
+    { const r = await page.evaluate(async () => { const a = window.__app, rec = a.mock({ text: 'Done.' }); await a.ask('make it a little warmer');
+        const c = rec.calls.find(c => !c.check); return { n: rec.calls.length, asks: !!(c && typeof c.input === 'string' && c.input.includes('The viewer asks: "make it a little warmer"')), outcome: a.last && a.last.ask && a.last.ask.outcome }; });
+      check('the Claude panel builds and sends its prompt', r.n >= 1 && r.asks, r.n + ' calls, ' + r.outcome); }
+
     // a hidden tab gets no animation frames: the tools must still finish
     const hidden = await context.newPage(); await hidden.goto('about:blank'); await hidden.bringToFront();
     const vis = await page.evaluate(() => document.visibilityState);
