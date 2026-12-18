@@ -83,9 +83,9 @@ jobs:
           REVIEW_BODY: ${{ steps.gemini.outputs.summary }}
         run: |
           # The CLI's response is the text of every turn run together, so a review the model restarted after a tool
-          # call arrives several times, the early ones cut off. Keep what follows the last <!-- review --> line.
-          START="<!-- review -->"
-          if [[ "$REVIEW_BODY" == *"$START"* ]]; then REVIEW_BODY="${REVIEW_BODY##*"$START"}"; fi
+          # call arrives several times, the early ones cut off. Keep what follows the last line that is only
+          # <!-- review --> (a review that quotes the marker inside a sentence is not cut there); without one, keep it all.
+          REVIEW_BODY=$(printf '%s\n' "$REVIEW_BODY" | awk '{ l[NR] = $0 } /^[[:space:]]*<!-- review -->[[:space:]]*$/ { s = NR } END { for (i = s + 1; i <= NR; i++) print l[i] }')
           MARKER="<!-- gemini-pr-review -->"
           BODY=$(printf '%s\n\n%s\n\n<sub>Review of commit %s. Updated on each push.</sub>' "$MARKER" "$REVIEW_BODY" "${COMMIT_SHA:0:7}")
 
