@@ -25,7 +25,7 @@ const cells = line => { const parts = line.trim().split(/(?<!\\)\|/); if (parts[
 export function anchors(text) {
   const seen = new Map(), out = new Set();
   let fence = null;
-  for (const line of text.split('\n')) {
+  for (const line of text.split(/\r?\n/)) {
     const f = FENCE.exec(line);
     if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; continue; }
     if (fence) continue;
@@ -44,7 +44,7 @@ export function anchors(text) {
 export function checkMarkdown(file, text, readFile) {
   const problems = [];
   const bad = (n, msg) => problems.push(`${file}:${n}: ${msg}`);
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   let fence = null, fenceLine = 0, blockHasList = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i], prev = i ? lines[i - 1] : '', n = i + 1;

@@ -19,6 +19,8 @@ clean('pipes, lists and tables inside a closed code fence', 'Text\n```\n| A | B 
 clean('links to files, folders, headings, line anchors and the web', '[a](other.md) [b](other.md#using-foo-here) [c](other.md#notes-1) [d](../js/a.js#L3) [e](./) [f](https://x.org/nope.md) [g](#top)\n\n# Top\n');
 clean('a link inside a code span is not followed', 'Use `[x](missing.md)` to link.\n');
 
+clean('Windows line endings', '# Top\r\n\r\n| A | B |\r\n|---|---|\r\n| 1 | 2 |\r\n\r\n[x](#top)\r\n');
+catches('a stray | with Windows line endings', '| A | B |\r\n|---|---|\r\n| 1 | 2 | 3 |\r\n', 3, /row has 3 cells, the header 2/);
 catches('a table with no delimiter row', '| A | B |\n| 1 | 2 |\n', 2, /no \|---\|---\| delimiter/);
 catches('a stray || splitting a cell', '| A | B |\n|---|---|\n| `a || b` | 2 |\n', 3, /row has 4 cells, the header 2/);
 catches('a delimiter row with the wrong count', '| A | B | C |\n|---|---|\n', 2, /delimiter row has 2 columns, the header 3/);

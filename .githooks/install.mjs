@@ -7,4 +7,4 @@ try { git('rev-parse', '--git-dir'); } catch { process.exit(0); }
 let current = '';
 try { current = git('config', '--local', 'core.hooksPath'); } catch { /* unset */ }
 if (current && current !== '.githooks') console.log(`core.hooksPath is already ${current}: left as is, so .githooks/pre-commit will not run (set it to .githooks to use it)`);
-else if (!current) try { git('config', '--local', 'core.hooksPath', '.githooks'); } catch { /* no permission: leave it */ }
+else if (!current) try { git('config', '--local', 'core.hooksPath', '.githooks'); } catch { console.log('could not set core.hooksPath (no write access to .git/config?), so .githooks/pre-commit will not run: run `git config core.hooksPath .githooks` to turn it on'); }
