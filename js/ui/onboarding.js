@@ -8,7 +8,7 @@ import { MAXM, APP_NAME } from '../core/constants.js';
 import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, fitCrop, lookById, newMask, newP, outSize, printRange, printTone, sanitizeRecipe, subjectMask, toLin } from '../core/model.js';
 import { findHorizon, skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, cancelTweens, invalidate, isPhone, mainPipe, renderMain, renderWith, schedule, syncAll, syncMasks, syncers, thumbPipe } from '../app/render.js';
+import { appEl, cancelTweens, invalidate, isPhone, renderWith, schedule, syncAll, syncMasks, syncers, thumbPipe } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { dbGet } from '../app/library.js';
 import { RAW_RX, headBytes } from '../app/raw.js';
@@ -80,7 +80,6 @@ export function subjectLift(r, sc) {
   return sc.backlit ? { exposure: Math.round(ev * 20) / 20, shadows: 22, contrast: 8 } : { exposure: Math.round(ev * 20) / 20, contrast: 6, clarity: 6 };
 }
 // mean absolute luminance difference (0-255) between two small renders
-function smallLuma() { renderMain(0); const s = E.readSmall(mainPipe), n = s.w * s.h, y = new Float32Array(n); for (let i = 0; i < n; i++) y[i] = 0.2126 * s.px[i * 4] + 0.7152 * s.px[i * 4 + 1] + 0.0722 * s.px[i * 4 + 2]; return y; }
 function smallLumaP(I, p) { // the same measure from a 128 px render of a recipe on the thumbnail pipe: no full-size render needed
   const [ow, oh] = outSize(I, p.geo), s = 128 / Math.max(ow, oh), w = Math.max(8, Math.round(ow * s)), h = Math.max(8, Math.round(oh * s));
   syncMasks(I, p); renderWith(thumbPipe, I, p, w, h, 0, { scale: s, sel: -1 }); const px = E.readFinal(thumbPipe); state.lutKey = '';

@@ -160,7 +160,7 @@ function buildHSL() {
   function rebuild() {
     for (const s of sls) { const i = syncers.indexOf(s.sync); if (i >= 0) syncers.splice(i, 1); } sls.length = 0; list.textContent = '';
     HSL_BANDS.forEach((name, i) => {
-      const h = HSL_HUES[i], pv = HSL_HUES[(i + 7) % 8], nx = HSL_HUES[(i + 1) % 8];
+      const h = HSL_HUES[i];
       const grad = S.hsl === 0 ? `linear-gradient(90deg,${hueCss(h - 36)},${hueCss(h)},${hueCss(h + 36)})` : S.hsl === 1 ? `linear-gradient(90deg,#777,${hueCss(h, 0.7, 0.19)})` : `linear-gradient(90deg,${hueCss(h, 0.3, 0.1)},${hueCss(h, 0.9, 0.1)})`;
       const m = S.hsl;
       const s = slider({ id: 'hsl-' + m + '-' + i, label: name, name: name + ' ' + ['hue', 'saturation', 'luminance'][m], min: -100, max: 100, grad, get: () => state.P.hsl[i][m], set: v => { state.P.hsl[i][m] = v; invalidate(1); } });
@@ -239,7 +239,7 @@ export function buildLeft() {
   b = section('history', 'History', { home: 'l:history', plain: true });
   const hl = el('div', 'list'); hl.id = 'hist-list'; b.appendChild(hl);
   const rr = el('div', 'field'); const rb = el('button', 'btn ln', 'Reset all adjustments'); rb.type = 'button';
-  rb.onclick = () => { const g = state.P.geo; setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
+  rb.onclick = () => { setP(newP()); commit('Reset all'); }; rr.appendChild(rb); b.appendChild(rr);
 
   b = section('snaps', 'Snapshots', { home: 'l:snaps', plain: true });
   const sl = el('div', 'list'); sl.id = 'snap-list'; b.appendChild(sl);

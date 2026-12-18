@@ -5,7 +5,7 @@ import { S, state } from '../core/state.js';
 import { ASPECTS, DEF, MASK_ADJ, NAMES, aspectValue, cropInside, fitCrop, frameSize, geoMatrix, m3ap, m3inv, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, viewEl, coarse, isPhone, DPR, cropMode, viewRect, viewSize, fitZoom, clampPan, syncers, syncAll, invalidate, schedule, showOverlayNow } from '../app/render.js';
+import { appEl, viewEl, coarse, DPR, cropMode, viewRect, viewSize, fitZoom, clampPan, syncers, syncAll, invalidate, schedule, showOverlayNow } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { toast } from './toast.js';

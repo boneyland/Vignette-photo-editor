@@ -24,6 +24,8 @@ const rules = {
   'no-setter-return': 'error',
   'getter-return': 'error',
   'no-compare-neg-zero': 'error',
+  // unused parameters are allowed (callbacks and handlers share a signature), and so are unused catch bindings
+  'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }],
 };
 
 export default [

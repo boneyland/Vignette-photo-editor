@@ -377,8 +377,8 @@ export function computeStats(px, w, h) {
   // airlight: mean colour of the haziest 0.5% (highest dark channel)
   const dh = new Uint32Array(256); for (let i = 0; i < n; i++) dh[dark[i]]++;
   let thr = 255, acc = 0; for (; thr > 0; thr--) { acc += dh[thr]; if (acc > n * 0.005) break; }
-  let ar = 0, ag = 0, ab = 0, an = 0, dsum = 0;
-  for (let i = 0; i < n; i++) { dsum += dark[i]; if (dark[i] >= thr) { ar += toLin(px[i * 4] / 255); ag += toLin(px[i * 4 + 1] / 255); ab += toLin(px[i * 4 + 2] / 255); an++; } }
+  let ar = 0, ag = 0, ab = 0, an = 0;
+  for (let i = 0; i < n; i++) { if (dark[i] >= thr) { ar += toLin(px[i * 4] / 255); ag += toLin(px[i * 4 + 1] / 255); ab += toLin(px[i * 4 + 2] / 255); an++; } }
   const air = an ? [ar / an, ag / an, ab / an].map(v => clamp(v, 0.35, 1)) : [0.9, 0.9, 0.9];
   let lo = 0, hi = 0; for (let i = 0; i < 40; i++) lo += hist[i]; for (let i = 216; i < 256; i++) hi += hist[i];
   let dmed = 0; acc = 0; for (let i = 0; i < 256; i++) { acc += dh[i]; if (acc >= n * 0.3) { dmed = i / 255; break; } }

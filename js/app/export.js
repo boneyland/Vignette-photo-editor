@@ -21,7 +21,7 @@ export function composePair(after, before, layout, mark) {
   const w = after.width, h = after.height, cv = document.createElement('canvas'), fs = Math.max(10, Math.round(Math.min(w, h) * 0.02));
   const tag = (x, t, px, py) => { x.save(); x.font = '600 ' + fs + 'px Inter, system-ui, sans-serif'; x.textBaseline = 'top'; const tw = x.measureText(t).width; x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(px, py, tw + fs * 1.2, fs * 1.9); x.fillStyle = '#fff'; x.fillText(t, px + fs * 0.6, py + fs * 0.45); x.restore(); };
   let x;
-  if (layout === 'pair') { const tall = h > w * 1.05 || true, gap = Math.max(2, Math.round(w * 0.012)); cv.width = w * 2 + gap; cv.height = h; x = cv.getContext('2d'); x.fillStyle = '#0c0c0c'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(before, 0, 0); x.drawImage(after, w + gap, 0); tag(x, 'BEFORE', fs, fs); tag(x, 'AFTER', w + gap + fs, fs); }
+  if (layout === 'pair') { const gap = Math.max(2, Math.round(w * 0.012)); cv.width = w * 2 + gap; cv.height = h; x = cv.getContext('2d'); x.fillStyle = '#0c0c0c'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(before, 0, 0); x.drawImage(after, w + gap, 0); tag(x, 'BEFORE', fs, fs); tag(x, 'AFTER', w + gap + fs, fs); }
   else { cv.width = w; cv.height = h; x = cv.getContext('2d'); x.drawImage(after, 0, 0); x.drawImage(before, 0, 0, w >> 1, h, 0, 0, w >> 1, h); x.fillStyle = '#fff'; x.fillRect((w >> 1) - 1, 0, Math.max(2, Math.round(w / 600)), h); tag(x, 'BEFORE', fs, fs); tag(x, 'AFTER', (w >> 1) + fs, fs); }
   if (mark) cornerMark(x, cv.width, cv.height);
   return cv;

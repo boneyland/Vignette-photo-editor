@@ -206,9 +206,9 @@ export function openExport() {
   row('Output sharpening', seg([[0, 'Off'], [1, 'Low'], [2, 'Standard'], [3, 'High']], () => EXP.sharp, v => { EXP.sharp = v; upd(); }));
   row('Layout', seg([['edit', 'Edited'], ['pair', 'Before + after'], ['split', 'Split']], () => EXP.layout || 'edit', v => { EXP.layout = v; upd(); }));
   const mk = row('Corner mark', seg([[false, 'Off'], [true, 'On']], () => EXP.mark === true, v => { EXP.mark = v; upd(); }));
-  const metaRow = row('Camera details', seg([[true, 'Keep'], [false, 'Strip']], () => EXP.exif !== false, v => { EXP.exif = v; upd(); }));
+  row('Camera details', seg([[true, 'Keep'], [false, 'Strip']], () => EXP.exif !== false, v => { EXP.exif = v; upd(); }));
   const cr = el('input', 'tin'); cr.id = 'exp-copy'; cr.placeholder = '© Your name'; cr.value = EXP.copyright || ''; cr.maxLength = 80; cr.onkeydown = e => e.stopPropagation(); cr.oninput = () => { EXP.copyright = cr.value; EXP.artist = cr.value.replace(/^\s*(©|\(c\))\s*\d*\s*/i, ''); save(); }; row('Copyright', cr);
-  const fn = el('input', 'tin'); fn.id = 'exp-name'; fn.value = EXP.tpl; fn.maxLength = 80; fn.onkeydown = e => e.stopPropagation(); fn.oninput = () => { EXP.tpl = fn.value; save(); updName(); }; const fnr = row('File name', fn);
+  const fn = el('input', 'tin'); fn.id = 'exp-name'; fn.value = EXP.tpl; fn.maxLength = 80; fn.onkeydown = e => e.stopPropagation(); fn.oninput = () => { EXP.tpl = fn.value; save(); updName(); }; row('File name', fn);
   const fnHelp = el('p', 'note'); fnHelp.id = 'exp-name-ex'; more.appendChild(fnHelp);
   if (S.sample) { const ah = el('div', 'alth'); ah.hidden = true; const ab = el('button', 'chip'); ab.type = 'button'; ab.id = 'exp-alt'; ab.append(icon('sparkle'), el('span', null, 'Write alt text and a caption')); ab.onclick = () => { ab.disabled = true; hooks.writeAlt(ah).then(() => { ab.disabled = false; }); }; const ar = row('Words', ab); ar.dataset.claude = '1'; more.appendChild(ah); }
   const note = el('p', 'note'); note.textContent = 'Rendered here, on this device, from the original file' + (img.origW > img.w ? ' (' + img.origW + ' px; you edit a ' + Math.max(img.w, img.h) + ' px working copy)' : '') + '. Nothing is uploaded.'; more.appendChild(note);

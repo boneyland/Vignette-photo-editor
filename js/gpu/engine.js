@@ -184,10 +184,10 @@ export function Engine(canvas, force) {
       let y = 0, rows = 24;
       const tick = () => {
         if (E.lost) return;
-        const t0 = performance.now(); let n = 0;
+        const t0 = performance.now();
         while (y < h && performance.now() - t0 < 14) {
           const y1 = Math.min(h, y + rows); const s0 = performance.now();
-          step(y, y1); gl.finish(); const dt = performance.now() - s0; y = y1; n++;
+          step(y, y1); gl.finish(); const dt = performance.now() - s0; y = y1;
           rows = Math.max(4, Math.min(h, Math.round(rows * (dt > 10 ? 0.5 : dt < 3 ? 2 : 1))));
         }
         onProgress && onProgress(y / h);

@@ -28,7 +28,7 @@ function togglePanels(withStrip) { const c = appEl.classList, any = !c.contains(
 $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.classList.contains('hide-r'));
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
 { let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
-let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
+let spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;
 export function hPanNote() { if (hDown) hPanned = true; }
 export function hHeld() { return !!hDown; }
 export function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
@@ -79,9 +79,9 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => {
   if (e.key === ' ' && spaceAt) { const held = performance.now() - spaceAt; spaceAt = 0; if (held >= 300) setBefore(spacePrev); }
-  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; spaceDown = false; if (!hPanned && t < 300) hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
+  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; if (!hPanned && t < 300) hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
   if (e.key === '\\') setBefore(false); });
-window.addEventListener('blur', () => { spaceDown = false; hDown = 0; if (spaceAt) { spaceAt = 0; setBefore(spacePrev); } setBefore(false); });
+window.addEventListener('blur', () => { hDown = 0; if (spaceAt) { spaceAt = 0; setBefore(spacePrev); } setBefore(false); });
 export function stepPhoto(d) { const L = stripList(), i = L.indexOf(S.cur), j = i + d; if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]); }
 export function rateCur(fn, k) {
   const img = S.cur; fn(img.lib); libSave(img); if (libVisible()) libTile(img);

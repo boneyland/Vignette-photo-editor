@@ -42,7 +42,7 @@ export function demoPlaceholder(img, long) {
   const d = DEMO[img.key], s = (long || 384) / Math.max(d.w, d.h), w = Math.round(d.w * s), h = Math.round(d.h * s);
   E.freeTex(E.renderScene(img.key, d.fs, 8, 8, true).tex); E.gl.finish();       // compile outside the timing
   const t0 = performance.now(); img.src = E.renderScene(img.key, d.fs, w, h, true);
-  const one = new Uint8Array(4); E.readSource(img.src, 1, 1);                        // forces the GPU to finish
+  E.readSource(img.src, 1, 1);                        // forces the GPU to finish
   img.cost = (performance.now() - t0) / (w * h);
   setProxy(img);
 }

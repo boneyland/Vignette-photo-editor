@@ -1,7 +1,7 @@
 // Simple mode: the photo, a strip of looks you scrub through, a dial, five tools. Both modes drive the same recipe P;
 // switching never loses work. Also the sound ticks, the dial, the Simple/Pro switch and the invitation (the first
 // screen). Moved out of vignette.js without changes.
-import { clamp, $, el, icon, sub } from '../core/util.js';
+import { clamp, $, el, icon } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
 import { rangeOf, NAMES, DEF, LOOKS, fitCrop, ASPECTS, cloneP, newP, outSize, lookById } from '../core/model.js';

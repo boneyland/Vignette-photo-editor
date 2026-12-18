@@ -14,7 +14,6 @@ export const coarse = matchMedia('(pointer:coarse)').matches;
 export const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 export const PROXY_MAX = coarse ? 1280 : 1680;
 export const mainPipe = GL ? E.pipe() : null, thumbPipe = GL ? E.pipe() : null, pipeB = GL ? E.pipe() : null, snapPipe = GL ? E.pipe() : null;
-let lastRenderMs = 0;
 export const syncers = [];
 export const syncAll = () => { for (const f of syncers) f(); };
 export const cropMode = () => S.tool === 'crop';
@@ -219,11 +218,10 @@ export function renderMain(stage) {
     if (sk !== state.snapKey) { syncMasks(img, sp); renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 }); state.lutKey = ''; state.snapKey = sk; stage = 0; } }
   syncMasks(img, state.P);
   { const lk = layerMaskState(state.P); if (lk !== layerMaskKey) { layerMaskKey = lk; stage = 0; } }   // a layer's mask is applied in the first stage
-  const t0 = performance.now(), sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
+  const sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub, pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
   renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
   if (sc && sc.b !== sc.a) renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, { full: cropMode(), sel, scale: s, seed: 0, share: mainPipe });
-  lastRenderMs = performance.now() - t0;
 }
 export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------

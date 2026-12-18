@@ -6,7 +6,7 @@ import { store, S, state, __last } from '../core/state.js';
 import { boxBlur, upsampleMask, skinMask, subjectMask, newMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
-import { syncAll, syncers, invalidate, schedule, isPhone, appEl } from '../app/render.js';
+import { syncAll, syncers, invalidate, schedule, isPhone } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { slider, seg } from './components.js';
 import { selMask } from './masks.js';

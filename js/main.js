@@ -126,7 +126,6 @@ function boot() {
   buildLeft(); buildDevelop(); buildMasks(); buildLayers(); buildGeo(); buildFrameSection(); buildTabs(); buildSimple(); wire();
   setMode(store.get('mode', isPhone() ? 'simple' : 'pro'), true);
   if (!GL) { document.querySelectorAll('[data-gl]').forEach(e => { e.hidden = true; }); appEl.querySelectorAll('#g-tools [data-tool="brush"],#g-tools [data-tool="linear"],#g-tools [data-tool="radial"],#b-clip,#b-one').forEach(b => { b.hidden = true; }); }
-  const tb = performance.now();
   // the three sample photographs decode first (a few tens of ms); the procedural scenes are only a fallback and a test fixture
   let fromHash = false; const h = location.hash;
   layout(); renderPresets();
