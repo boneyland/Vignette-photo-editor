@@ -1,11 +1,10 @@
-// Auto's detectors (impulseEst, stripeEst, printPeaks and printLevels, taken from js/vignette.js and js/core/model.js) on synthetic photos: they must find impulse noise
+// Auto's detectors (impulseEst, stripeEst, printPeaks and printLevels, taken from js/core/model.js) on synthetic photos: they must find impulse noise
 // and stripes when present, measure their direction and size, and stay quiet on clean, noisy and blocky photos.
 // usage: npm run test:auto   (node only, no browser)
 import fs from 'node:fs';
-const js = fs.readFileSync(new URL('../js/vignette.js', import.meta.url), 'utf8');
 // one-line constants and helpers that have moved into modules (export is dropped when they are copied out)
 const moved = ['../js/core/util.js', '../js/core/constants.js', '../js/core/model.js'].map(f => fs.readFileSync(new URL(f, import.meta.url), 'utf8').replace(/^export /gm, '')).join('\n');
-const grab = name => { const a = (js + '\n' + moved).indexOf('function ' + name + '('), b = (js + '\n' + moved).indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/vignette.js or js/core/model.js'); process.exit(1); } return (js + '\n' + moved).slice(a, b); };
+const grab = name => { const a = moved.indexOf('function ' + name + '('), b = moved.indexOf('\n}\n', a) + 2; if (a < 0) { console.error(name + ' not found in js/core/model.js'); process.exit(1); } return moved.slice(a, b); };
 const { impulseEst, stripeEst, printPeaks, printLevels } = new Function(grab('impulseEst') + grab('stripeEst') + grab('printPeaks') + grab('printLevels') + '\nreturn { impulseEst, stripeEst, printPeaks, printLevels };')();
 
 let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
@@ -61,9 +60,9 @@ for (const ev of [0, 1, 2]) { const f = printPeaks(hist(noisy, ev), W * H);
 // Auto on a print: Whites and Blacks bend the curve as y = x + whites/400 x^2 + blacks/400 (1 - x)^2, both sliders
 // within their ranges. The paper has to land on white, and where the sliders cannot take the ink to black (greyish
 // ink), Auto and Fix it must not say they did (printTone's black is what they say)
-{ const all = js + '\n' + moved;
+{ const all = moved;
   const line = s => { const a = all.indexOf(s); if (a < 0) { console.error(s + ' not found'); process.exit(1); } return all.slice(a, all.indexOf('\n', a) + 1); };
-  const has = n => (js + '\n' + moved).includes('function ' + n + '(');
+  const has = n => moved.includes('function ' + n + '(');
   const { autoParams, printTone } = new Function(['const clamp =', 'const FILM_W =', 'const W2 =', 'const toLin =', 'const toSRGB =', 'const film =', 'const invFilm ='].map(line).join('') +
     'const fullTails = () => null;\n' + line('function printRange(') + grab('printLevels') + (has('printTone') ? grab('printTone') : 'const printTone = null;\n') + grab('autoParams') +
     '\nreturn { autoParams, printTone };')();

@@ -11,6 +11,8 @@ import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
 import { setTool, zoomFit } from './masks.js';
 import { hideInvite } from './simple.js';
+import { LV } from './library.js';
+import { CMD_EXTRA } from './palette.js';
 
 // handed over by bindCull(): they live in vignette.js (libTile, libVisible and renderLibrary now in library.js, withPhoto in library-bar.js)
 let toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur;
@@ -195,3 +197,8 @@ export function cullFlash(txt) {
   let f = $('#cullflash'); if (!f) { f = el('div'); f.id = 'cullflash'; $('#view').appendChild(f); }
   f.textContent = txt; f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
 }
+
+CMD_EXTRA.push(() => {
+  const sel = libVisible() && LV.selecting && LV.sel.size >= 2;
+  return sel ? [{ g: 'Library', name: 'Compare selected', keys: '', run: () => openCompare([...LV.sel]) }, { g: 'Library', name: 'Survey selected', keys: '', run: () => openSurvey([...LV.sel]) }] : [];
+});
