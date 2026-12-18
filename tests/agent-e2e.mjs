@@ -1,5 +1,5 @@
 // End-to-end: serve.mjs + a headless browser (Playwright: Chromium and Firefox) + @mcp-b/webmcp-local-relay over stdio + an MCP client.
-import { startServer, tmpDir } from './serve-helper.mjs';
+import { relayPortFree, startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
 import { chromium, firefox } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -153,6 +153,7 @@ async function runSuite(name) {
     const srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS, args: ISO ? [] : ['--no-isolation'] });
     cleanup.push(() => srv.stop());
 
+    await relayPortFree(RELAY);
     const transport = new StdioClientTransport({ command: new URL('../node_modules/.bin/webmcp-local-relay', import.meta.url).pathname, args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
     const client = new Client({ name: 'e2e', version: '1.0.0' });
     await client.connect(transport);
