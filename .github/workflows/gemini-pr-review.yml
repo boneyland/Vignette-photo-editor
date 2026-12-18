@@ -70,6 +70,8 @@ jobs:
             2. Bugs, security risks, or edge cases (with file paths and line numbers)
             3. Suggested improvements
             Do NOT approve or reject the PR, and do NOT output any secrets.
+            Write no text before or between tool calls: read everything you need first. Then write the review once,
+            and start it with this exact line: <!-- review -->
 
       - name: Post or update review comment on PR
         if: steps.gemini.outputs.summary != ''
@@ -80,6 +82,10 @@ jobs:
           COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_BODY: ${{ steps.gemini.outputs.summary }}
         run: |
+          # The CLI's response is the text of every turn run together, so a review the model restarted after a tool
+          # call arrives several times, the early ones cut off. Keep what follows the last <!-- review --> line.
+          START="<!-- review -->"
+          if [[ "$REVIEW_BODY" == *"$START"* ]]; then REVIEW_BODY="${REVIEW_BODY##*"$START"}"; fi
           MARKER="<!-- gemini-pr-review -->"
           BODY=$(printf '%s\n\n%s\n\n<sub>Review of commit %s. Updated on each push.</sub>' "$MARKER" "$REVIEW_BODY" "${COMMIT_SHA:0:7}")
 
