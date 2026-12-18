@@ -8,9 +8,10 @@ import { S, store, LIB } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { curP } from '../app/photos.js';
 import { dbDel } from '../app/library.js';
-import { LV, syncLibButton, renderLibrary } from './library.js';
+import { LV, syncLibButton, renderLibrary, libVisible } from './library.js';
 import { renderStrip } from './panels.js';
 import { appEl } from '../app/render.js';
+import { CMD_EXTRA } from './palette.js';
 
 // handed over from vignette.js (4.13 turns these into imports or hooks)
 let toast;
@@ -82,3 +83,6 @@ export function syncFolders() {
   s.appendChild(ft);
 }
 export const inFolder = img => { const f = LV.folder; if (!f) return true; const s = img.lib.fsrc; return !!s && s.root === f.root && (!f.path || s.path === f.path || s.path.startsWith(f.path + '/')); };
+
+// registered after 86-keys has defined the command list
+setTimeout(() => CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Add folder…', keys: '', run: addFolder }, { g: 'Library', name: 'Test folder access', keys: '', run: () => { const r = folderSupport(); toast('Folder access: ' + r.path + '. Live picker ' + (r.live ? 'present' : 'absent') + (r.framed ? ', in a frame' : '') + '.', 4200); } }] : []), 0);

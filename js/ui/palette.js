@@ -8,7 +8,8 @@ import { GL } from '../app/gl.js';
 import { appEl, invalidate, isPhone, syncAll } from '../app/render.js';
 import { commit, redo, undo } from '../app/history.js';
 import { SEC } from './components.js';
-import { setTool, zoom100, zoomFit } from './masks.js';
+import { setTool, zoom100, zoomFit, selMask } from './masks.js';
+import { addDetected, refineSel, setOvMode } from './refine.js';
 import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
 import { openCarousel } from './templates.js';
@@ -179,3 +180,12 @@ export function openKeys() {
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopImmediatePropagation(); if (document.querySelector('.dlg')) closeDialog(); openPalette(); }
 }, true);
+
+// the Masks commands (refine.js cannot import this module: palette.js reaches it through simple.js and interactions.js)
+CMD_EXTRA.push(() => S.cur && !libVisible() && appEl.dataset.mode === 'pro' && GL ? [
+  { g: 'Masks', name: 'Select skin', keys: '', run: () => { addDetected('skin'); } },
+  { g: 'Masks', name: 'Select sky (refined)', keys: '', run: () => { addDetected('sky'); } },
+  { g: 'Masks', name: 'Select subject (refined)', keys: '', run: () => { addDetected('subject'); } },
+  { g: 'Masks', name: 'Refine mask edge', keys: '', run: refineSel, when: () => !!(selMask() && selMask().raster) },
+  { g: 'Masks', name: 'Overlay: red', keys: '', run: () => setOvMode('red') }, { g: 'Masks', name: 'Overlay: white on black', keys: '', run: () => setOvMode('bw') }, { g: 'Masks', name: 'Overlay: marching edge', keys: '', run: () => setOvMode('edge') }
+].filter(c => !c.when || c.when()) : []);

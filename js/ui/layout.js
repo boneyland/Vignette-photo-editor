@@ -4,7 +4,7 @@
 import { $, el, clamp } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
 import { GL } from '../app/gl.js';
-import { viewEl, appEl, isPhone, invalidate } from '../app/render.js';
+import { viewEl, appEl, isPhone, invalidate, schedule } from '../app/render.js';
 import { SEC } from './components.js';
 import { setTool } from './masks.js';
 import { drawCurve, wheelDraws } from './panels.js';
@@ -76,3 +76,6 @@ export function layout() {
 }
 export function rtabIs(id) { return rtab === id; }
 export function showMasksPanel() { if (appEl.dataset.mode !== 'pro') return; if (isPhone()) { if (mtab !== 'masks') setMobileTab('masks'); } else if (rtab !== 'masks') setRightTab('masks'); }
+
+// ---- theme ----
+export function setTheme(t) { appEl.dataset.theme = t === 'light' ? 'light' : 'dark'; store.set('theme', appEl.dataset.theme); const b = $('#b-theme'); if (b) b.classList.toggle('on', t === 'light'); document.querySelectorAll('#simple .dialw').forEach(d => d.draw && d.draw()); schedule(); }

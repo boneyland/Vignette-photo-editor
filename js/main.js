@@ -1,9 +1,13 @@
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
-import { toast, setScope, busy, drawView, hint, startIntro, setTheme } from './vignette.js';
+import './wiring.js';   // every other module, in their old evaluation order, then the bind*() calls
+import './ui/test-hooks.js';
+import { toast, busy } from './ui/toast.js';
+import { setScope, drawView } from './ui/view.js';
+import { hint, startIntro } from './ui/intro.js';
 import { armPoint, ghostArm, syncClaudeUI } from './ui/assist.js';
 import { setSplit, setClip, setBefore } from './ui/keyboard.js';
 import { buildLeft, buildDevelop, renderPresets, renderStrip, importPresetCode } from './ui/panels.js';
-import { buildTabs, layout } from './ui/layout.js';
+import { buildTabs, layout, setTheme } from './ui/layout.js';
 import { openLibrary, libVisible, libBoot } from './ui/library.js';
 import { setCull } from './ui/cull.js';
 import { openFiles, upgradeDemo, addSamples, addDemo, selectImage } from './app/photos.js';
@@ -27,6 +31,8 @@ import '../agent/vignette-webmcp.js';   // the agent tools (WebMCP and the relay
 // ============================================================================
 // Wiring and boot
 // ============================================================================
+// keeps --toph equal to the top bar height (ran inline before the editor script)
+(()=>{const t=document.getElementById('top');if(!t||!window.ResizeObserver)return;new ResizeObserver(()=>document.documentElement.style.setProperty('--toph',t.offsetHeight+'px')).observe(t);})();
 function wire() {
   $('#b-open').onclick = () => $('#file').click();
   $('#file').addEventListener('change', e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) openFiles(f, { ask: true }); });

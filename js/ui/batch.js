@@ -10,11 +10,11 @@ import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { renderExport } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
-import { MODK } from './palette.js';
+import { MODK, CMD_EXTRA } from './palette.js';
 
 // handed over by bindBatch(): they live in vignette.js
-let LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary;
-export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary } = o); }
+let LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary, libVisible;
+export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary, libVisible } = o); }
 
 // ---- conversational batch editing in the library -------------------------------------------------------------------
 // "warm up everything from the beach by a touch", "make the indoor ones match the third", "export the 4-star ones at
@@ -192,3 +192,5 @@ export async function openBatch(text) {
   go.onclick = async () => { go.disabled = true; msg.textContent = 'Applying…'; const label = 'Batch: ' + (plan.summary || text).slice(0, 48); const m = await batchApply(rows.filter(e => use.has(e)), label); closeDialog(); toast('Applied to ' + use.size + (use.size === 1 ? ' photo' : ' photos') + '. ' + (m ? m + '. ' : '') + 'Undo batch is beside the box.', 3600); };
   for (const e of rows) { if (!state.dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; const src = cv || (await createImageBitmap(e.img.lib.thumb || e.img.lib.thumb0)); e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
 }
+
+CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);

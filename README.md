@@ -74,7 +74,7 @@ npm test             # end-to-end in headless Chromium, then Firefox
 index.html               markup
 css/vignette.css         styles
 js/main.js               entry module; imports the editor
-js/vignette.js           the editor (rendering, panels, Library, Auto, Claude)
+js/{core,gpu,app,ui}/     the editor (rendering, panels, Library, Auto, Claude)
 js/formats.js            TIFF and HEIF/HEIC decoding, run by js/formats-worker.js
 js/stack.js              multi-shot stacking (alignment, merge, 16-bit TIFF), run by js/stack-worker.js
 js/superres.js           multi-frame super-resolution (on top of js/stack.js; WebGL2 or JavaScript)
