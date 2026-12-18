@@ -13,8 +13,8 @@ import { setTool } from './masks.js';
 import { layerMaskHead } from './layers-panel.js';
 
 // handed over by bindClaude(): they live in vignette.js (they need the panels, dialogs and tools there)
-let toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, scopeFresh, showTools, syncClaudeUI, syncCta, vecState;
-export function bindClaude(o) { ({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, scopeFresh, showTools, syncClaudeUI, syncCta, vecState } = o); }
+let toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, pointNote, scopeFresh, showTools, syncClaudeUI, syncCta, vecState;
+export function bindClaude(o) { ({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, pointNote, scopeFresh, showTools, syncClaudeUI, syncCta, vecState } = o); }
 // whether a request is running (for the keyboard and the ghost tip), and a reset for the test double
 export const askIsBusy = () => askBusy;
 export function askReset() { askNoImg = askNoTools = false; askCool = 0; askRepairs = 0; }

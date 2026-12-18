@@ -53,7 +53,7 @@ bindExport({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayer
 bindFrames({ toast, dial, maxCrop, shimmer });
 bindTemplates({ APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas });
 bindInteractions({ endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld });
-bindClaude({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, scopeFresh, showTools, syncClaudeUI, syncCta, vecState });
+bindClaude({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, pointNote, scopeFresh, showTools, syncClaudeUI, syncCta, vecState });
 bindMasks({ toast, endIntro, hint, cropTab, addDetected, blurBackground, selectByDescription, buildMaskEdge, autoLevel });
 
 state.P = newP();
