@@ -26,7 +26,7 @@ Details for every file and module: [docs/architecture.md](docs/architecture.md).
 
 ## Run
 
-Needs Node 18+.
+Needs Node 22+.
 
 ```
 node serve.mjs --photos ~/Pictures/to-edit --exports ~/Pictures/edited

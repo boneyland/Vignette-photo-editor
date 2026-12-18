@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "description": "Hosted WebMCP relay for Vignette: pairs one editor tab with remote MCP agents. See ../AGENTS.md.",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22" },
   "scripts": {
     "start": "node server.mjs"
   },
