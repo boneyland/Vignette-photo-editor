@@ -1,4 +1,4 @@
-// The page's import graph, without a browser: every ES module under js/ and agent/ must
+// The page's import graph, without a browser: every ES module under js/, agent/ and tests/page/ (the test hooks, which no page imports) must
 //  1. import only files that exist, by a relative path (no import map; the page may be served from a subfolder), and only names those files export
 //     (a browser fails to load the page otherwise); import('...') with a literal path counts too, for the file and the layers,
 //     but not for cycles: it runs after both modules have loaded. A computed import(path), as for the RAW decoder in lib/, is not checked.
@@ -17,8 +17,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = f => path.relative(root, f).split(path.sep).join('/');   // forward slashes on Windows too: the layer rules compare them
-const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkDir(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
-const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'agent'))].sort();
+const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkDir(path.join(d, e.name)) : /\.m?js$/.test(e.name) ? [path.join(d, e.name)] : []);
+const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'agent')), ...walkDir(path.join(root, 'tests/page'))].sort();
 
 // layers, top to bottom; the standalone modules are their own leaf layer
 const LAYERS = { 'js/ui/': 4, 'js/app/': 3, 'js/core/': 2, 'js/gpu/': 1 };
