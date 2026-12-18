@@ -1,0 +1,110 @@
+// The page's import graph, without a browser: every ES module under js/ and agent/ must
+//  1. import only files that exist, and only names those files export (a browser fails to load the page otherwise),
+//  2. form no import cycle (docs/es-modules-migration.md, rule 4),
+//  3. import only from its own layer or one below: ui/ > app/ > core/ > gpu/ (docs/es-modules-migration.md, "Layering"),
+//     except that gpu/ may import core/constants.js and core/util.js (leaf modules: step 1.2 put the shaders' constants there),
+//     and the standalone modules at js/ top level (layers, formats, stack, superres, their workers) import none of them,
+//  4. read only hooks.NAME that core/hooks.js has a slot for, and leave no slot unread.
+// A module that needs a name from a layer above, or one an import would close a cycle with, reads it through core/hooks.js.
+// Run with `npm run test:imports`; CI runs it with the quick checks. `--graph` prints the module-to-module edges.
+import * as espree from 'espree';
+import * as evk from 'eslint-visitor-keys';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const rel = f => path.relative(root, f);
+const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkDir(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
+const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'agent'))].sort();
+
+// layers, top to bottom; the standalone modules are their own leaf layer
+const LAYERS = { 'js/ui/': 4, 'js/app/': 3, 'js/core/': 2, 'js/gpu/': 1 };
+const GPU_MAY_IMPORT = ['js/core/constants.js', 'js/core/util.js'];
+const layerOf = f => { const r = rel(f); for (const [p, n] of Object.entries(LAYERS)) if (r.startsWith(p)) return { name: p.slice(3, -1), n }; return /^js\/[^/]+\.js$/.test(r) && !['js/main.js', 'js/wiring.js', 'js/pwa.js'].includes(r) ? { name: 'standalone', n: 0 } : null; };
+
+const failures = [];
+const fail = msg => failures.push(msg);
+const mods = new Map();   // file -> { imports: [{ to, names, line }], exports: Set, hookReads: [{ name, line }], star: [] }
+for (const f of files) {
+  const src = fs.readFileSync(f, 'utf8');
+  let ast;
+  try { ast = espree.parse(src, { ecmaVersion: 'latest', sourceType: 'module', loc: true }); } catch (e) { fail(`${rel(f)}: does not parse: ${e.message}`); continue; }
+  const m = { imports: [], exports: new Set(), hookReads: [], star: [], hooksLocal: null };
+  for (const n of ast.body) {
+    if (n.type === 'ImportDeclaration') {
+      const to = path.resolve(path.dirname(f), n.source.value);
+      m.imports.push({ to, names: n.specifiers.filter(s => s.type === 'ImportSpecifier').map(s => s.imported.name), line: n.loc.start.line });
+      for (const s of n.specifiers) if (s.type === 'ImportSpecifier' && s.imported.name === 'hooks' && to === path.join(root, 'js/core/hooks.js')) m.hooksLocal = s.local.name;
+    } else if (n.type === 'ExportNamedDeclaration') {
+      const d = n.declaration;
+      if (d && d.id) m.exports.add(d.id.name);
+      if (d && d.declarations) for (const v of d.declarations) { if (v.id.type === 'Identifier') m.exports.add(v.id.name); else fail(`${rel(f)}:${n.loc.start.line}: destructured export (not supported by this check)`); }
+      for (const s of n.specifiers || []) m.exports.add(s.exported.name);
+      if (n.source) m.imports.push({ to: path.resolve(path.dirname(f), n.source.value), names: n.specifiers.map(s => s.local.name), line: n.loc.start.line });
+    } else if (n.type === 'ExportDefaultDeclaration') m.exports.add('default');
+    else if (n.type === 'ExportAllDeclaration') m.star.push(path.resolve(path.dirname(f), n.source.value));
+  }
+  if (m.hooksLocal) {
+    const visit = node => {
+      if (!node || typeof node.type !== 'string') return;
+      if (node.type === 'MemberExpression' && node.object.type === 'Identifier' && node.object.name === m.hooksLocal) {
+        if (node.computed) fail(`${rel(f)}:${node.loc.start.line}: hooks[...] read with a computed name: use hooks.NAME`);
+        else m.hookReads.push({ name: node.property.name, line: node.loc.start.line });
+      }
+      for (const k of evk.KEYS[node.type] || []) { const c = node[k]; if (Array.isArray(c)) c.forEach(visit); else visit(c); }
+    };
+    visit(ast);
+  }
+  mods.set(f, m);
+}
+
+// 1. imports resolve, and the names exist
+const exportsOf = (f, seen = new Set()) => { const m = mods.get(f); if (!m || seen.has(f)) return new Set(); seen.add(f); const s = new Set(m.exports); for (const t of m.star) for (const e of exportsOf(t, seen)) if (e !== 'default') s.add(e); return s; };
+for (const [f, m] of mods) for (const imp of m.imports) {
+  if (!fs.existsSync(imp.to)) { fail(`${rel(f)}:${imp.line}: imports ${rel(imp.to)}, which does not exist`); continue; }
+  if (!mods.has(imp.to)) continue;   // outside js/ and agent/ (none today)
+  const ex = exportsOf(imp.to);
+  for (const n of imp.names) if (!ex.has(n)) fail(`${rel(f)}:${imp.line}: imports { ${n} } from ${rel(imp.to)}, which does not export it`);
+}
+
+// 2. no cycles (Tarjan's strongly connected components; each component of more than one module is a cycle)
+{
+  let idx = 0; const index = new Map(), low = new Map(), on = new Set(), stack = [];
+  const edges = f => (mods.get(f) ? mods.get(f).imports.map(i => i.to) : []).filter(t => mods.has(t));
+  const strong = v => {
+    index.set(v, idx); low.set(v, idx); idx++; stack.push(v); on.add(v);
+    for (const w of edges(v)) { if (!index.has(w)) { strong(w); low.set(v, Math.min(low.get(v), low.get(w))); } else if (on.has(w)) low.set(v, Math.min(low.get(v), index.get(w))); }
+    if (low.get(v) === index.get(v)) { const comp = []; let w; do { w = stack.pop(); on.delete(w); comp.push(w); } while (w !== v); if (comp.length > 1 || edges(v).includes(v)) fail(`import cycle: ${comp.map(rel).sort().join(', ')}`); }
+  };
+  for (const f of mods.keys()) if (!index.has(f)) strong(f);
+}
+
+// 3. layering
+for (const [f, m] of mods) {
+  const a = layerOf(f); if (!a) continue;
+  for (const imp of m.imports) {
+    const b = layerOf(imp.to); if (!b) { if (mods.has(imp.to)) fail(`${rel(f)}:${imp.line}: imports ${rel(imp.to)}, which only main.js may import`); continue; }
+    if (a.name === 'gpu' && GPU_MAY_IMPORT.includes(rel(imp.to))) continue;
+    if (a.name === 'standalone' && b.name !== 'standalone') fail(`${rel(f)}:${imp.line}: imports ${rel(imp.to)}, but the standalone modules at js/ top level import only each other`);
+    else if (a.name !== 'standalone' && b.n > a.n) fail(`${rel(f)}:${imp.line}: ${a.name}/ imports ${rel(imp.to)} from ${b.name === 'standalone' ? 'js/' : b.name + '/'}, a layer above it: read it through core/hooks.js instead`);
+  }
+}
+
+// 4. hooks: every read has a slot, every slot is read
+{
+  const hooksFile = path.join(root, 'js/core/hooks.js');
+  const src = fs.readFileSync(hooksFile, 'utf8');
+  const block = src.match(/const SLOTS = \[([\s\S]*?)\]\.join/);
+  if (!block) fail('js/core/hooks.js: no `const SLOTS = [...].join` list to read the slots from');
+  else {
+    const slots = new Set([...block[1].matchAll(/'([^']*)'/g)].flatMap(x => x[1].split(' ')).filter(Boolean));
+    const read = new Set();
+    for (const [f, m] of mods) for (const r of m.hookReads) { read.add(r.name); if (!slots.has(r.name)) fail(`${rel(f)}:${r.line}: reads hooks.${r.name}, which core/hooks.js has no slot for`); }
+    for (const s of slots) if (!read.has(s)) fail(`js/core/hooks.js: slot ${s} is never read: remove it (and its fill in js/wiring.js)`);
+  }
+}
+
+if (process.argv.includes('--graph')) for (const [f, m] of mods) for (const i of m.imports) console.log(`${rel(f)} -> ${rel(i.to)}`);
+if (failures.length) { for (const x of failures) console.log('FAIL ' + x); console.log(`\n${failures.length} problem(s) in ${mods.size} modules`); process.exit(1); }
+const edges = [...mods.values()].reduce((n, m) => n + m.imports.length, 0);
+console.log(`${mods.size} modules, ${edges} imports: all resolve, no cycles, layers respected, hooks match their slots\nall passed`);
