@@ -25,6 +25,7 @@ fs.mkdirSync(PHOTOS, { recursive: true }); fs.mkdirSync(EXPORTS, { recursive: tr
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.avif': 'image/avif', '.heic': 'image/heic', '.heif': 'image/heif', '.hif': 'image/heif', '.tif': 'image/tiff', '.tiff': 'image/tiff', '.bmp': 'image/bmp', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8' };
 const PHOTO_EXT = /\.(jpe?g|png|webp|gif|avif|bmp|svg|tiff?|heic|heif|hif|dng|cr2|cr3|crw|nef|nrw|arw|srf|sr2|raf|orf|rw2|rwl|pef|srw|x3f|3fr|iiq|erf|mef|mos|kdc|dcr)$/i;
 const HIDDEN = /(^|\/)\.|^\/(serve\.mjs|package(-lock)?\.json|node_modules|photos|exports|relay|render\.yaml)(\/|$)/;
+const HIDDEN_PART = /(^|\/)\./;   // a dotfile or dot folder in the photos folder: the listing skips them, so a link must not reach them either
 
 // inside(base, rel): the absolute path, or null when rel climbs out of base or goes through a link
 async function inside(base, rel) {
@@ -79,11 +80,11 @@ const server = http.createServer(async (req, res) => {
   try {
     if (!hostOk(req.headers.host)) return send(res, 421, { error: 'use http://localhost:' + PORT + '/' });   // blocks DNS rebinding
     const url = new URL(req.url, 'http://localhost');
-    const p = decodeURIComponent(url.pathname);
+    let p; try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, { error: 'bad path' }); }
     if (p === '/api/photos' && req.method === 'GET') return send(res, 200, { folder: PHOTOS, photos: await listPhotos(PHOTOS) });
     if (p === '/api/exports' && req.method === 'POST') return await saveExport(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
-    if (p.startsWith('/photos/')) { const f = await inside(PHOTOS, p.slice(8)); return f && PHOTO_EXT.test(f) ? sendFile(req, res, f) : send(res, 404, { error: 'not found' }); }
+    if (p.startsWith('/photos/')) { const f = HIDDEN_PART.test(p.slice(8)) ? null : await inside(PHOTOS, p.slice(8)); return f && PHOTO_EXT.test(f) ? sendFile(req, res, f) : send(res, 404, { error: 'not found' }); }
     if (HIDDEN.test(p)) return send(res, 404, { error: 'not found' });
     const f = await inside(APP, p.endsWith('/') ? p + 'index.html' : p);
     return f ? sendFile(req, res, f) : send(res, 404, { error: 'not found' });

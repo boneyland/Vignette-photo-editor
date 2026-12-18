@@ -32,6 +32,8 @@
     "test:photo-info": "node tests/photo-info-e2e.mjs",
     "test:svg": "node tests/svg-e2e.mjs",
     "test:pwa": "node tests/pwa-e2e.mjs",
+    "test:share-codes": "node tests/share-codes.mjs",
+    "test:serve-paths": "node tests/serve-paths.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
     "test:render-build": "node tests/render-build.mjs",
