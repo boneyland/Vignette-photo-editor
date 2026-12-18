@@ -553,6 +553,75 @@ async function runSuite(name) {
       x = await call('set_instant', { on: 'yes' });
       check('set_instant refuses a non-boolean', x.r.isError, x.t.slice(0, 120)); }
 
+    // the six tools no other check calls: tone curve, colour mixer, colour grading, looks, select_region, update_mask. Each changes the
+    // recipe (read through window.__app.P) and the rendered preview; a bad argument is refused where the tool validates it
+    { await call('set_instant', { on: true });
+      const rp = () => page.evaluate(() => { const P = window.__app.P; return JSON.parse(JSON.stringify({ curve: P.curve, hsl: P.hsl, grade: P.grade, look: P.look, lookAmt: P.lookAmt, masks: P.masks.map(m => ({ name: m.name, type: m.type, invert: m.invert, opacity: m.opacity, adj: m.adj, raster: !!m.raster })) })); });
+      // mean colour of the whole preview, and of a box (fractions of the frame): [r, g, b, luma]
+      const pv = (box = [0, 0, 1, 1]) => page.evaluate(async box => { const bm = await createImageBitmap(await window.__vignetteAgent.preview(256)), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
+        const d = g.getImageData(0, 0, bm.width, bm.height).data, s = [0, 0, 0], W = bm.width, H = bm.height; let n = 0;
+        for (let y = Math.floor(box[1] * H); y < box[3] * H; y++) for (let xx = Math.floor(box[0] * W); xx < box[2] * W; xx++) { const i = (y * W + xx) * 4; s[0] += d[i]; s[1] += d[i + 1]; s[2] += d[i + 2]; n++; }
+        const m = s.map(v => v / n); return [...m, 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2]]; }, box);
+      const dist = (a, b) => Math.max(...[0, 1, 2].map(k => Math.abs(a[k] - b[k])));
+      const jt = t => { try { return JSON.parse(t); } catch (e) { return {}; } };
+      x = await call('open_photo', { path: 'samples/' + SAMPLES[0] }); await sleep(600);
+      const r0 = await rp(), p0 = await pv();
+      // tone curve: a matte lift of the blacks raises the darkest tones of the render; the other channels' curves stay as they were
+      x = await call('set_tone_curve', { channel: 'rgb', points: [[0, 0.25], [1, 1]] }); let r1 = await rp(), p1 = await pv();
+      check('set_tone_curve sets the curve and the preview shows it (blacks lifted)', !x.r.isError && JSON.stringify(r1.curve.rgb) === '[[0,0.25],[1,1]]' && JSON.stringify(r1.curve.r) === JSON.stringify(r0.curve.r) && p1[3] > p0[3] + 3, x.t.slice(0, 100) + ' mean luma ' + p0[3].toFixed(1) + ' > ' + p1[3].toFixed(1));
+      x = await call('set_tone_curve', { channel: 'b', points: [[0, 0], [0.5, 0.2], [1, 1]] }); r1 = await rp(); const p1b = await pv();
+      check('set_tone_curve on one channel (b) darkens only blue', !x.r.isError && r1.curve.b[1][1] === 0.2 && JSON.stringify(r1.curve.g) === JSON.stringify(r0.curve.g) && p1b[2] < p1[2] - 5 && Math.abs(p1b[1] - p1[1]) < 1, 'rgb ' + p1.map(Math.round) + ' > ' + p1b.map(Math.round));
+      for (const [what, args] of [['one point', { channel: 'rgb', points: [[0.5, 0.2]] }], ['no points', { channel: 'rgb', points: [] }], ['points that are not pairs', { channel: 'rgb', points: ['a', 'b', 'c'] }]]) { x = await call('set_tone_curve', args);
+        check('set_tone_curve refuses ' + what, x.r.isError && JSON.stringify((await rp()).curve.b) === JSON.stringify(r1.curve.b), x.t.slice(0, 100)); }
+      x = await call('set_tone_curve', { channel: 'rgb', points: [[0, 0], [1, 1]] }); await call('set_tone_curve', { channel: 'b', points: [[0, 0], [1, 1]] });
+      check('set_tone_curve with the identity points puts the curve back', !x.r.isError && dist(await pv(), p0) <= 1, '');
+      // colour mixer: the band's hue, saturation and luminance land in P.hsl at that band's index and nowhere else (names are not case sensitive); strong shifts move the render
+      x = await call('set_color_mixer', { band: 'Blue', hue: 40, saturation: -100, luminance: 30 }); r1 = await rp(); const pm = await pv();
+      check('set_color_mixer stores the band and moves the render', !x.r.isError && JSON.stringify(r1.hsl[5]) === '[40,-100,30]' && r1.hsl.every((b, k) => k === 5 || JSON.stringify(b) === JSON.stringify(r0.hsl[k])) && dist(pm, p0) >= 1, JSON.stringify(jt(x.t)) + ' max channel change ' + dist(pm, p0).toFixed(1));
+      x = await call('set_color_mixer', { band: 'blue', saturation: 20 }); r1 = await rp();
+      check('set_color_mixer keeps the values it was not given', !x.r.isError && JSON.stringify(r1.hsl[5]) === '[40,20,30]', JSON.stringify(r1.hsl[5]));
+      x = await call('set_color_mixer', { band: 'blue', hue: 500, luminance: -500 }); r1 = await rp();
+      check('set_color_mixer clamps to -100..100', !x.r.isError && r1.hsl[5][0] === 100 && r1.hsl[5][2] === -100, JSON.stringify(r1.hsl[5]));
+      x = await call('set_color_mixer', { band: 'cyan', hue: 10 }); check('set_color_mixer refuses an unknown band', x.r.isError && JSON.stringify((await rp()).hsl) === JSON.stringify(r1.hsl), x.t.slice(0, 100));
+      for (let b = 0; b < 8; b++) await call('set_color_mixer', { band: ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta'][b], hue: 0, saturation: 0, luminance: 0 });
+      // colour grading: each zone's hue, saturation and luminance, blending and balance; shadows tinted blue-ish pull the dark pixels towards blue
+      const pd = await pv(); x = await call('set_color_grading', { shadows: { hue: 256, saturation: 80, luminance: 0 }, blending: 30, balance: -20 }); r1 = await rp(); const pg = await pv();
+      check('set_color_grading stores the zones, blending and balance', !x.r.isError && JSON.stringify(r1.grade) === JSON.stringify({ sh: [256, 80, 0], mid: [0, 0, 0], hi: [0, 0, 0], blend: 30, balance: -20 }), JSON.stringify(r1.grade));
+      check('set_color_grading tints the preview (more blue-over-red than before)', (pg[2] - pg[0]) > (pd[2] - pd[0]) + 2, 'blue minus red ' + (pd[2] - pd[0]).toFixed(1) + ' > ' + (pg[2] - pg[0]).toFixed(1));
+      x = await call('set_color_grading', { midtones: { hue: -90, saturation: 500, luminance: 500 } }); r1 = await rp();
+      check('set_color_grading wraps hue to 0..360, clamps the rest and keeps the other zones', !x.r.isError && JSON.stringify(r1.grade.mid) === '[270,100,100]' && JSON.stringify(r1.grade.sh) === '[256,80,0]' && r1.grade.blend === 30, JSON.stringify(r1.grade));
+      await call('set_color_grading', { shadows: { hue: 0, saturation: 0, luminance: 0 }, midtones: { hue: 0, saturation: 0, luminance: 0 }, highlights: { hue: 0, saturation: 0, luminance: 0 }, blending: 50, balance: 0 });
+      check('set_color_grading with every zone at 0 puts the render back', dist(await pv(), p0) <= 1, '');
+      // looks: apply_look sets the look id and strength, by id or by name, and the render follows the strength; 0 % is the photo again
+      const lt = (await client.listTools()).tools.find(t => t.name === 'apply_look'), lk = lt.description.replace(/^.*Looks: /, '').split(', ').map(l => l.split(' ')[0]).find(l => l !== 'none') || 'verde';   // the first look the tool lists after none
+      x = await call('apply_look', { look: lk, strength: 100 }); r1 = await rp(); const pl = await pv();
+      check('apply_look sets the look and its strength, and the render changes', !x.r.isError && r1.look === lk && r1.lookAmt === 100 && dist(pl, p0) >= 3, lk + ' ' + JSON.stringify(jt(x.t).applied) + ' change ' + dist(pl, p0).toFixed(1));
+      x = await call('apply_look', { look: lk, strength: 30 }); r1 = await rp(); const pl3 = await pv();
+      check('apply_look at a lower strength moves the render less', !x.r.isError && r1.lookAmt === 30 && dist(pl3, p0) < dist(pl, p0), 'change ' + dist(pl, p0).toFixed(1) + ' at 100, ' + dist(pl3, p0).toFixed(1) + ' at 30');
+      x = await call('apply_look', { look: lk.toUpperCase(), strength: 900 }); r1 = await rp();
+      check('apply_look takes the look in any case and clamps the strength to 100', !x.r.isError && r1.look === lk && r1.lookAmt === 100, JSON.stringify([r1.look, r1.lookAmt]));
+      x = await call('apply_look', { look: 'no-such-look' }); check('apply_look refuses an unknown look and keeps the current one', x.r.isError && (await rp()).look === lk, x.t.slice(0, 100));
+      x = await call('apply_look', { look: 'none', strength: 100 });
+      check('apply_look none gives back the photo', !x.r.isError && (await rp()).look === 'none' && dist(await pv(), p0) <= 1, '');
+      // select_region on the bright window of hdr.png (x 55..95 %, y 10..70 % of the frame): a mask grown from a box and points, with an exposure cut
+      x = await call('open_photo', { path: 'hdr.png' }); await sleep(600); const WIN = [0.62, 0.2, 0.88, 0.6], ROOM = [0.05, 0.15, 0.45, 0.65], w0 = await pv(WIN), o0 = await pv(ROOM), n0 = (await rp()).masks.length;
+      x = await call('select_region', { name: 'Window', boxes: [[550, 100, 950, 700]], inside: [[750, 400], [650, 200], [850, 500]], outside: [[250, 400], [300, 200]], adjustments: { exposure: -1.5 } });
+      let jr3 = jt(x.t), r3 = await rp(), m3 = r3.masks[jr3.index]; const w1 = await pv(WIN), o1 = await pv(ROOM);
+      check('select_region adds a grown mask with its coverage and adjustments', !x.r.isError && r3.masks.length === n0 + 1 && jr3.index === n0 && m3 && m3.name === 'Window' && m3.raster && jr3.coverage_percent >= 12 && jr3.coverage_percent <= 40 && jr3.applied.exposure === -1.5 && m3.adj.exposure === -1.5, x.t.slice(0, 200));
+      check('select_region darkens the window and leaves the room alone', w1[3] < w0[3] - 15 && Math.abs(o1[3] - o0[3]) < 3, 'window luma ' + w0[3].toFixed(1) + ' > ' + w1[3].toFixed(1) + ', room ' + o0[3].toFixed(1) + ' > ' + o1[3].toFixed(1));
+      x = await call('select_region', { name: 'Nothing' }); check('select_region refuses a call with no points and no box', x.r.isError && (await rp()).masks.length === n0 + 1, x.t.slice(0, 100));
+      // update_mask: adjustments, amount, invert, remove on the mask just made
+      x = await call('update_mask', { index: n0, adjustments: { exposure: -3 } }); r3 = await rp(); const w2 = await pv(WIN);
+      check('update_mask changes the mask\'s adjustments and the render follows', !x.r.isError && r3.masks[n0].adj.exposure === -3 && w2[3] < w1[3] - 5, 'window luma ' + w1[3].toFixed(1) + ' > ' + w2[3].toFixed(1) + ' ' + x.t.slice(0, 80));
+      x = await call('update_mask', { index: n0, amount: 0 }); r3 = await rp(); const w3 = await pv(WIN);
+      check('update_mask amount 0 switches the mask off', !x.r.isError && r3.masks[n0].opacity === 0 && Math.abs(w3[3] - w0[3]) <= 1, 'window luma ' + w0[3].toFixed(1) + ' > ' + w3[3].toFixed(1));
+      x = await call('update_mask', { index: n0, amount: 100, invert: true }); r3 = await rp(); const w4 = await pv(WIN), o4 = await pv(ROOM);
+      check('update_mask invert moves the effect from the window to the rest of the photo', !x.r.isError && r3.masks[n0].invert === true && r3.masks[n0].opacity === 100 && Math.abs(w4[3] - w0[3]) < 3 && o4[3] < o0[3] - 3, 'window luma ' + w0[3].toFixed(1) + ' > ' + w4[3].toFixed(1) + ', room ' + o0[3].toFixed(1) + ' > ' + o4[3].toFixed(1));
+      for (const [what, args] of [['an index past the last mask', { index: 99, amount: 50 }], ['a negative index', { index: -1, remove: true }], ['an index that is not a number', { index: 'x' }]]) { x = await call('update_mask', args); check('update_mask refuses ' + what, x.r.isError && (await rp()).masks.length === n0 + 1, x.t.slice(0, 100)); }
+      x = await call('update_mask', { index: n0, remove: true }); r3 = await rp();
+      check('update_mask remove deletes the mask and the render is the photo again', !x.r.isError && /"removed":true/.test(x.t) && r3.masks.length === n0 && dist(await pv(WIN), w0) <= 1, x.t.slice(0, 100));
+      await call('set_instant', { on: false }); await call('open_photo', { path: 'trip/field.png' }); }
+
     // the in-app Claude panel builds its prompt and sends it (a mocked Claude: no network, no key)
     { const r = await page.evaluate(async () => { const a = window.__app, rec = a.mock({ text: 'Done.' }); await a.ask('make it a little warmer');
         const c = rec.calls.find(c => !c.check); return { n: rec.calls.length, asks: !!(c && typeof c.input === 'string' && c.input.includes('The viewer asks: "make it a little warmer"')), outcome: a.last && a.last.ask && a.last.ask.outcome }; });
