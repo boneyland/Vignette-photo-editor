@@ -61,4 +61,6 @@ npm test           # e2e in headless Chromium then Firefox; or test:chromium / t
 npm run lint       # ESLint, correctness rules only (no style rules)
 ```
 
+`npm install` also turns on a git pre-commit hook (`.githooks/pre-commit`, checks in `tests/pre-commit.mjs`; `npm run check:staged` runs it by hand, `git commit --no-verify` skips it once). It checks the staged files: conflict markers, JSON, ESLint, `sw.js`'s `PRECACHE`, `test:imports`, and no secrets, home-folder dotfiles or files over 10 MB.
+
 Every suite, the quick no-browser checks, browser flags and CI notes: [docs/testing.md](docs/testing.md). Headless Firefox needs a GPU for WebGL2; without one use `HEADED=1 xvfb-run -a npm test`.
