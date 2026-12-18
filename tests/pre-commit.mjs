@@ -10,9 +10,10 @@
 //  - no secrets (.env, private keys), shell or editor config from a home folder, or file over 10 MB is added.
 // `npm install` points git at .githooks (the `prepare` script). Run by hand with `npm run check:staged`;
 // skip once with `git commit --no-verify`.
+import './main-deps.mjs';   // first: in a worktree without node_modules, packages come from the main checkout's
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkMarkdown } from './markdown.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -95,7 +96,7 @@ if (changed.some(f => SHIPPED_DIRS.test(f) || f === 'sw.js')) {
 
 // ---- the import graph (reads the working tree) ----
 if (changed.some(f => /^(js|agent|tests\/in-page)\/.*\.m?js$/.test(f))) {
-  const r = spawnSync(process.execPath, [path.join(root, 'tests/imports.mjs')], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'tests/main-deps.mjs')).href, path.join(root, 'tests/imports.mjs')], { cwd: root, encoding: 'utf8' });
   if (/ERR_MODULE_NOT_FOUND/.test(r.stderr)) notes.push('test:imports needs its packages: run `npm install`');
   else if (r.status !== 0) fail('test:imports:\n' + (r.stdout + r.stderr).trim());
 }
