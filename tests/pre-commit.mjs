@@ -76,8 +76,12 @@ const SHIPPED_DIRS = /^(css|js|agent|lib|samples|icons)\//;
 if (changed.some(f => SHIPPED_DIRS.test(f) || f === 'sw.js')) {
   const m = /const PRECACHE = (\[[\s\S]*?\n\]);/.exec(blob('sw.js').toString());
   if (!m) fail('sw.js: no `const PRECACHE = [...]` list found');
-  else {
-    const PRECACHE = new Function('return ' + m[1])();
+  // read the list without running it: only quoted strings, commas and // comments may be in it
+  const strs = m && [...m[1].matchAll(/'([^'\\\n]*)'|"([^"\\\n]*)"/g)].map(x => x[1] ?? x[2]);
+  const rest = m && m[1].replace(/'[^'\\\n]*'|"[^"\\\n]*"/g, '').replace(/\/\/[^\n]*/g, '').replace(/[[\],\s]/g, '');
+  if (m && rest) fail(`sw.js: PRECACHE holds more than quoted file names (${rest.slice(0, 40)}), which this check cannot read`);
+  else if (m) {
+    const PRECACHE = strs;
     // the same rule as tests/pwa-e2e.mjs: licences, VERSIONS files and Markdown are not shipped, icons/icon.svg is
     const shipped = inIndex.filter(f => SHIPPED_DIRS.test(f) && (!/(LICENSE|VERSIONS)[^/]*$|\.md$|icons\/icon\.svg$/.test(f) || f === 'icons/icon.svg'));
     const missing = shipped.filter(f => !PRECACHE.includes(f));

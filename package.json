@@ -36,7 +36,7 @@
     "test:render-build": "node tests/render-build.mjs",
     "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
     "relay:hosted": "node relay/server.mjs",
-    "prepare": "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\""
+    "prepare": "node .githooks/install.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",
