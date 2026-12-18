@@ -83,7 +83,9 @@ async function run(name) {
     o = await info();
     check('Photo info shows the capped export size', (o['Export size'] || '').startsWith(tile[1] + ' px'), o['Export size']);
     // export metadata in every format: Keep writes the camera fields and the copyright, Strip only the copyright
-    const exiftool = spawnSync('exiftool', ['-ver']).status === 0;
+    // exiftool and webpinfo: CI installs them and fails without; locally a missing one skips its checks, loudly
+    const exiftool = spawnSync('exiftool', ['-ver']).status === 0, webpinfo = spawnSync('webpinfo', ['-version']).status === 0;
+    for (const [tool, have] of [['exiftool', exiftool], ['webpinfo', webpinfo]]) { if (process.env.CI) check(tool + ' is installed (CI must run the export-metadata checks)', have); else if (!have) console.log('SKIP ' + tool + ' not found: its export-metadata checks do not run'); }
     for (const fmt of ['jpg', 'png', 'webp']) for (const camera of [true, false]) {
       const r = await page.evaluate(async ([fmt, camera]) => { const a = window.__app; a.S.cur.exif = { make: 'TestCam', model: 'X1', iso: 400, lens: 'Lens 35' };
         const o = await a.renderExport({ fmt, q: 90, size: { mode: 'long', long: 240 }, layout: 'edit', exif: camera, copyright: '© Test Person', artist: 'Test Person' });
@@ -93,7 +95,7 @@ async function run(name) {
       check(tag + ': still decodes at its size', r.decodes && r.type === 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt), JSON.stringify({ type: r.type, w: r.w, h: r.h }));
       check(tag + ': ' + (camera ? 'camera fields and copyright' : 'copyright, no camera fields'), str.includes('Test Person') && str.includes('TestCam') === camera && str.includes('Lens 35') === camera);
       if (exiftool) { const f = path.join(PHOTOS, 'meta.' + fmt); fs.writeFileSync(f, buf); const j = JSON.parse(spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', f]).stdout.toString())[0];
-        if (fmt === 'webp' && spawnSync('webpinfo', ['-version']).status === 0) { const w = spawnSync('webpinfo', [f]); check(tag + ': webpinfo finds a valid container', w.status === 0 && /EXIF/.test(w.stdout.toString()), w.stdout.toString().split('\n').slice(-3).join(' ')); }
+        if (fmt === 'webp' && webpinfo) { const w = spawnSync('webpinfo', [f]); check(tag + ': webpinfo finds a valid container', w.status === 0 && /EXIF/.test(w.stdout.toString()), w.stdout.toString().split('\n').slice(-3).join(' ')); }
         check(tag + ': exiftool reads it', j.Copyright === '© Test Person' && (j.Model === 'X1') === camera && (j.ISO === 400) === camera && !j.Error && !j.Warning, JSON.stringify(j)); }
     }
     // a 16-bit TIFF, opened as a file
