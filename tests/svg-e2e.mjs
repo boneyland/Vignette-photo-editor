@@ -3,16 +3,13 @@
 // otherwise (from width/height in any unit, or the viewBox), known by its bytes, listed by the Library's photos folder,
 // and added as a layer that keeps its transparency and is drawn again at the export's size, so its edges stay sharp.
 // usage: node tests/svg-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
 
-const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
@@ -48,12 +45,13 @@ const pick = (name, text) => ({ name, mimeType: 'image/svg+xml', buffer: Buffer.
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-svg-')), EXPORTS = PHOTOS + '-exports';
+  const PHOTOS = tmpDir('vignette-svg-'), EXPORTS = tmpDir('vignette-svg-exports-');
   fs.writeFileSync(PHOTOS + '/folder-logo.svg', LOGO);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
-  const browser = await launch(name);
+  let srv;
+  let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
@@ -147,7 +145,7 @@ async function run(name) {
     check('an SVG layer keeps its transparency', r && r.layer && r.left < 12 && r.right > 100, JSON.stringify(r));
     check('an SVG layer is drawn again at the export size (' + L + ' px), so its edge stays sharp', r && r.w === L && r.mid <= 1 && Math.abs(r.first - r.edge) <= 2, JSON.stringify(r));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

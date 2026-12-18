@@ -1,8 +1,7 @@
 // The library lists the photos folder that serve.mjs shares, and picks up photos added to it or removed from it.
 // usage: node tests/library-photos.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
@@ -21,12 +20,13 @@ async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-lib-')), EXPORTS = PHOTOS + '-exports';
+  const PHOTOS = tmpDir('vignette-lib-'), EXPORTS = tmpDir('vignette-lib-exports-');
   fs.mkdirSync(PHOTOS + '/trip'); fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/trip/field.png');
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
-  const browser = await launch(name);
+  let srv;
+  let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
@@ -57,7 +57,7 @@ async function run(name) {
     const cur = await until(() => page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name === 'new photo' && c.name; })) || await page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name; });
     check('a photo from the folder opens in the editor', cur === 'new photo', String(cur));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

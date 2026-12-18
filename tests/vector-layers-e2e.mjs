@@ -2,9 +2,8 @@
 // and changes them (update_layer); the exports are checked for placement, colour, blend modes and opacity, text is checked
 // to be drawn sharp, and the Layers panel, undo and a reload are checked to carry the layers like any other edit.
 // usage: node tests/vector-layers-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… pick other ports; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
@@ -49,7 +48,7 @@ function unpng(buf) {   // 8-bit RGB or RGBA, not interlaced: returns RGB
 // ---- the photo: flat mid grey, so every layer pixel can be predicted ------------------------------------------------
 const W = 600, H = 400, BG = 128;
 const base = new Uint8Array(W * H * 3).fill(BG);
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-vector-')), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS);
+const TMP = tmpDir('vignette-vector-'), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS);
 fs.writeFileSync(PHOTOS + '/grey.png', png(W, H, base));
 const at = (img, x, y) => [...img.px.subarray((y * img.w + x) * 3, (y * img.w + x) * 3 + 3)];
 const off = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -59,12 +58,12 @@ const lin = c => (c / 255) ** 2.2, enc = v => Math.round(255 * v ** (1 / 2.2));
 async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  let srv = null;
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'vector-layers-e2e', version: '1.0.0' });
   let browser = null;
   try {
-    await sleep(800); await client.connect(transport);
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS }); await client.connect(transport);
     browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
@@ -178,7 +177,7 @@ async function run(name) {
     out = await exported();
     check('and the photo is as it was', off(at(out, 300, 200), G) <= 2 && off(at(out, 300, 360), G) <= 2);
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); srv.kill(); }
+  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); if (srv) await srv.stop(); }
 }
 try { for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } } }
 finally { fs.rmSync(TMP, { recursive: true, force: true }); }

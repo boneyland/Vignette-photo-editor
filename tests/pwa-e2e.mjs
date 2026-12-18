@@ -1,9 +1,8 @@
 // Installable and offline: the manifest and icons, a service worker that precaches every file the editor needs, and a
 // page that reloads and edits (HEIC decode included) after the server has been stopped.
 // usage: node tests/pwa-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
@@ -39,11 +38,11 @@ check('render.yaml copies the worker, manifest and icons', /cp -R [^&]*manifest\
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-pwa-')), EXPORTS = PHOTOS + '-exports';
-  let srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
+  const PHOTOS = tmpDir('vignette-pwa-'), EXPORTS = tmpDir('vignette-pwa-exports-');
+  let srv;
   let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
     browser = await launch(name);
     const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 } }), page = await ctx.newPage(); const errs = [];
     await exposeHooks(page);
@@ -64,7 +63,7 @@ async function run(name) {
     check('the page is controlled by the worker after a reload', await page.evaluate(() => !!navigator.serviceWorker.controller));
 
     // ---- offline: the server is gone ----
-    srv.kill(); await sleep(800); srv = null;
+    await srv.stop(); srv = null;
     await page.reload({ waitUntil: 'load' });
     check('offline: the editor reloads and opens its sample', !!await ready());
     check('offline: Inter and Playfair Display load from the app', await page.evaluate(async () => { await document.fonts.load('400 14px Inter'); await document.fonts.load('italic 400 20px "Playfair Display"'); return document.fonts.check('400 14px Inter') && [...document.fonts].filter(f => f.status === 'loaded').length >= 2; }));
@@ -76,7 +75,7 @@ async function run(name) {
     const st = await page.evaluate(() => window.__vignetteRelay && window.__vignetteRelay.status().state);
     check('offline: the relay code stays quiet (off or waiting, no error)', st !== 'error', String(st));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); if (srv) srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

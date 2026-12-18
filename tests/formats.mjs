@@ -1,10 +1,8 @@
 // TIFF and HEIF/HEIC: every way in (file picker, drag and drop, the Library's photos folder) decodes the files in
 // tests/fixtures to the same pixels as their PNG references, and a 16-bit TIFF keeps more than 8 bits of precision.
 // usage: node tests/formats.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
@@ -66,12 +64,13 @@ const PAGE_HELPERS = () => {
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-fmt-')), EXPORTS = PHOTOS + '-exports';
+  const PHOTOS = tmpDir('vignette-fmt-'), EXPORTS = tmpDir('vignette-fmt-exports-');
   fs.mkdirSync(PHOTOS + '/formats'); for (const [f, to] of [['rgb8-lzw.tif', 'folder-8.tif'], ['rgb16-zip-be.tif', 'folder-16.tiff'], ['rgb-lossless.heic', 'folder.heic']]) fs.copyFileSync(FIX + '/' + f, PHOTOS + '/formats/' + to);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
-  const browser = await launch(name);
+  let srv;
+  let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
@@ -125,7 +124,7 @@ async function run(name) {
     r = await page.evaluate(async () => (await window.__t.opened('folder-16.tiff')) && window.__t.compare(await window.__t.ref('/tests/fixtures/ref.png')));
     check('a 16-bit TIFF from the photos folder opens in the editor', r && r.max <= 1, JSON.stringify(r));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
