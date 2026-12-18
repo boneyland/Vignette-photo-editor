@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { exposeHooks } from '../../../tests/hooks.mjs';
+const { exposeHooks } = await import('../../../tests/hooks.mjs').catch(() => ({ exposeHooks: async () => {} }));   // absent on an older checkout
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
