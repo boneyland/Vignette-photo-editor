@@ -2,6 +2,8 @@
 // staged copies (the index), not the working tree, so a fix left unstaged does not hide a mistake; test:imports is the
 // exception and reads the working tree. Each check is quick and needs no browser:
 //  - no leftover merge-conflict markers, and every staged .json / .webmanifest parses,
+//  - Markdown that renders wrongly: tables (delimiter row, cell counts, a blank line before), lists, unclosed fences,
+//    relative links to missing files or headings (tests/markdown.mjs; `npm run lint:md` checks every .md file),
 //  - ESLint (eslint.config.mjs) passes on the staged .js / .mjs files,
 //  - sw.js's PRECACHE lists every shipped file the commit would leave, and nothing it would not (what test:pwa checks),
 //  - test:imports passes when a module under js/, agent/ or tests/in-page/ changes,
@@ -11,6 +13,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkMarkdown } from './markdown.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 << 20 });
@@ -47,6 +50,12 @@ for (const [f, t] of texts) {
   if (/\.(json|webmanifest)$/.test(f)) try { JSON.parse(t); } catch (e) { fail(`${f}: not valid JSON: ${e.message}`); }
 }
 
+// ---- Markdown, links resolved against the files the commit leaves ----
+const indexed = new Set(git('ls-files', '-z').toString().split('\0').filter(Boolean));
+const dirs = new Set([...indexed].flatMap(f => f.split('/').slice(0, -1).map((_, k, a) => a.slice(0, k + 1).join('/'))));
+const readStaged = f => dirs.has(f) ? '' : !indexed.has(f) ? null : texts.has(f) ? texts.get(f) : /\.md$/.test(f) ? blob(f).toString('utf8') : '';
+for (const [f, t] of texts) if (/\.md$/.test(f) && !f.startsWith('lib/')) failures.push(...checkMarkdown(f, t, readStaged));
+
 // ---- ESLint on the staged copies ----
 const lintable = [...texts.keys()].filter(f => /\.m?js$/.test(f));
 if (lintable.length) {
@@ -62,14 +71,13 @@ if (lintable.length) {
 }
 
 // ---- sw.js PRECACHE against the files the commit leaves ----
-const inIndex = git('ls-files', '-z').toString().split('\0').filter(Boolean);
+const inIndex = [...indexed];
 const SHIPPED_DIRS = /^(css|js|agent|lib|samples|icons)\//;
 if (changed.some(f => SHIPPED_DIRS.test(f) || f === 'sw.js')) {
   const m = /const PRECACHE = (\[[\s\S]*?\n\]);/.exec(blob('sw.js').toString());
   if (!m) fail('sw.js: no `const PRECACHE = [...]` list found');
   else {
     const PRECACHE = new Function('return ' + m[1])();
-    const indexed = new Set(inIndex);
     // the same rule as tests/pwa-e2e.mjs: licences, VERSIONS files and Markdown are not shipped, icons/icon.svg is
     const shipped = inIndex.filter(f => SHIPPED_DIRS.test(f) && (!/(LICENSE|VERSIONS)[^/]*$|\.md$|icons\/icon\.svg$/.test(f) || f === 'icons/icon.svg'));
     const missing = shipped.filter(f => !PRECACHE.includes(f));

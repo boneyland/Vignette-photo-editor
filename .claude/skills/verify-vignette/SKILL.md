@@ -75,6 +75,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | Docs only (`AGENTS.md`, `README.md`, comments) | No tests. Check every script, flag, file and test name the text mentions exists (`npm run`, `node serve.mjs --help`, `ls`). |
 
 Notes:
+
 - A node-only test slices its function out of the source by string search (the file is named at the top of the test, for example `js/app/cleanup.js` or `js/core/model.js`); if it fails with "not found", the function was renamed or reformatted, which is a real finding.
 - A new feature without a test is not verified by unrelated passing tests. Add a check to the nearest test file on the branch, or say plainly that nothing covers it.
 - When the change touches code shared by many areas (`App core`, `Model`, render scheduling, history), add `test:chromium` even if a narrower row matched.

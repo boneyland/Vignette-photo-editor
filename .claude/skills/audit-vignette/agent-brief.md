@@ -5,6 +5,7 @@ You are auditing one area of the Vignette photo editor repo at `<repo path>`, co
 **Area:** <n. name> (agent <i> of <k> for this area)
 **Kinds in scope:** <bugs, security, performance, test gaps[, structure]>
 **Your code:**
+
 - <files, whole: js/ui/panels.js, ...> and, for a file shared with another area, <file> lines <start>-<end> (<subsection name>) ...
 - <other files, whole: js/stack.js, serve.mjs, ...>
 
