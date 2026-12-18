@@ -57,8 +57,9 @@ function fakes(mode) {
   if (mode === 'both') { put(document, window.__fake.doc = make('document')); put(navigator, window.__fake.nav = make('navigator')); }
 }
 
-async function open(context, url, mode) {
+async function open(context, url, mode, noRelayJson) {
   const page = await context.newPage();
+  if (noRelayJson) await page.route('**/relay.json', r => r.abort());   // as when the tab loaded offline
   await exposeHooks(page);
   await page.addInitScript(fakes, mode);
   page.on('pageerror', e => console.log('[pageerror]', String(e)));
@@ -115,6 +116,12 @@ async function runSuite(name) {
 
     page = await open(context, ORIGIN, 'both'); await settle(page); c = await counts(page);
     check('two separate objects: each gets the tools once', once(c.doc, c.tools) && once(c.nav, c.tools), JSON.stringify({ doc: c.doc, nav: c.nav }));
+    await page.close();
+
+    // loaded offline (relay.json out of reach): the 'online' event runs start() again, which must not register the tools a second time
+    page = await open(context, ORIGIN, 'both', true); await settle(page);
+    await page.evaluate(() => window.dispatchEvent(new Event('online'))); await page.waitForTimeout(1500); c = await counts(page);
+    check('coming back online does not register the tools again', once(c.doc, c.tools) && once(c.nav, c.tools), JSON.stringify({ doc: c.doc, nav: c.nav }));
     await page.close();
 
     if (!real.doc && !real.nav) {
