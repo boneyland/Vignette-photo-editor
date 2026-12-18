@@ -15,7 +15,7 @@ Verifying is read-only towards the code: it runs tests and takes screenshots. If
 - **The repo is on GitHub** at `boneyland/vignette-photo-editor` (public), default branch `main`. Every change is a branch (`fix/<topic>`, `feat/<topic>`, `refactor/<topic>`, ...) pushed to GitHub with a pull request against `main`. The maintainer (`boneyland`) reviews it and **squash-merges** it (the only merge method allowed; GitHub deletes the branch on merge). Never push to `main`, merge, approve or rebase someone else's branch yourself.
 - **CI** (`.github/workflows/test.yml`) runs on every PR: the node-only quick checks, then the browser suites in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1` (failures listed in `tests/software-gl-known-failures.txt` print as KNOWN FAIL). It skips changes that touch only `**.md` or `.claude/**`. CI is a second opinion, not a replacement for this skill: its GPU-less renders tolerate known image-quality failures that a real GPU must pass.
 - **Render** deploys `main` (the editor as a static site at `https://vignette-photo-editor.onrender.com`, the hosted relay at `https://vignette-relay.onrender.com`) and gives each PR a temporary preview of the static site, linked on the PR. Merging is a production deploy.
-- **On the maintainer's machine** the repo is `/home/yh/projects/Vignette-photo-editor`. Each branch gets its own worktree at `.worktrees/<branch>` (excluded in `.git/info/exclude`); never edit, check out or pull in the main tree.
+- **On the maintainer's machine** each branch gets its own worktree at `.worktrees/<branch>` inside the repo (excluded in `.git/info/exclude`); never edit, check out or pull in the main tree.
 - **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly. If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots). One Remote Control session at a time.
 - **Node-only tests** (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`). Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`. It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
@@ -34,7 +34,7 @@ Set both on every browser command below. The Chromium flatpak cannot start insid
 ## 1. Set up the worktree
 
 ```
-cd /home/yh/projects/Vignette-photo-editor
+cd "$(git rev-parse --path-format=absolute --git-common-dir)/.."   # the main checkout, from anywhere in the repo or a worktree
 git fetch origin main <branch>                                 # for a PR number: gh api repos/boneyland/vignette-photo-editor/pulls/<n> --jq .head.ref
 git worktree add .worktrees/<branch> <branch> 2>/dev/null || git worktree add .worktrees/<branch> -b <branch> origin/<branch>   # if it does not exist yet
 git -C .worktrees/<branch> pull --ff-only                      # an existing worktree: bring it up to the pushed head
@@ -100,7 +100,7 @@ For a visible change, show it, do not just describe it. Tests pass on things the
 **Before/after** (`origin/main` against the branch, same browser, viewport, photo and state). Compare with `origin/main`, not the local `main`, which may be behind; keep a detached worktree of it, refreshed each time:
 
 ```
-cd /home/yh/projects/Vignette-photo-editor
+cd "$(git rev-parse --path-format=absolute --git-common-dir)/.."   # the main checkout, from anywhere in the repo or a worktree
 git worktree add --detach .worktrees/_main origin/main 2>/dev/null || git -C .worktrees/_main checkout -q --detach origin/main
 ln -sfn ../../node_modules .worktrees/_main/node_modules
 ```
@@ -108,7 +108,7 @@ ln -sfn ../../node_modules .worktrees/_main/node_modules
 Then:
 
 ```
-cd /home/yh/projects/Vignette-photo-editor/.worktrees/<branch>
+cd "$(git rev-parse --path-format=absolute --git-common-dir)/../.worktrees/<branch>"
 nice -n 10 node ../../.claude/skills/verify-vignette/shot.mjs --before ../_main --after . \
   --out ../../exports/verify/<branch>/<name> --photo samples/beach.jpg [--target view|page|<selector>] [--eval "<js>"] [--browser firefox]
 ```
