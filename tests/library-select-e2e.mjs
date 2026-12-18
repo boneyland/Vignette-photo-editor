@@ -2,10 +2,8 @@
 // selection bar, the keys, and dragging a box with the mouse (replace, add with Shift/Ctrl, take away with Alt), which
 // must not open a photo and must leave file drops alone.
 // usage: node tests/library-select-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
@@ -24,12 +22,12 @@ const N = 8;
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-sel-')), EXPORTS = PHOTOS + '-exports';
+  const PHOTOS = tmpDir('vignette-sel-'), EXPORTS = tmpDir('vignette-sel-exports-');
   for (let i = 0; i < N; i++) fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/p' + i + '.png');
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
+  let srv;
   let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
     browser = await launch(name);
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
@@ -142,7 +140,7 @@ async function run(name) {
     await page.locator('.ltile').first().click();
     check('a click opens the photo as before', await until(async () => !(await libOn())) && !!(await cur()));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

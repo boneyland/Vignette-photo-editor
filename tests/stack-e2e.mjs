@@ -3,9 +3,8 @@
 // photo, that its full-size export is closer to the noise-free truth than any one frame by about √N, that a subject
 // moving through one frame leaves no ghost, and that it is kept in the library.
 // usage: node tests/stack-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… pick other ports; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
@@ -72,7 +71,7 @@ function frame(pose, o) {
   }
   return px;
 }
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-stack-')), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS + '/burst', { recursive: true });
+const TMP = tmpDir('vignette-stack-'), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS + '/burst', { recursive: true });
 const FRAMES = POSES.map((p, k) => frame(p, { noise: true, mover: k === MOVER.k }));
 FRAMES.forEach((px, k) => fs.writeFileSync(PHOTOS + '/burst/f' + (k + 1) + '.png', png(W, H, px)));
 const TRUTH = frame(POSES[0], {});   // the scene as frame 1 sees it, without noise: frame 1 is the reference below
@@ -85,12 +84,12 @@ const E1 = rms(FRAMES[0]);
 async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  let srv = null;
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'stack-e2e', version: '1.0.0' });
   let browser = null;
   try {
-    await sleep(800); await client.connect(transport);
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS }); await client.connect(transport);
     browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
@@ -144,7 +143,7 @@ const toastT = await page.evaluate(() => document.querySelector('#toast').textCo
     const kept2 = await until(() => page.evaluate(() => [...document.querySelectorAll('.ltile')].map(t => t.getAttribute('aria-label')).filter(n => /stack of 5/.test(n)).length >= 2), 5000);
     check('both stacks are in the library', kept >= 2 || !!kept2);
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); srv.kill(); }
+  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); if (srv) await srv.stop(); }
 }
 try { for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } } }
 finally { fs.rmSync(TMP, { recursive: true, force: true }); }

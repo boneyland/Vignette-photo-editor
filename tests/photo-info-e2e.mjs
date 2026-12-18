@@ -3,7 +3,6 @@
 // usage: node tests/photo-info-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
@@ -27,11 +26,11 @@ const PNG = [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-info-')), EXPORTS = PHOTOS + '-exports';
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
+  const PHOTOS = tmpDir('vignette-info-'), EXPORTS = tmpDir('vignette-info-exports-');
+  let srv;
   let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
     browser = await launch(name);
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
@@ -108,7 +107,7 @@ async function run(name) {
     check('the TIFF: two bytes a channel in memory', /× 3 channels × 2 bytes\)$/.test(o['In memory'] || ''), o['In memory']);
     check('the TIFF: bytes on disk', /[\d.]+ [KM]B on disk$/.test(o['Original'] || ''), o['Original']);
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); srv.kill(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

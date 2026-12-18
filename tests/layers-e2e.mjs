@@ -3,9 +3,8 @@
 // Before is checked to show the photo alone, and the Layers panel, undo, snapshots and the library are checked to carry
 // the layer like any other edit.
 // usage: node tests/layers-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… pick other ports; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
@@ -53,7 +52,7 @@ const inFig = (x, y) => ((x - 300) / 70) ** 2 + ((y - 150) / 70) ** 2 < 1 || (Ma
 const base = new Uint8Array(W * H * 3); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) base.fill(inFig(x, y) ? FIG : BG, (y * W + x) * 3, (y * W + x) * 3 + 3);
 const ramp = (u, v) => [Math.round(40 + 200 * u), Math.round(60 + 150 * v), Math.round(230 - 180 * u)];   // u, v in 0..1 across the layer
 const lay = new Uint8Array(LW * LH * 3); for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) lay.set(ramp((x + 0.5) / LW, (y + 0.5) / LH), (y * LW + x) * 3);
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-layers-')), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS);
+const TMP = tmpDir('vignette-layers-'), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS);
 fs.writeFileSync(PHOTOS + '/portrait.png', png(W, H, base)); fs.writeFileSync(PHOTOS + '/forest.png', png(LW, LH, lay));
 const at = (img, x, y) => [...img.px.subarray((y * img.w + x) * 3, (y * img.w + x) * 3 + 3)];
 const off = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -63,12 +62,12 @@ const POINTS = [[60, 50], [540, 60], [300, 150], [450, 330], [150, 300]];   // b
 async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  let srv = null;
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'layers-e2e', version: '1.0.0' });
   let browser = null;
   try {
-    await sleep(800); await client.connect(transport);
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS }); await client.connect(transport);
     browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
@@ -178,7 +177,7 @@ async function run(name) {
     x = await call('get_photo_state'); j = jp(x.t);
     check('remove deletes layers and their masks', j && j.layers.length === 0 && !j.masks.some(m => m.shapes_layer != null), x.t.slice(0, 300));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); srv.kill(); }
+  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); if (srv) await srv.stop(); }
 }
 try { for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } } }
 finally { fs.rmSync(TMP, { recursive: true, force: true }); }

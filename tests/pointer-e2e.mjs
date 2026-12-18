@@ -3,10 +3,8 @@
 // the editing tools directly and never press on the photo, so a handler that reads a name it cannot see (as in a module
 // move) would pass them all and break on the first click.
 // usage: node tests/pointer-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
@@ -24,11 +22,12 @@ async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.
 
 async function run(name) {
   current = name;
-  const PHOTOS = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-ptr-')), EXPORTS = PHOTOS + '-exports';
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
-  await sleep(800);
-  const browser = await launch(name);
+  const PHOTOS = tmpDir('vignette-ptr-'), EXPORTS = tmpDir('vignette-ptr-exports-');
+  let srv;
+  let browser;
   try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = [];
     await exposeHooks(page);
     page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n')[1]));
@@ -84,7 +83,7 @@ async function run(name) {
     await drag(0, 0, 450); clean('Simple: a still hold compares with the original');
     await m.dblclick(cx, cy); await sleep(150); clean('Simple: a double tap');
     await ptr('pointerdown', 1, cx, cy); await sleep(300); await ptr('pointermove', 1, cx + 50, cy + 20); await ptr('pointerup', 1, cx + 50, cy + 20); await sleep(60); clean('Simple: a finger hold, then a drag');
-  } finally { await browser.close(); await new Promise(r => { srv.once('exit', r); srv.kill(); setTimeout(r, 3000); }); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
 }
 for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
 const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);

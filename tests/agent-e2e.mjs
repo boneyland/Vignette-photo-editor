@@ -1,5 +1,5 @@
 // End-to-end: serve.mjs + a headless browser (Playwright: Chromium and Firefox) + @mcp-b/webmcp-local-relay over stdio + an MCP client.
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
 import { chromium, firefox } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -9,10 +9,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 //   Runs every check in each browser in turn (default: both). Browsers come from `npx playwright install chromium firefox`.
 //   CHROME=/path/to/chrome or FIREFOX=/path/to/firefox use an installed browser instead (Firefox then runs over WebDriver BiDi).
 //   Uses port 8080 and relay port 9333; PORT=… RELAY_PORT=… pick others (e.g. while your own editor and relay are running).
-import os from 'node:os';
-import path from 'node:path';
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-e2e-')), PHOTOS = TMP + '/photos';
+const TMP = tmpDir('vignette-e2e-'), PHOTOS = TMP + '/photos';
 fs.mkdirSync(PHOTOS + '/trip', { recursive: true });
 fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/trip/field.png');
 // TIFF and HEIC, for list_photos and open_photo
@@ -152,9 +150,8 @@ async function runSuite(name) {
   const cleanup = [];
   try {
     const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-    const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS, ...(ISO ? [] : ['--no-isolation'])], { stdio: ['ignore', 'pipe', 'inherit'] });
-    cleanup.push(() => { srv.kill(); return new Promise(r => srv.exitCode !== null ? r() : srv.once('exit', r)); });
-    await sleep(800);
+    const srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS, args: ISO ? [] : ['--no-isolation'] });
+    cleanup.push(() => srv.stop());
 
     const transport = new StdioClientTransport({ command: new URL('../node_modules/.bin/webmcp-local-relay', import.meta.url).pathname, args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
     const client = new Client({ name: 'e2e', version: '1.0.0' });

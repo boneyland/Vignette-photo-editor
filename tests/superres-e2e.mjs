@@ -4,9 +4,8 @@
 // export is closer to the scene than one shot enlarged, with no ghost; and that the Library's Stack dialog offers 2×
 // and makes it.
 // usage: node tests/superres-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { spawn } from 'node:child_process';
+import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { chromium, firefox } from 'playwright';
@@ -72,7 +71,7 @@ function frame([ox, oy, deg], o) {   // each pixel the scene averaged over its f
   }
   return px;
 }
-const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-sr-')), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS + '/burst', { recursive: true });
+const TMP = tmpDir('vignette-sr-'), PHOTOS = TMP + '/photos'; fs.mkdirSync(PHOTOS + '/burst', { recursive: true });
 const FRAMES = POSES.map((p, k) => frame(p, { mover: k === MOVER.k }));
 FRAMES.forEach((px, k) => fs.writeFileSync(PHOTOS + '/burst/s' + (k + 1) + '.png', png(W, H, px)));
 const TRUTH = new Float32Array(4 * W * H * 3);   // the scene at 2x: each output pixel averaged over its own footprint
@@ -91,12 +90,12 @@ const E1 = rms(bicubic2(FRAMES[0]));
 async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
-  const srv = spawn('node', [APP + '/serve.mjs', '--port', String(PORT), '--photos', PHOTOS, '--exports', EXPORTS], { stdio: 'ignore' });
+  let srv = null;
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'superres-e2e', version: '1.0.0' });
   let browser = null;
   try {
-    await sleep(800); await client.connect(transport);
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS }); await client.connect(transport);
     browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < '))); page.on('response', r => { if (r.status() >= 400 && !/favicon/.test(r.url())) console.log('  HTTP ' + r.status() + ' ' + r.url()); });
     await exposeHooks(page);
@@ -164,7 +163,7 @@ async function run(name) {
     const off = await page.evaluate(() => ({ split: window.__app.S.splitOn, base: !!window.__app.S.baseCmp }));
     check('the comparison ends and frees the base shot', !off.split, JSON.stringify(off));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); srv.kill(); }
+  } finally { if (browser) await browser.close(); await client.close().catch(() => {}); if (srv) await srv.stop(); }
 }
 try { for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } } }
 finally { fs.rmSync(TMP, { recursive: true, force: true }); }
