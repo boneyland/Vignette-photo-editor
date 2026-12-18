@@ -8,10 +8,10 @@ on:
     paths-ignore: ['**.md', '.claude/**', 'samples/**.md']
   workflow_dispatch:
 
-# a new push to the same branch or PR cancels the run it supersedes (saves Actions minutes)
+# a new push to the same PR branch cancels the run it supersedes (saves Actions minutes); pushes to main each keep their run
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -75,6 +75,9 @@ jobs:
         run: npx playwright install-deps ${{ matrix.browser }}
       - name: Xvfb
         run: command -v xvfb-run || (sudo apt-get update && sudo apt-get install -y xvfb)
+      # the export-metadata checks in photo-info-e2e.mjs read the files with these (the suite fails in CI when they are missing)
+      - name: exiftool and webpinfo
+        run: command -v exiftool && command -v webpinfo || (sudo apt-get update && sudo apt-get install -y libimage-exiftool-perl webp)
       # each suite runs even if an earlier one failed, so one run shows every failure
       - name: Agent tools over MCP (npm test)
         run: xvfb-run -a node tests/agent-e2e.mjs ${{ matrix.browser }}

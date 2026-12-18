@@ -18,6 +18,7 @@ const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' 
 
 // ---- a scene with detail at every scale --------------------------------------------------------------------------
 let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
+let nseed = 3; const nrnd = () => { let t = (nseed += 0x6D2B79F5) >>> 0; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };   // mulberry32, for the pure-noise frames
 const gauss = () => { let u = 0, v = 0; while (!u) u = rnd(); v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 const GW = 1400, GH = 1000, gt = new Float32Array(GW * GH * 3);
 const shapes = Array.from({ length: 140 }, () => ({ x: rnd() * GW, y: rnd() * GH, r: 6 + rnd() * 60, c: [rnd() * 200 + 20, rnd() * 200 + 20, rnd() * 200 + 20], sq: rnd() < 0.5 }));
@@ -120,14 +121,14 @@ check('median: no ghost', gMed < 8, 'mean error there ' + gMed.toFixed(2));
 
 // ---- a frame of another scene is left out -------------------------------------------------------------------------
 {
-  const other = new Uint8Array(W * H * 3); for (let i = 0; i < other.length; i++) other[i] = Math.random() * 256;
+  const other = new Uint8Array(W * H * 3); for (let i = 0; i < other.length; i++) other[i] = nrnd() * 256;
   const job = new S.Job(); job.add(frames[1], W, H, 'a'); job.add(frames[2], W, H, 'b'); job.add(other, W, H, 'noise');
   const rr = job.run({ method: 'robust', ref: 0 });
   check('a frame of a different scene is left out', rr.report.used === 2 && !rr.report.frames[2].used, rr.report.frames[2].why_left_out || '');
 }
 // ---- two frames of nothing in common: an error, not a picture -----------------------------------------------------
 {
-  const a = new Uint8Array(W * H * 3), b = new Uint8Array(W * H * 3); for (let i = 0; i < a.length; i++) { a[i] = Math.random() * 256; b[i] = Math.random() * 256; }
+  const a = new Uint8Array(W * H * 3), b = new Uint8Array(W * H * 3); for (let i = 0; i < a.length; i++) { a[i] = nrnd() * 256; b[i] = nrnd() * 256; }
   const job = new S.Job(); job.add(a, W, H); job.add(b, W, H); let err = null; try { job.run({}); } catch (e) { err = e; }
   check('frames that do not line up give an error', !!err && /lined up/.test(err.message), err && err.message);
 }

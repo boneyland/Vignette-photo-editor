@@ -3,7 +3,7 @@
 // photo, that its full-size export is closer to the noise-free truth than any one frame by about √N, that a subject
 // moving through one frame leaves no ghost, and that it is kept in the library.
 // usage: node tests/stack-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… pick other ports; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { startServer, tmpDir } from './serve-helper.mjs';
+import { relayPortFree, startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -48,7 +48,8 @@ function unpng(buf) {   // 8-bit RGB or RGBA, not interlaced: returns RGB
 
 // ---- the burst -----------------------------------------------------------------------------------------------------
 let seed = 11; const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 4294967296);
-const gauss = () => { let u = 0; while (!u) u = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random()); };
+let nseed = 5; const nrnd = () => { let t = (nseed += 0x6D2B79F5) >>> 0; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };   // mulberry32: the noise is the same every run
+const gauss = () => { let u = 0; while (!u) u = nrnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * nrnd()); };
 const GW = 1400, GH = 1000, gt = new Float32Array(GW * GH * 3);
 const shapes = Array.from({ length: 120 }, () => ({ x: rnd() * GW, y: rnd() * GH, r: 8 + rnd() * 60, c: [rnd() * 200 + 25, rnd() * 200 + 25, rnd() * 200 + 25], sq: rnd() < 0.5 }));
 for (let y = 0; y < GH; y++) for (let x = 0; x < GW; x++) {
@@ -85,6 +86,7 @@ async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
   let srv = null;
+  await relayPortFree(RELAY);
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'stack-e2e', version: '1.0.0' });
   let browser = null;
@@ -135,9 +137,9 @@ const toastT = await page.evaluate(() => document.querySelector('#toast').textCo
     check('Stack opens the result as a new photo', !!cur, String(cur) + '  ' + (Date.now() - t0) + ' ms');
     check('and says what it did', /Stacked 5 photos: noise down/.test(toastT), toastT);
     out = await exported('median');
-    // the median stack is lined up on the sharpest frame, which may not be frame 1: compare where it is frame 1
-    if (cur === 'f1 (stack of 5)') { e = rms(out.px); check('median: closer to the truth than one frame', E1 / e > 1.5, (E1 / e).toFixed(2) + 'x'); check('median: no ghost', moverErr(out.px) < 8, moverErr(out.px).toFixed(2)); }
-    else check('median: the result has the frames\' size', out.w === W && out.h === H, cur);
+    // the median stack is lined up on the sharpest frame: with the seeded noise that is frame 1 (the scene's truth), so the comparison always runs
+    check('median: lined up on the sharpest frame, frame 1', cur === 'f1 (stack of 5)', cur);
+    e = rms(out.px); check('median: closer to the truth than one frame', E1 / e > 1.5, (E1 / e).toFixed(2) + 'x'); check('median: no ghost', moverErr(out.px) < 8, moverErr(out.px).toFixed(2));
     const kept = await page.evaluate(() => [...document.querySelectorAll('.ltile')].map(t => t.getAttribute('aria-label')).filter(n => /stack of 5/.test(n)).length);
     await page.evaluate(() => document.querySelector('#b-lib').click());
     const kept2 = await until(() => page.evaluate(() => [...document.querySelectorAll('.ltile')].map(t => t.getAttribute('aria-label')).filter(n => /stack of 5/.test(n)).length >= 2), 5000);
