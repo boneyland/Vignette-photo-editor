@@ -6,7 +6,7 @@ No way was found for one session's agent to reach another session's tab: session
 Hot spots (last 300 commits): AGENTS.md 27, agent/vignette-webmcp.js 12, render.yaml 5, serve.mjs 4, tests/relay-e2e.mjs 3, relay/server.mjs 2, tests/relay.mjs 2, relay/oauth.mjs 1.
 
 ## Fix plan
-Items 1-5 opened as PRs #16-#20 on 2026-12-16 (open, not merged). Each item is one branch and one pull request against main, reviewed and squash-merged by YH once CI
+Items 1-5 opened as PRs #16-#20 on 2026-12-16 (open, not merged). Each item is one branch and one pull request against main, reviewed and squash-merged by the maintainer once CI
 passes, in this order. Line numbers are at commit 3447ed9; if they have moved, find the code by the quoted evidence.
 Merging any of these deploys the hosted relay for every user (sessions drop; agents reconnect).
 

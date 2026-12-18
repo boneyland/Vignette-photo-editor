@@ -1,28 +1,28 @@
 ---
 name: verify-vignette
-description: Check that one change to the Vignette photo editor works before its pull request goes to YH for review - pick the tests that cover it, run them lightly (YH's machine through Remote Control, or the cloud clone), read the PR's CI, take before/after screenshots and report exactly what passed.
+description: Check that one change to the Vignette photo editor works before its pull request goes for review - pick the tests that cover it, run them lightly (the maintainer's machine through Remote Control, or the cloud clone), read the PR's CI, take before/after screenshots and report exactly what passed.
 argument-hint: "[branch | PR number]"
 ---
 
 # Verify a Vignette change
 
-Use this before asking YH to review a pull request, or telling YH that one is ready to merge. Give it a branch name or a PR number; with neither, it verifies the current branch. It checks **one change**: the files the branch touches and what depends on them. It is not an audit (that is `audit-vignette`, which sweeps the whole repo) and it is not the full suite unless the change needs it.
+Use this before asking for review of a pull request, or saying that one is ready to merge. Give it a branch name or a PR number; with neither, it verifies the current branch. It checks **one change**: the files the branch touches and what depends on them. It is not an audit (that is `audit-vignette`, which sweeps the whole repo) and it is not the full suite unless the change needs it.
 
 Verifying is read-only towards the code: it runs tests and takes screenshots. If a check fails, fix the code on the branch and verify again. Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, say so and ask.
 
 ## Where things run
 
-- **The repo is on GitHub** at `boneyland/vignette-photo-editor` (public), default branch `main`. Every change is a branch (`fix/<topic>`, `feat/<topic>`, `refactor/<topic>`, ...) pushed to GitHub with a pull request against `main`. YH reviews it and **squash-merges** it (the only merge method allowed; GitHub deletes the branch on merge). Never push to `main`, merge, approve or rebase someone else's branch yourself.
+- **The repo is on GitHub** at `boneyland/vignette-photo-editor` (public), default branch `main`. Every change is a branch (`fix/<topic>`, `feat/<topic>`, `refactor/<topic>`, ...) pushed to GitHub with a pull request against `main`. The maintainer (`boneyland`) reviews it and **squash-merges** it (the only merge method allowed; GitHub deletes the branch on merge). Never push to `main`, merge, approve or rebase someone else's branch yourself.
 - **CI** (`.github/workflows/test.yml`) runs on every PR: the node-only quick checks, then the browser suites in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1` (failures listed in `tests/software-gl-known-failures.txt` print as KNOWN FAIL). It skips changes that touch only `**.md` or `.claude/**`. CI is a second opinion, not a replacement for this skill: its GPU-less renders tolerate known image-quality failures that a real GPU must pass.
 - **Render** deploys `main` (the editor as a static site at `https://vignette-photo-editor.onrender.com`, the hosted relay at `https://vignette-relay.onrender.com`) and gives each PR a temporary preview of the static site, linked on the PR. Merging is a production deploy.
-- **On YH's machine** the repo is `/home/yh/projects/Vignette-photo-editor`. Each branch gets its own worktree at `.worktrees/<branch>` (excluded in `.git/info/exclude`); never edit, check out or pull in the main tree.
-- **Browser tests run on YH's machine through Remote Control.** If this session is already on YH's machine (a local or Remote Control session), run them directly. If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots). One Remote Control session at a time.
+- **On the maintainer's machine** the repo is `/home/yh/projects/Vignette-photo-editor`. Each branch gets its own worktree at `.worktrees/<branch>` (excluded in `.git/info/exclude`); never edit, check out or pull in the main tree.
+- **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly. If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots). One Remote Control session at a time.
 - **Node-only tests** (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
-- **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`). Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`. It has no GPU, so rendering, WebGL2 and Firefox results come from YH's machine (or CI, with its known failures); say which machine each result came from.
+- **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`). Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`. It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
 
-### Browsers on YH's machine
+### Browsers on the maintainer's machine
 
-Playwright's own browsers are **not installed** there; do not run `npm run browsers`. YH's home `CLAUDE.md` says to use the installed browsers, which every test and `shot.mjs` take through env vars:
+Playwright's own browsers are **not installed** there; do not run `npm run browsers`. The home `CLAUDE.md` on that machine says to use the installed browsers, which every test and `shot.mjs` take through env vars:
 
 ```
 export CHROME=/var/lib/flatpak/exports/bin/io.github.ungoogled_software.ungoogled_chromium
@@ -79,25 +79,25 @@ Notes:
 
 Every browser test takes `chromium` or `firefox` as an argument and runs both when given neither. Pass one browser each time. Run Chromium first; run the same tests in Firefox (`test:firefox` for the agent suite, `node tests/<file>.mjs firefox` for the others) only when Chromium passes and the change touches rendering or WebGL2, decoding, input events (keys, drag, wheel, drops), CSS or layout, or storage. Otherwise say "Chromium only". Headless Firefox needs a GPU for WebGL2; without one: `HEADED=1 xvfb-run -a node tests/<file>.mjs firefox`.
 
-The full `npm test` (agent suite in both browsers) is for changes to the agent bridge, `serve.mjs` or the render pipeline, or when YH asks.
+The full `npm test` (agent suite in both browsers) is for changes to the agent bridge, `serve.mjs` or the render pipeline, or when asked.
 
 ## 3. Run them lightly
 
-YH's machine is a working machine; keep the load small.
+The maintainer's machine is a working machine; keep the load small.
 
 - **One test process and one browser at a time.** Never run tests in parallel or in the background while another runs. Headless only (except the Firefox GPU case above).
-- **Ports clear of YH's editor:** YH may have the editor on 8080 and the relay on 9333. Run every browser test with `PORT=8180 RELAY_PORT=9433` (and `CHROME`, `FIREFOX` as above).
+- **Ports clear of the maintainer's editor:** The maintainer may have the editor on 8080 and the relay on 9333. Run every browser test with `PORT=8180 RELAY_PORT=9433` (and `CHROME`, `FIREFOX` as above).
 - **Check memory first:** `free -m`; if less than 2 GB is available, wait, and say so.
 - **Lower priority and a time limit:** `nice -n 10 timeout 900 npm run <script>` (or `nice -n 10 timeout 900 node tests/<file>.mjs chromium`). Record how long each run took.
 - **Clean up:** each test starts and stops its own `serve.mjs` and relay. After a run, check none is left: `pgrep -af "serve.mjs --port 818|webmcp-local-relay --port 9433|ungoogled_chromium|firefox-devedition"`. Stop only those you started, by PID.
-- Keep extra test photos at 12 MP or smaller. Do not copy YH's `photos/` into a test.
+- Keep extra test photos at 12 MP or smaller. Do not copy the maintainer's `photos/` into a test.
 - A failed run is re-run once, alone, to tell flaky from broken. Report both results.
 
 ## 4. Look at it: serve and screenshot
 
 For a visible change, show it, do not just describe it. Tests pass on things they check; a screenshot catches what they do not.
 
-**Before/after** (`origin/main` against the branch, same browser, viewport, photo and state). Compare with `origin/main`, not YH's local `main`, which may be behind; keep a detached worktree of it, refreshed each time:
+**Before/after** (`origin/main` against the branch, same browser, viewport, photo and state). Compare with `origin/main`, not the local `main`, which may be behind; keep a detached worktree of it, refreshed each time:
 
 ```
 cd /home/yh/projects/Vignette-photo-editor
@@ -117,7 +117,7 @@ Run it with `CHROME` set and the sandbox off, as above. It serves both checkouts
 
 Read the numbers before the picture: an unrelated change should give 0% on `--target view`; a pixel change should be where the change says. Then look at `compare.png` yourself before describing it.
 
-`exports/` is git-ignored, so `exports/verify/<branch>/` keeps screenshots out of both trees. From a cloud session, fetch them with the device file tools and attach them to the reply; delete that folder once YH has merged. Do not commit screenshots to the branch; if one helps the review, describe it in the PR and attach it in the reply.
+`exports/` is git-ignored, so `exports/verify/<branch>/` keeps screenshots out of both trees. From a cloud session, fetch them with the device file tools and attach them to the reply; delete that folder once it has merged. Do not commit screenshots to the branch; if one helps the review, describe it in the PR and attach it in the reply.
 
 **Serving by hand** (for an interaction no script covers): from the worktree, `node serve.mjs --port 8181 --photos ./samples --exports /tmp/vignette-verify-exports` (photos is read-only, exports never overwrites; agent tools only switch on from localhost). Stop it when done.
 
@@ -129,11 +129,11 @@ CI runs the suites in both browsers on every push to the PR. Once your own runs 
 gh api repos/boneyland/vignette-photo-editor/commits/<sha>/check-runs --jq '.check_runs[] | "\(.name): \(.status) \(.conclusion)"'
 ```
 
-Wait for it to finish (a PR event or a later check, not a sleep loop). For a failed job, read its log (the job's `details_url`) and say whether the failure is the change's, a line that belongs in `tests/software-gl-known-failures.txt` because it fails only without a GPU and passes on YH's machine (say so, with your passing run, and let YH decide), or also red on `main`. Never add a known-failure line for a new failure to get green. A change CI skips (`**.md`, `.claude/**`) has no run: say so.
+Wait for it to finish (a PR event or a later check, not a sleep loop). For a failed job, read its log (the job's `details_url`) and say whether the failure is the change's, a line that belongs in `tests/software-gl-known-failures.txt` because it fails only without a GPU and passes on the maintainer's machine (say so, with your passing run, and let the maintainer decide), or also red on `main`. Never add a known-failure line for a new failure to get green. A change CI skips (`**.md`, `.claude/**`) has no run: say so.
 
 ## 6. Report faithfully
 
-Report to YH in this shape, in British English, without em dashes:
+Report in this shape, in British English, without em dashes:
 
 ```
 Verified <branch> (PR #<n>) at <short sha>, the PR's head (<n> commits on origin/main <main sha>).
@@ -143,13 +143,13 @@ Screenshots: compare.png (view, beach.jpg, Chromium): 0.000% pixels differ outsi
 CI: quick passed; browser (chromium) passed; browser (firefox) failed 1: "<check name>" (known GPU-less failure / the change's / also red on main).
 Render preview: <URL>, looked at / not needed.
 Not covered: <what no test or screenshot checked>.
-Ready for review: yes / no, because <reason>.   PR: https://github.com/boneyland/vignette-photo-editor/pull/<n> (YH squash-merges)
+Ready for review: yes / no, because <reason>.   PR: https://github.com/boneyland/vignette-photo-editor/pull/<n> (the maintainer squash-merges)
 ```
 
 - Quote the `N/M passed` line each runner prints and every `FAIL` line in full. Never write "all tests pass" after running a subset; name the subset.
 - Say which browsers, and if Firefox ran headed under xvfb.
 - Say what was not checked and why. A test that did not run because of a timeout, a busy port or low memory is "not run", not "passed".
 - Show the screenshots you describe. If a picture and a number disagree, say so.
-- Say which machine each run came from (YH's, the cloud clone, CI).
+- Say which machine each run came from (the maintainer's, the cloud clone, CI).
 - If the verified commit is not the PR's head, or a push lands after you verified, the result is stale: say so.
-- Hand-over: the PR link, branch name and worktree path. Never merge it yourself. After YH squash-merges, GitHub deletes the remote branch; the local one needs `git branch -D <branch>` (a squash merge is not an ancestor, so `-d` refuses), after `git worktree remove .worktrees/<branch>`, only when YH asks.
+- Hand-over: the PR link, branch name and worktree path. Never merge it yourself. After it is squash-merged, GitHub deletes the remote branch; the local one needs `git branch -D <branch>` (a squash merge is not an ancestor, so `-d` refuses), after `git worktree remove .worktrees/<branch>`, only when asked.

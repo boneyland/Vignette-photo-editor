@@ -12,7 +12,7 @@
 //     [--zoom 1|2] [--photo samples/beach.jpg] [--tabs 40] [--port 8180] [--only view,library]
 //     [--state "<name>=<js run in the page, may await>"] ...   (adds states; repeat the flag)
 //   CHROME=/path or FIREFOX=/path use an installed browser, as in the tests; HEADED=1 shows it.
-//   Default states: view, library, info, palette, keys. Port <port> is used (default 8180, clear of YH's editor on 8080).
+//   Default states: view, library, info, palette, keys. Port <port> is used (default 8180, clear of the maintainer's editor on 8080).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';

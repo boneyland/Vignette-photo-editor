@@ -8,7 +8,7 @@
 //     [--browser chromium|firefox] [--size 1400x900] [--photo samples/beach.jpg] [--target view|page|<css selector>]
 //     [--eval "<js run in the page before the shot, may await>"] [--port 8180]
 //   CHROME=/path or FIREFOX=/path use an installed browser, as in the tests; HEADED=1 shows it.
-//   Ports <port> and <port>+1 are used (default 8180, 8181), clear of the editor YH may have open on 8080.
+//   Ports <port> and <port>+1 are used (default 8180, 8181), clear of the editor the maintainer may have open on 8080.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
