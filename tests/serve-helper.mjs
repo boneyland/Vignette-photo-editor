@@ -32,6 +32,14 @@ const portFree = port => new Promise(resolve => {
   s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
 });
 
+// A suite starts its own webmcp-local-relay. When the port is taken (a developer's own relay, which AGENTS.md has them run on 9333),
+// the new relay joins that one instead of failing, and the suite drives the tools of whatever tab that relay serves.
+// It waits up to 5 s first, since the relay of the previous browser's run may still be closing.
+export async function relayPortFree(port) {
+  for (let t = Date.now(); Date.now() - t < 5000; await new Promise(r => setTimeout(r, 250))) if (await portFree(port)) return;
+  throw new Error(`relay port ${port} is already in use: probably your own relay, and the suite would drive that one's tabs instead. Stop it, or run with RELAY_PORT=<free port>.`);
+}
+
 export async function startServer({ port, photos, exports, args = [] }) {
   if (!await portFree(port)) throw new Error(`port ${port} is already in use: something else is serving there, and the suite would test that instead. Stop it, or run with PORT=<free port>.`);
   const child = spawn('node', [SERVE, '--port', String(port), '--photos', photos, '--exports', exports, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });

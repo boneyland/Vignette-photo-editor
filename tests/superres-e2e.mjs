@@ -4,7 +4,7 @@
 // export is closer to the scene than one shot enlarged, with no ghost; and that the Library's Stack dialog offers 2×
 // and makes it.
 // usage: node tests/superres-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { startServer, tmpDir } from './serve-helper.mjs';
+import { relayPortFree, startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -91,6 +91,7 @@ async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
   let srv = null;
+  await relayPortFree(RELAY);
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'superres-e2e', version: '1.0.0' });
   let browser = null;

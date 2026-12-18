@@ -2,7 +2,7 @@
 // and changes them (update_layer); the exports are checked for placement, colour, blend modes and opacity, text is checked
 // to be drawn sharp, and the Layers panel, undo and a reload are checked to carry the layers like any other edit.
 // usage: node tests/vector-layers-e2e.mjs [chromium|firefox]   (PORT=… RELAY_PORT=… pick other ports; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
-import { startServer, tmpDir } from './serve-helper.mjs';
+import { relayPortFree, startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -59,6 +59,7 @@ async function run(name) {
   current = name;
   const EXPORTS = TMP + '/exports-' + name; fs.mkdirSync(EXPORTS);
   let srv = null;
+  await relayPortFree(RELAY);
   const transport = new StdioClientTransport({ command: APP + '/node_modules/.bin/webmcp-local-relay', args: ['--port', String(RELAY), '--widget-origin', `${ORIGIN},http://127.0.0.1:${PORT}`], stderr: 'pipe' });
   const client = new Client({ name: 'vector-layers-e2e', version: '1.0.0' });
   let browser = null;
