@@ -5,6 +5,9 @@
   "scripts": {
     "start": "node serve.mjs",
     "lint": "eslint .",
+    "lint:md": "node tests/markdown.mjs",
+    "test:markdown": "node tests/markdown-cases.mjs",
+    "check:staged": "node tests/pre-commit.mjs",
     "relay": "webmcp-local-relay --widget-origin http://localhost:8080,http://127.0.0.1:8080",
     "browsers": "playwright install chromium firefox",
     "test": "node tests/agent-e2e.mjs",
@@ -32,7 +35,8 @@
     "test:relay-e2e": "node tests/relay-e2e.mjs",
     "test:render-build": "node tests/render-build.mjs",
     "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
-    "relay:hosted": "node relay/server.mjs"
+    "relay:hosted": "node relay/server.mjs",
+    "prepare": "node .githooks/install.mjs"
   },
   "devDependencies": {
     "@mcp-b/webmcp-local-relay": "7.0.0",

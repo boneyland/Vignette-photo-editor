@@ -1,0 +1,5 @@
+#!/bin/sh
+# Quick checks on the staged files before each commit: tests/pre-commit.mjs says which.
+# Installed by `npm install` (.githooks/install.mjs sets core.hooksPath). Skip once with `git commit --no-verify`.
+command -v node >/dev/null 2>&1 || { echo "pre-commit: node not found, checks skipped" >&2; exit 0; }
+exec node "$(git rev-parse --show-toplevel)/tests/pre-commit.mjs"

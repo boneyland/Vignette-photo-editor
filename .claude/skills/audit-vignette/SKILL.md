@@ -148,6 +148,7 @@ These two areas look at the running editor, not at a file list, so they skip the
 5. **ui.** Look at the scan's screenshots yourself (and, for one panel or dialog, take a closer one with `verify-vignette`'s `shot.mjs --target <selector>`), screen by screen, through the questions under the `ui` area. Keep it to what a person sees and could change; a subjective point is low unless it stops a task.
 
 Severity for these areas, in place of the general one:
+
 - **high**: a keyboard or screen-reader user cannot do a core task (open a photo, adjust it, undo, export) or cannot leave a dialog; focus is lost with no way back; body text under 3:1. For `ui`: a person is likely to lose work or cannot find a core control.
 - **medium**: a whole kind of control is unnamed, below contrast or out of reach by keyboard (all icon buttons, all sliders, a whole panel); a dialog with no focus trap or no focus return; reflow broken at 200%. For `ui`: an inconsistency or hierarchy problem across a whole screen.
 - **low**: single elements, criteria from WCAG 2.2 only (target size, focus not obscured), polish.
