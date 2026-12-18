@@ -23,7 +23,7 @@ const fail = msg => failures.push(msg);
 const staged = git('diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z').toString().split('\0').filter(Boolean);
 const added = new Set(git('diff', '--cached', '--name-only', '--diff-filter=AR', '-z').toString().split('\0').filter(Boolean));
 const changed = git('diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);   // deletions included
-const MAX_TEXT = 2 << 20;   // text checks skip bigger files (vendored WASM and photos)
+const MAX_FILE = 10 << 20;   // bigger files are refused, so the text checks below see every other one
 const size = f => Number(git('cat-file', '-s', ':' + f).toString().trim());
 const blob = f => git('show', ':' + f);
 
@@ -34,12 +34,12 @@ for (const f of added) {
   if (SECRET.test(f)) fail(`${f}: looks like a secret (an env file or a private key); unstage it with \`git reset -- ${f}\``);
   if (HOME_DOTFILES.test(f)) fail(`${f}: shell or editor config that belongs in a home folder, not this repo; unstage it with \`git reset -- ${f}\``);
 }
-for (const f of staged) { const n = size(f); if (n > 10 << 20) fail(`${f}: ${(n / 1048576).toFixed(1)} MB; files over 10 MB do not belong in the repo`); }
+for (const f of staged) { const n = size(f); if (n > MAX_FILE) fail(`${f}: ${(n / 1048576).toFixed(1)} MB; files over 10 MB do not belong in the repo`); }
 
 // ---- text: conflict markers, JSON ----
-const texts = new Map();   // file -> staged text, for files small enough and not binary
+const texts = new Map();   // file -> staged text, for files that are not binary (no NUL byte) and not refused for size
 for (const f of staged) {
-  if (size(f) > MAX_TEXT) continue;
+  if (size(f) > MAX_FILE) continue;
   const b = blob(f);
   if (b.includes(0)) continue;
   texts.set(f, b.toString('utf8'));
