@@ -8,10 +8,11 @@ import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
 import { crc32 } from './zip.js';
+import { APP_NAME, APP_SLUG } from '../core/constants.js';
+import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
+import { libOriginal } from './folders.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by vignette.js, which sits above this module: bindExport() is called once those are declared
-let APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal;
-export function bindExport(o) { ({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal } = o); }
 
 export const canvasBlob = (cv, type, q) => new Promise(res => cv.toBlob(res, type, q));
 export function rawOf(p) { const r = newP(); r.geo = JSON.parse(JSON.stringify(p.geo)); r.spots = JSON.parse(JSON.stringify(p.spots || [])); return r; }
@@ -183,7 +184,7 @@ export function exportOutDims(img, p, o) {
   if (o.target === 'post') return [1080, 1350]; if (o.target === 'story') return [1080, 1920];
   const [w, h] = exportDims(img, p, o); if (o.layout === 'pair') return [w * 2 + Math.max(2, Math.round(w * 0.012)), h];
   if (o.frame === false || o.layout === 'split') return [w, h];
-  const L = frameLayout(w, h, p.frame); return L ? [Math.round(L.W), Math.round(L.H)] : [w, h];
+  const L = hooks.frameLayout(w, h, p.frame); return L ? [Math.round(L.W), Math.round(L.H)] : [w, h];
 }
 export async function encodeTo(cv, fmt, q, maxBytes) {
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
@@ -213,9 +214,9 @@ export async function renderExport(o) {
   let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080, H = o.target === 'post' ? 1350 : 1920;
-    if (state.P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, state.P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await composeFrame(cv, Object.assign({}, state.P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
-    else { if (o.frame !== false && (state.P.frame.date || state.P.text.length)) cv = await composeFrame(cv, state.P, img); cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null)); }
-  } else if (o.frame !== false && !pair) cv = await composeFrame(cv, state.P, img);
+    if (state.P.frame.style !== 'none' && o.frame !== false) { const F = Object.assign({}, state.P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' }); cv = await hooks.composeFrame(cv, Object.assign({}, state.P, { frame: F }), img); cv = coverInto(cv, W, H, null); }
+    else { if (o.frame !== false && (state.P.frame.date || state.P.text.length)) cv = await hooks.composeFrame(cv, state.P, img); cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null)); }
+  } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, state.P, img);
   if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
   else if (o.mark === true) cornerMark(cv.getContext('2d'), cv.width, cv.height);
   let fmt = o.fmt || 'jpg', blob = await encodeTo(cv, fmt, o.q, o.maxBytes);

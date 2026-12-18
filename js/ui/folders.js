@@ -12,10 +12,8 @@ import { LV, syncLibButton, renderLibrary, libVisible } from './library.js';
 import { renderStrip } from './panels.js';
 import { appEl } from '../app/render.js';
 import { CMD_EXTRA } from './palette.js';
+import { toast } from './toast.js';
 
-// handed over from vignette.js (4.13 turns these into imports or hooks)
-let toast;
-export function bindFolderSide(o) { ({ toast } = o); }
 export function sidecarDialog(root) {
   if (root.sidecars) { root.sidecars = false; saveRoot(root); syncFolders(); toast('Sidecar files off. Files already written stay in the folder.'); return; }
   const b = el('div'); b.append(el('p', null, APP_NAME + ' can write a small text file next to each photo you edit in ' + root.name + ', named like photo.jpg' + SIDE_EXT + ', holding the recipe, the stars and the flag.'),

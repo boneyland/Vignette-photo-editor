@@ -16,7 +16,7 @@ remote MCP client (Claude web/desktop/mobile, Claude Code) ── HTTPS /mcp (OA
 
 Details for every file and module: [docs/architecture.md](docs/architecture.md).
 
-- `index.html`, `css/vignette.css`, `js/main.js` (entry module) and the editor's modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (`js/wiring.js` hands them the names they cannot import; the single `js/vignette.js` was split up in `docs/es-modules-migration.md`). The editing tools, shared by the in-app Claude panel and agents, are in `makeTools()` in `js/ui/tools.js`.
+- `index.html`, `css/vignette.css`, `js/main.js` (entry module) and the editor's modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (`js/core/hooks.js` holds the names they cannot import, filled once by `js/wiring.js`; the single `js/vignette.js` was split up in `docs/es-modules-migration.md`). The editing tools, shared by the in-app Claude panel and agents, are in `makeTools()` in `js/ui/tools.js`.
 - `agent/vignette-webmcp.js` registers those tools (and the file tools) over WebMCP.
 - `serve.mjs` local server (`--help` for flags); `relay/` the hosted relay and its OAuth server; `render.yaml` the Render Blueprint.
 - `js/layers.js`, `js/stack.js`, `js/superres.js`, `js/formats.js` (and their workers) image layers, stacking, super-resolution, TIFF/HEIF decoding: modules with few imports.

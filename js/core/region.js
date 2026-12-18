@@ -1,10 +1,8 @@
 // Edge-aware region growing: geodesic distance in OKLab from seed points, guided-filter edges (moved from vignette.js, step 4.9).
 import { clamp } from './util.js';
 import { finishMask, keepLargest, oklab, toLin } from './model.js';
+import { hooks } from './hooks.js';
 
-// sourcePixels reads the photo through the GPU or a 2D canvas, so it stays with the app and is handed over (4.13 turns it into a hook)
-let sourcePixels;
-export function bindRegion(o) { ({ sourcePixels } = o); }
 
 export function geodesic(cost, w, h, seeds, block) {
   // Dijkstra with an indexed binary heap (decrease-key), so the heap never holds more than one entry per pixel
@@ -25,7 +23,7 @@ export function geodesic(cost, w, h, seeds, block) {
 }
 // fg / bg: [[u,v]] source uv; boxes: [[u0,v0,u1,v1]] source uv. Returns {q (soft 0..1 grid), Df, w, h, cover}
 export function growRegion(img, fg, bg, boxes) {
-  const { px, w, h } = sourcePixels(img, 420), n = w * h;
+  const { px, w, h } = hooks.sourcePixels(img, 420), n = w * h;
   const L = new Float32Array(n), A = new Float32Array(n), B = new Float32Array(n), Y = new Float32Array(n);
   for (let i = 0; i < n; i++) { const r = toLin(px[i * 4] / 255), g = toLin(px[i * 4 + 1] / 255), b = toLin(px[i * 4 + 2] / 255), o = oklab(r, g, b); L[i] = o[0]; A[i] = o[1] * 1.6; B[i] = o[2] * 1.6; Y[i] = px[i * 4 + 1] / 255; }
   // a local edge strength per pixel: big colour steps are expensive to cross

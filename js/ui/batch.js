@@ -11,10 +11,10 @@ import { renderExport } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK, CMD_EXTRA } from './palette.js';
+import { curP } from '../app/photos.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindBatch(): they live in vignette.js
-let LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary, libVisible;
-export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary, libVisible } = o); }
 
 // ---- conversational batch editing in the library -------------------------------------------------------------------
 // "warm up everything from the beach by a touch", "make the indoor ones match the third", "export the 4-star ones at
@@ -24,14 +24,14 @@ export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warm
 const BATCH_MAX = 40, BATCH_OPS = ['adjust', 'set', 'look', 'match', 'auto', 'rate', 'flag', 'album', 'export'];
 const BATCH_KEYS = ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade', 'temp', 'tint', 'vibrance', 'saturation', 'texture', 'clarity', 'dehaze', 'vignette', 'grain', 'lookAmt', 'lookMood', 'sharpen', 'nr'];
 export const LIBU = [];   // the library's own undo: one entry per applied batch
-export function batchScope() { const a = LV.selecting && LV.sel.size ? libFiltered().filter(i => LV.sel.has(i)) : libFiltered(); return a.slice(0, BATCH_MAX); }
+export function batchScope() { const a = hooks.LV.selecting && hooks.LV.sel.size ? hooks.libFiltered().filter(i => hooks.LV.sel.has(i)) : hooks.libFiltered(); return a.slice(0, BATCH_MAX); }
 async function batchMeta(list) {
   const out = [];
   for (let i = 0; i < list.length; i++) {
-    const img = list[i], m = img.lib, st = await libStats(img), x = img.exif || {};
+    const img = list[i], m = img.lib, st = await hooks.libStats(img), x = img.exif || {};
     out.push({ n: i + 1, name: img.name, rating: m.rating, flag: m.flag === 1 ? 'pick' : m.flag === -1 ? 'reject' : '', label: m.label || '', albums: m.albums, taken: x.taken || '', camera: [x.make, x.model].filter(Boolean).join(' '),
       size: [img.origW || img.w, img.origH || img.h], look: curP(img).look === 'none' ? '' : lookById(curP(img).look).name, edited: Object.keys(recipeDiff(curP(img))).length > 0,
-      brightness: st ? +st.p50.toFixed(2) : null, warmth: st ? +(-warmOf(st)).toFixed(2) : null });
+      brightness: st ? +st.p50.toFixed(2) : null, warmth: st ? +(-hooks.warmOf(st)).toFixed(2) : null });
   }
   return out;
 }
@@ -93,7 +93,7 @@ export function batchRules(text, list) {
 }
 async function batchPlanClaude(text, list) {
   const meta = await batchMeta(list), sheet = await batchSheet(list), looks = LOOKS.filter(l => l.id !== 'none' && !l.legacy).map(l => l.id + ' (' + l.name + ', ' + l.fam + ')').join('; ');
-  const r = await claudeJSON('You are editing a photo library. The contact sheet shows ' + list.length + ' photos numbered 1 to ' + list.length + '. Their metadata: ' + JSON.stringify(meta) + '\n'
+  const r = await hooks.claudeJSON('You are editing a photo library. The contact sheet shows ' + list.length + ' photos numbered 1 to ' + list.length + '. Their metadata: ' + JSON.stringify(meta) + '\n'
     + 'The request: "' + String(text).slice(0, 400) + '"\n'
     + 'Answer with a plan of operations over the photo numbers. Judge content (indoor, beach, people, night...) from the contact sheet. Operations:\n'
     + '{"op":"adjust","photos":[n],"values":{"temp":6}} relative changes (exposure in stops; others in slider units, a touch is about 5);\n'
@@ -111,11 +111,11 @@ export async function batchPreview(plan, list) {
     const imgs = o.photos.map(k => list[k - 1]);
     if (o.op === 'adjust' || o.op === 'set') for (const img of imgs) { const e = get(img); for (const k in o.values) { const rg = rangeOf(k); e.p[k] = clamp(Math.round(((o.op === 'adjust' ? e.p[k] : 0) + o.values[k]) * 100) / 100, rg[0], rg[1]); } e.dev = true; e.notes.push(Object.keys(o.values).map(k => NAMES[k] + ' ' + ((f => o.op === 'adjust' && o.values[k] > 0 && f[0] !== '+' ? '+' + f : f)(fmtVal(k, o.values[k])))).join(', ')); }
     else if (o.op === 'look') for (const img of imgs) { const e = get(img); e.p.look = o.look; e.p.lookAmt = o.amount; e.p.lookMood = 0; e.dev = true; e.notes.push('Look ' + lookById(o.look).name + ' ' + o.amount + '%'); }
-    else if (o.op === 'auto') for (const img of imgs) { const st = await libStats(img); if (!st) continue; const e = get(img); Object.assign(e.p, autoParams(st)); e.dev = true; e.notes.push('Auto tone'); }
+    else if (o.op === 'auto') for (const img of imgs) { const st = await hooks.libStats(img); if (!st) continue; const e = get(img); Object.assign(e.p, autoParams(st)); e.dev = true; e.notes.push('Auto tone'); }
     else if (o.op === 'match') {
-      const src = list[o.to - 1], ss = await libStats(src); if (!ss) continue; const a0 = autoParams(ss), sp = per.has(src) ? per.get(src).p : curP(src);
-      for (const img of imgs) { const st = await libStats(img); if (!st) continue; const a1 = autoParams(st), e = get(img);
-        for (const k of DEVELOP_KEYS) e.p[k] = cloneV(sp[k]);
+      const src = list[o.to - 1], ss = await hooks.libStats(src); if (!ss) continue; const a0 = autoParams(ss), sp = per.has(src) ? per.get(src).p : curP(src);
+      for (const img of imgs) { const st = await hooks.libStats(img); if (!st) continue; const a1 = autoParams(st), e = get(img);
+        for (const k of DEVELOP_KEYS) e.p[k] = hooks.cloneV(sp[k]);
         for (const k of ['exposure', 'temp', 'tint']) e.p[k] = clamp(Math.round((a1[k] + (sp[k] - a0[k])) * 100) / 100, rangeOf(k)[0], rangeOf(k)[1]);
         for (const k of ['whites', 'blacks', 'shadows', 'highlights']) e.p[k] = clamp(Math.round(a1[k] + (sp[k] - a0[k])), rangeOf(k)[0], rangeOf(k)[1]);
         e.dev = true; e.notes.push('Match ' + src.name); }
@@ -131,28 +131,28 @@ export async function batchApply(rows, label) {
   const undo = { label, items: [] };
   for (const e of rows) {
     const img = e.img, t = curP(img); undo.items.push({ img, P: cloneP(t), meta: { rating: img.lib.rating, flag: img.lib.flag, albums: img.lib.albums.slice() }, hl: img.hist.length, hi: img.hi, dev: e.dev });
-    if (e.dev) { for (const k of DEVELOP_KEYS) t[k] = cloneV(e.p[k]); if (img === S.cur) { syncAll(); invalidate(0); commit(label); } else { img.hist.push({ label, P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libDirty(img); }
-    img.lib.rating = e.meta.rating; img.lib.flag = e.meta.flag; img.lib.albums = e.meta.albums.slice(); libSave(img); libTile(img);
+    if (e.dev) { for (const k of DEVELOP_KEYS) t[k] = hooks.cloneV(e.p[k]); if (img === S.cur) { syncAll(); invalidate(0); commit(label); } else { img.hist.push({ label, P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libDirty(img); }
+    img.lib.rating = e.meta.rating; img.lib.flag = e.meta.flag; img.lib.albums = e.meta.albums.slice(); libSave(img); hooks.libTile(img);
   }
   LIBU.push(undo); syncLibUndo();
   const ex = rows.filter(e => e.exp); let msg = '';
   if (ex.length) {
     const files = [], names = new Set();
-    for (const e of ex) { const r = await withPhoto(e.img, () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' })); if (!r) continue;
+    for (const e of ex) { const r = await hooks.withPhoto(e.img, () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' })); if (!r) continue;
       let base = e.img.name.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'photo', nm = base, k = 2; while (names.has(nm)) nm = base + '-' + k++; names.add(nm); files.push({ name: nm + '.' + r.fmt, data: new Uint8Array(await r.blob.arrayBuffer()), w: r.w, h: r.h }); }
     const zip = makeZip(files); __last.batchZip = { name: APP_SLUG + '-' + files.length + '-photos.zip', files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h) };
-    msg = await deliver(zip, __last.batchZip.name, null);
+    msg = await hooks.deliver(zip, __last.batchZip.name, null);
   }
-  renderLibrary(); return msg;
+  hooks.renderLibrary(); return msg;
 }
 export function batchUndo() {
   const u = LIBU.pop(); if (!u) return false;
   for (const it of u.items) {
     const img = it.img; img.lib.rating = it.meta.rating; img.lib.flag = it.meta.flag; img.lib.albums = it.meta.albums;
     if (it.dev) { img.hist.length = Math.min(img.hist.length, it.hl); img.hi = Math.min(it.hi, img.hist.length - 1); if (img === S.cur) { setP(cloneP(it.P)); afterChange && afterChange(); } else img.P = cloneP(it.P); libDirty(img); }
-    libSave(img); libTile(img);
+    libSave(img); hooks.libTile(img);
   }
-  syncLibUndo(); renderLibrary(); toast('Undone: ' + u.label, 2400); return true;
+  syncLibUndo(); hooks.renderLibrary(); toast('Undone: ' + u.label, 2400); return true;
 }
 function syncLibUndo() { const b = $('#lib-undo'); if (!b) return; b.hidden = !LIBU.length; if (LIBU.length) b.title = 'Undo: ' + LIBU[LIBU.length - 1].label + '  ' + MODK + ' Z'; }
 // the ask box in the library, and the review
@@ -173,7 +173,7 @@ export async function openBatch(text) {
   openDialog('“' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   say.textContent = S.sample ? 'Sending one contact sheet of ' + list.length + ' small thumbnails and their details to Claude. The originals stay on this device…' : 'Reading the request…';
   let plan = null, by = 'page';
-  if (S.sample) { try { plan = await batchPlanClaude(text, list); by = 'claude'; } catch (e) { say.textContent = clMsg(e) + ' Trying the simple phrase reader instead.'; } }
+  if (S.sample) { try { plan = await batchPlanClaude(text, list); by = 'claude'; } catch (e) { say.textContent = hooks.clMsg(e) + ' Trying the simple phrase reader instead.'; } }
   if (!plan || !plan.ops.length) { const r = batchRules(text, list); if (r.ops.length) { plan = r; by = 'page'; } }
   if (!state.dlgEl) return;
   if (!plan || !plan.ops.length) { say.textContent = (by === 'claude' ? 'Claude did not find anything to change for that.' : 'Without Claude only simple requests work: warmer or cooler, brighter or darker, more or less contrast or colour, a look name, auto, match the third one, rate them 4 stars, export at 2048.') + ' Nothing was changed.'; __last.batch = { by, ops: [] }; return; }
@@ -193,4 +193,4 @@ export async function openBatch(text) {
   for (const e of rows) { if (!state.dlgEl) return; const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null; const src = cv || (await createImageBitmap(e.img.lib.thumb || e.img.lib.thumb0)); e.cv.width = src.width; e.cv.height = src.height; e.cv.getContext('2d').drawImage(src, 0, 0); if (!cv && src.close) src.close(); }
 }
 
-CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);
+CMD_EXTRA.push(() => hooks.libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);

@@ -9,10 +9,10 @@ import { canvasBlob, fileBase } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { seg, ibtn } from './components.js';
 import { rrect, loadFonts } from './frames.js';
+import { APP_SLUG } from '../core/constants.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindTemplates(): they live in vignette.js (the dialog, delivery, the zip writer, single-photo rendering)
-let APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas;
-export function bindTemplates(o) { ({ APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas } = o); }
 
 const STORY = { W: 1080, H: 1920 };
 const STORY_PAPERS = [['#f4f1ea', 'Paper'], ['#0d0d0d', 'Black'], ['#ffffff', 'White'], ['#d9cfc0', 'Sand']];
@@ -29,7 +29,7 @@ function drawCover(x, img, cx, cy, cw, ch, r) {
   x.save(); x.beginPath(); rrect(x, cx, cy, cw, ch, r || 0); x.clip(); x.drawImage(img, cx + (cw - w) / 2, cy + (ch - h) / 2, w, h); x.restore();
 }
 async function renderPhotoCanvas(img, long) {
-  return withPhoto(img, async () => { const [ow, oh] = outSize(img, state.P.geo), full = Math.max(ow, oh), l = Math.min(long, full), s = l / full; return renderCanvas(state.P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1); });
+  return hooks.withPhoto(img, async () => { const [ow, oh] = outSize(img, state.P.geo), full = Math.max(ow, oh), l = Math.min(long, full), s = l / full; return hooks.renderCanvas(state.P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1); });
 }
 async function composeStory(canvases, o) {
   const cv = document.createElement('canvas'); cv.width = STORY.W; cv.height = STORY.H; const x = cv.getContext('2d');
@@ -60,7 +60,7 @@ export async function openStory(preset) {
   const cap = el('input', 'tin'); cap.placeholder = 'A line under the photos (optional)'; cap.maxLength = 60; cap.oninput = () => { o.caption = cap.value; redraw(); }; cap.onkeydown = e => e.stopPropagation(); row('Caption', cap);
   b.append(prev, side);
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Export story'); go.type = 'button'; go.id = 'story-go'; ft.append(msg, go);
-  openDialog('Story', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
+  hooks.openDialog('Story', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   const cache = new Map(); let seq = 0;
   async function canvasesFor(long) { const out = []; for (const img of chosen) { const k = img.id + ':' + long; if (!cache.has(k)) cache.set(k, await renderPhotoCanvas(img, long)); out.push(cache.get(k)); } return out; }
   async function redraw() {
@@ -72,7 +72,7 @@ export async function openStory(preset) {
     go.disabled = true; msg.textContent = 'Rendering at full quality…'; await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
     const cs = await canvasesFor(1920); const cv = await composeStory(cs, o); const blob = await canvasBlob(cv, 'image/jpeg', 0.92);
     __last.story = { w: cv.width, h: cv.height, n: chosen.length, size: blob.size };
-    msg.textContent = await deliver(blob, APP_SLUG + '-story.jpg', b); go.disabled = false;
+    msg.textContent = await hooks.deliver(blob, APP_SLUG + '-story.jpg', b); go.disabled = false;
   };
   redraw();
 }
@@ -93,7 +93,7 @@ export async function openCarousel() {
   side.appendChild(el('p', 'note', 'Swiping through the slides pans across the whole picture. Exported as a zip of numbered 1080 px JPEGs.'));
   b.append(strip, side);
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Export slides'); go.type = 'button'; go.id = 'car-go'; ft.append(msg, go);
-  openDialog('Panorama carousel', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
+  hooks.openDialog('Panorama carousel', b, ft); state.dlgEl.querySelector('.box').classList.add('wide2');
   let src = null;
   async function redraw() {
     nv.textContent = String(o.n); if (!src) { msg.textContent = 'Rendering…'; src = await renderPhotoCanvas(S.cur, 2400); }
@@ -106,7 +106,7 @@ export async function openCarousel() {
     const sl = carouselSlices(big, o.n, o.aspect), files = [];
     for (let i = 0; i < sl.length; i++) { const bl = await canvasBlob(sl[i], 'image/jpeg', 0.92); files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: new Uint8Array(await bl.arrayBuffer()) }); }
     const zip = makeZip(files); __last.carousel = { n: files.length, w: sl[0].width, h: sl[0].height, size: zip.size, names: files.map(f => f.name) };
-    msg.textContent = await deliver(zip, fileBase() + '-carousel.zip', b); go.disabled = false;
+    msg.textContent = await hooks.deliver(zip, fileBase() + '-carousel.zip', b); go.disabled = false;
   };
   redraw();
 }

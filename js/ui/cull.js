@@ -11,12 +11,15 @@ import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
 import { setTool, zoomFit } from './masks.js';
 import { hideInvite } from './simple.js';
-import { LV } from './library.js';
+import { LV, libTile, libVisible, renderLibrary } from './library.js';
 import { CMD_EXTRA } from './palette.js';
+import { toast } from './toast.js';
+import { libOriginal } from '../app/folders.js';
+import { curP } from '../app/photos.js';
+import { claudeJSON, clMsg } from './assist.js';
+import { stripList } from './panels.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindCull(): they live in vignette.js (libTile, libVisible and renderLibrary now in library.js, withPhoto in library-bar.js)
-let toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur;
-export function bindCull(o) { ({ toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur } = o); }
 
 // ---- compare and survey, for culling ----------------------------------------------------------------------------
 // Compare: the select on the left, a candidate on the right, zoom and pan locked together. Survey: up to twelve tiled,
@@ -58,13 +61,13 @@ function sharpBadge(b) { const e = el('span', 'cbadge' + (b.best ? ' best' : b.r
 async function cmpRender(img, long) {
   const key = long + ':' + JSON.stringify(recipeDiff(curP(img))).length + ':' + (img.hi || 0);
   if (img._cmp && img._cmp.key === key) return img._cmp.cv;
-  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await withPhoto(img, () => libCanvas(img, img.P, long));
+  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await hooks.withPhoto(img, () => libCanvas(img, img.P, long));
   if (cv) img._cmp = { key, cv }; return cv;
 }
 // Claude: closed eyes and picks, from one contact sheet
 export async function claudeCull(list) {
   const items = []; for (const img of list) items.push({ img, after: await cmpRender(img, 300) });
-  const sheet = await setSheet(items);
+  const sheet = await hooks.setSheet(items);
   const r = await claudeJSON('The contact sheet shows ' + list.length + ' photos from one shoot, numbered 1 to ' + list.length + '. For each: are the eyes of the main person closed or half closed (mid-blink)? And which are the keepers a photo editor would pick? '
     + 'Reply with only JSON: [{"n": 1, "eyes": "open" | "closed" | "none", "pick": true | false, "note": "at most 8 words"}], one entry per photo. Use "none" when no face is visible.', { images: [sheet] });
   const out = new Map(); if (!Array.isArray(r)) throw { code: 'invalid_json' };
@@ -185,7 +188,7 @@ export function syncCullBadge() {
   const h = $('#cullhud'); if (!h || h.hidden || !S.cur) return; h.textContent = '';
   const L = stripList(), i = L.indexOf(S.cur), m = S.cur.lib || null;
   const nm = el('b', null, S.cur.name), pos = el('span', 'num', (i + 1) + ' / ' + L.length);
-  const stars = el('span', 'cstars'); for (let k = 1; k <= 5; k++) { const st = el('button', 'cst' + (m && m.rating >= k ? ' on' : '')); st.type = 'button'; st.setAttribute('aria-label', k + ' stars'); st.appendChild(icon('star')); st.onclick = () => { if (S.cur.lib) rateCur(mm => { mm.rating = mm.rating === k ? 0 : k; }, String(k)); }; stars.appendChild(st); }
+  const stars = el('span', 'cstars'); for (let k = 1; k <= 5; k++) { const st = el('button', 'cst' + (m && m.rating >= k ? ' on' : '')); st.type = 'button'; st.setAttribute('aria-label', k + ' stars'); st.appendChild(icon('star')); st.onclick = () => { if (S.cur.lib) hooks.rateCur(mm => { mm.rating = mm.rating === k ? 0 : k; }, String(k)); }; stars.appendChild(st); }
   const fl = el('span', 'cflag' + (m && m.flag === 1 ? ' pick' : m && m.flag === -1 ? ' rej' : ''), m ? (m.flag === 1 ? 'Pick' : m.flag === -1 ? 'Rejected' : 'Unflagged') : 'Built-in photo');
   const adv = el('button', 'chip' + (S.cullAdvance ? ' on' : '')); adv.type = 'button'; adv.id = 'cull-adv'; adv.textContent = 'Auto-advance ' + (S.cullAdvance ? 'on' : 'off'); adv.title = 'Move to the next photo after you rate or flag one  N';
   adv.onclick = () => { S.cullAdvance = !S.cullAdvance; store.set('cullAdvance', S.cullAdvance); syncCullBadge(); };

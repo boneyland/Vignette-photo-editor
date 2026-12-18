@@ -6,11 +6,9 @@ import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
 import { cloneP, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
 import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith } from './render.js';
-
-// handed over by bindLibrary(), because app/ cannot import what lives above it
 import { cpuRender } from './fallback2d.js';
-let toast = null, syncLibNote = null, makeImage = null, sidecarQueue = null, libTile = null, applyCov = null;
-export function bindLibrary(o) { ({ toast, syncLibNote, makeImage, sidecarQueue, libTile, applyCov } = o); }
+import { applyCov } from './formats.js';
+import { hooks } from '../core/hooks.js';
 
 export const LABELS = [['', 'None'], ['red', '#d8584c'], ['amber', '#d9a441'], ['green', '#5fae6a'], ['blue', '#5a8fe0'], ['purple', '#9d74d6']];
 export const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
@@ -56,7 +54,7 @@ function libFail(e) {
   if (LIB.full) return; LIB.full = true;
   const quota = e && (e.name === 'QuotaExceededError' || /quota/i.test(String(e.message || '')));
   LIB.note = quota ? 'Storage for this page is full: new photos and edits are kept until you close the page. Delete a few photos to make room.' : 'This browser is not letting the page store photos: they are kept until you close the page.';
-  toast(LIB.note, 5200); syncLibNote();
+  hooks.toast(LIB.note, 5200); hooks.syncLibNote();
 }
 const memOf = store => store === 'blobs' ? LIB.memBlobs : store === 'looks' ? LIB.memLooks : store === 'folders' ? LIB.memFolders : LIB.memRecs;
 export async function dbPut(store, val, key) {
@@ -92,7 +90,7 @@ function restoreP(raw) {
   return p;
 }
 export function imgFromRec(r) {
-  const img = makeImage({ name: String(r.name || 'Photo').slice(0, 80), kind: 'user', w: r.w, h: r.h, origW: r.origW, origH: r.origH, exif: r.exif, stats: r.stats });
+  const img = hooks.makeImage({ name: String(r.name || 'Photo').slice(0, 80), kind: 'user', w: r.w, h: r.h, origW: r.origW, origH: r.origH, exif: r.exif, stats: r.stats });
   img.dbid = r.id; img.P = restoreP(r.P); img.snaps = Array.isArray(r.snaps) ? r.snaps.slice(0, 20).map(s => ({ name: String(s.name).slice(0, 40), P: restoreP(s.P) })) : [];
   img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
   img.lib = libMeta({ rating: clamp(r.rating | 0, 0, 5), flag: clamp(r.flag | 0, -1, 1), label: LABELS.some(l => l[0] === r.label) ? r.label : '', albums: Array.isArray(r.albums) ? r.albums.map(String) : [], added: r.added || Date.now(), blob: r.fsrc ? null : (r.blob || r.id), fsrc: r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string' ? { root: r.fsrc.root, path: r.fsrc.path } : null, missing: !!r.missing, pending: !!r.fsrc && !r.thumb0, vcOf: r.vcOf || null, thumb: r.thumb || null, thumb0: r.thumb0 || null, stale: !r.thumb,
@@ -102,7 +100,7 @@ export function imgFromRec(r) {
 export function libSave(img, now) {
   if (!img || !img.dbid) return;
   clearTimeout(LIB.saveT.get(img.dbid));
-  const go = () => { LIB.saveT.delete(img.dbid); if (img.lib.fsrc) sidecarQueue(img); return dbPut('photos', recOf(img)); };
+  const go = () => { LIB.saveT.delete(img.dbid); if (img.lib.fsrc) hooks.sidecarQueue(img); return dbPut('photos', recOf(img)); };
   if (now) return go(); LIB.saveT.set(img.dbid, setTimeout(go, 600));
 }
 export const smallCanvas = (src, sw, sh, long) => { const s = long / Math.max(sw, sh), c = document.createElement('canvas'); c.width = Math.max(8, Math.round(sw * s)); c.height = Math.max(8, Math.round(sh * s)); const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height); return c; };
@@ -150,5 +148,5 @@ async function libRenderThumb(img) {
   if (!cv) return;
   img.lib.thumb = await blobOf(cv, 0.86); img.lib.stale = false;
   if (img.lib.url) URL.revokeObjectURL(img.lib.url); img.lib.url = null;
-  libSave(img); libTile(img);
+  libSave(img); hooks.libTile(img);
 }

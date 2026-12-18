@@ -17,10 +17,10 @@ import { loadSavedLooks } from './vibe.js';
 import { moreBtn } from './photo-menu.js';
 import { batchUndo, buildLibAsk } from './batch.js';
 import { MODK } from './palette.js';
+import { toast, busy } from './toast.js';
+import { libOriginal, loadFolders } from '../app/folders.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindLibraryUI(): renderLibFoot from library-bar.js (which imports this module), the rest from vignette.js
-let toast, busy, renderStrip, libOriginal, loadFolders, inFolder, buildFolderSide, renderLibFoot;
-export function bindLibraryUI(o) { ({ toast, busy, renderStrip, libOriginal, loadFolders, inFolder, buildFolderSide, renderLibFoot } = o); }
 
 // ============================================================================
 // The library: every photo you open is kept on this device (IndexedDB: the
@@ -53,7 +53,7 @@ export async function libOpen(img) {
   if (!img) return; if (S.cur === img) { closeLibrary(); return; }
   busy(true, 'Opening ' + img.name, 0.4); const ok = await libLoad(img); busy(false); if (!ok) return;
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
-  libTrimOpen(img); closeLibrary(); selectImage(img); renderStrip(); store.set('lastPhoto', img.dbid);
+  libTrimOpen(img); closeLibrary(); selectImage(img); hooks.renderStrip(); store.set('lastPhoto', img.dbid);
 }
 // boot: read the library, reopen the photo you were last editing
 export async function libBoot() {
@@ -115,7 +115,7 @@ function buildLibrary() {
   const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pd = 0; }; grid.addEventListener('pointerup', up); grid.addEventListener('pointercancel', up);
   grid.style.touchAction = 'pan-y';
   libMarquee(grid);
-  appEl.appendChild(L); LIB.el = L; buildFolderSide(L); libZoomTo(LV.size, true);
+  appEl.appendChild(L); LIB.el = L; hooks.buildFolderSide(L); libZoomTo(LV.size, true);
 }
 function libZoomTo(v, instant) {
   LV.size = isPhone() ? clamp(v, 84, 240) : clamp(v, 96, 320); store.set(isPhone() ? 'libSizeM' : 'libSize', Math.round(LV.size)); if (LIB.zoomEl) LIB.zoomEl.value = LV.size;
@@ -128,7 +128,7 @@ export function libAlbums() { const s = new Set(); S.lib.forEach(i => i.lib.albu
 export function libFiltered() {
   let a = S.lib.filter(i => {
     const m = i.lib;
-    if (!inFolder(i)) return false;
+    if (!hooks.inFolder(i)) return false;
     if (LV.filter === 'picks' && m.flag !== 1) return false;
     if (LV.filter === 'rated' && m.rating < 3) return false;
     if (LV.filter === 'rejected' ? m.flag !== -1 : (LV.filter !== 'all' && m.flag === -1)) return false;
@@ -163,7 +163,7 @@ export function renderLibrary() {
       LIB.emptyEl.append(el('div', 'lart'), el('h4', null, 'Your library is empty'), el('p', null, 'Bring in a batch: pick many photos at once, drop a folder’s worth here, or paste one. They stay on this device.'), b);
     } else LIB.emptyEl.append(el('p', null, 'Nothing matches this filter.'));
   }
-  renderLibFoot();
+  hooks.renderLibFoot();
 }
 function libTileEl(img) {
   const t = el('div', 'ltile'); t.tabIndex = 0; t.setAttribute('role', 'button'); t.setAttribute('aria-label', img.name); t.dataset.id = img.dbid; t._img = img;
@@ -200,16 +200,16 @@ export function libTile(img) {
   const rf = (img.exif && img.exif.raw) || (m.fsrc && RAW_RX.test(m.fsrc.path) && m.fsrc.path.split('.').pop().toUpperCase()); if (rf) b.appendChild(el('span', 'lpk lraw', rf));
   t.querySelector('.lnm').textContent = img.name;
 }
-export function setLibSelecting(on) { LV.selecting = on; if (!on) LV.sel.clear(); if (LIB.el) { LIB.el.classList.toggle('selecting', on); LIB.selB.classList.toggle('on', on); LIB.selB.querySelector('span').textContent = on ? 'Done' : 'Select'; for (const img of LV.tiles.keys()) libTile(img); renderLibFoot(); } }
+export function setLibSelecting(on) { LV.selecting = on; if (!on) LV.sel.clear(); if (LIB.el) { LIB.el.classList.toggle('selecting', on); LIB.selB.classList.toggle('on', on); LIB.selB.querySelector('span').textContent = on ? 'Done' : 'Select'; for (const img of LV.tiles.keys()) libTile(img); hooks.renderLibFoot(); } }
 function libToggleSel(img, range) {
   if (!LV.selecting) setLibSelecting(true);
   if (range && LV.last) { const list = libFiltered(), a = list.indexOf(LV.last), b = list.indexOf(img); if (a >= 0 && b >= 0) { for (let i = Math.min(a, b); i <= Math.max(a, b); i++) LV.sel.add(list[i]); } }
   else if (LV.sel.has(img)) LV.sel.delete(img); else LV.sel.add(img);
-  LV.last = img; libTile(img); if (range) for (const i of LV.tiles.keys()) libTile(i); renderLibFoot();
+  LV.last = img; libTile(img); if (range) for (const i of LV.tiles.keys()) libTile(i); hooks.renderLibFoot();
 }
 // ---- choosing what is selected: all, none, invert, by flag, rating or label, and dragging a box ---------------------
 // all of these work on the photos the filters show, and leave the library in select mode
-function libSelSync() { for (const i of LV.tiles.keys()) libTile(i); renderLibFoot(); }
+function libSelSync() { for (const i of LV.tiles.keys()) libTile(i); hooks.renderLibFoot(); }
 export function libSelAll() { setLibSelecting(true); libFiltered().forEach(i => LV.sel.add(i)); libSelSync(); }
 export function libSelNone() { if (!LV.selecting) return; LV.sel.clear(); LV.last = null; libSelSync(); }
 export function libSelInvert() { setLibSelecting(true); for (const i of libFiltered()) { if (LV.sel.has(i)) LV.sel.delete(i); else LV.sel.add(i); } libSelSync(); }
@@ -262,7 +262,7 @@ function libMarquee(grid) {
     const next = new Set(D.base);
     for (const [img, a, c, d, e] of D.rs) if (a < r && d > l && c < b && e > t) { if (D.mode === 'sub') next.delete(img); else next.add(img); }
     const changed = []; for (const i of LV.tiles.keys()) if (next.has(i) !== LV.sel.has(i)) changed.push(i);
-    if (changed.length) { LV.sel.clear(); next.forEach(i => LV.sel.add(i)); changed.forEach(libTile); renderLibFoot(); }
+    if (changed.length) { LV.sel.clear(); next.forEach(i => LV.sel.add(i)); changed.forEach(libTile); hooks.renderLibFoot(); }
   };
   // scroll the grid when the pointer sits near its top or bottom edge
   const auto = () => {

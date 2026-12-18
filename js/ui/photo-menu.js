@@ -8,10 +8,9 @@ import { commit, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
 import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindPhotoMenu(): they live in vignette.js
-let toast, libDeleteDialog, applySync, renderLibrary, libOpen, openImg;
-export function bindPhotoMenu(o) { ({ toast, libDeleteDialog, applySync, renderLibrary, libOpen, openImg } = o); }
 
 // ---- reset, delete, and the same on many photos from the library ------------------------------------------------
 // has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)
@@ -24,7 +23,7 @@ export function resetEdits() {
 // a library photo is deleted from this device after a confirmation; a sample is just taken out of the strip
 export function deletePhoto(img) {
   img = img || S.cur; if (!img) return;
-  if (img.dbid && S.lib.indexOf(img) >= 0) { libDeleteDialog([img]); return; }
+  if (img.dbid && S.lib.indexOf(img) >= 0) { hooks.libDeleteDialog([img]); return; }
   if (S.imgs.length < 2) { toast('This is the only photo open'); return; }
   closeImage(img); toast('Removed ' + img.name + ' from this session');
 }
@@ -33,14 +32,14 @@ export function pasteMany(list) {
   const on = new Set(S.clipGroups || CLIP_DEFAULT), b = el('div');
   b.append(el('p', 'note', 'Paste these groups' + (S.clipFrom ? ' from ' + S.clipFrom : '') + ' onto ' + (list.length === 1 ? list[0].name : list.length + ' photos') + '. Each photo keeps its own history, so Undo on a photo takes its paste back.'), groupList(on, recipeDiff(S.clipP), S.clipGroups));
   const ft = el('div', 'ft'), go = el('button', 'btn pri', list.length === 1 ? 'Paste' : 'Paste onto ' + list.length); go.type = 'button'; go.id = 'lib-paste-go'; ft.appendChild(go);
-  go.onclick = () => { const g = [...on]; S.clipGroups = g; const n = applySync({ P: S.clipP, name: S.clipFrom || 'copied edits' }, list, g, 'Paste edits'); closeDialog(); renderLibrary(); toast('Pasted onto ' + n + (n === 1 ? ' photo' : ' photos')); };
+  go.onclick = () => { const g = [...on]; S.clipGroups = g; const n = hooks.applySync({ P: S.clipP, name: S.clipFrom || 'copied edits' }, list, g, 'Paste edits'); closeDialog(); hooks.renderLibrary(); toast('Pasted onto ' + n + (n === 1 ? ' photo' : ' photos')); };
   openDialog('Paste edits', b, ft); go.focus();
 }
 export function resetMany(list) {
   const todo = list.filter(edited); if (!todo.length) { toast(list.length === 1 ? 'No edits on this photo yet' : 'No edits on these photos yet'); return; }
   const b = el('div'); b.appendChild(el('p', 'note', 'Put ' + (todo.length === 1 ? todo[0].name : todo.length + ' photos') + ' back the way ' + (todo.length === 1 ? 'it' : 'they') + ' came in: develop, crop, masks, heal spots, frame and text. Each photo keeps its history, so Undo on a photo brings its edits back.'));
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Reset ' + (todo.length === 1 ? 'edits' : todo.length + ' photos')); go.type = 'button'; go.id = 'lib-reset-go'; ft.appendChild(go);
-  go.onclick = () => { for (const img of todo) { if (img === S.cur) { cancelTweens(); setP(newP()); S.cropManual = false; commit('Reset edits'); } else { img.P = newP(); img.hist.push({ label: 'Reset edits', P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libSave(img); libDirty(img); } closeDialog(); renderLibrary(); toast('Reset ' + todo.length + (todo.length === 1 ? ' photo' : ' photos')); };
+  go.onclick = () => { for (const img of todo) { if (img === S.cur) { cancelTweens(); setP(newP()); S.cropManual = false; commit('Reset edits'); } else { img.P = newP(); img.hist.push({ label: 'Reset edits', P: cloneP(img.P), t: Date.now() }); img.hi = img.hist.length - 1; } libSave(img); libDirty(img); } closeDialog(); hooks.renderLibrary(); toast('Reset ' + todo.length + (todo.length === 1 ? ' photo' : ' photos')); };
   openDialog('Reset edits?', b, ft); go.focus();
 }
 
@@ -51,7 +50,7 @@ export function photoMenu(img, anchor) {
   const it = (ic, label, fn, id, off) => { const b = el('button'); b.type = 'button'; b.id = id; b.setAttribute('role', 'menuitem'); b.append(icon(ic), el('span', null, label)); if (off) b.disabled = true; b.onclick = e => { e.stopPropagation(); m.remove(); fn(); }; m.appendChild(b); return b; };
   m.appendChild(el('div', 'mhead', img.name));
   const isCur = img === S.cur, inLib = !!img.dbid && S.lib.indexOf(img) >= 0;
-  if (!isCur) it('open', 'Open', () => inLib ? libOpen(img) : openImg(img), 'pm-open');
+  if (!isCur) it('open', 'Open', () => inLib ? hooks.libOpen(img) : hooks.openImg(img), 'pm-open');
   it('copy', 'Copy edits', () => copySettings(null, img), 'pm-copy');
   it('paste', 'Paste edits', () => isCur ? pasteSettings() : pasteMany([img]), 'pm-paste', !S.clipP);
   it('reset', 'Reset edits', () => isCur ? resetEdits() : resetMany([img]), 'pm-reset', !edited(img));

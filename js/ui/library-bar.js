@@ -20,10 +20,12 @@ import { pasteMany, resetMany } from './photo-menu.js';
 import { openCompare, openSurvey } from './cull.js';
 import { openStory } from './templates.js';
 import { LV, libAlbums, libFiltered, libLoad, libUnload, libSetMeta, libSelAll, libSelNone, libSelInvert, setLibSelecting, renderLibrary, syncLibButton } from './library.js';
+import { toast } from './toast.js';
+import { renderStrip } from './panels.js';
+import { libOriginal } from '../app/folders.js';
+import { cullAvailable, cullDialog } from './assist.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindLibraryBar(): they live in vignette.js
-let toast, renderStrip, libOriginal, cullAvailable, cullDialog, SET_MAX, openSet;
-export function bindLibraryBar(o) { ({ toast, renderStrip, libOriginal, cullAvailable, cullDialog, SET_MAX, openSet } = o); }
 
 // ---- the selection bar: rate, flag, label, album, sync, match, quick develop, export, copy, delete ----
 export function renderLibFoot() {
@@ -60,7 +62,7 @@ export function renderLibFoot() {
   act('compare', 'Compare', () => openCompare(list), 'lib-compare', 2);
   act('grid', 'Survey', () => openSurvey(list), 'lib-survey', 2);
   act('stack', 'Stack', () => libStackDialog(list), 'lib-stack', 2);
-  act('set', 'Edit as a set', () => { if (n > SET_MAX) { toast('Select up to ' + SET_MAX + ' photos for a set'); return; } openSet(list); }, 'lib-set', 2);
+  act('set', 'Edit as a set', () => { if (n > hooks.SET_MAX) { toast('Select up to ' + hooks.SET_MAX + ' photos for a set'); return; } hooks.openSet(list); }, 'lib-set', 2);
   act('wand', 'Quick develop', () => libQuickDialog(list), 'lib-quick');
   if (typeof cullAvailable === 'function' && cullAvailable()) act('sparkle', 'Suggest picks', () => cullDialog(list), 'lib-cull', 2);
   act('layout', 'Story', () => { if (n < 2 || n > 4) { toast('Select 2 to 4 photos for a story'); return; } openStory(list); }, 'lib-story', 2);

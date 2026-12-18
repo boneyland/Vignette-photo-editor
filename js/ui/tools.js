@@ -12,10 +12,10 @@ import { commit } from '../app/history.js';
 import { maxCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, setLayerMask } from './layers-panel.js';
 import { stateForClaude, ADJ_DOC } from './claude.js';
+import { P1000, outToSrc, placeGrown } from './assist.js';
+import { growRegion } from '../core/region.js';
+import { renderStrip } from './panels.js';
 
-// handed over by bindTools(): they live in vignette.js
-let P1000, outToSrc, growRegion, placeGrown, renderStrip;
-export function bindTools(o) { ({ P1000, outToSrc, growRegion, placeGrown, renderStrip } = o); }
 
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 // a text or shape layer's drawing as the agent tools name it (sizes in the photo's 0..1 coordinates where they can be)

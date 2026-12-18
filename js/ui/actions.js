@@ -20,21 +20,20 @@ import { openCarousel, openStory } from './templates.js';
 import { sfx } from './simple.js';
 import { agentLinks } from '../core/agent-links.js';
 import { shimmer } from './interactions.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindActions(): they live in vignette.js
-let LV, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, subjectLift, toast, writeAlt;
-export function bindActions(o) { ({ LV, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, subjectLift, toast, writeAlt } = o); }
 
 export function runAuto() {
-  if (!S.cur || !S.cur.stats) return; endIntro();
+  if (!S.cur || !S.cur.stats) return; hooks.endIntro();
   const t = autoParams(S.cur.stats);
-  const I = S.cur, sc = sceneGuess(I.stats), pr = printRange(I.stats), print = !!pr; if (print) sc.backlit = false;
+  const I = S.cur, sc = hooks.sceneGuess(I.stats), pr = printRange(I.stats), print = !!pr; if (print) sc.backlit = false;
   // the source clean-ups (descreen, impulse noise, stripes) are worked out once per setting: set them at once, not tweened
   const got = {}; for (const k of AUTO_INSTANT) if (k in t) { state.P[k] = got[k] = t[k]; delete t[k]; }
   const lev = autoTilt(I, state.P.geo); if (lev != null) { state.P.geo.angle = lev; refitCrop(); }
   tweenTo(t, 650).then(() => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift
-    if (GL && sc.backlit && S.cur === I && !state.P.masks.some(m => m.type === 'subject') && state.P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, subjectLift(r, sc)); m.name = 'Subject (Auto)'; state.P.masks.push(m); syncAll(); invalidate(0); } }
+    if (GL && sc.backlit && S.cur === I && !state.P.masks.some(m => m.type === 'subject') && state.P.masks.length < MAXM) { const r = subjectMask(I); if (r.cover > 0.06 && r.cover < 0.6) { const m = newMask('subject', { raster: r.raster }); Object.assign(m.adj, hooks.subjectLift(r, sc)); m.name = 'Subject (Auto)'; state.P.masks.push(m); syncAll(); invalidate(0); } }
     commit('Auto tone'); });
   const fx = [got.descreen > 0 && 'halftone screen', got.impulse > 0 && 'impulse noise', got.stripes > 0 && 'stripes', lev != null && 'levelled ' + Math.abs(lev).toFixed(1) + '°'].filter(Boolean);
   toast((print ? 'Auto: a print or document, so the paper is set to white and the ink ' + (printTone(pr).black ? 'to black' : 'as dark as Blacks goes') : sc.backlit ? 'Auto: tones from the histogram, and the subject lifted against the bright background' : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''), fx.length ? 3200 : 2400);
@@ -211,12 +210,12 @@ export function openExport() {
   const cr = el('input', 'tin'); cr.id = 'exp-copy'; cr.placeholder = '© Your name'; cr.value = EXP.copyright || ''; cr.maxLength = 80; cr.onkeydown = e => e.stopPropagation(); cr.oninput = () => { EXP.copyright = cr.value; EXP.artist = cr.value.replace(/^\s*(©|\(c\))\s*\d*\s*/i, ''); save(); }; row('Copyright', cr);
   const fn = el('input', 'tin'); fn.id = 'exp-name'; fn.value = EXP.tpl; fn.maxLength = 80; fn.onkeydown = e => e.stopPropagation(); fn.oninput = () => { EXP.tpl = fn.value; save(); updName(); }; const fnr = row('File name', fn);
   const fnHelp = el('p', 'note'); fnHelp.id = 'exp-name-ex'; more.appendChild(fnHelp);
-  if (S.sample) { const ah = el('div', 'alth'); ah.hidden = true; const ab = el('button', 'chip'); ab.type = 'button'; ab.id = 'exp-alt'; ab.append(icon('sparkle'), el('span', null, 'Write alt text and a caption')); ab.onclick = () => { ab.disabled = true; writeAlt(ah).then(() => { ab.disabled = false; }); }; const ar = row('Words', ab); ar.dataset.claude = '1'; more.appendChild(ah); }
+  if (S.sample) { const ah = el('div', 'alth'); ah.hidden = true; const ab = el('button', 'chip'); ab.type = 'button'; ab.id = 'exp-alt'; ab.append(icon('sparkle'), el('span', null, 'Write alt text and a caption')); ab.onclick = () => { ab.disabled = true; hooks.writeAlt(ah).then(() => { ab.disabled = false; }); }; const ar = row('Words', ab); ar.dataset.claude = '1'; more.appendChild(ah); }
   const note = el('p', 'note'); note.textContent = 'Rendered here, on this device, from the original file' + (img.origW > img.w ? ' (' + img.origW + ' px; you edit a ' + Math.max(img.w, img.h) + ' px working copy)' : '') + '. Nothing is uploaded.'; more.appendChild(note);
   const prev = el('img'); prev.id = 'exp-prev'; prev.hidden = true; prev.alt = 'Exported image'; b.appendChild(prev);
   const bar = el('div', 'eprog'); bar.hidden = true; const bb = el('b'); bar.appendChild(bb); b.appendChild(bar);
   const ft = el('div', 'ft'), go = el('button', 'btn pri big', 'Save'); go.type = 'button'; go.id = 'exp-go'; ft.append(msg);
-  if (canReplay()) { const rp = el('button', 'btn ln', 'Replay video'); rp.type = 'button'; rp.id = 'exp-replay'; rp.title = 'A short WebM of this edit building up, step by step'; rp.onclick = () => exportReplay(rp, msg, b); ft.appendChild(rp); }
+  if (hooks.canReplay()) { const rp = el('button', 'btn ln', 'Replay video'); rp.type = 'button'; rp.id = 'exp-replay'; rp.title = 'A short WebM of this edit building up, step by step'; rp.onclick = () => hooks.exportReplay(rp, msg, b); ft.appendChild(rp); }
   ft.appendChild(go);
   const opts = () => ({ fmt: EXP.fmt, q: EXP.q, sharp: EXP.sharp, layout: EXP.target === 'file' ? EXP.layout : 'edit', mark: EXP.mark === true, size: EXP.target === 'file' ? EXP.size : { mode: 'full' }, target: EXP.target === 'file' ? null : EXP.target, exif: EXP.exif !== false, copyright: EXP.copyright, artist: EXP.artist, maxBytes: EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0 });
   function updName() { fnHelp.textContent = 'Saves as ' + exportName(EXP.tpl, { w: 0, h: 0, fmt: EXP.fmt === 'jpg' ? 'jpg' : EXP.fmt }, img).replace(/-?0x0|0-0/, '') + '.  Tokens: {name} {date} {n} {w} {h} {look}'; }
@@ -264,8 +263,8 @@ function exportReward(r, name, info, delivered) {
   const th = el('canvas'); const k = Math.min(1, 220 / Math.max(src.width, src.height)); th.width = Math.round(src.width * k); th.height = Math.round(src.height * k); th.getContext('2d').drawImage(src, 0, 0, th.width, th.height);
   const tx = el('div', 'rtx'); tx.append(el('b', null, delivered ? 'Sent' : 'Saved'), el('span', null, name), el('span', 'num', info));
   const acts = el('div', 'racts');
-  if (S.sample && claudeOK()) { const cap = el('button', 'btn pri'); cap.type = 'button'; cap.id = 'reward-cap'; cap.append(icon('sparkle'), el('span', null, 'Post kit')); cap.title = 'Claude writes a caption and alt text, and finds the best 4:5 crop'; const out = el('div', 'rcap'); out.hidden = true;
-    cap.onclick = () => { cap.disabled = true; writeAlt(out, true).then(() => { cap.hidden = true; }); }; acts.appendChild(cap); card.appendChild(out); }
+  if (S.sample && hooks.claudeOK()) { const cap = el('button', 'btn pri'); cap.type = 'button'; cap.id = 'reward-cap'; cap.append(icon('sparkle'), el('span', null, 'Post kit')); cap.title = 'Claude writes a caption and alt text, and finds the best 4:5 crop'; const out = el('div', 'rcap'); out.hidden = true;
+    cap.onclick = () => { cap.disabled = true; hooks.writeAlt(out, true).then(() => { cap.hidden = true; }); }; acts.appendChild(cap); card.appendChild(out); }
   const again = el('button', 'btn ln', 'Another size'); again.type = 'button'; again.onclick = () => { card.remove(); openExport(); };
   const x = ibtn('x', 'Close', () => card.remove()); x.classList.add('rx');
   acts.appendChild(again); card.prepend(th, tx, acts, x);
@@ -282,7 +281,7 @@ function exportReward(r, name, info, delivered) {
 export const CLIP_DEFAULT = ['light', 'wb', 'color', 'curve', 'grade', 'look', 'detail', 'fx'];
 export function groupList(on, diff, onlyIn) {
   const grid = el('div', 'lgroups');
-  for (const [id, name, keys] of SYNC_GROUPS) {
+  for (const [id, name, keys] of hooks.SYNC_GROUPS) {
     if (onlyIn && !onlyIn.includes(id)) continue;
     const lab = el('label', 'lgrp'), cb = el('input'); cb.type = 'checkbox'; cb.checked = on.has(id); cb.dataset.g = id; cb.onchange = () => { if (cb.checked) on.add(id); else on.delete(id); };
     const used = keys.some(k => k in diff); lab.append(cb, el('span', null, name), el('i', null, used ? 'set' : 'default')); lab.classList.toggle('used', used); grid.appendChild(lab);
@@ -291,7 +290,7 @@ export function groupList(on, diff, onlyIn) {
 }
 export function copySettings(groups, from) {
   const img = from && from.P ? from : S.cur; if (!img) return; const src = img === S.cur ? state.P : img.P;
-  const done = g => { S.clipP = cloneP(src); S.clipGroups = g; S.clipFrom = img.name; S.clipboard = recipeDiff(src); store.set('clipGroups', g); $('#b-paste').disabled = false; const names = SYNC_GROUPS.filter(x => g.includes(x[0])).map(x => x[1]); toast('Copied ' + (names.length > 3 ? names.length + ' groups' : names.join(', ')) + '. Open another photo and paste.', 2600); if (LV.selecting) renderLibFoot(); };
+  const done = g => { S.clipP = cloneP(src); S.clipGroups = g; S.clipFrom = img.name; S.clipboard = recipeDiff(src); store.set('clipGroups', g); $('#b-paste').disabled = false; const names = hooks.SYNC_GROUPS.filter(x => g.includes(x[0])).map(x => x[1]); toast('Copied ' + (names.length > 3 ? names.length + ' groups' : names.join(', ')) + '. Open another photo and paste.', 2600); if (hooks.LV.selecting) hooks.renderLibFoot(); };
   if (Array.isArray(groups)) { done(groups); return; }
   const on = new Set(store.get('clipGroups', CLIP_DEFAULT)), b = el('div');
   b.append(el('p', 'note', 'Choose what to copy from ' + img.name + '. Groups marked “set” have been changed on it.'), groupList(on, recipeDiff(src)));
@@ -302,7 +301,7 @@ export function copySettings(groups, from) {
 export function pasteGroups(groups, label) {
   const sp = S.clipP; if (!sp || !S.cur) return Promise.resolve();
   cancelTweens(); const tgt = {};
-  for (const g of SYNC_GROUPS) if (groups.includes(g[0])) for (const k of g[2]) {
+  for (const g of hooks.SYNC_GROUPS) if (groups.includes(g[0])) for (const k of g[2]) {
     if (k === 'masks') { state.P.masks = state.P.masks.filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject').concat(cloneP(sp).masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color').map(m => Object.assign(m, { id: state.maskSeq++ }))).slice(0, MAXM); syncMasks && syncMasks(); }
     else if (typeof sp[k] === 'number') tgt[k] = sp[k]; else state.P[k] = JSON.parse(JSON.stringify(sp[k]));
   }

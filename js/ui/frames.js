@@ -6,9 +6,9 @@ import { DEF, FRAME_ASPECTS, FRAME_STYLES, TEXT_FONTS, fitCrop } from '../core/m
 import { coarse, cropMode, fullOut, viewRect, syncers, syncAll, invalidate, schedule } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { section, seg, slider, ibtn } from './components.js';
-// handed over by vignette.js (they live in the panels, the geometry tools and the interactions, which have not moved yet)
-let toast, dial, maxCrop, shimmer;
-export function bindFrames(o) { ({ toast, dial, maxCrop, shimmer } = o); }
+import { toast } from './toast.js';
+import { maxCrop } from './masks.js';
+import { hooks } from '../core/hooks.js';
 // ============================================================================
 // Frames, borders, date stamp and text. One drawing routine serves the screen
 // (on the overlay, around the GL picture) and the export (a 2-D canvas).
@@ -158,7 +158,7 @@ export function buildFramePane(host) {
   for (const [id, name] of FRAME_ASPECTS) { const c = el('button', 'chip', name); c.type = 'button'; c.onclick = () => { state.P.frame.aspect = id; syncAll(); invalidate(2); commit('Format ' + name); }; syncers.push(() => c.classList.toggle('on', state.P.frame.aspect === id)); fr.appendChild(c); }
   const dt = el('button', 'chip'); dt.type = 'button'; dt.append(icon('date'), el('span', null, 'Date')); dt.onclick = () => { state.P.frame.date = !state.P.frame.date; syncAll(); schedule(); commit(state.P.frame.date ? 'Date stamp on' : 'Date stamp off'); }; syncers.push(() => dt.classList.toggle('on', state.P.frame.date)); fr.appendChild(dt);
   const tx = el('button', 'chip'); tx.type = 'button'; tx.append(icon('text'), el('span', null, 'Text')); tx.onclick = () => { if (!state.P.text.length) addText(); else { S.textSel = Math.max(0, S.textSel); } S.fsub = 'text'; syncFrameSub(); syncAll(); schedule(); }; syncers.push(() => tx.classList.toggle('on', S.fsub === 'text')); fr.appendChild(tx);
-  const sz = dial({ label: 'Border', name: 'Border', min: 0, max: 30, step: 0.5, def: 5, span: 24, tick: 0.5, major: 5, detents: [5], get: () => state.P.frame.size, set: v => { state.P.frame.size = v; schedule(); }, fmt: v => v.toFixed(1) + '%' });
+  const sz = hooks.dial({ label: 'Border', name: 'Border', min: 0, max: 30, step: 0.5, def: 5, span: 24, tick: 0.5, major: 5, detents: [5], get: () => state.P.frame.size, set: v => { state.P.frame.size = v; schedule(); }, fmt: v => v.toFixed(1) + '%' });
   const cr = el('div', 'srow'); cr.style.justifyContent = 'center';
   FRAME_COLORS.forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', 'Frame colour ' + c); b.onclick = () => { state.P.frame.color = c; if (state.P.frame.style !== 'color') state.P.frame.style = 'color'; syncAll(); schedule(); commit('Frame colour'); }; syncers.push(() => b.classList.toggle('on', state.P.frame.style === 'color' && state.P.frame.color === c)); cr.appendChild(b); });
   // text editor row
@@ -171,7 +171,7 @@ export function buildFramePane(host) {
   TEXT_FONTS.forEach(([id, name, css]) => { const b = el('button', 'chip', name); b.type = 'button'; b.style.font = css.replace('{s}', '13').replace(/^italic /, 'italic '); b.onclick = () => { const t = state.P.text[S.textSel]; if (t) { t.font = id; schedule(); syncAll(); commit('Typeface ' + name); } }; syncers.push(() => b.classList.toggle('on', !!state.P.text[S.textSel] && state.P.text[S.textSel].font === id)); r2.appendChild(b); });
   ['#ffffff', '#111111', '#f1e4c8', '#ff8a3a'].forEach(c => { const b = el('button', 'sw'); b.type = 'button'; b.style.cssText = 'width:24px;height:24px;background:' + c; b.setAttribute('aria-label', 'Text colour ' + c); b.onclick = () => { const t = state.P.text[S.textSel]; if (t) { t.color = c; schedule(); syncAll(); commit('Text colour'); } }; syncers.push(() => b.classList.toggle('on', !!state.P.text[S.textSel] && state.P.text[S.textSel].color === c)); r2.appendChild(b); });
   te.append(r1, r2);
-  const tsz = dial({ label: 'Text size', min: 2, max: 30, step: 0.5, def: 7, span: 20, tick: 0.5, major: 5, detents: [7], get: () => state.P.text[S.textSel] ? state.P.text[S.textSel].size : 7, set: v => { const t = state.P.text[S.textSel]; if (t) { t.size = v; schedule(); } }, fmt: v => v.toFixed(1) });
+  const tsz = hooks.dial({ label: 'Text size', min: 2, max: 30, step: 0.5, def: 7, span: 20, tick: 0.5, major: 5, detents: [7], get: () => state.P.text[S.textSel] ? state.P.text[S.textSel].size : 7, set: v => { const t = state.P.text[S.textSel]; if (t) { t.size = v; schedule(); } }, fmt: v => v.toFixed(1) });
   function syncFrameSub() {
     const txt = S.fsub === 'text' && state.P.text.length; te.hidden = !txt; sr.hidden = !!txt; tsz.hidden = !txt;
     cr.hidden = txt || state.P.frame.style !== 'color'; sz.hidden = txt || state.P.frame.style === 'none' || state.P.frame.style === 'color' && false;
@@ -204,7 +204,7 @@ export function applyTemplate(T) {
   state.P.frame = Object.assign(JSON.parse(JSON.stringify(DEF.frame)), T.frame);
   state.P.text = T.text.map(t => Object.assign({ x: 0.5, align: 'center', ls: 0, up: false }, t));
   if (T.geo && S.cur) { state.P.geo.aspect = T.geo; S.cropManual = false; state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo)); invalidate(0); }
-  S.textSel = state.P.text.length ? 0 : -1; syncAll(); invalidate(2); commit('Template: ' + T.name); shimmer();
+  S.textSel = state.P.text.length ? 0 : -1; syncAll(); invalidate(2); commit('Template: ' + T.name); hooks.shimmer();
 }
 export function refreshTemplateTiles() { // the template tiles show the photo you are on
   document.querySelectorAll('canvas[data-tpl]').forEach(c => { const T = TPL.find(t => t.id === c.dataset.tpl); if (T) c.replaceWith(templateTile(T)); });

@@ -19,10 +19,10 @@ import { maxCrop, refitCrop, setTool } from './masks.js';
 import { bez, edgeGlow, shimmer } from './interactions.js';
 import { ADJ_DOC, askClaude, renditionBlob, showAsk } from './claude.js';
 import { EXP, autoTilt, closeDialog, fmtBytes, openDialog, renderCanvas } from './actions.js';
+import { folderFile } from '../app/folders.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindOnboarding(): they live in vignette.js
-let applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, toast;
-export function bindOnboarding(o) { ({ applyDevelop, CL, claudeLooks, critique, endIntro, folderFile, hint, toast } = o); }
 
 // ============================================================================
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me",
@@ -39,7 +39,7 @@ export function ctaChips(host) { // the two performing buttons, as chips in the 
   const mk = (label, fn, id) => { const c = el('button', 'chip on', label); c.type = 'button'; c.id = id; c.onpointerdown = e => e.preventDefault(); c.onclick = fn; host.appendChild(c); };
   mk('Fix it', developShow, 'chip-develop'); mk('Three versions', threeVersions, 'chip-three'); mk('Ideas', ideas, 'chip-ideas');
 }
-function ideas() { if (appEl.dataset.mode === 'simple') { claudeLooks(); return; } const c = $('#crit'); if (!c.hidden && !CL.busy) { c.hidden = true; return; } critique(c); }
+function ideas() { if (appEl.dataset.mode === 'simple') { hooks.claudeLooks(); return; } const c = $('#crit'); if (!c.hidden && !hooks.CL.busy) { c.hidden = true; return; } hooks.critique(c); }
 /* eslint-disable no-unreachable -- syncCta returns early since round 5; the code after the return is kept */
 export function syncCta() {
   const c = $('#cta'); if (!c) return; c.hidden = true; c.textContent = ''; return;   // retired in round 5: everything Claude offers is behind the one Claude button
@@ -129,7 +129,7 @@ export function fixRecipe(I) { // the rule engine's finished edit for this photo
 }
 async function developShow2() {
   if (S.sample) { $('#ask-in').value = ''; askClaude('Edit this photo for me: a finished, natural grade. Recover what is under- or over-exposed, use a sky or subject mask if one helps, and finish with a look that suits it.'); return; }
-  state.showBusy = true; S.show = true; showStop = false; endIntro(); if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view'); syncCta(); cancelTweens();
+  state.showBusy = true; S.show = true; showStop = false; hooks.endIntro(); if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view'); syncCta(); cancelTweens();
   const I = S.cur, t0 = performance.now();
   try {
     cap('Working out the edit…');
@@ -193,7 +193,7 @@ async function claudeVersions(signal) {
   return out;
 }
 export async function threeVersions() {
-  if (state.showBusy || !S.cur) return; endIntro(); if (S.tool !== 'view') setTool('view');
+  if (state.showBusy || !S.cur) return; hooks.endIntro(); if (S.tool !== 'view') setTool('view');
   const body = el('div'), note = el('p', 'note'), grid = el('div', 'vers'); body.append(grid, note);
   const d = openDialog('Three versions', body); d.querySelector('.box').classList.add('wide');
   const ctl = new AbortController(), I = S.cur; let closed = false; const obs = new MutationObserver(() => { if (!d.isConnected) { closed = true; ctl.abort(); obs.disconnect(); } }); obs.observe(appEl, { childList: true });
@@ -206,7 +206,7 @@ export async function threeVersions() {
   note.textContent = (by === 'claude' ? 'Proposed by Claude from a small copy of the photo.' : S.sample ? 'Claude did not return usable versions, so these come from the built-in engine.' : 'Worked out here from the photo’s histogram and colour.') + ' Pick one to apply it as a single History step.';
   const [ow, oh] = outSize(I, state.P.geo), long = isPhone() ? 520 : 640, s = Math.min(1, long / Math.max(ow, oh)), w = Math.round(ow * s), h = Math.round(oh * s);
   for (const v of vers) { const bt = el('button', 'ver'); bt.type = 'button'; const cv = el('canvas'); cv.width = w; cv.height = h; bt.append(cv, el('b', null, v.name), el('span', null, v.note));
-    bt.onclick = () => { closeDialog(); applyDevelop(v.d, 'Version: ' + v.name); }; grid.appendChild(bt); v.cv = cv; }
+    bt.onclick = () => { closeDialog(); hooks.applyDevelop(v.d, 'Version: ' + v.name); }; grid.appendChild(bt); v.cv = cv; }
   for (const v of vers) { await new Promise(r => requestAnimationFrame(r)); if (closed || S.cur !== I) break; try { v.cv.getContext('2d').drawImage(renderCanvas(withDevelop(v.d), w, h, s, 0), 0, 0); } catch (e) {} }
   state.uploaded = []; invalidate(0);
 }
@@ -277,7 +277,7 @@ export function autoLevel() {
   g.angle = clamp(Math.round(a * 10) / 10, -45, 45); refitCrop(); syncAll(); invalidate(0); commit('Auto level ' + (g.angle > 0 ? '+' : '') + g.angle.toFixed(1) + '°'); toast('Levelled by ' + Math.abs(g.angle).toFixed(1) + '°');
 }
 // ---- soft proof ------------------------------------------------------------------------------
-export function setProof(on) { S.proof = on; $('#b-proof').classList.toggle('on', on); schedule(); if (on) hint('Soft proof, matte paper: paper white and black, hatching on colours a print cannot hold', 4200); }
+export function setProof(on) { S.proof = on; $('#b-proof').classList.toggle('on', on); schedule(); if (on) hooks.hint('Soft proof, matte paper: paper white and black, hatching on colours a print cannot hold', 4200); }
 $('#b-proof').onclick = () => setProof(!S.proof);
 // ---- photo info ------------------------------------------------------------------------------
 // what the original file says about itself, from its first bytes: format, bit depth, channels and any stored DPI

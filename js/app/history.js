@@ -5,9 +5,7 @@ import { cloneP, rangeOf, recipeDiff } from '../core/model.js';
 import { libSave, libDirty } from './library.js';
 import { syncers, syncAll, invalidate, cancelTweens, queueThumb } from './render.js';
 import { sampleStore } from './photos.js';
-// what the history reads from the editor above it: set once by js/vignette.js before anything runs (bindHistory)
-let toast = null, syncModDots = null, renderHistory = null, hideInvite = null, syncCta = null;
-export function bindHistory(o) { ({ toast, syncModDots, renderHistory, hideInvite, syncCta } = o); }
+import { hooks } from '../core/hooks.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur; if (!I) return;
@@ -26,12 +24,12 @@ function syncUndoTips() {
   set(u, ut, 'Ctrl Z'); set(r, rt, 'Ctrl Shift Z');
 }
 syncers.push(syncUndoTips);
-export function afterChange() { syncUndoTips(); renderHistory(); persist(); queueThumb(S.cur); syncModDots(); if (!S.intro) hideInvite(true); dropReward(); syncCta(); }
+export function afterChange() { syncUndoTips(); hooks.renderHistory(); persist(); queueThumb(S.cur); hooks.syncModDots(); if (!S.intro) hooks.hideInvite(true); dropReward(); hooks.syncCta(); }
 export function dropReward() { const r = $('#reward'); if (r) r.remove(); }
 export function setP(np) { const I = S.cur; I.P = state.P = np; S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1); syncAll(); invalidate(0); }
 export function goHist(i) { const I = S.cur; if (i < 0 || i >= I.hist.length || i === I.hi) return; cancelTweens(); I.hi = i; setP(cloneP(I.hist[i].P)); afterChange(); }
-export const undo = () => { if (S.cur.hi > 0) { goHist(S.cur.hi - 1); toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100); } };
-export const redo = () => { if (S.cur.hi < S.cur.hist.length - 1) { goHist(S.cur.hi + 1); toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100); } };
+export const undo = () => { if (S.cur.hi > 0) { goHist(S.cur.hi - 1); hooks.toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100); } };
+export const redo = () => { if (S.cur.hi < S.cur.hist.length - 1) { goHist(S.cur.hi + 1); hooks.toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100); } };
 export function persist() {
   const I = S.cur; if (I && I.dbid) { libSave(I); libDirty(I); return; } if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
   store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, { P: recipeDiff(state.P), snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })) });

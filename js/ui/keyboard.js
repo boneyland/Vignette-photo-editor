@@ -12,10 +12,9 @@ import { askShown, askDismiss, toggleClaude } from './claude.js';
 import { cap } from './onboarding.js';
 import { renderSnaps, stripList, openImg } from './panels.js';
 import { setCull, cullFlash, syncCullBadge } from './cull.js';
+import { endIntro } from './intro.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by vignette.js (the intro and the scopes have not moved out yet)
-let endIntro, setScope;
-export function bindKeyboard(o) { ({ endIntro, setScope } = o); }
 
 // ---- keyboard ----------------------------------------------------------------------------------------------------
 // ---- side panels: hide either one, or both with Tab (Shift Tab also hides the filmstrip) ----
@@ -80,7 +79,7 @@ window.addEventListener('keydown', e => {
 });
 window.addEventListener('keyup', e => {
   if (e.key === ' ' && spaceAt) { const held = performance.now() - spaceAt; spaceAt = 0; if (held >= 300) setBefore(spacePrev); }
-  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; spaceDown = false; if (!hPanned && t < 300) setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
+  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; spaceDown = false; if (!hPanned && t < 300) hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
   if (e.key === '\\') setBefore(false); });
 window.addEventListener('blur', () => { spaceDown = false; hDown = 0; if (spaceAt) { spaceAt = 0; setBefore(spacePrev); } setBefore(false); });
 export function stepPhoto(d) { const L = stripList(), i = L.indexOf(S.cur), j = i + d; if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]); }

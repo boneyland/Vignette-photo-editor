@@ -16,22 +16,20 @@ import { openCarousel } from './templates.js';
 import { openVibe } from './vibe.js';
 import { deletePhoto, resetEdits } from './photo-menu.js';
 import { closeDialog, copySettings, openAbout, openDialog, openExport, openShare, pasteSettings, runAuto } from './actions.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindPalette(): they live in vignette.js
-let applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible;
-export function bindPalette(o) { ({ applyDevelop, closeLibrary, compareBase, libExportDialog, libMatchDialog, libSelAll, libSelBy, libSelInvert, libSelNone, libSyncDialog, openLibrary, openSet, setBefore, setClip, setCull, setDrawer, setMobileTab, setPanels, setRightTab, setScope, setSplit, setTheme, LIB_SEL_BY, LTABS, LV, MTABS, RTABS, libVisible } = o); }
 
 // ---- keyboard first: command palette, copy and paste by group, the shortcuts sheet -------------------------------
 export const CMD_EXTRA = [];   // other modules add their own commands: functions that return a list
 export const MODK = /Mac|iPhone|iPad/.test(navigator.platform || '') ? '⌘' : 'Ctrl';
 // every action, with where it lives and its key. when() hides what does not apply right now
 export function commands() {
-  const has = () => !!S.cur, pro = () => appEl.dataset.mode === 'pro', lib = () => libVisible(), sel = () => lib() && LV.selecting && LV.sel.size > 0;
+  const has = () => !!S.cur, pro = () => appEl.dataset.mode === 'pro', lib = () => hooks.libVisible(), sel = () => lib() && hooks.LV.selecting && hooks.LV.sel.size > 0;
   const T = (id, name) => ({ g: 'Tools', sub: { view: 'Edit', crop: 'Edit', wb: 'Edit', heal: 'Edit', brush: 'Mask', linear: 'Mask', radial: 'Mask', target: 'Touch', paint: 'Touch' }[id], at: '#g-tools [data-tool="' + id + '"]', ic: { view: 'hand', crop: 'crop', wb: 'drop', heal: 'heal', brush: 'brush', linear: 'linear', radial: 'radial', target: 'target', paint: 'paint' }[id], name, keys: { view: 'V', crop: 'R', wb: 'W', heal: 'Q', brush: 'K', linear: 'M', radial: 'Shift M', target: 'T', paint: 'B' }[id], when: () => has() && !lib(), run: () => { if (!pro()) setMode('pro'); setTool(id); } });
   const out = [
     { g: 'File', name: 'Open photos…', keys: '', run: () => $('#file').click() },
-    { g: 'File', name: 'Library', keys: 'G', run: () => openLibrary(), when: () => !lib() },
-    { g: 'File', name: 'Back to the photo', keys: 'Esc', run: () => closeLibrary(), when: lib },
+    { g: 'File', name: 'Library', keys: 'G', run: () => hooks.openLibrary(), when: () => !lib() },
+    { g: 'File', name: 'Back to the photo', keys: 'Esc', run: () => hooks.closeLibrary(), when: lib },
     { g: 'File', name: 'Export…', keys: 'E', run: () => openExport(), when: () => has() && !lib() },
     { g: 'File', name: 'Share recipe link…', keys: '', run: () => openShare(), when: () => has() && !lib() },
     { g: 'File', name: 'Panorama carousel…', keys: '', run: () => openCarousel(), when: () => has() && !lib() },
@@ -42,29 +40,29 @@ export function commands() {
     { g: 'Edit', name: 'Paste edits…', keys: MODK + ' Shift V', run: pasteSettings, when: () => has() && !lib() && !!S.clipP },
     { g: 'Edit', name: 'Reset edits', keys: '', run: () => resetEdits(), when: () => has() && !lib() },
     { g: 'File', name: 'Delete photo…', keys: '', run: () => deletePhoto(), when: () => has() && !lib() && !!S.cur.dbid },
-    { g: 'Edit', name: 'Reset all develop settings', keys: '', run: () => applyDevelop({}, 'Reset develop'), when: () => has() && !lib() },
+    { g: 'Edit', name: 'Reset all develop settings', keys: '', run: () => hooks.applyDevelop({}, 'Reset develop'), when: () => has() && !lib() },
     T('view', 'Move and zoom'), T('crop', 'Crop and straighten'), T('wb', 'White balance picker'), T('heal', 'Heal dust spots'), T('brush', 'Brush mask'), T('linear', 'Linear gradient'), T('radial', 'Radial gradient'), T('target', 'Touch to adjust'), T('paint', 'Paint light and shadow'),
-    { g: 'View', name: 'Before / after', keys: 'Space', run: () => setBefore(!S.before), when: () => has() && !lib() },
-    { g: 'View', name: 'Before / after split', keys: 'Y', run: () => setSplit(!S.splitOn), when: () => has() && !lib() },
-    { g: 'View', name: 'Compare with the base photo', run: () => compareBase(), when: () => has() && !lib() && GL && !!(S.cur.lib && S.cur.lib.base) },
-    { g: 'View', name: 'Clipping warnings', keys: 'J', run: () => setClip(S.clip ? 0 : 3), when: () => has() && !lib() },
+    { g: 'View', name: 'Before / after', keys: 'Space', run: () => hooks.setBefore(!S.before), when: () => has() && !lib() },
+    { g: 'View', name: 'Before / after split', keys: 'Y', run: () => hooks.setSplit(!S.splitOn), when: () => has() && !lib() },
+    { g: 'View', name: 'Compare with the base photo', run: () => hooks.compareBase(), when: () => has() && !lib() && GL && !!(S.cur.lib && S.cur.lib.base) },
+    { g: 'View', name: 'Clipping warnings', keys: 'J', run: () => hooks.setClip(S.clip ? 0 : 3), when: () => has() && !lib() },
     { g: 'View', name: 'Fit or 100%', keys: 'Z', run: () => S.zoom == null ? zoom100() : zoomFit(), when: () => has() && !lib() },
-    { g: 'View', name: 'Histogram or waveform', keys: 'H', run: () => setScope(S.scope === 'hist' ? 'wave' : 'hist'), when: () => has() && !lib() && pro() },
+    { g: 'View', name: 'Histogram or waveform', keys: 'H', run: () => hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist'), when: () => has() && !lib() && pro() },
     { g: 'View', name: 'Mask overlay', keys: 'O', run: () => { S.overlay = !S.overlay; syncAll(); invalidate(1); }, when: () => has() && !lib() && pro() },
-    { g: 'View', name: 'Cull: one photo at a time', keys: 'C', run: () => setCull(!S.cull), when: () => has() && !lib() },
+    { g: 'View', name: 'Cull: one photo at a time', keys: 'C', run: () => hooks.setCull(!S.cull), when: () => has() && !lib() },
     { g: 'View', name: 'Simple mode', keys: '', run: () => setMode('simple'), when: pro },
     { g: 'View', name: 'Pro mode', keys: '', run: () => setMode('pro'), when: () => !pro() },
-    { g: 'View', name: 'Light or dark theme', keys: '', run: () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light') },
+    { g: 'View', name: 'Light or dark theme', keys: '', run: () => hooks.setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light') },
     { g: 'Claude', name: 'Open or close Claude', keys: '/', run: () => toggleClaude(), when: () => !!S.sample && !lib() },
     { g: 'Looks', name: 'Match a vibe from a picture…', keys: '', run: () => openVibe(), when: () => has() && !lib() },
-    { g: 'Library', name: 'Select all', keys: MODK + ' A', run: libSelAll, when: lib },
-    { g: 'Library', name: 'Select none', keys: MODK + ' D', run: libSelNone, when: () => lib() && LV.sel.size > 0 },
-    { g: 'Library', name: 'Invert selection', keys: MODK + ' I', run: libSelInvert, when: lib },
-    ...LIB_SEL_BY.map(([name, fn]) => ({ g: 'Library', name: 'Select ' + name.toLowerCase(), keys: '', run: () => libSelBy(fn), when: lib })),
-    { g: 'Library', name: 'Edit as a set…', keys: '', run: () => openSet([...LV.sel]), when: () => sel() && LV.sel.size >= 2 },
-    { g: 'Library', name: 'Sync settings…', keys: '', run: () => libSyncDialog([...LV.sel]), when: sel },
-    { g: 'Library', name: 'Match look…', keys: '', run: () => libMatchDialog([...LV.sel]), when: () => sel() && LV.sel.size >= 2 },
-    { g: 'Library', name: 'Export selected…', keys: '', run: () => libExportDialog([...LV.sel]), when: sel },
+    { g: 'Library', name: 'Select all', keys: MODK + ' A', run: hooks.libSelAll, when: lib },
+    { g: 'Library', name: 'Select none', keys: MODK + ' D', run: hooks.libSelNone, when: () => lib() && hooks.LV.sel.size > 0 },
+    { g: 'Library', name: 'Invert selection', keys: MODK + ' I', run: hooks.libSelInvert, when: lib },
+    ...hooks.LIB_SEL_BY.map(([name, fn]) => ({ g: 'Library', name: 'Select ' + name.toLowerCase(), keys: '', run: () => hooks.libSelBy(fn), when: lib })),
+    { g: 'Library', name: 'Edit as a set…', keys: '', run: () => hooks.openSet([...hooks.LV.sel]), when: () => sel() && hooks.LV.sel.size >= 2 },
+    { g: 'Library', name: 'Sync settings…', keys: '', run: () => hooks.libSyncDialog([...hooks.LV.sel]), when: sel },
+    { g: 'Library', name: 'Match look…', keys: '', run: () => hooks.libMatchDialog([...hooks.LV.sel]), when: () => sel() && hooks.LV.sel.size >= 2 },
+    { g: 'Library', name: 'Export selected…', keys: '', run: () => hooks.libExportDialog([...hooks.LV.sel]), when: sel },
     { g: 'Help', name: 'Keyboard shortcuts', keys: '?', run: openKeys },
     { g: 'Help', name: 'About ' + APP_NAME, keys: '', run: openAbout }
   ];
@@ -73,8 +71,8 @@ export function commands() {
     'Before / after': ['#b-before', 'before'], 'Before / after split': ['#b-split', 'split'], 'Clipping warnings': ['#b-clip', 'clip'], 'Fit or 100%': ['#b-one', 'one'], 'Histogram or waveform': ['#scope-mode'], 'Cull: one photo at a time': ['#b-cull', 'star'], 'Simple mode': ['#mode-seg [data-m="simple"]'], 'Pro mode': ['#mode-seg [data-m="pro"]'], 'Light or dark theme': ['#b-theme', 'contrast'], 'Open or close Claude': ['#b-claude', 'sparkle'], 'Keyboard shortcuts': ['#b-keys', 'keys'], ['About ' + APP_NAME]: ['#b-about', 'info'] };
   for (const c of out) { const w = WHERE[c.name]; if (w) { if (w[0] && !c.at) c.at = w[0]; if (w[1] && !c.ic) c.ic = w[1]; } }
   // panels: the tabs of both sides, and every section in them
-  const tabName = {}; for (const [id, n] of LTABS.concat(RTABS)) tabName[id] = n;
-  for (const [side, tabs] of [['l', LTABS], ['r', RTABS]]) for (const [id, n] of tabs) out.push({ g: 'Panels', name: n, sub: side === 'l' ? 'Left' : 'Right', ic: 'layout', at: '#' + side + 'tabs [data-tab="' + id + '"]', keys: '', when: () => has() && !lib(), run: () => showPanel(id) });
+  const tabName = {}; for (const [id, n] of hooks.LTABS.concat(hooks.RTABS)) tabName[id] = n;
+  for (const [side, tabs] of [['l', hooks.LTABS], ['r', hooks.RTABS]]) for (const [id, n] of tabs) out.push({ g: 'Panels', name: n, sub: side === 'l' ? 'Left' : 'Right', ic: 'layout', at: '#' + side + 'tabs [data-tab="' + id + '"]', keys: '', when: () => has() && !lib(), run: () => showPanel(id) });
   for (const id in SEC) { const s = SEC[id]; if (!s.home || !s.el.isConnected || (s.glOnly && !GL)) continue; const tab = s.home.split(':')[1], h = s.el.querySelector('h3 > span'), full = (h && h.textContent) || s.title; if (full === tabName[tab]) continue;
     out.push({ g: 'Panels', name: full, sub: tabName[tab], ic: 'layout', at: () => s.el.querySelector('h3'), keys: '', when: () => has() && !lib(), run: () => showPanel(tab, id) }); }
   for (const f of CMD_EXTRA) for (const c of f()) out.push(c);
@@ -87,10 +85,10 @@ export function commands() {
 // open a panel tab (and a section in it): the right tab on a desktop, the matching tab of the drawer on a phone
 function showPanel(tab, secId) {
   if (appEl.dataset.mode !== 'pro') setMode('pro');
-  if (isPhone()) { if (appEl.dataset.drawer === 'min') setDrawer('mid'); setMobileTab(secId && MTABS.includes(secId) ? secId : tab === 'develop' ? 'light' : tab); }
+  if (isPhone()) { if (appEl.dataset.drawer === 'min') hooks.setDrawer('mid'); hooks.setMobileTab(secId && hooks.MTABS.includes(secId) ? secId : tab === 'develop' ? 'light' : tab); }
   else {
-    const left = LTABS.some(t => t[0] === tab), c = appEl.classList;
-    if (left && c.contains('hide-l')) setPanels(false, c.contains('hide-r')); else if (!left && c.contains('hide-r')) setPanels(c.contains('hide-l'), false);
+    const left = hooks.LTABS.some(t => t[0] === tab), c = appEl.classList;
+    if (left && c.contains('hide-l')) hooks.setPanels(false, c.contains('hide-r')); else if (!left && c.contains('hide-r')) hooks.setPanels(c.contains('hide-l'), false);
     const b = $('#' + (left ? 'l' : 'r') + 'tabs [data-tab="' + tab + '"]'); if (b) b.click();
   }
   const s = secId && SEC[secId]; if (!s) return;
@@ -107,7 +105,7 @@ const PAL_RECENT = 6;
 export function focusSlider(k) {
   const inp = document.getElementById('sl-' + k); if (!inp) return false; const tr = inp.parentElement.querySelector('.tr');
   const sec = inp.closest('.sec'); if (sec && sec.classList.contains('shut')) sec.querySelector('h3').click();
-  if (appEl.dataset.mode === 'pro' && typeof setRightTab === 'function' && !inp.offsetParent) setRightTab('develop');
+  if (appEl.dataset.mode === 'pro' && typeof hooks.setRightTab === 'function' && !inp.offsetParent) hooks.setRightTab('develop');
   tr.scrollIntoView({ block: 'center', behavior: state.reduceMotion ? 'auto' : 'smooth' }); tr.focus({ preventScroll: true }); return true;
 }
 // fuzzy match: every typed letter in order; word starts and runs score higher, shorter names win ties
@@ -182,7 +180,7 @@ window.addEventListener('keydown', e => {
 }, true);
 
 // the Masks commands (refine.js cannot import this module: palette.js reaches it through simple.js and interactions.js)
-CMD_EXTRA.push(() => S.cur && !libVisible() && appEl.dataset.mode === 'pro' && GL ? [
+CMD_EXTRA.push(() => S.cur && !hooks.libVisible() && appEl.dataset.mode === 'pro' && GL ? [
   { g: 'Masks', name: 'Select skin', keys: '', run: () => { addDetected('skin'); } },
   { g: 'Masks', name: 'Select sky (refined)', keys: '', run: () => { addDetected('sky'); } },
   { g: 'Masks', name: 'Select subject (refined)', keys: '', run: () => { addDetected('subject'); } },

@@ -18,10 +18,9 @@ import { libTile } from './library.js';
 import { hideInvite, setSTool, buildCells, glideTo } from './simple.js';
 import { cap, sceneGuess } from './onboarding.js';
 import { persistPhotoLooks } from './vibe.js';
+import { toast } from './toast.js';
+import { endIntro, hint } from './intro.js';
 
-// handed over from vignette.js (4.13 turns these into imports or hooks)
-let toast, endIntro, hint;
-export function bindAssist(o) { ({ toast, endIntro, hint } = o); }
 // ============================================================================
 // Claude where a human editor would want a second pair of eyes, and the
 // classical machinery under it that works without Claude:

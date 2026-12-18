@@ -15,11 +15,9 @@ import { buildFramePane } from './frames.js';
 import { setTool, maxCrop, refitCrop, buildToolbar2 } from './masks.js';
 import { shimmer } from './interactions.js';
 import { MY_FAM, wireVibeDrop, openVibe } from './vibe.js';
+import { toast } from './toast.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over by bindSimple(): they live in vignette.js (the intro, the look thumbnails, the on-photo hint, the
-// background blur, auto level, the split view, the layout, the Develop button, folders, the toast)
-let endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast;
-export function bindSimple(o) { ({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast } = o); }
 
 const INK = () => appEl.dataset.theme === 'light' ? '20,20,20' : '255,255,255';
 // ============================================================================
@@ -102,7 +100,7 @@ export function dial(o) {
     if (drag === null && dial.lastTap && dial.lastTap.cv === cv && now - dial.lastTap.t < 300) { dial.lastTap = null; springTo(cfg.def, true); return; }
     dial.lastTap = { cv, t: now };
     drag = { x: e.clientX, t: e.timeStamp || now, v0: cfg.get(), moved: false, cy: cv.getBoundingClientRect().top + 23 }; rv = cfg.get(); vel = 0; lastMaj = Math.floor(rv / cfg.major + 1e-6); lastDet = cfg.detents.find(dd => dd === rv) ?? null;
-    S.dragging = true; cfg.start && cfg.start(); endIntro();
+    S.dragging = true; cfg.start && cfg.start(); hooks.endIntro();
   });
   cv.addEventListener('pointermove', e => {
     if (!drag) return; const now = e.timeStamp || performance.now(), dx = e.clientX - drag.x, dy = Math.abs(e.clientY - drag.cy); // event time, not handler time: a slow frame should not read as a slow finger
@@ -151,7 +149,7 @@ const SNAME = { exposure: 'Brightness', temp: 'Warmth', lookAmt: 'Intensity', vi
 const FAMS = ['Classic', 'Warm', 'Cool', 'Faded', 'Cinematic', 'Night', 'Mono'];
 export function stripLooks() { const out = [LOOKS[0]]; if (S.cur && S.cur.claudeLooks) out.push(...S.cur.claudeLooks); for (const L of LOOKS) if (L.fam === MY_FAM) out.push(L); for (const f of FAMS) for (const L of LOOKS) if (L.fam === f && !L.legacy && !L.mine) out.push(L); return out; }
 state.SL = null;   // the strip's state
-export function lookThumbDone(id) { if (!state.SL) return; const c = state.SL.cells.find(c => c.L.id === id); if (!c) return; const src = lookCanvas[id], x = c.cv.getContext('2d'); if (!src || !src.width) return;
+export function lookThumbDone(id) { if (!state.SL) return; const c = state.SL.cells.find(c => c.L.id === id); if (!c) return; const src = hooks.lookCanvas[id], x = c.cv.getContext('2d'); if (!src || !src.width) return;
   const s = Math.min(src.width, src.height), sx = (src.width - s) / 2, sy = (src.height - s) / 2; x.drawImage(src, sx, sy, s, s, 0, 0, c.cv.width, c.cv.height); }
 function buildLookPane(host) {
   const pane = el('div', 'spane'); pane.dataset.pane = 'looks';
@@ -164,7 +162,7 @@ function buildLookPane(host) {
   // scrubbing: the strip follows the finger; the look under the ring blends live on the photo
   let drag = null;
   strip.addEventListener('pointerdown', e => {
-    if (e.button > 0 || e.target.closest('.sref,.lfam')) return; e.preventDefault(); strip.setPointerCapture(e.pointerId); stopGlide(); endIntro(); hideInvite(true); nudgeDone();
+    if (e.button > 0 || e.target.closest('.sref,.lfam')) return; e.preventDefault(); strip.setPointerCapture(e.pointerId); stopGlide(); hooks.endIntro(); hideInvite(true); nudgeDone();
     drag = { x: e.clientX, x0: e.clientX, p0: state.SL.pos, t: e.timeStamp || performance.now(), v: 0, moved: false };
     startScrub(); strip.classList.add('drag');
   });
@@ -196,7 +194,7 @@ export function buildCells() {
     c.append(cv, el('span', null, L.id === 'none' ? 'Original' : L.name)); tr.appendChild(c); state.SL.cells.push({ el: c, cv, L });
     const fam = L.fam || '';
     if (i > 0 && fam !== (looks[i - 1].fam || '')) { const lb = el('button', 'lfam', fam); lb.type = 'button'; lb.style.left = (i * CW) + 'px'; lb.title = fam; const pv = state.SL.labs[state.SL.labs.length - 1]; if (pv) pv.style.maxWidth = (i * CW - parseFloat(pv.style.left) - 6) + 'px'; lb.onclick = () => glideTo(i, true); tr.appendChild(lb); state.SL.labs.push(lb); c.classList.add('sep'); }
-    if (lookCanvas[L.id] && lookCanvas[L.id].width) requestAnimationFrame(() => lookThumbDone(L.id)); });
+    if (hooks.lookCanvas[L.id] && hooks.lookCanvas[L.id].width) requestAnimationFrame(() => lookThumbDone(L.id)); });
   const rf = el('button', 'sref'); rf.type = 'button'; rf.id = 's-ref'; rf.style.left = (looks.length * CW + 6) + 'px'; rf.append(icon('plus'), el('span', null, 'Match a vibe')); rf.title = 'Make a look from any picture: a film still, a screenshot. You keep it.'; rf.onclick = () => openVibe();
   tr.appendChild(rf); state.SL.ref = rf; state.SL.totalW = looks.length * CW + 6 + 70;
   layoutStrip();
@@ -304,12 +302,12 @@ export function setSTool(id, quiet) {
   for (const k in PANES) PANES[k].classList.toggle('off', k !== id);
   if (was !== id && !state.reduceMotion && PANES[id]) [...PANES[id].children].filter(c => !c.hidden).forEach((c, i) => { try { c.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 200, delay: 70 + i * 40, easing: 'cubic-bezier(.2,.7,.2,1)', fill: 'backwards' }); } catch (e) {} });   // old pane out in 90 ms, new rows rise in 200 ms, 40 ms apart
   if (appEl.dataset.mode === 'simple') applySToolMode();
-  if (!quiet) { endIntro(); hideInvite(true); }
+  if (!quiet) { hooks.endIntro(); hideInvite(true); }
   syncAll(); requestAnimationFrame(() => { layoutStrip(); PANES[id].querySelectorAll('.dialw').forEach(d => d.draw()); });
   const hints = { light: coarse ? 'Press on the photo and drag: up and down for light, sideways for warmth' : 'Drag on the photo: up and down for light, sideways for warmth', color: 'Drag on a colour in the photo: sideways shifts its hue, up and down its saturation', crop: 'Drag the corners. Turn the dial to straighten.', frame: null, fx: null, looks: null };
   // the on-photo hint teaches the gesture the first two times; after that the line in the panel is enough
   const seen = store.get('hintN.' + id, 0);
-  if (!quiet && hints[id] && seen < 2) { hint(hints[id], 4200); store.set('hintN.' + id, seen + 1); } else if (!quiet) hint(null);
+  if (!quiet && hints[id] && seen < 2) { hooks.hint(hints[id], 4200); store.set('hintN.' + id, seen + 1); } else if (!quiet) hooks.hint(null);
 }
 function applySToolMode() { // which on-photo tool each Simple tool arms
   const id = S.stool;
@@ -350,7 +348,7 @@ function buildCtlPane(host, tool) {
     const sd = el('button', 'chip'); sd.type = 'button'; sd.append(icon('dice'), el('span', null, 'Vary')); sd.title = 'Another variation of the leak and dust'; sd.onclick = () => { state.P.fxSeed = (state.P.fxSeed * 7 + 131) % 997; invalidate(2); syncAll(); commit('Effects varied'); };
     lr.append(rot, bl, sd); extra.appendChild(lr);
     const br = el('div', 'srow'); br.dataset.for = 'blur';
-    const bseg = seg([['tilt', 'Tilt-shift'], ['motion', 'Motion'], ['bg', 'Background']], () => S.sctl.fx === 'motion' ? 'motion' : S.sctl.fx === 'tilt' ? 'tilt' : 'bg', v => { if (v === 'bg') { blurBackground(); } else pick(v); });
+    const bseg = seg([['tilt', 'Tilt-shift'], ['motion', 'Motion'], ['bg', 'Background']], () => S.sctl.fx === 'motion' ? 'motion' : S.sctl.fx === 'tilt' ? 'tilt' : 'bg', v => { if (v === 'bg') { hooks.blurBackground(); } else pick(v); });
     bseg.style.minWidth = '250px'; br.appendChild(bseg); extra.appendChild(br);
   }
   const syncExtra = () => { extra.querySelectorAll('[data-for]').forEach(r => { const f = r.dataset.for; r.hidden = !(f === 'paint' ? S.paintOn : f === 'leak' ? S.sctl.fx === 'leak' : f === 'blur' ? S.sctl.fx === 'tilt' || S.sctl.fx === 'motion' : f === 'touch'); }); if (pane._pd) { pane._pd.hidden = !S.paintOn; dl.hidden = !!S.paintOn; } };
@@ -363,7 +361,7 @@ function buildCtlPane(host, tool) {
 export const LEAK_NAMES = ['Edge', 'Corner burn', 'Prism', 'Flare', 'Long edge', 'Two edges'];
 const LEAK_SW = ['linear-gradient(90deg,#2a1a12,#c8501a 70%,#ffd08a)', 'radial-gradient(circle at 100% 100%,#fff3d8,#e0303c 40%,#2a1414 80%)', 'linear-gradient(135deg,#222 20%,#e04a4a,#e8d040,#40c070,#4080e0,#222 80%)', 'radial-gradient(circle at 75% 25%,#fff1cc,#d08a40 35%,#241a14 70%)', 'linear-gradient(90deg,#2a1a12 20%,#ff8a2a 60%,#fff 95%)', 'linear-gradient(90deg,#ffb04a,#2a1a12 35%,#2a1a12 65%,#ff4a1a)'];
 function setPaint(on) {
-  S.paintOn = on; if (on) { hint(coarse ? 'Paint with a finger. Light brightens, Shadow darkens.' : 'Paint on the photo. Light brightens, Shadow darkens. A pen’s pressure sets the strength.', 4200); }
+  S.paintOn = on; if (on) { hooks.hint(coarse ? 'Paint with a finger. Light brightens, Shadow darkens.' : 'Paint on the photo. Light brightens, Shadow darkens. A pen’s pressure sets the strength.', 4200); }
   applySToolMode(); syncAll();
 }
 function buildCropPane(host) {
@@ -378,7 +376,7 @@ function buildCropPane(host) {
   const b = (ic, label, fn) => { const x = el('button', 'chip'); x.type = 'button'; x.append(icon(ic), el('span', null, label)); x.onclick = fn; act.appendChild(x); };
   b('rotl', 'Rotate', () => { const g = state.P.geo; g.rot = (g.rot + 3) % 4; if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') { const [a, c] = g.aspect.split(':'); const sw = c + ':' + a; if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw; } S.cropManual = false; g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g)); syncAll(); invalidate(0); commit('Rotate left'); });
   b('fliph', 'Flip', () => { const g = state.P.geo; g.flipH = !g.flipH; g.crop[0] = 1 - g.crop[0] - g.crop[2]; g.angle = -g.angle; g.perspH = -g.perspH; syncAll(); invalidate(0); commit('Flip horizontal'); });
-  b('fit', 'Auto level', autoLevel);
+  b('fit', 'Auto level', hooks.autoLevel);
   b('reset', 'Reset', () => { state.P.geo = JSON.parse(JSON.stringify(DEF.geo)); S.cropManual = false; syncAll(); invalidate(0); commit('Geometry reset'); });
   pane.append(ar, st, act); host.appendChild(pane); return pane;
 }
@@ -389,9 +387,9 @@ export function setMode(m, quiet) {
   const prev = appEl.dataset.mode; appEl.dataset.mode = m; store.set('mode', m);
   $('#b-mode').textContent = m === 'simple' ? 'Pro' : 'Simple'; $('#b-mode').setAttribute('aria-label', m === 'simple' ? 'Switch to Pro' : 'Switch to Simple');
   $('#mode-seg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
-  if (m === 'simple') { if (S.splitOn) setSplit(false); applySToolMode(); }
+  if (m === 'simple') { if (S.splitOn) hooks.setSplit(false); applySToolMode(); }
   else if (S.tool === 'frame' || (prev === 'simple' && (S.tool === 'target' || S.tool === 'paint'))) setTool('view', true);
-  buildToolbar2(); layout(); syncCta(); S.zoom = null; S.pan = [0, 0]; syncFolders();
+  buildToolbar2(); hooks.layout(); hooks.syncCta(); S.zoom = null; S.pan = [0, 0]; hooks.syncFolders();
   requestAnimationFrame(() => { layoutStrip(); document.querySelectorAll('#simple .dialw').forEach(d => d.draw()); invalidate(0); });
   if (!quiet && prev && prev !== m) toast(m === 'simple' ? 'Simple: looks, a dial and five tools' : 'Pro: the full develop panel. Same edit.', 1800);
 }
@@ -410,7 +408,7 @@ export function showInvite() { // the first screen: your own photos first; three
   const body = el('div', 'ibody'); body.append(mark, el('h4', null, 'Edit your photos here'), el('p', null, 'Pick one, a few, or a whole folder. They stay on this device: nothing is uploaded.'), big, demos);
   const left = el('div', 'ileft'); left.append(hero, hstrip);
   v.append(left, x, body);
-  inviteThumbs(); syncCta(); heroStart(hero, hcap, hstrip);
+  inviteThumbs(); hooks.syncCta(); heroStart(hero, hcap, hstrip);
 }
 // the first frame at rest: one sample, printed large, moving through looks while a little strip scrubs beneath it
 const HERO_KEY = 'camera';   // the welcome screen's big photo (Robert, 2026-12-07)
@@ -456,4 +454,4 @@ function inviteTiles() { // each sample tile shows the photo in a look that suit
     const x = cv.getContext('2d'), s2 = Math.max(cv.width / r.width, cv.height / r.height); x.drawImage(r, (cv.width - r.width * s2) / 2, (cv.height - r.height * s2) / 2, r.width * s2, r.height * s2); });
 }
 export function inviteThumbs() { const v = $('#invite'); if (v.hidden) return; v.querySelectorAll('.itile').forEach(b => { const t = b._img.thumb, cv = b.querySelector('canvas'); if (b._done || !t || !t.width) return; const x = cv.getContext('2d'), s = Math.max(cv.width / t.width, cv.height / t.height); x.drawImage(t, (cv.width - t.width * s) / 2, (cv.height - t.height * s) / 2, t.width * s, t.height * s); }); }
-export function hideInvite(soft) { const v = $('#invite'); if (v.hidden) return; if (soft && S.inviteKeep) return; v.classList.add('gone'); appEl.classList.remove('empty'); setTimeout(() => { v.hidden = true; syncCta(); }, 260); if (!soft) store.set('inviteOff', true); }
+export function hideInvite(soft) { const v = $('#invite'); if (v.hidden) return; if (soft && S.inviteKeep) return; v.classList.add('gone'); appEl.classList.remove('empty'); setTimeout(() => { v.hidden = true; hooks.syncCta(); }, 260); if (!soft) store.set('inviteOff', true); }

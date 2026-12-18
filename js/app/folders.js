@@ -11,10 +11,8 @@ import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
 import { TIFF_RX, HEIF_RX, SVG_RX, decodeOriginal } from './formats.js';
 import { readExif } from '../core/analysis.js';
+import { hooks } from '../core/hooks.js';
 
-// handed over from vignette.js (4.13 turns these into imports or hooks)
-let toast, syncFolders, renderStrip, syncLibButton, renderLibrary, libUnload, libTile;
-export function bindFolders(o) { ({ toast, syncFolders, renderStrip, syncLibButton, renderLibrary, libUnload, libTile } = o); }
 // ---- Pro: link a folder ------------------------------------------------------------------------------------------
 // Live: a folder handle (showDirectoryPicker) kept in IndexedDB, permission asked again after a reload, Rescan, and
 // optional sidecar files next to the photos. Snapshot: a folder chosen with <input webkitdirectory> or dropped; this view
@@ -70,14 +68,14 @@ export async function syncRoot(root, list, o) {
       img.lib = libMeta({ fsrc: { root: root.id, path: e.path }, blob: null, pending: true, added: Date.now() - k }); img.hist = [{ label: 'From folder ' + root.name, P: cloneP(img.P), t: Date.now() }]; img.hi = 0;
       if (side.has(e.path)) img.lib.sidecar = side.get(e.path);
       S.lib.push(img); added++; FOLD.q.push(img);
-    } else { if (img.lib.missing) { img.lib.missing = false; libTile(img); } if (!img.lib.thumb0) FOLD.q.push(img); }
+    } else { if (img.lib.missing) { img.lib.missing = false; hooks.libTile(img); } if (!img.lib.thumb0) FOLD.q.push(img); }
     if (++k % 400 === 0) await yieldNow();
   }
   // a photo gone from the server's photos folder leaves the library; elsewhere it is kept, marked missing, in case the folder comes back
   let missing = 0; const gone = new Set(); for (const [p, img] of byPath) if (!seen.has(p)) { if (root.mode === 'server') gone.add(img); else { img.lib.missing = true; missing++; } }
-  if (gone.size) { await dropImages(gone); renderStrip(); syncLibButton(); }
+  if (gone.size) { await dropImages(gone); hooks.renderStrip(); hooks.syncLibButton(); }
   Object.assign(root, { count: imgs.length, raw: [], rawN: raw.length, twins, skipped, missing, tree: folderTree(imgs.map(e => e.path)), scanned: Date.now() });
-  saveRoot(root); renderLibrary(); folderPump(); syncFolders();
+  saveRoot(root); hooks.renderLibrary(); folderPump(); hooks.syncFolders();
   __last.folderScan = { root: root.name, mode: root.mode, images: imgs.length, added, raw: raw.length, twins, skipped, missing, removed: gone.size, sidecars: side.size, ms: Math.round(performance.now() - T) };
   return __last.folderScan;
 }
@@ -85,7 +83,7 @@ export function saveRoot(root) {
   const rec = { id: root.id, name: root.name, mode: root.mode, created: root.created, count: root.count, rawN: root.rawN, twins: root.twins || 0, skipped: root.skipped, missing: root.missing, scanned: root.scanned, sidecars: !!root.sidecars };
   dbPut('folders', rec);
   // the handle in a record of its own: if this browser cannot store it, the folder is still listed, as a snapshot
-  if (root.handle && LIB.db) libTx('folders', 'readwrite', st => st.put({ id: root.id + ':h', handle: root.handle })).then(() => { root.kept = true; }, () => { root.kept = false; syncFolders(); });
+  if (root.handle && LIB.db) libTx('folders', 'readwrite', st => st.put({ id: root.id + ':h', handle: root.handle })).then(() => { root.kept = true; }, () => { root.kept = false; hooks.syncFolders(); });
 }
 export function newRoot(name, mode, handle) { const r = { id: 'f' + uid(), name: String(name || 'Folder').slice(0, 60), mode, handle: handle || null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.push(r); return r; }
 // ---- the three ways in -------------------------------------------------------------------------------------------
@@ -96,7 +94,7 @@ export async function addFolder() {
     catch (e) { if (e && e.name === 'AbortError') return null; __last.folderLiveError = e && (e.name || String(e)); }   // a frame that may not show pickers: fall back
   }
   if (sup.fallback) return pickFolderInput();
-  toast('This browser cannot open a folder here. Select the photos instead.'); return null;
+  hooks.toast('This browser cannot open a folder here. Select the photos instead.'); return null;
 }
 export async function linkHandle(h, existing) {
   const root = existing || newRoot(h.name, 'live', h); root.handle = h; root.mode = 'live'; root.perm = 'granted';
@@ -130,7 +128,7 @@ export async function rescanRoot(root) {
 }
 export async function ensurePerm(root, mode, quiet) {   // quiet: only look (a background job has no click to ask with)
   const h = root.handle; if (!h || !h.queryPermission) return false;
-  try { let p = await h.queryPermission({ mode }); if (p !== 'granted' && !quiet) p = await h.requestPermission({ mode }); root.perm = p; syncFolders(); return p === 'granted'; } catch (e) { root.perm = 'denied'; syncFolders(); return false; }
+  try { let p = await h.queryPermission({ mode }); if (p !== 'granted' && !quiet) p = await h.requestPermission({ mode }); root.perm = p; hooks.syncFolders(); return p === 'granted'; } catch (e) { root.perm = 'denied'; hooks.syncFolders(); return false; }
 }
 // ---- originals, thumbnails, sidecars ------------------------------------------------------------------------------
 export async function folderFile(fs, quiet) {
@@ -142,15 +140,15 @@ export async function folderFile(fs, quiet) {
   catch (e) { return null; }
 }
 export async function libOriginal(img) {
-  if (img.lib.fsrc) { const f = await folderFile(img.lib.fsrc); if (!f) { const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root); toast(r && r.mode === 'snapshot' ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.' : r && r.mode === 'server' ? 'The original is not reachable: is the local server (node serve.mjs) still running?' : 'The original is not reachable: reconnect the folder in the library.', 3600); } return f; }
+  if (img.lib.fsrc) { const f = await folderFile(img.lib.fsrc); if (!f) { const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root); hooks.toast(r && r.mode === 'snapshot' ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.' : r && r.mode === 'server' ? 'The original is not reachable: is the local server (node serve.mjs) still running?' : 'The original is not reachable: reconnect the folder in the library.', 3600); } return f; }
   return dbGet('blobs', img.lib.blob);
 }
 export function folderPump() {
   if (FOLD.pumping) return; FOLD.pumping = true;
   const step = async () => {
-    const img = FOLD.q.shift(); if (!img) { FOLD.pumping = false; syncFolders(); return; }
+    const img = FOLD.q.shift(); if (!img) { FOLD.pumping = false; hooks.syncFolders(); return; }
     try { await folderThumb(img); } catch (e) { console.warn('folder thumb', e); }
-    if (FOLD.q.length % 40 === 0) syncFolders();
+    if (FOLD.q.length % 40 === 0) hooks.syncFolders();
     setTimeout(step, 0);
   };
   step();
@@ -158,13 +156,13 @@ export function folderPump() {
 export async function folderThumb(img) {
   if (S.lib.indexOf(img) < 0 || img.lib.thumb0) return; const f = await folderFile(img.lib.fsrc, true); if (!f) return;
   const isRaw = RAW_EXT.test(f.name); let b, dec = null;
-  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name) || SVG_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; libTile(img); return; }
+  try { if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name) || SVG_RX.test(f.name)) { dec = await decodeOriginal(f, 360, { thumb: true }); b = dec.bmp; } else b = await createImageBitmap(f, { imageOrientation: 'from-image' }); } catch (e) { img.lib.bad = true; img.lib.pending = false; hooks.libTile(img); return; }
   // a RAW's size is its developed size, not its preview's
   const big = dec && dec.size; img.w = img.origW = big ? big[0] : b.width; img.h = img.origH = big ? big[1] : b.height; const c = smallCanvas(b, b.width, b.height, 360); if (b.close) b.close();
   img.lib.thumb0 = await blobOf(c, 0.84); img.lib.pending = false; img.lib.stale = false;
   if (dec && dec.exif) img.exif = dec.exif; else if (/\.jpe?g$/i.test(f.name)) { try { img.exif = readExif(await f.slice(0, 393216).arrayBuffer()); } catch (e) {} }
   if (img.lib.sidecar) { await readSidecar(img); delete img.lib.sidecar; }
-  libSave(img); libTile(img);
+  libSave(img); hooks.libTile(img);
 }
 export async function readSidecar(img) {
   try { const e = img.lib.sidecar, f = e.file || (e.h && await e.h.getFile()); if (!f) return; const j = JSON.parse(await f.text()); if (!j || typeof j !== 'object') return;
@@ -190,7 +188,7 @@ export async function dropImages(gone) {
   for (const img of gone) { clearTimeout(LIB.saveT.get(img.dbid)); clearTimeout(FOLD.sideT.get(img.dbid)); LIB.memRecs.delete(img.dbid); if (img.lib.url) URL.revokeObjectURL(img.lib.url); if (img.lib.url0) URL.revokeObjectURL(img.lib.url0); }
   const keep = S.lib.filter(i => !gone.has(i)); S.lib.length = 0; for (const i of keep) S.lib.push(i); FOLD.q = FOLD.q.filter(i => !gone.has(i)); LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
   if (LIB.db) { try { await libTx('photos', 'readwrite', st => { for (const img of gone) st.delete(img.dbid); }); } catch (e) {} }
-  for (const img of [...S.imgs]) if (gone.has(img)) { if (S.cur === img) { const o = S.imgs.find(q => !gone.has(q)); libUnload(img); if (o) selectImage(o); } else libUnload(img); }
+  for (const img of [...S.imgs]) if (gone.has(img)) { if (S.cur === img) { const o = S.imgs.find(q => !gone.has(q)); hooks.libUnload(img); if (o) selectImage(o); } else hooks.libUnload(img); }
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
 export async function loadFolders() {
@@ -202,7 +200,7 @@ export async function loadFolders() {
     root.tree = folderTree(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id).map(i => i.lib.fsrc.path)); FOLD.roots.push(root);
     if (root.mode === 'server') { root.perm = 'offline'; continue; }   // linkServer() below rescans it
     if (root.perm === 'granted') rescanRoot(root); }
-  syncFolders(); linkServer();
+  hooks.syncFolders(); linkServer();
 }
 // ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
 // Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
@@ -222,7 +220,7 @@ export async function linkServer() {
   const run = (async () => {
     let j = null; try { const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' }); if (r.ok) j = await r.json(); } catch (e) {}
     let root = FOLD.roots.find(r => r.id === SERVER_ROOT);
-    if (!j || !Array.isArray(j.photos)) { if (root) { root.perm = 'offline'; syncFolders(); } return null; }   // opened from another server, or serve.mjs stopped
+    if (!j || !Array.isArray(j.photos)) { if (root) { root.perm = 'offline'; hooks.syncFolders(); } return null; }   // opened from another server, or serve.mjs stopped
     const name = String(j.folder || 'photos').split(/[\\/]/).filter(Boolean).pop() || 'photos';
     if (!root) { root = { id: SERVER_ROOT, name, mode: 'server', handle: null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.unshift(root); }
     Object.assign(root, { name: name.slice(0, 60), mode: 'server', perm: 'granted' });
@@ -234,4 +232,4 @@ export async function linkServer() {
 export function showServerFolder() { store.del('serverFolderOff'); return linkServer(); }
 { let t = 0; const again = () => { if (document.hidden || !FOLD.roots.some(r => r.id === SERVER_ROOT) || Date.now() - t < 1500) return; t = Date.now(); linkServer(); };
   window.addEventListener('focus', again); document.addEventListener('visibilitychange', again); }
-export function busyFolder(root, txt) { root.busy = txt; syncFolders(); }
+export function busyFolder(root, txt) { root.busy = txt; hooks.syncFolders(); }

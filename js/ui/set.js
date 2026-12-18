@@ -14,10 +14,8 @@ import { APP_SLUG } from '../core/constants.js';
 import { openDialog, closeDialog } from './actions.js';
 import { ibtn } from './components.js';
 import { renderLibrary } from './library.js';
+import { toast } from './toast.js';
 
-// handed over from vignette.js (4.13 turns these into imports or hooks)
-let toast;
-export function bindSet(o) { ({ toast } = o); }
 // ---- edit a set: five to ten photos made to sit together as one carousel ----------------------------------
 // The page balances each photo on its own (exposure, white balance, tones), puts the hero's look on all of them and
 // pulls their palette (warmth, colourfulness) towards the hero or towards the set's median. Claude, when present,
