@@ -11,8 +11,9 @@ import * as espree from 'espree';
 import * as evk from 'eslint-visitor-keys';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = f => path.relative(root, f);
 const walkDir = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walkDir(path.join(d, e.name)) : e.name.endsWith('.js') ? [path.join(d, e.name)] : []);
 const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'agent'))].sort();
@@ -21,6 +22,10 @@ const files = [...walkDir(path.join(root, 'js')), ...walkDir(path.join(root, 'ag
 const LAYERS = { 'js/ui/': 4, 'js/app/': 3, 'js/core/': 2, 'js/gpu/': 1 };
 const GPU_MAY_IMPORT = ['js/core/constants.js', 'js/core/util.js'];
 const layerOf = f => { const r = rel(f); for (const [p, n] of Object.entries(LAYERS)) if (r.startsWith(p)) return { name: p.slice(3, -1), n }; return /^js\/[^/]+\.js$/.test(r) && !['js/main.js', 'js/wiring.js', 'js/pwa.js'].includes(r) ? { name: 'standalone', n: 0 } : null; };
+
+// the names a declaration binds, destructuring included: export const { a, b: [c, ...d] = [] } = o binds a, c and d
+const boundNames = p => !p ? [] : p.type === 'Identifier' ? [p.name] : p.type === 'ObjectPattern' ? p.properties.flatMap(q => boundNames(q.type === 'RestElement' ? q.argument : q.value))
+  : p.type === 'ArrayPattern' ? p.elements.flatMap(boundNames) : p.type === 'RestElement' ? boundNames(p.argument) : p.type === 'AssignmentPattern' ? boundNames(p.left) : [];
 
 const failures = [];
 const fail = msg => failures.push(msg);
@@ -38,7 +43,7 @@ for (const f of files) {
     } else if (n.type === 'ExportNamedDeclaration') {
       const d = n.declaration;
       if (d && d.id) m.exports.add(d.id.name);
-      if (d && d.declarations) for (const v of d.declarations) { if (v.id.type === 'Identifier') m.exports.add(v.id.name); else fail(`${rel(f)}:${n.loc.start.line}: destructured export (not supported by this check)`); }
+      if (d && d.declarations) for (const v of d.declarations) for (const name of boundNames(v.id)) m.exports.add(name);
       for (const s of n.specifiers || []) m.exports.add(s.exported.name);
       if (n.source) m.imports.push({ to: path.resolve(path.dirname(f), n.source.value), names: n.specifiers.map(s => s.local.name), line: n.loc.start.line });
     } else if (n.type === 'ExportDefaultDeclaration') m.exports.add('default');
