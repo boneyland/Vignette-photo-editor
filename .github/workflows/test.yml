@@ -74,6 +74,15 @@ jobs:
       # each suite runs even if an earlier one failed, so one run shows every failure
       - name: Agent tools over MCP (npm test)
         run: xvfb-run -a node tests/agent-e2e.mjs ${{ matrix.browser }}
+        env:
+          E2E_DEBUG_DIR: ${{ runner.temp }}/e2e-debug
+      - name: Screenshots of a failing Before/After check
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: e2e-debug-${{ matrix.browser }}
+          path: ${{ runner.temp }}/e2e-debug
+          if-no-files-found: ignore
       - name: TIFF and HEIC formats
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}

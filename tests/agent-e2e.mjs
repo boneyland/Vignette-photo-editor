@@ -124,6 +124,8 @@ globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
     const i = (y * w + x) * 3; for (let c = 0; c < 3; c++) b[i + c] = Math.max(0, Math.min(255, Math.round(p[c]))); }
   fs.writeFileSync(PHOTOS + '/scan.png', png(w, h, b)); fs.writeFileSync(PHOTOS + '/scan16.tif', tiff16(w, h, b)); }
 const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`;
+// E2E_DEBUG_DIR: where a failing Before/After check saves its screenshots (CI uploads the folder)
+const DEBUG_DIR = process.env.E2E_DEBUG_DIR;
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
@@ -250,7 +252,7 @@ async function runSuite(name) {
       await page.evaluate(() => { for (const l of document.querySelectorAll('#lab-a, #lab-b, #cap')) l.style.visibility = 'hidden'; });   // the Before / After labels and the agent's caption (its dot blinks) are not the photo
       return (await page.locator('#view').screenshot()).toString('base64'); };
     const diff = (a, b) => page.evaluate(async ([a, b]) => { const px = async s => { const bm = await createImageBitmap(await (await fetch('data:image/png;base64,' + s)).blob()), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0); return g.getImageData(0, 0, bm.width, bm.height).data; };
-      const p = await px(a), q = await px(b); let d = 0, n = 0, m = 0, k = 0; const at = [], W = await (async () => (await createImageBitmap(await (await fetch('data:image/png;base64,' + a)).blob())).width)(); for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; if (e && k++ < 4) at.push([(i / 4) % W, Math.floor(i / 4 / W)]); if (e > m) m = e; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3), differing: k, max: m, at }; }, [a, b]);
+      const p = await px(a), q = await px(b); let d = 0, n = 0, m = 0, k = 0, x0 = 1e9, x1 = -1, y0 = 1e9, y1 = -1; const rows = new Set(), at = [], W = await (async () => (await createImageBitmap(await (await fetch('data:image/png;base64,' + a)).blob())).width)(); for (let i = 0; i < p.length; i += 4) { const e = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2])); d += e; if (e > 2) n++; if (e && k++ < 4) at.push([(i / 4) % W, Math.floor(i / 4 / W)]); if (e) { const px_ = (i / 4) % W, py_ = Math.floor(i / 4 / W); rows.add(py_); if (px_ < x0) x0 = px_; if (px_ > x1) x1 = px_; if (py_ < y0) y0 = py_; if (py_ > y1) y1 = py_; } if (e > m) m = e; } return { mean: +(d / (p.length / 4)).toFixed(3), over2_pct: +(n / (p.length / 4) * 100).toFixed(3), differing: k, max: m, at, box: k ? [x0, y0, x1, y1] : null, rows: rows.size }; }, [a, b]);
     // an unedited photo is the same pixels in Before and After, zoomed out and at 100% (Before was mipmapped in linear light, so specks looked
     // different; After lost saturation in strong colours and drifted a level here and there through the develop maths)
     const vb = await page.locator('#view').boundingBox();
@@ -258,7 +260,10 @@ async function runSuite(name) {
       await page.evaluate(z => document.querySelector(z === 'one' || z === 'in' ? '#b-one' : '#b-fit').click(), z); await sleep(400);
       if (z === 'in' || z === 'out') { await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2); await page.mouse.wheel(0, z === 'in' ? -300 : -120); await sleep(500); }
       const zl = await page.evaluate(() => document.querySelector('#zoomv').textContent);
-      const a = await shot(false), b = await shot(true); await shot(false); const d = await diff(a, b);
+      const a = await shot(false), b = await shot(true), a2 = await shot(false); const d = await diff(a, b);
+      if (d.differing) {   // Before against Before (no toggle between): if these differ too, the screenshots catch a half-drawn frame, not a Before/After difference
+        d.beforeVsBefore = await diff(a, a2); d.beforeVsBefore.at = undefined;
+        if (DEBUG_DIR) { fs.mkdirSync(DEBUG_DIR, { recursive: true }); for (const [n, v] of [['before', a], ['after', b], ['before2', a2]]) fs.writeFileSync(`${DEBUG_DIR}/${current}-${zl.replace(/\W/g, '')}-${n}.png`, Buffer.from(v, 'base64')); } }
       check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d), d.differing <= FIT_BOUND[current].differing && d.max <= FIT_BOUND[current].max); }
     await page.evaluate(() => { document.querySelector('#b-fit').click(); window.__vignetteAgent.setInstant(false); });
     // the rendered Before and After frames, pixel by pixel: every sample photo (strong reds, yellows and blues among them), unedited and
