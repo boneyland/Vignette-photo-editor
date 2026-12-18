@@ -1,5 +1,5 @@
 // The agent hooks: what agent/vignette-webmcp.js needs to offer the editor's tools to AI agents (it imports agentHooks;
-// vignette.js also puts the same object on window.__vignetteAgent for the tests). Moved out of vignette.js without changes.
+// the tests read the same object through tests/hooks.mjs). Moved out of vignette.js without changes.
 
 import { S, state, LIB } from '../core/state.js';
 import { VL } from '../layers.js';

@@ -18,6 +18,7 @@ import { askDismiss, askShown, askUI } from './claude.js';
 import { refitCrop, setTool } from './masks.js';
 import { openCarousel, openStory } from './templates.js';
 import { sfx } from './simple.js';
+import { agentLinks } from '../core/agent-links.js';
 import { shimmer } from './interactions.js';
 
 // handed over by bindActions(): they live in vignette.js
@@ -75,7 +76,7 @@ export function openAbout() {
 // address to add in Claude and the code to confirm with. A relay of your own (address and token) can be set below.
 export function openRelay() {
   const b = el('div'), saved = store.get('agentRelay', null) || {};
-  const R = () => window.__vignetteRelay;
+  const R = () => agentLinks.relay;
   const intro = el('p', 'note');
   // the deployment's relay: address to add, pairing code, on/off
   const auto = el('div'); auto.id = 'relay-auto';

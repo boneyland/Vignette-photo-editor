@@ -39,7 +39,7 @@ import { bindLibraryUI, libUnload, libTrimOpen, libOpen, LV, openLibrary, closeL
 import { bindLibraryBar, renderLibFoot, SYNC_GROUPS, applySync, libSyncDialog, libStats, libMatchDialog, libDeleteDialog, withPhoto, libExportDialog, deliver } from './ui/library-bar.js';
 import { bindBatch } from './ui/batch.js';
 import { bindTools, makeTools, vecState } from './ui/tools.js';
-import './ui/agent-hooks.js';
+import { bindAgentHooks } from './ui/agent-hooks.js';
 import { bindPanels, lookCanvas, applyDevelop, renderHistory, renderSnaps, stripList, openImg, renderStrip } from './ui/panels.js';
 import { LTABS, RTABS, MTABS, setDrawer, setRightTab, setMobileTab, cropTab, layout, rtabIs, showMasksPanel, setTheme } from './ui/layout.js';
 import { syncClaudeUI, ghostArm, objectAt, ghostClear, pointDone, pointNote, selectByDescription, openReference, suggestPresetName, pickFile, claudeJSON, clMsg, cullAvailable, cullDialog, claudeOK, writeAlt, P1000, outToSrc, placeGrown, CL, claudeLooks, critique, sourcePixels, zoneStats, registerClaudeLooks, statsOfBlob, bindAssist } from './ui/assist.js';
@@ -52,7 +52,7 @@ import { bindSet, SET_MAX, warmOf, cloneV, setSheet, openSet } from './ui/set.js
 import { bindPalette } from './ui/palette.js';
 import { toast, busy } from './ui/toast.js';
 import { hint, openedHint, endIntro } from './ui/intro.js';
-import { frame, compareSnap, compareBase, readoutAt, scopeFresh, setScope } from './ui/view.js';
+import { frame, compareSnap, compareBase, readoutAt, scopeFresh, setScope, REDUCE_MOTION0 } from './ui/view.js';
 import { svgSizeDialog } from './ui/svg-size.js';
 import './ui/heal.js';
 
@@ -88,3 +88,4 @@ bindPhotoMenu({ toast, libDeleteDialog, applySync, renderLibrary, libOpen, openI
 bindCull({ toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur });
 bindBatch({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary, libVisible });
 bindRefine({ toast, busy, geodesic, sourcePixels, showMasksPanel });
+bindAgentHooks({ REDUCE_MOTION0 });

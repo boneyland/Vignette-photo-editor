@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { exposeHooks } from '../../../tests/hooks.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
@@ -88,6 +89,7 @@ try {
   for (const [name, js] of STATES) {
     const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: ZOOM });
     const page = await ctx.newPage(), errors = [];
+    await exposeHooks(page);   // the editor has no window globals any more (step 4.12); on an older checkout its own are used
     page.on('pageerror', e => errors.push(String(e)));
     await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
     await page.addInitScript(PAGE_HELPERS);

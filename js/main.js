@@ -1,6 +1,5 @@
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
 import './wiring.js';   // every other module, in their old evaluation order, then the bind*() calls
-import './ui/test-hooks.js';
 import { toast, busy } from './ui/toast.js';
 import { setScope, drawView } from './ui/view.js';
 import { hint, startIntro } from './ui/intro.js';
@@ -26,6 +25,8 @@ import { DEMO } from './core/demo.js';
 import { resetEdits, edited, deletePhoto } from './ui/photo-menu.js';
 import { buildLayers } from './ui/layers-panel.js';
 import { buildFrameSection } from './ui/frames.js';
+import { pwa } from './pwa.js';
+import { agentLinks } from './core/agent-links.js';
 import '../agent/vignette-webmcp.js';   // the agent tools (WebMCP and the relays), after the editor has set up its hooks
 
 // ============================================================================
@@ -115,7 +116,7 @@ function openMenu() {
   }
   it('sound', SFX.on ? 'Sound off' : 'Sound on', () => setSound(!SFX.on));
   it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
-  it('link', 'Share the recipe', openShare); if (window.__vignetteRelay) it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); if (window.__pwa && window.__pwa.canInstall()) it('export', 'Install app', () => window.__pwa.install(), 'm-install'); it('info', 'About', openAbout);
+  it('link', 'Share the recipe', openShare); if (agentLinks.relay) it('sparkle', 'Agent relay', openRelay, 'm-relay'); if (!ph) it('keys', 'Keyboard shortcuts', openKeys); if (pwa.canInstall()) it('export', 'Install app', () => pwa.install(), 'm-install'); it('info', 'About', openAbout);
   appEl.appendChild(m);
 }
 function boot() {
@@ -149,4 +150,3 @@ function boot() {
   }
 }
 boot();
-window.__bootMs = performance.now();

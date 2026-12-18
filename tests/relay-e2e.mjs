@@ -12,6 +12,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createRelay } from '../relay/server.mjs';
 import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8090, RELAY_PORT = +process.env.RELAY_PORT || 9390, HOST = 'vignette.test', ORIGIN = `http://${HOST}:${PORT}`;
@@ -46,6 +47,7 @@ async function runSuite(name, relay) {
   try {
     const context = await browser.newContext({ acceptDownloads: true });
     const page = await context.newPage();
+    await exposeHooks(page);
     await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // no first-run invite over the page
     page.on('pageerror', e => console.log('[pageerror]', String(e)));
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
@@ -115,6 +117,7 @@ async function autoSuite(browser) {
     const context = await browser.newContext({ acceptDownloads: true });
     await context.route('**/relay.json', r => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'cross-origin-resource-policy': 'same-origin' }, body: JSON.stringify({ url: R }) }));
     const page = await context.newPage();
+    await exposeHooks(page);
     await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
     page.on('pageerror', e => console.log('[pageerror]', String(e)));
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });

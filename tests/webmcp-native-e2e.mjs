@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8091, HOST = 'vignette.test', ORIGIN = `http://${HOST}:${PORT}`, LOCAL = `http://127.0.0.1:${PORT}`;
@@ -58,6 +59,7 @@ function fakes(mode) {
 
 async function open(context, url, mode) {
   const page = await context.newPage();
+  await exposeHooks(page);
   await page.addInitScript(fakes, mode);
   page.on('pageerror', e => console.log('[pageerror]', String(e)));
   if (process.env.DEBUG) page.on('console', m => { if (/vignette-agent|WebModelContext|BrowserMcp/.test(m.text())) console.log('[console]', m.text().slice(0, 300)); });

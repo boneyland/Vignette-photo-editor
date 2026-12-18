@@ -11,6 +11,7 @@
 // See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
 // A module, imported by js/main.js after the editor: it takes the editor's hooks from js/ui/agent-hooks.js.
 import { agentHooks } from '../js/ui/agent-hooks.js';
+import { agentLinks } from '../js/core/agent-links.js';
 
 (() => {
   'use strict';
@@ -191,11 +192,12 @@ import { agentHooks } from '../js/ui/agent-hooks.js';
   // document.modelContext when there is one, and offers it over MCP to extensions (Claude in Chrome) and the local
   // relay. navigator.modelContext is a separate object in older builds, so the tools are registered there too, unless
   // it is the object already given them.
+  let webmcpLoaded = false;
   async function startWebMCP(tools) {
-    if (!window.__vignetteWebMCP) {
+    if (!webmcpLoaded) {
       try { await load(new URL('lib/webmcp/global/index.iife.js', root).href); }
       catch (e) { if (!NATIVE) throw e; console.warn('[vignette-agent]', e.message); }   // the browser's own still works
-      window.__vignetteWebMCP = true;
+      webmcpLoaded = true;
     }
     const doc = document.modelContext || null;
     const done = new Set();
@@ -220,7 +222,7 @@ import { agentHooks } from '../js/ui/agent-hooks.js';
     // no navigator.modelContext at all: show the same object there, for agents that only look on navigator
     if (!nav && doc) { try { Object.defineProperty(navigator, 'modelContext', { value: doc, configurable: true, enumerable: true }); } catch (e) {} }
     if (!onDoc && !onNav) console.warn('[vignette-agent] WebMCP unavailable');
-    window.__vignetteWebMCPInfo = { native: { document: !!NATIVE_DOC, navigator: !!NATIVE_NAV }, document: onDoc, navigator: onNav || (!nav && doc ? onDoc : 0) };
+    agentLinks.info = { native: { document: !!NATIVE_DOC, navigator: !!NATIVE_NAV }, document: onDoc, navigator: onNav || (!nav && doc ? onDoc : 0) };
     if (!LOCAL) return;
     // the page side of @mcp-b/webmcp-local-relay: forwards the tools to agents on this machine
     const s = document.createElement('script');
@@ -327,7 +329,7 @@ import { agentHooks } from '../js/ui/agent-hooks.js';
     else if (R.state === 'off' && autoUrl === null) start().catch(e => console.warn('[vignette-agent]', e));   // loaded offline: relay.json was out of reach
   });
   // for the Agent relay dialog: apply() after saving or clearing the settings
-  window.__vignetteRelay = {
+  agentLinks.relay = {
     status: relayStatus, apply: () => connect(), disconnect: () => disconnect('off'), saved: readRelay,
     // the deployment's relay: on or off in this browser, and a new private session (agents signed in before lose it)
     setAuto: on => { try { if (on) localStorage.removeItem(OFF_KEY); else localStorage.setItem(OFF_KEY, 'true'); } catch (e) {} return connect(); },
@@ -339,7 +341,7 @@ import { agentHooks } from '../js/ui/agent-hooks.js';
     const relay = target();
     if (!LOCAL && !NATIVE && !relay) return;   // nothing to offer the tools to
     const tools = await getTools();
-    window.__vignetteAgentTools = tools.map(t => t.name);
+    agentLinks.tools = tools.map(t => t.name);
     if (LOCAL || NATIVE) await startWebMCP(tools).catch(e => console.warn('[vignette-agent]', e));
     if (relay) connect();
   }
