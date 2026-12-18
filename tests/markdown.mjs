@@ -77,7 +77,9 @@ export function checkMarkdown(file, text, readFile) {
       const target = m[1] ?? m[2];
       if (/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(target)) continue;   // http:, mailto: and the like
       const [p, hash] = target.split('#');
-      const rel = p ? path.posix.normalize(path.posix.join(path.posix.dirname(file), decodeURIComponent(p.split('?')[0]))).replace(/\/$/, '') : file;
+      let decoded;
+      try { decoded = decodeURIComponent(p.split('?')[0]); } catch { bad(n, `link to ${p}, whose %-escapes are not valid`); continue; }
+      const rel = p ? path.posix.normalize(path.posix.join(path.posix.dirname(file), decoded)).replace(/\/$/, '') : file;
       const other = !p ? text : rel === '.' ? '' : readFile(rel);
       if (other === null) { bad(n, `link to ${p}, which does not exist (${rel})`); continue; }
       if (hash && !/^L\d+(-L\d+)?$/.test(hash) && /\.md$/.test(rel) && typeof other === 'string' && !anchors(other).has(hash)) bad(n, `link to #${hash} in ${rel}, which has no such heading`);

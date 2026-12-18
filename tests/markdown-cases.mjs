@@ -29,6 +29,7 @@ catches('a table under a list item', '- item\n| A | B |\n|---|---|\n', 2, /table
 catches('a list under a line of text', 'Notes:\n- item\n', 2, /list right under a line of text/);
 catches('a code fence never closed', 'Text\n\n```js\ncode\n', 3, /never closed/);
 catches('a link to a missing file', 'See [x](gone.md).\n', 1, /gone\.md, which does not exist/);
+catches('a link with a bad %-escape', 'See [x](bad%ZZ.md).\n', 1, /%-escapes are not valid/);
 catches('a link to a missing heading', 'See [x](other.md#nope).\n', 1, /#nope in docs\/other\.md, which has no such heading/);
 catches('a link to a missing heading in the same file', '# Here\n\nSee [x](#there).\n', 3, /#there in docs\/x\.md/);
 
