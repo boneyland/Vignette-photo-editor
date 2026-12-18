@@ -9,7 +9,6 @@ import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
 
-const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
