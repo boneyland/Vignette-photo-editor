@@ -223,14 +223,14 @@ export async function exportReplay(btn, msg, body) {
   const I = S.cur; let steps = I.hist.slice(0, I.hi + 1).map(h => ({ label: h.label, P: h.P }));
   if (steps.length < 2) { msg.textContent = 'Make an edit first: the replay plays your History.'; return; }
   while (steps.length > 12) steps = steps.filter((s, i) => i === 0 || i === steps.length - 1 || i % 2 === 0);
-  btn.disabled = true; msg.textContent = 'Recording the replay…';
+  btn.disabled = true; msg.textContent = 'Recording the replay…'; let stream = null;
   try {
     const [ow, oh] = outSize(I, state.P.geo), s = Math.min(1, 960 / Math.max(ow, oh)), w = Math.round(ow * s / 2) * 2, h = Math.round(oh * s / 2) * 2, geo = JSON.stringify(state.P.geo), spots = JSON.stringify(state.P.spots || []);
     const fix = p => { const q = cloneP(p); q.geo = JSON.parse(geo); q.spots = JSON.parse(spots); return q; };
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d'), fs = Math.max(11, Math.round(Math.min(w, h) * 0.026));
     const paint = (p, label) => { x.drawImage(renderCanvas(p, w, h, s, 0), 0, 0); x.save(); x.font = '500 ' + fs + 'px Inter, system-ui, sans-serif'; x.textBaseline = 'alphabetic'; const tw = x.measureText(label).width; x.fillStyle = 'rgba(0,0,0,.55)'; x.fillRect(fs * 0.8, h - fs * 2.7, tw + fs * 1.2, fs * 1.9); x.fillStyle = '#fff'; x.fillText(label, fs * 1.4, h - fs * 1.4); x.restore(); if (EXP.mark !== false) cornerMark(x, w, h); };
     const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
-    const stream = cv.captureStream(30), rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 }), chunks = [];
+    stream = cv.captureStream(30); const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 5e6 }), chunks = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     const stopped = new Promise(r => { rec.onstop = r; });
     const hold = async (p, label, ms) => { const t0 = performance.now(); do { paint(p, label); await new Promise(r => setTimeout(r, 80)); } while (performance.now() - t0 < ms); };
@@ -247,6 +247,7 @@ export async function exportReplay(btn, msg, body) {
     if (S.downloads) { try { const res = await S.downloads.save({ filename: name, data: blob }); msg.textContent = (res && res.status === 'delivered' ? 'Sent: ' : 'Saved: ') + name + ', ' + info; } catch (e) { inline(e && e.code === 'declined' ? 'Not saved.' : 'Saving video is not available in this view; it plays here.'); } }
     else inline('Recorded. It plays here.');
   } catch (e) { console.warn(e); msg.textContent = 'This browser could not record the replay.'; }
+  finally { if (stream) stream.getTracks().forEach(t => t.stop()); }
   state.uploaded = []; state.lutKey = ''; invalidate(0); btn.disabled = false;
 }
 // ---- heal spots ----------------------------------------------------------------------------
