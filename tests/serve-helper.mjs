@@ -39,7 +39,7 @@ export async function startServer({ port, photos, exports, args = [] }) {
   let out = '', err = '', exited = false;
   child.stderr.on('data', d => { err = (err + d).slice(-2000); });
   const gone = new Promise(r => child.once('exit', (code, sig) => { exited = true; live.delete(child); r({ code, sig }); }));
-  const listening = new Promise(r => child.stdout.on('data', d => { if (out.length < 2000) out += d; if (out.includes('Vignette on')) r(); }));
+  const listening = new Promise(r => child.stdout.on('data', d => { out = (out + d).slice(-2000); if (out.includes('Vignette on')) r(); }));
   const first = await Promise.race([listening.then(() => 'up'), gone, new Promise(r => setTimeout(r, 15000, 'timeout'))]);
   if (first !== 'up') {
     child.kill('SIGKILL');
