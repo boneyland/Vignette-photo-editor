@@ -8,12 +8,13 @@ import { syncAll, syncers, invalidate } from '../app/render.js';
 import { commit, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { renderExport } from '../app/export.js';
+import { makeZip } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK } from './palette.js';
 
 // handed over by bindBatch(): they live in vignette.js
-let LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, makeZip, claudeJSON, clMsg, toast, renderLibrary;
-export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, makeZip, claudeJSON, clMsg, toast, renderLibrary } = o); }
+let LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary;
+export function bindBatch(o) { ({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary } = o); }
 
 // ---- conversational batch editing in the library -------------------------------------------------------------------
 // "warm up everything from the beach by a touch", "make the indoor ones match the third", "export the 4-star ones at

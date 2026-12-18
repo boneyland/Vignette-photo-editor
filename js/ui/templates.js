@@ -6,12 +6,13 @@ import { S, state, __last } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
 import { canvasBlob, fileBase } from '../app/export.js';
+import { makeZip } from '../app/zip.js';
 import { seg, ibtn } from './components.js';
 import { rrect, loadFonts } from './frames.js';
 
 // handed over by bindTemplates(): they live in vignette.js (the dialog, delivery, the zip writer, single-photo rendering)
-let APP_SLUG, toast, openDialog, deliver, makeZip, withPhoto, renderCanvas;
-export function bindTemplates(o) { ({ APP_SLUG, toast, openDialog, deliver, makeZip, withPhoto, renderCanvas } = o); }
+let APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas;
+export function bindTemplates(o) { ({ APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas } = o); }
 
 const STORY = { W: 1080, H: 1920 };
 const STORY_PAPERS = [['#f4f1ea', 'Paper'], ['#0d0d0d', 'Black'], ['#ffffff', 'White'], ['#d9cfc0', 'Sand']];

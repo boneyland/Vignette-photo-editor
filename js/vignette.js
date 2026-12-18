@@ -12,7 +12,8 @@ import { LABELS, labelCol, uid, libOpenDB, libTx, dbPut, dbGet, dbDel, dbAll, li
 import { RAW_RX, isRawName, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, fitRawCurve } from './app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, applyCov, TIFF_RX, HEIF_RX, SVG_RX, isSvgFile, svgDoc, svgSize, svgMax, svgOpts, isTiffFile, isHeifFile } from './app/formats.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, baseFor, freeBase, bindStacking } from './app/stacking.js';
-import { canvasBlob, composePair, crc32, exifSegment, exportDims, exportName, renderExport, renderTiledSync, bindExport } from './app/export.js';
+import { canvasBlob, composePair, exifSegment, exportDims, exportName, renderExport, renderTiledSync, bindExport } from './app/export.js';
+import { crc32, makeZip } from './app/zip.js';
 import { paintDemo2D, cpuRender, render2D, view2D, small2D } from './app/fallback2d.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, syncModDots, SEC, lumHist } from './ui/components.js';
 import { frameLayout, rrect, MONO_STACK, frameOnScreen, drawFrameOverlay, composeFrame, loadFonts, buildFramePane, addText, TPL, applyTemplate, refreshTemplateTiles, buildFrameSection, bindFrames } from './ui/frames.js';
@@ -50,7 +51,7 @@ const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 bindStacking({ toast, busy, makeImage, decodeOriginal, openFiles, renderSnaps, renderHistory, compareBase, SRC_MAX });
 bindExport({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal });
 bindFrames({ toast, dial, maxCrop, shimmer });
-bindTemplates({ APP_SLUG, toast, openDialog, deliver, makeZip, withPhoto, renderCanvas });
+bindTemplates({ APP_SLUG, toast, openDialog, deliver, withPhoto, renderCanvas });
 bindInteractions({ endIntro, hideInvite, readoutAt, sfx, renderStrip, toast, objectAt, hint, hPanNote, hHeld });
 bindClaude({ toast, hint, cap, ctaChips, developShow, endIntro, ghostClear, layersReady, makeTools, openDialog, pointDone, scopeFresh, showTools, syncClaudeUI, syncCta, vecState });
 bindMasks({ toast, endIntro, hint, cropTab, addDetected, blurBackground, selectByDescription, buildMaskEdge, autoLevel });
@@ -974,24 +975,6 @@ async function deliver(blob, name, host) {
   if (host) { const u = URL.createObjectURL(blob); const a = el('a', 'btn ln', 'Open ' + name); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.setAttribute('download', name); host.appendChild(a); }
   return 'Ready: ' + name + ', ' + info + (S.downloads ? '' : '. Saving files is not available in this view.');
 }
-// ---- a small zip writer (stored, no compression: JPEG and PNG are already compressed) ----------------------
-function makeZip(files) {
-  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
-  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
-  for (const f of files) {
-    const nm = enc.encode(f.name), data = f.data, crc = crc32(data), h = new DataView(new ArrayBuffer(30));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true);
-    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
-    parts.push(h.buffer, nm, data);
-    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true);
-    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
-    cen.push(c.buffer, nm); off += 30 + nm.length + data.length;
-  }
-  const csize = cen.reduce((s, b) => s + (b.byteLength || b.length), 0), e = new DataView(new ArrayBuffer(22));
-  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
-  return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
-}
-
 function libInfo(img) {
   const b = el('div'), row = (k, v) => { if (!v) return; const r = el('div', 'frow sm'); r.append(el('span', null, k), el('span', 'num', String(v))); b.appendChild(r); };
   const x = img.exif || {};
@@ -2523,7 +2506,7 @@ CMD_EXTRA.push(() => {
   const sel = libVisible() && LV.selecting && LV.sel.size >= 2;
   return sel ? [{ g: 'Library', name: 'Compare selected', keys: '', run: () => openCompare([...LV.sel]) }, { g: 'Library', name: 'Survey selected', keys: '', run: () => openSurvey([...LV.sel]) }] : [];
 });
-bindBatch({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, makeZip, claudeJSON, clMsg, toast, renderLibrary });
+bindBatch({ LV, libFiltered, libStats, libTile, curP, warmOf, cloneV, withPhoto, deliver, claudeJSON, clMsg, toast, renderLibrary });
 CMD_EXTRA.push(() => libVisible() ? [{ g: 'Library', name: 'Undo the last batch', keys: MODK + ' Z', run: batchUndo, when: () => LIBU.length > 0 }].filter(c => c.when()) : []);
 bindRefine({ toast, busy, geodesic, sourcePixels, showMasksPanel });
 function showMasksPanel() { if (appEl.dataset.mode !== 'pro') return; if (isPhone()) { if (mtab !== 'masks') setMobileTab('masks'); } else if (rtab !== 'masks') setRightTab('masks'); }
