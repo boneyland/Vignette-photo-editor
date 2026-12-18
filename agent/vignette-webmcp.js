@@ -16,7 +16,7 @@ import { agentLinks } from '../js/core/agent-links.js';
 (() => {
   'use strict';
   const LOCAL = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
-  const RELAY_KEY = 'lumens.agentRelay';   // { url, token }, written by the Agent relay dialog in js/vignette.js
+  const RELAY_KEY = 'lumens.agentRelay';   // { url, token }, written by the Agent relay dialog in js/ui/actions.js
   const OFF_KEY = 'lumens.agentRelayOff';   // 'true': do not connect to the deployment's relay by itself
   const SESSION_KEY = 'lumens.relaySession';   // this browser's private session secret on the deployment's relay
   const readRelay = () => { try { const v = JSON.parse(localStorage.getItem(RELAY_KEY) || 'null'); return v && typeof v.url === 'string' && typeof v.token === 'string' && v.url.trim() && v.token.trim() ? { url: v.url.trim(), token: v.token.trim() } : null; } catch (e) { return null; } };

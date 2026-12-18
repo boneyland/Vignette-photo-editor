@@ -1,14 +1,12 @@
 // Installable, offline-capable app: registers the service worker (sw.js) and keeps the browser's install prompt.
-// `pwa`: { canInstall(), install(), installed(), offline() }; the page asks it for the menu item and the toast.
-const state = { prompt: null, installed: false };
+// `pwa`: { canInstall(), install() }; the page asks it for the install menu item.
+const state = { prompt: null };
 export const pwa = {
   canInstall: () => !!state.prompt,
-  installed: () => state.installed || (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true,
-  offline: () => navigator.onLine === false,
   install: async () => { const p = state.prompt; if (!p) return false; state.prompt = null; p.prompt(); try { return (await p.userChoice).outcome === 'accepted'; } catch (e) { return false; } }
 };
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); state.prompt = e; });
-window.addEventListener('appinstalled', () => { state.installed = true; state.prompt = null; });
+window.addEventListener('appinstalled', () => { state.prompt = null; });
 function register() {
   if (!('serviceWorker' in navigator)) return;
   // automated browsers (the tests) run without it, as the worker would sit between them and their request routing; ?sw=1 turns it on
