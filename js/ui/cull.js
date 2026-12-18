@@ -1,17 +1,20 @@
-// Compare and survey, for culling: the sharpness badges, Claude's eyes and picks, and the two overlays. Moved out of vignette.js without changes.
+// Compare and survey, for culling: the sharpness badges, Claude's eyes and picks, and the two overlays; and the one-at-a-time cull
+// (step 4.6). Moved out of vignette.js without changes.
 
-import { $, el, clamp } from '../core/util.js';
-import { S, state, __last } from '../core/state.js';
+import { $, el, icon, clamp } from '../core/util.js';
+import { store, S, state, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
-import { appEl, DPR } from '../app/render.js';
+import { appEl, DPR, invalidate, schedule } from '../app/render.js';
 import { libSave, libCanvas, smallCanvas } from '../app/library.js';
 import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/formats.js';
 import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
+import { setTool, zoomFit } from './masks.js';
+import { hideInvite } from './simple.js';
 
-// handed over by bindCull(): they live in vignette.js
-let toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary;
-export function bindCull(o) { ({ toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary } = o); }
+// handed over by bindCull(): they live in vignette.js (libTile, libVisible and renderLibrary now in library.js, withPhoto in library-bar.js)
+let toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur;
+export function bindCull(o) { ({ toast, libOriginal, libTile, curP, withPhoto, setSheet, claudeJSON, clMsg, libVisible, renderLibrary, stripList, rateCur } = o); }
 
 // ---- compare and survey, for culling ----------------------------------------------------------------------------
 // Compare: the select on the left, a candidate on the right, zoom and pan locked together. Survey: up to twelve tiled,
@@ -167,4 +170,28 @@ export async function openSurvey(list) {
   state.CV.key = e => { if (!state.CV || state.CV.kind !== 'survey' || document.querySelector('.dlg,#pal')) return; if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeCmp(); } else if (e.key === 'Enter' && st.list.length >= 2) { e.preventDefault(); e.stopImmediatePropagation(); const l = st.list.slice(-2); openCompare(l); } };
   window.addEventListener('keydown', state.CV.key, true); state.CV.drop = drop;
   __last.survey = st.list.map(i => i.name); await refreshBadges();
+}
+// ---- cull: one photo at a time, full size, rate and flag from the keyboard, optionally move on by itself --
+S.cullAdvance = store.get('cullAdvance', true);
+export function setCull(on) {
+  if (on && !S.cur) return; appEl.classList.toggle('cull', !!on); S.cull = !!on;
+  const h = $('#cullhud'); h.hidden = !on; if (on) { setTool('view'); zoomFit(); hideInvite(true); }
+  const b = $('#b-cull'); if (b) b.classList.toggle('on', !!on);
+  syncCullBadge(); invalidate(2); requestAnimationFrame(() => { invalidate(0); schedule(); });
+}
+export function syncCullBadge() {
+  const h = $('#cullhud'); if (!h || h.hidden || !S.cur) return; h.textContent = '';
+  const L = stripList(), i = L.indexOf(S.cur), m = S.cur.lib || null;
+  const nm = el('b', null, S.cur.name), pos = el('span', 'num', (i + 1) + ' / ' + L.length);
+  const stars = el('span', 'cstars'); for (let k = 1; k <= 5; k++) { const st = el('button', 'cst' + (m && m.rating >= k ? ' on' : '')); st.type = 'button'; st.setAttribute('aria-label', k + ' stars'); st.appendChild(icon('star')); st.onclick = () => { if (S.cur.lib) rateCur(mm => { mm.rating = mm.rating === k ? 0 : k; }, String(k)); }; stars.appendChild(st); }
+  const fl = el('span', 'cflag' + (m && m.flag === 1 ? ' pick' : m && m.flag === -1 ? ' rej' : ''), m ? (m.flag === 1 ? 'Pick' : m.flag === -1 ? 'Rejected' : 'Unflagged') : 'Built-in photo');
+  const adv = el('button', 'chip' + (S.cullAdvance ? ' on' : '')); adv.type = 'button'; adv.id = 'cull-adv'; adv.textContent = 'Auto-advance ' + (S.cullAdvance ? 'on' : 'off'); adv.title = 'Move to the next photo after you rate or flag one  N';
+  adv.onclick = () => { S.cullAdvance = !S.cullAdvance; store.set('cullAdvance', S.cullAdvance); syncCullBadge(); };
+  const x = el('button', 'chip', 'Done'); x.type = 'button'; x.id = 'cull-done'; x.onclick = () => setCull(false);
+  const keys = el('span', 'ckeys', '\u2190 \u2192 move  \u00b7  0\u20135 stars  \u00b7  P pick  \u00b7  X reject  \u00b7  U clear  \u00b7  Z zoom');
+  h.append(nm, pos, stars, fl, el('span', 'sp'), keys, adv, x);
+}
+export function cullFlash(txt) {
+  let f = $('#cullflash'); if (!f) { f = el('div'); f.id = 'cullflash'; $('#view').appendChild(f); }
+  f.textContent = txt; f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
 }
