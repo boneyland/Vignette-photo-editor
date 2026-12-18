@@ -26,7 +26,7 @@ A photo editor that runs in the browser. No build step, no framework, no install
 
 ## Run
 
-Needs Node 18 or later. The page must be served, not opened as a file.
+Needs Node 22 or later (older releases no longer get security fixes). The page must be served, not opened as a file.
 
 ```
 node serve.mjs                # or: npm start
