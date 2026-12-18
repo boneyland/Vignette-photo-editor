@@ -13,11 +13,11 @@ Verifying is read-only towards the code: it runs tests and takes screenshots. If
 ## Where things run
 
 - **The repo is on GitHub** at `boneyland/vignette-photo-editor` (public), default branch `main`. Every change is a branch (`fix/<topic>`, `feat/<topic>`, `refactor/<topic>`, ...) pushed to GitHub with a pull request against `main`. The maintainer (`boneyland`) reviews it and **squash-merges** it (the only merge method allowed; GitHub deletes the branch on merge). Never push to `main`, merge, approve or rebase someone else's branch yourself.
-- **CI** (`.github/workflows/test.yml`) runs on every PR: the node-only quick checks, then the browser suites in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1` (failures listed in `tests/software-gl-known-failures.txt` print as KNOWN FAIL). It skips changes that touch only `**.md` or `.claude/**`. CI is a second opinion, not a replacement for this skill: its GPU-less renders tolerate known image-quality failures that a real GPU must pass.
+- **CI** (`.github/workflows/test.yml`) runs on every PR: the lint and the node-only quick checks, then the browser suites in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1` (failures listed in `tests/software-gl-known-failures.txt` print as KNOWN FAIL). It skips changes that touch only `**.md` or `.claude/**`. CI is a second opinion, not a replacement for this skill: its GPU-less renders tolerate known image-quality failures that a real GPU must pass.
 - **Render** deploys `main` (the editor as a static site at `https://vignette-photo-editor.onrender.com`, the hosted relay at `https://vignette-relay.onrender.com`) and gives each PR a temporary preview of the static site, linked on the PR. Merging is a production deploy.
 - **On the maintainer's machine** each branch gets its own worktree at `.worktrees/<branch>` inside the repo (excluded in `.git/info/exclude`); never edit, check out or pull in the main tree.
 - **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly. If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots). One Remote Control session at a time.
-- **Node-only tests** (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
+- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`). Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`. It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
 
 ### Browsers on the maintainer's machine
@@ -48,7 +48,11 @@ Run every command below from inside `.worktrees/<branch>`, never the main tree, 
 
 ## 2. Pick the tests
 
-List what changed: `git diff --stat origin/main...HEAD`. The editor is split into modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (one feature per file; [docs/architecture.md](../../../docs/architecture.md) says which is which), so the changed file names usually say which rows below match. For what is left in `js/vignette.js` (until the ES modules migration removes it), see which banner sections the hunks fall in (`git diff -U0 origin/main...HEAD -- js/vignette.js | grep '^@@'`, then `grep -nE '^// =+$' -A1 js/vignette.js` for the banners). Run the union of the rows that match, in the order given (cheapest first):
+List what changed: `git diff --stat origin/main...HEAD`. The editor is split into modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (one feature per file; [docs/architecture.md](../../../docs/architecture.md) says which is which), so the changed file names usually say which rows below match. For what is left in `js/vignette.js` (until the ES modules migration removes it), see which banner sections the hunks fall in (`git diff -U0 origin/main...HEAD -- js/vignette.js | grep '^@@'`, then `grep -nE '^// =+$' -A1 js/vignette.js` for the banners).
+
+Always start with `npm run lint`, whatever changed: ESLint with correctness rules only (`eslint.config.mjs`), a few seconds, no browser. It fails on a name that is not defined (a function neither imported nor handed over by a `bind*()` call), an assignment to an import or a constant, a duplicate key and the like. A failure is a real finding: fix the code. An `eslint-disable` comment is only for a deliberate exception and must say why. A branch from before the lint was added has no `lint` script: say so, and run `npx eslint .` with `main`'s `eslint.config.mjs` only if asked.
+
+Then run the union of the rows that match, in the order given (cheapest first):
 
 | What changed | Run |
 | --- | --- |
@@ -137,10 +141,10 @@ Report in this shape, in British English, without em dashes:
 
 ```
 Verified <branch> (PR #<n>) at <short sha>, the PR's head (<n> commits on origin/main <main sha>).
-Ran: <script> chromium 41/41 passed (3m10s); <script> firefox 40/41 passed, 1 failed: "<check name>  <info>" (re-ran: failed again).
+Ran: lint clean; <script> chromium 41/41 passed (3m10s); <script> firefox 40/41 passed, 1 failed: "<check name>  <info>" (re-ran: failed again).
 Not run: <tests and why, e.g. "Firefox: change does not touch rendering or input">.
 Screenshots: compare.png (view, beach.jpg, Chromium): 0.000% pixels differ outside the panel.
-CI: quick passed; browser (chromium) passed; browser (firefox) failed 1: "<check name>" (known GPU-less failure / the change's / also red on main).
+CI: quick (lint and node-only checks) passed; browser (chromium) passed; browser (firefox) failed 1: "<check name>" (known GPU-less failure / the change's / also red on main).
 Render preview: <URL>, looked at / not needed.
 Not covered: <what no test or screenshot checked>.
 Ready for review: yes / no, because <reason>.   PR: https://github.com/boneyland/vignette-photo-editor/pull/<n> (the maintainer squash-merges)
