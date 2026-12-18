@@ -21,7 +21,9 @@ import { hooks } from '../core/hooks.js';
 const REFINE_LONG = 1280;      // the guide is read from the full-resolution source at this long edge (the raster is 768^2)
 function refinePlanes(img) {
   if (img._rp && img._rp.src === img.src && img._rp.w) return img._rp;
-  const { px, w, h } = hooks.sourcePixels(img, Math.min(REFINE_LONG, Math.max(img.w, img.h))), n = w * h, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
+  const sp = hooks.sourcePixels(img, Math.min(REFINE_LONG, Math.max(img.w, img.h)));
+  if (!sp || !(sp.w > 0 && sp.h > 0)) return null;   // no source to read the guide from: callers leave the mask as it is
+  const { px, w, h } = sp, n = w * h, R = new Float32Array(n), G = new Float32Array(n), B = new Float32Array(n);
   for (let i = 0; i < n; i++) { R[i] = px[i * 4] / 255; G[i] = px[i * 4 + 1] / 255; B[i] = px[i * 4 + 2] / 255; }
   img._rp = { src: img.src, R, G, B, w, h }; return img._rp;
 }
@@ -78,7 +80,8 @@ function bandSolve(R, G, B, w, h, hard, W) {
   return out;
 }
 export function refineRaster(img, ras, o) {
-  o = o || {}; const T = performance.now(), { R, G, B, w, h } = refinePlanes(img), n = w * h, m = rasterToGrid(ras, w, h);
+  o = o || {}; const T = performance.now(), pl = refinePlanes(img); if (!pl) return ras;
+  const { R, G, B, w, h } = pl, n = w * h, m = rasterToGrid(ras, w, h);
   let hard = new Float32Array(n); for (let i = 0; i < n; i++) hard[i] = m[i] > 0.5 ? 1 : 0;
   if (o.wide) hard = bandSolve(R, G, B, w, h, hard, Math.max(3, Math.round(o.wide * Math.max(w, h))));
   const band = Math.max(2, Math.round((o.band || 1) * Math.max(w, h) / 160)), near = boxBlur(hard, w, h, band);
@@ -130,7 +133,8 @@ export function snapStroke(m, pre, path) {
   // work in the stroke's box: the brush path is the seed, travel is cheap in smooth tones and dear across an edge,
   // and what the stroke covered beyond a real edge is given back
   x0 = Math.max(0, x0 - 2); y0 = Math.max(0, y0 - 2); x1 = Math.min(M - 1, x1 + 2); y1 = Math.min(M - 1, y1 + 2);
-  const w = x1 - x0 + 1, h = y1 - y0 + 1, n = w * h, { R, G, B, w: pw, h: ph } = refinePlanes(S.cur), col = new Float32Array(n * 3), foot = new Uint8Array(n);
+  const pl = refinePlanes(S.cur); if (!pl) return;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, n = w * h, { R, G, B, w: pw, h: ph } = pl, col = new Float32Array(n * 3), foot = new Uint8Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const sx = Math.min(pw - 1, Math.floor((x + x0 + 0.5) / M * pw)), sy = Math.min(ph - 1, Math.floor((y + y0 + 0.5) / M * ph)), j = sy * pw + sx, i = y * w + x;
     col[i * 3] = R[j]; col[i * 3 + 1] = G[j]; col[i * 3 + 2] = B[j]; foot[i] = Math.abs(cur[(y + y0) * M + x + x0] - pre[(y + y0) * M + x + x0]) > 8 ? 1 : 0; }
   const cost = new Float32Array(n);

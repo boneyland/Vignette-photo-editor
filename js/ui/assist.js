@@ -249,16 +249,16 @@ export async function sharpExpo(img) {
   return { sharp: lapVar, expo: clamp(1 - Math.abs(mean - 0.46) * 2.2 - clip / (w * h) * 4, 0, 1) };
 }
 export async function cullDialog(list) {
-  list = list.slice(0, 12);
+  list = list.filter(img => img.lib && (img.lib.thumb || img.lib.thumb0)).slice(0, 12);
   const b = el('div'), msg = el('p', 'note', 'Measuring sharpness and exposure here…'), out = el('div', 'cull'); b.append(msg, out);
   const ft = el('div', 'ft'), go = el('button', 'btn pri', 'Flag the suggested picks'); go.type = 'button'; go.id = 'cull-go'; go.disabled = true; ft.appendChild(go);
   openDialog('Suggest picks', b, ft);
-  const m = []; for (const img of list) m.push(await sharpExpo(img));
+  const m = []; for (const img of list) m.push(await sharpExpo(img).catch(() => ({ sharp: 0, expo: 0 })));
   const smax = Math.max(1e-6, ...m.map(v => v.sharp));
   msg.textContent = 'Sending ' + list.length + ' tiny copies (256 px) to Claude to judge expression and composition. The originals stay on this device.';
-  const blobs = []; for (const img of list) { const bm = await createImageBitmap(img.lib.thumb || img.lib.thumb0); const c = smallCanvas(bm, bm.width, bm.height, 256); if (bm.close) bm.close(); blobs.push(await blobOf(c, 0.8)); }
   let judged = null;
   try {
+    const blobs = []; for (const img of list) { const bm = await createImageBitmap(img.lib.thumb || img.lib.thumb0); const c = smallCanvas(bm, bm.width, bm.height, 256); if (bm.close) bm.close(); blobs.push(await blobOf(c, 0.8)); }
     let lim = null; try { lim = await S.sample.limits(); } catch (e) {}
     const maxN = lim && lim.images ? lim.images.maxCount || 1 : 0; const nSend = Math.min(blobs.length, maxN);
     if (!nSend) throw { code: 'images_unavailable' };
@@ -355,7 +355,7 @@ state.ghostT = 0;
 export function ghostClear() { clearTimeout(state.ghostT); const g = $('#ghosttip'); if (g) { g.hidden = true; g.classList.remove('out'); } const d = document.querySelector('#b-claude .gdot'); if (d) d.hidden = true; }
 // the suggestion sits on the Claude button: a small dot, and one line just above it that fades after 8 s
 export function ghostArm() { ghostClear(); if (!S.cur || appEl.dataset.mode !== 'simple') return; const I = S.cur; if (I.ghosted || I.kind === 'demo') return;
-  state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askIsBusy() || S.claudeOpen || !$('#invite').hidden || document.hidden) return; I.ghosted = true;
+  state.ghostT = setTimeout(() => { if (S.cur !== I || I.hi > 0 || appEl.dataset.mode !== 'simple' || S.stool !== 'looks' || state.showBusy || askIsBusy() || S.claudeOpen || !$('#invite').hidden || document.hidden || !I.stats) return; I.ghosted = true;
     const sc = sceneGuess(I.stats), id = sc.night ? 'neon' : sc.backlit ? 'pacific' : I.stats.chroma > 0.06 ? 'goldenhr' : 'verde', L = lookById(id);
     const g = $('#ghosttip'), d = document.querySelector('#b-claude .gdot'); g.textContent = 'Try ' + L.name + ': ' + (sc.night ? 'made for night light' : sc.backlit ? 'soft on backlit skin' : 'suits this light'); g.hidden = false; g.classList.remove('out'); if (d) d.hidden = false; placeFix();
     g.onclick = e => { e.stopPropagation(); ghostClear(); const i = state.SL.looks.findIndex(x => x.id === id); if (i >= 0) glideTo(i, true); };

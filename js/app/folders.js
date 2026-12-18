@@ -224,7 +224,7 @@ export async function linkServer() {
     const name = String(j.folder || 'photos').split(/[\\/]/).filter(Boolean).pop() || 'photos';
     if (!root) { root = { id: SERVER_ROOT, name, mode: 'server', handle: null, created: Date.now(), count: 0, rawN: 0, skipped: 0, missing: 0, tree: null, sidecars: false }; FOLD.roots.unshift(root); }
     Object.assign(root, { name: name.slice(0, 60), mode: 'server', perm: 'granted' });
-    const list = j.photos.filter(p => p && typeof p.path === 'string').map(p => ({ path: p.path, name: p.path.split('/').pop() }));
+    const list = j.photos.filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..')).map(p => ({ path: p.path, name: p.path.split('/').pop() }));
     return syncRoot(root, list);
   })();
   FOLD.serverScan = run; try { return await run; } finally { FOLD.serverScan = null; }
