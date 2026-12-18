@@ -2,6 +2,8 @@ name: Gemini PR Review
 
 # Reviews when the PR opens, reopens or gets a new push. Each run updates its one comment (found by a hidden marker)
 # instead of posting another. A PR that only changes Markdown is skipped; this check is not required, so a skip blocks nothing.
+# When Gemini fails (an API error such as a 503, or an empty answer) the check fails too, so a missing review shows as ✗;
+# it is not a required check, so that blocks nothing either: re-run the job later.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
@@ -100,3 +102,14 @@ jobs:
             jq -n --arg body "$BODY" '{body: $body}' \
               | gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" --input - >/dev/null
           fi
+
+      # The Gemini step continues on error so the steps above can still run; fail the job here so the check shows ✗
+      # when no review was posted, instead of passing as if one had been.
+      - name: Fail when Gemini gave no review
+        if: steps.gemini.outcome == 'failure' || steps.gemini.outputs.summary == ''
+        env:
+          GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
+        run: |
+          echo "::error title=No Gemini review::Gemini CLI did not produce a review (outcome: ${{ steps.gemini.outcome }}). Re-run this job later; a 503 'high demand' error is on Google's side."
+          if [[ -n "$GEMINI_ERROR" ]]; then printf '%s\n' "$GEMINI_ERROR" | head -c 2000; fi
+          exit 1
