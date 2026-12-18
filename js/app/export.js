@@ -7,12 +7,11 @@ import { cpuRender } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
+import { crc32 } from './zip.js';
 
 // handed over by vignette.js, which sits above this module: bindExport() is called once those are declared
 let APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal;
 export function bindExport(o) { ({ APP_NAME, APP_SLUG, frameLayout, composeFrame, layerTex, sharpLayersAt, layersReady, libOriginal } = o); }
-const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-export function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
 
 export const canvasBlob = (cv, type, q) => new Promise(res => cv.toBlob(res, type, q));
 export function rawOf(p) { const r = newP(); r.geo = JSON.parse(JSON.stringify(p.geo)); r.spots = JSON.parse(JSON.stringify(p.spots || [])); return r; }
