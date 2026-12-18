@@ -12,6 +12,7 @@ import { appEl, cancelTweens, coarse, invalidate, renderWith, syncAll, syncMasks
 import { commit, setP } from '../app/history.js';
 import { cpuRender } from '../app/fallback2d.js';
 import { exportName, exportOutDims, renderExport } from '../app/export.js';
+import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
 import { refitCrop, setTool } from './masks.js';
@@ -20,8 +21,8 @@ import { sfx } from './simple.js';
 import { shimmer } from './interactions.js';
 
 // handed over by bindActions(): they live in vignette.js
-let LV, SAMPLE_ORDER, SRC_MAX, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, selectImage, subjectLift, toast, writeAlt;
-export function bindActions(o) { ({ LV, SAMPLE_ORDER, SRC_MAX, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, selectImage, subjectLift, toast, writeAlt } = o); }
+let LV, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, subjectLift, toast, writeAlt;
+export function bindActions(o) { ({ LV, SYNC_GROUPS, claudeOK, canReplay, endIntro, exportReplay, renderLibFoot, sceneGuess, subjectLift, toast, writeAlt } = o); }
 
 export function runAuto() {
   if (!S.cur || !S.cur.stats) return; endIntro();

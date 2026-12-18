@@ -3,10 +3,11 @@ import { S, state } from '../core/state.js';
 import { readExif } from '../core/analysis.js';
 import { dbPut, dbGet, libSave } from './library.js';
 import { invalidate, freeImpulse, freeStripes, freeDeblock, freeTone } from './render.js';
+import { SRC_MAX, makeImage, openFiles } from './photos.js';
 
 // handed over by bindStacking(), because app/ cannot import what lives above it
-let toast = null, busy = null, makeImage = null, decodeOriginal = null, openFiles = null, renderSnaps = null, renderHistory = null, compareBase = null, SRC_MAX = 0;
-export function bindStacking(o) { ({ toast, busy, makeImage, decodeOriginal, openFiles, renderSnaps, renderHistory, compareBase, SRC_MAX } = o); }
+let toast = null, busy = null, decodeOriginal = null, renderSnaps = null, renderHistory = null, compareBase = null;
+export function bindStacking(o) { ({ toast, busy, decodeOriginal, renderSnaps, renderHistory, compareBase } = o); }
 // ============================================================================
 // Stacking: several shots of the same scene, lined up on one of them and merged pixel by pixel, so noise falls by about
 // the square root of the number of shots. The work is js/stack.js, run in js/stack-worker.js (on the page if workers

@@ -7,14 +7,15 @@ import { E, GL } from '../app/gl.js';
 import { mainPipe, snapPipe, renderMain, cmpSnapP } from '../app/render.js';
 import { stackPhotos } from '../app/stacking.js';
 import { renderExport } from '../app/export.js';
+import { openFiles } from '../app/photos.js';
 import { addLayer } from './layers-panel.js';
 import { stateForClaude, renditionBlob } from './claude.js';
 import { showTools } from './onboarding.js';
 import { makeTools } from './tools.js';
 
 // handed over by bindAgentHooks(): they live in vignette.js
-let openFiles, REDUCE_MOTION0;
-export function bindAgentHooks(o) { ({ openFiles, REDUCE_MOTION0 } = o); }
+let REDUCE_MOTION0;
+export function bindAgentHooks(o) { ({ REDUCE_MOTION0 } = o); }
 
 // ---- agent hooks: what agent/vignette-webmcp.js needs to offer the editor's tools to any AI agent over WebMCP ------
 export const agentHooks = {
