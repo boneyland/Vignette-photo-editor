@@ -2,6 +2,8 @@ name: Gemini PR Review
 
 # Reviews when the PR opens, reopens or gets a new push. Each run updates its one comment (found by a hidden marker)
 # instead of posting another. A PR that only changes Markdown is skipped; this check is not required, so a skip blocks nothing.
+# When Gemini fails (an API error such as a 503, or an empty answer) the check fails too, so a missing review shows as ✗;
+# it is not a required check, so that blocks nothing either: re-run the job later.
 on:
   pull_request:
     types: [opened, reopened, synchronize]
@@ -70,6 +72,8 @@ jobs:
             2. Bugs, security risks, or edge cases (with file paths and line numbers)
             3. Suggested improvements
             Do NOT approve or reject the PR, and do NOT output any secrets.
+            Write no text before or between tool calls: read everything you need first. Then write the review once,
+            and start it with this exact line: <!-- review -->
 
       - name: Post or update review comment on PR
         if: steps.gemini.outputs.summary != ''
@@ -80,6 +84,10 @@ jobs:
           COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
           REVIEW_BODY: ${{ steps.gemini.outputs.summary }}
         run: |
+          # The CLI's response is the text of every turn run together, so a review the model restarted after a tool
+          # call arrives several times, the early ones cut off. Keep what follows the last line that is only
+          # <!-- review --> (a review that quotes the marker inside a sentence is not cut there); without one, keep it all.
+          REVIEW_BODY=$(printf '%s\n' "$REVIEW_BODY" | awk '{ l[NR] = $0 } /^[[:space:]]*<!-- review -->[[:space:]]*$/ { s = NR } END { for (i = s + 1; i <= NR; i++) print l[i] }')
           MARKER="<!-- gemini-pr-review -->"
           BODY=$(printf '%s\n\n%s\n\n<sub>Review of commit %s. Updated on each push.</sub>' "$MARKER" "$REVIEW_BODY" "${COMMIT_SHA:0:7}")
 
@@ -94,3 +102,14 @@ jobs:
             jq -n --arg body "$BODY" '{body: $body}' \
               | gh api --method POST "repos/$REPO/issues/$PR_NUMBER/comments" --input - >/dev/null
           fi
+
+      # The Gemini step continues on error so the steps above can still run; fail the job here so the check shows ✗
+      # when no review was posted, instead of passing as if one had been.
+      - name: Fail when Gemini gave no review
+        if: steps.gemini.outcome == 'failure' || steps.gemini.outputs.summary == ''
+        env:
+          GEMINI_ERROR: ${{ steps.gemini.outputs.error }}
+        run: |
+          echo "::error title=No Gemini review::Gemini CLI did not produce a review (outcome: ${{ steps.gemini.outcome }}). Re-run this job later; a 503 'high demand' error is on Google's side."
+          if [[ -n "$GEMINI_ERROR" ]]; then printf '%s\n' "$GEMINI_ERROR" | head -c 2000; fi
+          exit 1
