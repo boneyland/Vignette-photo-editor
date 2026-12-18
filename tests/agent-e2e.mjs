@@ -466,6 +466,14 @@ async function runSuite(name) {
     au = await page.evaluate(() => ({ impulse: window.__app.P.impulse, hist: window.__app.S.cur.hist.at(-1).label }));
     check('Fix it sets impulse noise removal too', au.impulse > 0 && /^Fix it/.test(au.hist), JSON.stringify(au));
     await page.evaluate(() => window.__app.undo());
+    await page.evaluate(() => window.__app.undo());
+
+    // pasting with Masks ticked used to throw (syncMasks() was called with no arguments) before the tween and commit
+    const pm = await page.evaluate(async () => { const a = window.__app; a.addMask('linear', true); const n0 = a.P.masks.length; a.copySettings(['masks', 'light'], a.S.cur);
+      a.P.masks.length = 0; const n1 = 0; let err = null; try { await a.pasteGroups(['masks', 'light'], 'Paste edits'); } catch (e) { err = String(e); }
+      return { err, n0, n1, n2: a.P.masks.length, hist: a.S.cur.hist.at(-1).label }; });
+    check('pasting with Masks ticked adds the masks and commits', !pm.err && pm.n0 > pm.n1 && pm.n2 === pm.n0 && pm.hist === 'Paste edits', JSON.stringify(pm));
+    await page.evaluate(() => window.__app.undo());
     for (const f of ['trip/field.png', ...SAMPLES.map(f => 'samples/' + f)]) {
       x = await call('open_photo', { path: f }); au = await autoOf();
       const lv = await page.evaluate(() => { const a = window.__app, info = {}, r = a.findHorizon(a.S.cur, info); return (r == null ? 'none' : r) + ' conf ' + (info.conf || 0).toFixed(2); });
