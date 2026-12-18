@@ -51,7 +51,7 @@ for (const f of files) {
       for (const s of n.specifiers || []) m.exports.add(s.exported.name);
       if (n.source) { const to = resolve(f, n.source.value, n.loc.start.line); if (to) m.imports.push({ to, names: n.specifiers.map(s => s.local.name), line: n.loc.start.line }); }
     } else if (n.type === 'ExportDefaultDeclaration') m.exports.add('default');
-    else if (n.type === 'ExportAllDeclaration') { const to = resolve(f, n.source.value, n.loc.start.line); if (to) { m.star.push(to); m.imports.push({ to, names: [], line: n.loc.start.line }); } }
+    else if (n.type === 'ExportAllDeclaration') { const to = resolve(f, n.source.value, n.loc.start.line); if (to) { if (n.exported) m.exports.add(n.exported.name); else m.star.push(to); m.imports.push({ to, names: [], line: n.loc.start.line }); } }   // export * as ns adds only ns
   }
   {
     const visit = node => {
@@ -89,7 +89,8 @@ for (const [f, m] of mods) for (const imp of m.imports) {
   for (const f of mods.keys()) if (!index.has(f)) strong(f);
 }
 
-// 3. layering
+// 3. layering; a module in a js/ folder that LAYERS does not name would go unchecked, so it fails instead
+for (const f of mods.keys()) if (/^js\/[^/]+\//.test(rel(f)) && !layerOf(f)) fail(`${rel(f)}: its folder is in no layer: add it to LAYERS in tests/imports.mjs (and to the layering in docs/es-modules-migration.md)`);
 for (const [f, m] of mods) {
   const a = layerOf(f); if (!a) continue;
   for (const imp of m.imports) {
@@ -104,7 +105,7 @@ for (const [f, m] of mods) {
 {
   // the slots as the page sees them: core/hooks.js has no imports and no browser APIs, so it loads in Node as it is
   let slots = null;
-  try { slots = new Set(Object.keys((await import(pathToFileURL(path.join(root, 'js/core/hooks.js')).href)).hooks)); } catch (e) { fail(`js/core/hooks.js: cannot load it in Node to read its slots: ${e.message}`); }
+  try { slots = new Set(Object.keys((await import(pathToFileURL(path.join(root, 'js/core/hooks.js')).href)).hooks)); } catch (e) { fail(`js/core/hooks.js: cannot load it in Node to read its slots (keep it free of imports and browser APIs, such as document or window): ${e.message}`); }
   if (slots) {
     const read = new Set();
     for (const [f, m] of mods) for (const r of m.hookReads) { read.add(r.name); if (!slots.has(r.name)) fail(`${rel(f)}:${r.line}: reads hooks.${r.name}, which core/hooks.js has no slot for`); }
