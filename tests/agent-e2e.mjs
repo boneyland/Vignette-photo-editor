@@ -22,6 +22,7 @@ fs.mkdirSync(PHOTOS + '/samples'); const SAMPLES = fs.readdirSync(APP + '/sample
 // a synthetic 1200x900 photo with 10% salt-and-pepper noise, for remove_impulse_noise
 import zlib from 'node:zlib';
 import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
 // an uncompressed 16-bit RGB TIFF, little-endian (rgb: 8-bit bytes, each scaled to 16 bits)
 function tiff16(w, h, rgb) {
   const n = 12, ifd = 8, ext = ifd + 2 + n * 12 + 4, bps = ext, data = bps + 6, out = Buffer.alloc(data + w * h * 6);
@@ -165,6 +166,7 @@ async function runSuite(name) {
     cleanup.push(() => browser.close());
     const context = await browser.newContext();
     const page = await context.newPage();
+    await exposeHooks(page);
     const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < '))); page.on('console', m => { if (/vignette-agent|webmcp/i.test(m.text())) console.log('[page]', m.text()); });
     await page.goto(ORIGIN + (RELAY !== 9333 ? '/?relay=' + RELAY : '/'), { waitUntil: 'load' });
     const env = await page.evaluate(() => ({ iso: crossOriginIsolated, sab: typeof SharedArrayBuffer === 'function', gl2: !!document.createElement('canvas').getContext('webgl2') }));
@@ -559,6 +561,7 @@ async function runSuite(name) {
 
     // ?instant=1 starts the page in instant mode (relay=1: this tab must not join the relay)
     { const p2 = await (await browser.newContext()).newPage();
+    await exposeHooks(p2);
       const mode = async q => { await p2.goto(ORIGIN + '/?relay=1' + q, { waitUntil: 'load' }); return p2.evaluate(() => window.__vignetteAgent.instantMode().instant); };
       const a = await mode(''), b = await mode('&instant=1'), c = await mode('&instant'), d = await mode('&instant=0');
       check('?instant=1 starts in instant mode', !a && b && c && !d, [a, b, c, d].join(' ')); await p2.close(); }

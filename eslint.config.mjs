@@ -30,8 +30,6 @@ export default [
   { ignores: ['lib/**', 'node_modules/**', 'relay/node_modules/**', '.worktrees/**', '.claude/**', 'public/**'] },
   // the page: ES modules
   { files: ['js/**/*.js', 'agent/**/*.js'], languageOptions: { ecmaVersion: 'latest', sourceType: 'module', globals: globals.browser }, rules },
-  // classic scripts: the install prompt, loaded with a plain <script>
-  { files: ['js/pwa.js'], languageOptions: { sourceType: 'script' } },
   // module workers
   { files: ['js/*-worker.js'], languageOptions: { globals: globals.worker } },
   { files: ['sw.js'], languageOptions: { ecmaVersion: 'latest', sourceType: 'script', globals: globals.serviceworker }, rules },

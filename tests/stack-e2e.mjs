@@ -12,6 +12,7 @@ import { chromium, firefox } from 'playwright';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
@@ -92,6 +93,7 @@ async function run(name) {
     await sleep(800); await client.connect(transport);
     browser = await launch(name);
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
+    await exposeHooks(page);
     await page.goto(ORIGIN + (RELAY !== 9333 ? '/?relay=' + RELAY : '/'), { waitUntil: 'load' });
     let names = []; for (let i = 0; i < 60; i++) { names = (await client.listTools()).tools.map(t => t.name); if (names.includes('stack_photos')) break; await sleep(500); }
     check('the relay lists stack_photos', names.includes('stack_photos'), names.join(','));

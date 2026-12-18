@@ -1,4 +1,5 @@
-// Test hooks: inert unless a test calls them (moved out of js/vignette.js, step 4.11; step 4.12 replaces window.__app).
+// Test hooks: inert unless a test calls them. No page imports this module; tests/hooks.mjs imports it into the page and
+// puts `app` on window.__app and `agentHooks` on window.__vignetteAgent there (step 4.12; both used to be set here).
 import { DEMO_ORDER } from '../core/demo.js';
 import { MASK_RES, LOOK_AMT0 } from '../core/constants.js';
 import { store, S, state, LIB, RAW, FMT, __last } from '../core/state.js';
@@ -29,7 +30,7 @@ import { focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey 
 import { libOpen, LV, openLibrary, closeLibrary, libVisible, renderLibrary, setLibSelecting, libSetMeta } from './library.js';
 import { renderLibFoot, applySync, matchLook } from './library-bar.js';
 import { LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, batchUndo, openBatch } from './batch.js';
-import { agentHooks, bindAgentHooks } from './agent-hooks.js';
+import { agentHooks } from './agent-hooks.js';
 import { presetCode, importPresetCode, renderStrip } from './panels.js';
 import { setDrawer } from './layout.js';
 import { syncClaudeUI, selectByDescription, claudeLooks, critique, sourcePixels, applyReference, zoneStats } from './assist.js';
@@ -40,10 +41,10 @@ import { syncFolders, sidecarDialog, removeRoot } from './folders.js';
 import { setPlanRule, setPlanClaude, setAccept, setExport, openSet } from './set.js';
 import { commands, fuzzy, focusSlider, openPalette, openKeys } from './palette.js';
 import { startIntro } from './intro.js';
-import { REDUCE_MOTION0, compareBase } from './view.js';
+import { compareBase } from './view.js';
 
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
-window.__app = {
+export const app = {
   openInfo, fileFacts, exifSegment, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
   S, get P() { return state.P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
   lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
@@ -62,6 +63,5 @@ window.__app = {
   openExport, applyTemplate, TPL, 
   addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
 };
-// ---- agent hooks (js/ui/agent-hooks.js): agent/vignette-webmcp.js imports them; the tests read the same object here
-bindAgentHooks({ REDUCE_MOTION0 });
-window.__vignetteAgent = agentHooks;
+// the agent hooks (js/ui/agent-hooks.js), which agent/vignette-webmcp.js uses, are the other object the tests read
+export { agentHooks };

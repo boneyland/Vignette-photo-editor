@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, ''), FIX = APP + '/tests/fixtures';
 const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
@@ -72,6 +73,7 @@ async function run(name) {
   const browser = await launch(name);
   try {
     const page = await (await browser.newContext()).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
+    await exposeHooks(page);
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await page.evaluate(PAGE_HELPERS);
     const gl = await page.evaluate(() => ({ float: !!window.__app.E.float, mode: window.__app.E.mode }));
