@@ -336,13 +336,15 @@ import { agentLinks } from '../js/core/agent-links.js';
     newSession: () => { sessionSecret(true); return connect(); }
   };
 
+  // registered once per page: the tool list is built once (getTools() caches it), so a later start() has nothing new to add
+  let webmcpStart = null;
   async function start() {
     await findAuto();
     const relay = target();
     if (!LOCAL && !NATIVE && !relay) return;   // nothing to offer the tools to
     const tools = await getTools();
     agentLinks.tools = tools.map(t => t.name);
-    if (LOCAL || NATIVE) await startWebMCP(tools).catch(e => console.warn('[vignette-agent]', e));
+    if (LOCAL || NATIVE) await (webmcpStart = webmcpStart || startWebMCP(tools).catch(e => console.warn('[vignette-agent]', e)));   // once: start() runs again on 'online'
     if (relay) connect();
   }
   const go = () => start().catch(e => console.warn('[vignette-agent]', e));
