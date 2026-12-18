@@ -40,6 +40,7 @@ export function ctaChips(host) { // the two performing buttons, as chips in the 
   mk('Fix it', developShow, 'chip-develop'); mk('Three versions', threeVersions, 'chip-three'); mk('Ideas', ideas, 'chip-ideas');
 }
 function ideas() { if (appEl.dataset.mode === 'simple') { claudeLooks(); return; } const c = $('#crit'); if (!c.hidden && !CL.busy) { c.hidden = true; return; } critique(c); }
+/* eslint-disable no-unreachable -- syncCta returns early since round 5; the code after the return is kept */
 export function syncCta() {
   const c = $('#cta'); if (!c) return; c.hidden = true; c.textContent = ''; return;   // retired in round 5: everything Claude offers is behind the one Claude button
   const askOn = !$('#ask').hidden, show = !askOn && !S.intro && !state.showBusy && S.tool === 'view' && !S.ctaOff && !!S.cur && appEl.dataset.mode !== 'simple' && $('#invite').hidden && !(S.cur.kind === 'user' && S.cur.hi > 0) && !S.cull && !$('#reward');   // once your own photo has an edit, the prompts get out of the way
@@ -51,6 +52,7 @@ export function syncCta() {
   }
   c.hidden = !show;
 }
+/* eslint-enable no-unreachable */
 syncers.push(syncCta);
 ['#cta', '#cap'].forEach(q => $(q).addEventListener('pointerdown', e => e.stopPropagation()));
 const pick = (o, keys) => { const r = {}; for (const k of keys) if (k in o && typeof o[k] === 'number') r[k] = o[k]; return r; };

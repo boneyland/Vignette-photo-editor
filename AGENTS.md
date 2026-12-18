@@ -58,6 +58,7 @@ Gotchas:
 npm install
 npm run browsers   # once: Playwright's Chromium and Firefox
 npm test           # e2e in headless Chromium then Firefox; or test:chromium / test:firefox
+npm run lint       # ESLint, correctness rules only (no style rules)
 ```
 
 Every suite, the quick no-browser checks, browser flags and CI notes: [docs/testing.md](docs/testing.md). Headless Firefox needs a GPU for WebGL2; without one use `HEADED=1 xvfb-run -a npm test`.
