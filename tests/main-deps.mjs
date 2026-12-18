@@ -4,7 +4,7 @@
 // (the main checkout, CI, a worktree that has run `npm install`) it does nothing.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import * as nodeModule from 'node:module';   // register() is in Node 18.19+ and 20.6+; older ones skip the fallback
+import * as nodeModule from 'node:module';   // read off the namespace so a Node without register() skips the fallback
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
