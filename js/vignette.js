@@ -1,5 +1,4 @@
 import { DEMO_ORDER } from './core/demo.js';
-import { VL } from './layers.js';
 import { MAXM, MASK_RES, LUT_N, PIVOT, APP_NAME, APP_SLUG, LOOK_AMT0 } from './core/constants.js';
 import { clamp, lerp, $, el, icon } from './core/util.js';
 import { store, S, state, LIB, RAW, FMT, __last, STORE_SLUG, OLD_SLUG } from './core/state.js';
@@ -7,31 +6,33 @@ import { bindModel, DEF, DEVELOP_KEYS, FRAME_ASPECTS, FRAME_STYLES, HSL_HUES, I3
 import { skyMask, findHorizon, healSource, readExif } from './core/analysis.js';
 import { glc, E, GL } from './app/gl.js';
 import { screenEst, descreenRows, screenFor } from './app/cleanup.js';
-import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, queueThumb, bindRender } from './app/render.js';
+import { ovc, viewEl, appEl, phoneMQ, isPhone, coarse, DPR, PROXY_MAX, mainPipe, thumbPipe, pipeB, snapPipe, syncAll, cropMode, stageFor, invalidate, schedule, viewSize, fullOut, fitZoom, curZoom, viewRect, clampPan, previewSize, syncMasks, devIdentity, renderWith, cmpSnapP, renderMain, showOverlayNow, tweenTo, stepTweens, cancelTweens, bindRender } from './app/render.js';
 import { LABELS, uid, libTx, dbPut, dbGet, dbDel, libMeta, libSave, smallCanvas, blobOf, libDirty, libCanvas, bindLibrary } from './app/library.js';
-import { RAW_RX, isRawFile, decodeRaw, sourceOfDecoded, embeddedJpegs, fitRawCurve } from './app/raw.js';
-import { decodeOriginal, applyCov, TIFF_RX, HEIF_RX, SVG_RX, isSvgFile, svgDoc, svgSize, svgMax, isTiffFile, isHeifFile } from './app/formats.js';
+import { RAW_RX, isRawFile, decodeRaw, embeddedJpegs, fitRawCurve } from './app/raw.js';
+import { decodeOriginal, applyCov, TIFF_RX, HEIF_RX, SVG_RX, svgDoc, svgSize, svgMax, isTiffFile, isHeifFile } from './app/formats.js';
 import { baseFor, freeBase, bindStacking } from './app/stacking.js';
 import { canvasBlob, composePair, exifSegment, exportDims, exportName, renderExport, renderTiledSync, bindExport } from './app/export.js';
 import { crc32, makeZip } from './app/zip.js';
-import { SRC_MAX, makeImage, demoPlaceholder, SAMPLE_SWAP, addSample, addDemo, openFiles, selectImage, bindPhotos } from './app/photos.js';
+import { makeImage, demoPlaceholder, SAMPLE_SWAP, addSample, addDemo, openFiles, selectImage, bindPhotos } from './app/photos.js';
 import { cpuRender, render2D, view2D, small2D } from './app/fallback2d.js';
 import { ibtn, syncModDots, lumHist } from './ui/components.js';
 import { frameLayout, rrect, MONO_STACK, frameOnScreen, drawFrameOverlay, composeFrame, loadFonts, buildFramePane, addText, TPL, applyTemplate, refreshTemplateTiles, buildFrameSection, bindFrames } from './ui/frames.js';
-import { selMask, setTool, buildToolbar2, addMask, buildMasks, maxCrop, buildGeo, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorAt, setZoom, zoomFit, zoom100, brushRadiusSrc, stamp, gizmoHit, radialHandles, cropHit, dragCrop, bindMasks } from './ui/masks.js';
+import { selMask, setTool, addMask, buildMasks, maxCrop, buildGeo, Hcur, scr2out, out2scr, scr2src, src2scr, proxyColorAt, setZoom, zoomFit, zoom100, brushRadiusSrc, stamp, gizmoHit, radialHandles, cropHit, dragCrop, bindMasks } from './ui/masks.js';
 import { addLayer, buildLayers, drawLayerBox, layerDown, layerMove, bindLayersPanel } from './ui/layers-panel.js';
 import { bindRefine, refineRaster, applyEdge, refineSel, placeRefined, addDetected, maskCover, snapStroke, setOvMode, buildMaskEdge, rasterToGrid } from './ui/refine.js';
-import { drawOverlay, wipeStart, wipeEnd, stepWipe, wipeUniform, bandWeights, targetStart, lightUp, shimmer, stepFx, stepInertia, drawDirect, hoverAt, bindInteractions } from './ui/interactions.js';
-import { syncAskPanel, toggleClaude, showAsk, askUI, askShown, askDismiss, askDetails, placeFix, renditionBlob, stateForClaude, ADJ_DOC, askClaude, mockSample, askIsBusy, askReset, bindClaude } from './ui/claude.js';
+import { drawOverlay, wipeStart, wipeEnd, stepWipe, wipeUniform, bandWeights, targetStart, lightUp, shimmer, stepFx, stepInertia, drawDirect, bindInteractions } from './ui/interactions.js';
+import { syncAskPanel, toggleClaude, showAsk, askUI, askDetails, placeFix, renditionBlob, stateForClaude, ADJ_DOC, askClaude, mockSample, askIsBusy, askReset, bindClaude } from './ui/claude.js';
 import { openStory, openCarousel, bindTemplates } from './ui/templates.js';
 import { SFX, sfx, setSound, dial, stripLooks, lookThumbDone, buildCells, layoutStrip, glideTo, nudgeStrip, buildSimple, setSTool, setMode, showInvite, inviteThumbs, hideInvite, bindSimple } from './ui/simple.js';
 import { MY_FAM, loadSavedLooks, makeVibe, openVibe, attachPhotoLooks, persistPhotoLooks, bindVibe } from './ui/vibe.js';
 import { bindPhotoMenu, edited, resetEdits, deletePhoto, pasteMany, resetMany, photoMenu } from './ui/photo-menu.js';
 import { runAuto, openDialog, closeDialog, openAbout, openRelay, recipeCode, applyCode, openShare, renderCanvas, openExport, CLIP_DEFAULT, groupList, copySettings, pasteGroups, pasteSettings, bindActions } from './ui/actions.js';
-import { commit, afterChange, dropReward, goHist, undo, redo, fmtVal, bindHistory } from './app/history.js';
+import { commit, afterChange, goHist, undo, redo, fmtVal, bindHistory } from './app/history.js';
 import { cap, ctaChips, syncCta, sceneGuess, developShow, subjectLift, fixRecipe, showTools, ruleVersions, threeVersions, canReplay, exportReplay, blurBackground, autoLevel, setProof, fileFacts, openInfo, readoutExtra, bindOnboarding } from './ui/onboarding.js';
-import { bindCull, focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey, setCull, syncCullBadge, cullFlash } from './ui/cull.js';
-import { bindLibraryUI, libUnload, libTrimOpen, libOpen, LV, openLibrary, closeLibrary, libVisible, syncLibNote, syncLibButton, libFiltered, renderLibrary, libTile, setLibSelecting, libSelAll, libSelNone, libSelInvert, libSelBy, LIB_SEL_BY, libSetMeta, libKey } from './ui/library.js';
+import { layerTex, layerTexes, layerSource, trimLayerTex, sharpLayersAt, layersReady } from './app/layer-tex.js';
+import { bindKeyboard, setPanels, hPanNote, hHeld, setSplit, setBefore, setClip, rateCur } from './ui/keyboard.js';
+import { bindCull, focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey, setCull, syncCullBadge } from './ui/cull.js';
+import { bindLibraryUI, libUnload, libTrimOpen, libOpen, LV, openLibrary, closeLibrary, libVisible, syncLibNote, syncLibButton, libFiltered, renderLibrary, libTile, setLibSelecting, libSelAll, libSelNone, libSelInvert, libSelBy, LIB_SEL_BY, libSetMeta } from './ui/library.js';
 import { bindLibraryBar, renderLibFoot, SYNC_GROUPS, applySync, libSyncDialog, libStats, matchLook, libMatchDialog, libQuick, libDeleteDialog, withPhoto, libExportDialog, deliver } from './ui/library-bar.js';
 import { bindBatch, LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, batchUndo, openBatch } from './ui/batch.js';
 import { bindTools, makeTools, vecState } from './ui/tools.js';
@@ -238,152 +239,9 @@ async function svgSizeDialog(f) {
 // ---- panels (js/ui/panels.js), tabs and layout (js/ui/layout.js) ----------------------------------------------------
 bindPanels({ toast, busy, hint, compareSnap, compareBase, openReference, suggestPresetName });
 bindSimple({ endIntro, lookCanvas, hint, blurBackground, autoLevel, setSplit, layout, syncCta, syncFolders, toast });
-// ============================================================================
-// Image layers: pictures over the photo with blend modes, opacity, placement and a mask (see js/layers.js). The
-// originals are kept in the library's blob store; the recipe holds only their keys, so undo, snapshots and the library
-// carry layers like any other setting.
-// ============================================================================
-const LAYER_MAX = Math.min(SRC_MAX, 3072);   // a layer's working size (long edge); kept smaller than a photo to spare GPU memory
-const layerTexes = new Map();   // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
+bindKeyboard({ endIntro, setScope });
 bindLayersPanel({ toast, busy, pickFile, hint, setRightTab, setMobileTab, rtabIs, layerSource, layerTexes, trimLayerTex });
-// vector layers (text, shapes): drawn at the resolution they cover in the working copy (twice it, so zooming in past
-// 100% stays sharp), and drawn again at an export's size by sharpLayersAt
-const vecTexes = new Map();   // vecKey + size -> { src: {tex, w, h}, t }
-const VEC_KEEP = 16;
-function vecMax() { return Math.min(E.maxTex || 4096, 4096); }
-function vecTexAt(L, ppu, maxPx, cache) {
-  const [w, h] = VL.texSize(L, ppu, maxPx, !cache), key = VL.vecKey(L) + '@' + w + 'x' + h;
-  if (cache) { const e = vecTexes.get(key); if (e) { e.t = performance.now(); return e.src; } }
-  let src; try { src = E.sourceFrom(VL.draw(L, w, h), w, h); } catch (e) { console.warn('vector layer', e); return null; }
-  if (!cache) return src;
-  vecTexes.set(key, { src, t: performance.now() });
-  if (vecTexes.size > VEC_KEEP) { const old = [...vecTexes].sort((a, b) => a[1].t - b[1].t); for (const [k, e] of old.slice(0, vecTexes.size - VEC_KEEP)) { E.freeTex(e.src.tex); vecTexes.delete(k); } }
-  return src;
-}
-function dropVecTexes() { for (const e of vecTexes.values()) E.freeTex(e.src.tex); vecTexes.clear(); }
-if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { if (!GL) return; VL.clearMetrics(); dropVecTexes(); if (S.cur && S.cur.P.layers.some(VL.isVec)) { invalidate(0); queueThumb(S.cur); syncAll(); } });
-function layerTex(L, img) {
-  if (VL.isVec(L)) { if (!GL) return null; const I = img || S.cur; return I ? vecTexAt(L, I.h * 2, vecMax(), true) : null; }
-  const e = layerTexes.get(L.src); if (e && e.src) { e.t = performance.now(); return e.src; } if (!e) loadLayer(L.src); return null; }
-function loadLayer(key) {
-  const had = layerTexes.get(key); if (had) return had.loading || Promise.resolve();
-  const ent = {}; layerTexes.set(key, ent);
-  ent.loading = (async () => {
-    try { const blob = await dbGet('blobs', key); if (!blob) ent.missing = true; else ent.src = await layerSource(blob); }
-    catch (e) { console.warn('layer', e); ent.missing = true; }
-    ent.loading = null;
-    if (ent.src) { ent.t = performance.now(); trimLayerTex(); invalidate(0); if (S.cur) queueThumb(S.cur); syncAll(); }
-  })();
-  return ent.loading;
-}
-// long: the long edge to decode at, LAYER_MAX unless an export asks for an SVG layer larger (sharpLayersAt); an SVG keeps its transparency
-async function layerSource(blob, long) {
-  if (!GL) throw new Error('needs WebGL2');
-  const lim = long || LAYER_MAX, svg = await isSvgFile(blob);
-  const dec = await decodeOriginal(blob, lim, svg ? { alpha: true, svgLong: lim } : null), fsrc = sourceOfDecoded(dec, lim);
-  if (fsrc) { if (dec.bmp && dec.bmp.close) dec.bmp.close(); return fsrc.src; }
-  const bmp = dec.bmp; let w = bmp.width, h = bmp.height, src = bmp;
-  if (Math.max(w, h) > lim) { src = smallCanvas(bmp, w, h, lim); w = src.width; h = src.height; }
-  const t = E.sourceFrom(src, w, h); if (bmp.close) bmp.close(); return t;
-}
-// at most eight decoded layers stay on the GPU; the least recently drawn that the open photo does not use go first
-function trimLayerTex() {
-  const used = new Set(S.cur ? S.cur.P.layers.map(l => l.src) : []), ready = [...layerTexes].filter(([k, e]) => e.src && !used.has(k)).sort((a, b) => a[1].t - b[1].t);
-  let n = [...layerTexes.values()].filter(e => e.src).length;
-  for (const [k, e] of ready) { if (n <= 8) break; E.freeTex(e.src.tex); layerTexes.delete(k); n--; }
-}
-// An export draws each SVG layer again at the size it covers there (layers otherwise stop at LAYER_MAX), so a logo or
-// watermark stays sharp. s: output px per working-copy px. Gives blob key -> texture, for renderWith's o.layerTex.
-// Vector layers are drawn again too, at the export's own resolution. Gives layer -> texture, all to be freed after.
-async function sharpLayersAt(img, p, s) {
-  const want = new Map(), out = new Map(); if (!GL) return out;
-  for (const L of p.layers || []) {
-    if (!L.on || L.opacity <= 0) continue;
-    if (VL.isVec(L)) { await VL.fontsReady(L); const t = vecTexAt(L, img.h * s, svgMax(), false); if (t) out.set(L, t); continue; }
-    const e = layerTexes.get(L.src); if (!e || !e.src) continue;
-    const px = Math.ceil(Math.max(...VL.size(L, img.w / img.h)) * img.h * s);
-    if (px > Math.max(e.src.w, e.src.h) * 1.05) want.set(L.src, Math.max(want.get(L.src) || 0, Math.min(svgMax(), px)));
-  }
-  for (const [key, px] of want) {
-    try { const blob = await dbGet('blobs', key); if (blob && await isSvgFile(blob)) { const t = await layerSource(blob, px); for (const L of p.layers) if (L.src === key && !out.has(L)) out.set(L, t); } } catch (e) { console.warn('svg layer', e); }
-  }
-  return out;
-}
-async function layersReady(p) { await Promise.all((p.layers || []).filter(l => l.on).map(l => { if (VL.isVec(l)) return VL.fontsReady(l); layerTex(l); const e = layerTexes.get(l.src); return e && e.loading; })); }
 
-// ---- keyboard ----------------------------------------------------------------------------------------------------
-// ---- side panels: hide either one, or both with Tab (Shift Tab also hides the filmstrip) ----
-function setPanels(l, r, strip) {
-  const c = appEl.classList; c.toggle('hide-l', !!l); c.toggle('hide-r', !!r); if (strip !== undefined) c.toggle('hide-strip', !!strip);
-  try { store.set('panels', [!!l, !!r, c.contains('hide-strip')]); } catch (e) {}
-  const bl = $('#b-pl'), br = $('#b-pr'); if (bl) bl.dataset.tip = (l ? 'Show' : 'Hide') + ' left panel'; if (br) br.dataset.tip = (r ? 'Show' : 'Hide') + ' right panel';
-  requestAnimationFrame(() => { try { window.dispatchEvent(new Event('resize')); invalidate(1); schedule(); } catch (e) {} });
-}
-function togglePanels(withStrip) { const c = appEl.classList, any = !c.contains('hide-l') || !c.contains('hide-r') || (withStrip && !c.contains('hide-strip')); setPanels(any, any, withStrip ? any : undefined); }
-$('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.classList.contains('hide-r'));
-$('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
-{ let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
-let spaceDown = false, spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;   // spaceDown now means: H is held for panning
-function hPanNote() { if (hDown) hPanned = true; }
-function hHeld() { return !!hDown; }
-export function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
-export function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
-  if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
-export function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
-window.addEventListener('keydown', e => {
-  const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-  const mod = e.metaKey || e.ctrlKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (document.querySelector('.dlg')) { if (e.key === 'Escape') closeDialog(); return; }
-  if (document.querySelector('#cmpv,#pal')) return;
-  if (libVisible()) { if (!typing && !mod && !e.altKey && k === 'g' && S.cur) { e.preventDefault(); closeLibrary(); return; } if (!typing) libKey(e); return; }
-  if (e.key === 'Escape' && $('#reward')) { dropReward(); return; }
-  if (!typing && !mod && e.key === '/') { e.preventDefault(); toggleClaude(); return; }
-  if (!typing && !mod && (e.key === 'k' || e.key === 'K') && appEl.dataset.mode === 'simple') { e.preventDefault(); toggleClaude(); return; }   // in Pro, K stays the brush (the Lightroom key)
-  if (e.key === 'Escape' && (askShown() || !$('#cap').hidden)) { askDismiss(); cap(null); if (S.claudeOpen) toggleClaude(false); return; }   // Escape puts every Claude surface away
-  if (e.key === 'Escape' && S.claudeOpen && S.sample && !typing) { toggleClaude(false); return; }
-  if (mod && k === 'z') { if (typing) return; e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  if (mod && k === 'y') { if (typing) return; e.preventDefault(); redo(); return; }
-  if (mod && (k === '0' || k === '1') && !typing) { e.preventDefault(); k === '0' ? zoomFit() : zoom100(); return; }
-  if (mod && e.shiftKey && k === 'c') { e.preventDefault(); copySettings(); return; }
-  if (mod && e.shiftKey && k === 'v') { e.preventDefault(); pasteSettings(); return; }
-  if (typing || mod || e.altKey) return;
-  if (e.key === 'Tab') { if (appEl.dataset.mode === 'pro' && !isPhone()) { e.preventDefault(); togglePanels(e.shiftKey); } return; }
-  // Space: a tap toggles before/after, a hold shows the original only while held
-  if (k === ' ') { e.preventDefault(); if (!e.repeat && !spaceAt) { spaceAt = performance.now(); spacePrev = S.before; setBefore(!S.before); } return; }
-  // H: hold and drag to pan (as the middle button does); a quick tap still flips histogram and waveform
-  if (k === 'h' && !e.shiftKey) { e.preventDefault(); if (!e.repeat && !hDown) { hDown = performance.now(); hPanned = false; } return; }
-  if (k === '\\') { e.preventDefault(); setBefore(true); return; }
-  if (e.repeat) return;
-  const map = { v: () => setTool('view'), r: () => setTool(S.tool === 'crop' ? 'view' : 'crop'), w: () => setTool(S.tool === 'wb' ? 'view' : 'wb'), k: () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
-    m: () => setTool(e.shiftKey ? 'radial' : 'linear'), y: () => setSplit(!S.splitOn), j: () => setClip(S.clip ? 0 : 3), o: () => { S.overlay = !S.overlay; syncAll(); invalidate(1); },
-    z: () => S.zoom == null ? zoom100(hoverAt() ? hoverAt()[0] : null, hoverAt() ? hoverAt()[1] : null) : zoomFit(), a: runAuto, e: () => openExport(),
-    '[': () => { S.brush.size = clamp(S.brush.size - 2, 1, 60); buildToolbar2(); syncAll(); schedule(); }, ']': () => { S.brush.size = clamp(S.brush.size + 2, 1, 60); buildToolbar2(); syncAll(); schedule(); },
-    x: () => { S.brush.erase = !S.brush.erase; buildToolbar2(); syncAll(); schedule(); }, '?': openKeys, '/': openKeys,
-    c: () => setCull(!S.cull), n: () => { if (S.cull) { S.cullAdvance = !S.cullAdvance; store.set('cullAdvance', S.cullAdvance); syncCullBadge(); } }, t: () => setTool(S.tool === 'target' ? 'view' : 'target'), b: () => setTool(S.tool === 'paint' ? 'view' : 'paint'), g: () => openLibrary(),
-    Escape: () => { if (S.cull) setCull(false); else if (S.tool !== 'view') setTool('view'); else if (S.splitOn) setSplit(false); },
-    Enter: () => { if (S.tool === 'crop') setTool('view'); },
-    ArrowLeft: () => stepPhoto(-1), ArrowRight: () => stepPhoto(1)
-  };
-  // culling in Develop, as in the library: 0-5 stars, P pick, X reject (brush erase while painting), U unflag, 6-9 colour labels
-  if (S.cur && S.cur.lib && !(k === 'x' && S.tool === 'brush')) {
-    const meta = { '0': m => { m.rating = 0; }, '1': m => { m.rating = 1; }, '2': m => { m.rating = 2; }, '3': m => { m.rating = 3; }, '4': m => { m.rating = 4; }, '5': m => { m.rating = 5; },
-      p: m => { m.flag = 1; }, x: m => { m.flag = -1; }, u: m => { m.flag = 0; }, '6': m => { m.label = m.label === 'red' ? '' : 'red'; }, '7': m => { m.label = m.label === 'amber' ? '' : 'amber'; }, '8': m => { m.label = m.label === 'green' ? '' : 'green'; }, '9': m => { m.label = m.label === 'blue' ? '' : 'blue'; } };
-    if (meta[k]) { e.preventDefault(); rateCur(meta[k], k); return; }
-  }
-  if (map[k]) { e.preventDefault(); map[k](); }
-});
-window.addEventListener('keyup', e => {
-  if (e.key === ' ' && spaceAt) { const held = performance.now() - spaceAt; spaceAt = 0; if (held >= 300) setBefore(spacePrev); }
-  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; spaceDown = false; if (!hPanned && t < 300) setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
-  if (e.key === '\\') setBefore(false); });
-window.addEventListener('blur', () => { spaceDown = false; hDown = 0; if (spaceAt) { spaceAt = 0; setBefore(spacePrev); } setBefore(false); });
-function stepPhoto(d) { const L = stripList(), i = L.indexOf(S.cur), j = i + d; if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]); }
-function rateCur(fn, k) {
-  const img = S.cur; fn(img.lib); libSave(img); if (libVisible()) libTile(img);
-  const m = img.lib, txt = /[0-5]/.test(k) ? (m.rating ? '\u2605'.repeat(m.rating) : 'No stars') : k === 'p' ? 'Pick' : k === 'x' ? 'Rejected' : k === 'u' ? 'Unflagged' : (m.label ? m.label[0].toUpperCase() + m.label.slice(1) + ' label' : 'No label');
-  cullFlash(txt); syncCullBadge();
-  if (S.cullAdvance && (/[1-5]/.test(k) || k === 'p' || k === 'x')) setTimeout(() => stepPhoto(1), 260);
-}
 export function setScope(m) { S.scope = m; $('#scope-mode').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.m === m)); scopeDirty = true; schedule(); }
 // ============================================================================
 // Claude where a human editor would want a second pair of eyes, and the
