@@ -48,7 +48,7 @@ Run every command below from inside `.worktrees/<branch>`, never the main tree, 
 
 ## 2. Pick the tests
 
-List what changed: `git diff --stat origin/main...HEAD`. The editor is split into modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (one feature per file; [docs/architecture.md](../../../docs/architecture.md) says which is which), so the changed file names usually say which rows below match. For what is left in `js/vignette.js` (until the ES modules migration removes it), see which banner sections the hunks fall in (`git diff -U0 origin/main...HEAD -- js/vignette.js | grep '^@@'`, then `grep -nE '^// =+$' -A1 js/vignette.js` for the banners).
+List what changed: `git diff --stat origin/main...HEAD`. The editor is split into modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (one feature per file; [docs/architecture.md](../../../docs/architecture.md) says which is which), so the changed file names usually say which rows below match.
 
 Always start with `npm run lint`, whatever changed: ESLint with correctness rules only (`eslint.config.mjs`), a few seconds, no browser. It fails on a name that is not defined (a function neither imported nor handed over by a `bind*()` call), an assignment to an import or a constant, a duplicate key and the like. A failure is a real finding: fix the code. An `eslint-disable` comment is only for a deliberate exception and must say why. A branch from before the lint was added has no `lint` script: say so, and run `npx eslint .` with `main`'s `eslint.config.mjs` only if asked.
 
@@ -59,12 +59,12 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | Impulse noise (`impulseDenoise`) | `test:impulse`, then `test:chromium` |
 | Descreen (`screenEst`, `descreenRows`) | `test:descreen`, then `test:chromium` |
 | Auto's detectors (`impulseEst`, `stripeEst`, `printPeaks`, `printLevels`) | `test:auto`, then `test:chromium` |
-| `js/stack.js`, `js/stack-worker.js`, Stacking banner | `test:stack`, then `test:stack-e2e` |
+| `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
-| `js/layers.js`, Image layers banner | `test:layers` |
+| `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers` |
 | `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()` | `test:formats` |
-| Library banner, IndexedDB, photos folder | `test:library`, `test:library-select` |
-| Photo info, Export banner | `test:photo-info`, and `test:chromium` for `export_photo` |
+| `js/app/library.js`, `js/app/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder | `test:library`, `test:library-select` |
+| Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
 | `makeTools()`, `agent/`, `serve.mjs`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |

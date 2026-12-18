@@ -5,7 +5,7 @@ You are auditing one area of the Vignette photo editor repo at `<repo path>`, co
 **Area:** <n. name> (agent <i> of <k> for this area)
 **Kinds in scope:** <bugs, security, performance, test gaps[, structure]>
 **Your code:**
-- `js/vignette.js` lines <start>-<end> (<banner or subsection name>), <start>-<end> (<name>) ...
+- <files, whole: js/ui/panels.js, ...> and, for a file shared with another area, <file> lines <start>-<end> (<subsection name>) ...
 - <other files, whole: js/stack.js, serve.mjs, ...>
 
 **Hot spots (last 300 commits):** <file or area> <n>, ... [from SKILL.md step 2; say which of your ranges these touch]
@@ -15,13 +15,13 @@ You are auditing one area of the Vignette photo editor repo at `<repo path>`, co
 
 - **Read-only.** Don't edit, create, move or delete any file, don't commit, stash, push or switch branches, and don't open, comment on or review PRs. Never send requests that change state to the production deployment (`*.onrender.com`).
 - **Read your code in full**, in ranges of at most ~400 lines. Bugs hide in the middle of long functions; don't skim.
-- Outside your ranges, only `grep` for names you need (callers, guards, shared helpers) and read a few lines around each hit. Never read the whole of `js/vignette.js` (~1 MB, some lines over 1,000 characters).
+- Outside your ranges, only `grep` for names you need (callers, guards, shared helpers) and read a few lines around each hit. Some lines are over 1,000 characters.
 - **Go easy on the machine.** Don't start a browser, a dev server or a test suite. If one finding truly needs running code, use a single bounded `node -e` on a sliced function, or one of the node-only tests for your area (`npm run test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`, `test:relay`), with `nice -n 10`, never in parallel with anything else, and no images over 12 MP.
 
 ## Read first
 
 - `AGENTS.md`: files, run and test instructions, gotchas. A choice it records is a decision, not a fault: report it only if the code no longer matches it.
-- The banner comment at the top of each of your sections, which says what the code is meant to do.
+- The comment at the top of each of your files, which says what the code is meant to do.
 - `<newest audits/ report for this area, if any>`: its open findings. Say for each one in your ranges whether it is fixed, still open or no longer applies.
 
 ## What to look for
@@ -32,19 +32,20 @@ You are auditing one area of the Vignette photo editor repo at `<repo path>`, co
 - **develop**: does the JS colour maths (Model's "mirrors the GLSL") still match the shader, value by value? Clamps before `pow`/`log`; linear vs sRGB at each step; every slider key (Fade included) present in the recipe, the uniforms, the share hash, presets and the agent tool schema.
 - **detail**: GPU vs JavaScript superres arithmetic; worker failure and fallback; memory for N full-size frames; tile edges (halo) in impulse and descreen.
 - **masks-layers**: masks marked `layer: id` kept, renamed and deleted with their layer; brush masks after a library reload; mask resolution vs the full-size export; text and shape layers: `vecTexAt()` cache key (`VL.vecKey()`) covers every drawing field, `sharpLayersAt()` draws the same thing as the screen at export size, empty or huge text, and `update_layer` fields that don't apply to the layer's kind.
-- **geometry**: does the proxy edit map exactly onto the full-resolution export (crop, rotate, heal positions)?
+- **masks-layers** (geometry too): does the proxy edit map exactly onto the full-resolution export (crop, rotate, heal positions)?
 - **io**: malformed or truncated files (TIFF strips, HEIC, RAW); EXIF orientation; metadata kept or stripped as Export says; 16-bit paths; size caps; SVG (scripts, external references, huge or missing width/height, `svgOpts()` sizes) and alpha (matte on black, `applyCov()` on each export format, thumbnails and Look previews, layers over a transparent photo).
 - **library**: IndexedDB upgrades and migrations; quota errors; blobs left behind after delete (`layer:` keys, `<dbid>.base`); performance at thousands of photos.
 - **state**: undo across every kind of edit; share-hash parsing of hostile input; what survives a reload.
 - **ui-code**: narrow widths; shortcut clashes with browser and OS keys; focus after dialogs close; labels on icon buttons (`ibtn()` sets a tooltip: does it set `aria-label` too?).
 - **a11y** (when an agent reads the code behind the scan's findings): where each unnamed or low-contrast element is built, and whether one helper fixes them all; slider ARIA kept in step when a value changes by key, drag, Auto, undo or an agent; every overlay's open, Escape and close paths, and where focus goes on each.
 - **assist-share**: what leaves the device and when; malformed, partial or slow replies; offline; carousel slices at the edges.
-- **agent-server**: `serve.mjs` Host check, path traversal (`..`, encoded, symlinks), never-overwrite exports; tool argument validation in `makeTools()`; when the agent tools switch on (localhost, `relay.json`, hand-set relay); the page side of the relay: session secret storage, reconnect and backoff, takeover by a newer tab, what a static host offers; registration on `document.modelContext` and `navigator.modelContext`; instant mode; the service worker (`sw.js`: `PRECACHE` against the shipped files, network-first fallback, what it must never handle, stale caches after a deploy) and `js/pwa.js`; `VERSIONS.txt` and `package.json` pins. Tool coverage: every action in `commands()` and the panels, against what `makeTools()` and the file tools can do (by parameter); give the table, Action | Where in the UI | Tool (or none) | Gap.
+- **agent**: tool argument validation in `makeTools()`; when the agent tools switch on (localhost, `relay.json`, hand-set relay); the page side of the relay: session secret storage, reconnect and backoff, takeover by a newer tab, what a static host offers; registration on `document.modelContext` and `navigator.modelContext`; instant mode. Tool coverage: every action in `commands()` and the panels, against what `makeTools()` and the file tools can do (by parameter); give the table, Action | Where in the UI | Tool (or none) | Gap.
+- **server-pwa**: `serve.mjs` Host check, path traversal (`..`, encoded, symlinks), never-overwrite exports; the service worker (`sw.js`: `PRECACHE` against the shipped files, network-first fallback, what it must never handle, stale caches after a deploy) and `js/pwa.js`; `VERSIONS.txt` and `package.json` pins.
 - **relay-deploy**: can one session's agent reach another session's tab, by guessing, replaying or racing? OAuth: redirect URI checks (scheme, host, exact match at token time), PKCE enforced, codes single-use, token type confusion (access vs refresh vs client id, all signed with one key), expiry, refresh rotation; pairing codes single-use and tied to an open tab; rate limits that a spoofed `X-Forwarded-For` defeats; constant-time comparisons everywhere a secret is compared; caps on sockets and tabs; timeouts that leave state behind; origin checks; what is logged. `render.yaml`: headers the same as `serve.mjs`, the static build's `cp` list copying every file the page loads (`sw.js`, the manifest and `icons/` included), env vars and defaults as `AGENTS.md` says.
 - **security-privacy**: every `innerHTML`/`insertAdjacentHTML`/`new Function`/`eval` hit fed by a file name, EXIF, preset, link or agent; anything that sends a photo or its metadata off the device.
 - **tests**: behaviour in your areas no test reaches; tests that pass whatever the code does; source-slicing tests that break on a rename; suites CI does not run (diff `package.json` scripts and `tests/*.mjs` against `test.yml`), `paths-ignore` gaps, stale lines in `tests/software-gl-known-failures.txt`.
 - **docs**: each claim in `AGENTS.md` and `README.md` (files, scripts, flags, tests, behaviour, the Render and relay setup) against the code and `render.yaml`; comments that name things that don't exist.
-- **structure** (if in scope): rules only an `-e2e` test reaches that could move to a plain module beside `js/vignette.js`; what they depend on (WebGL, IndexedDB, DOM, workers, timers) and whether each can be passed in.
+- **structure** (if in scope): rules only an `-e2e` test reaches that could move to a plain module; what they depend on (WebGL, IndexedDB, DOM, workers, timers) and whether each can be passed in.
 
 Report bugs you find outside your kinds or area too, labelled `[bug]`. Never drop a real defect for being out of scope.
 
