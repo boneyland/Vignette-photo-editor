@@ -561,9 +561,9 @@ async function runSuite(name) {
     await page.evaluate(() => { for (const [k, v] of [['hidden', true], ['visibilityState', 'hidden']]) Object.defineProperty(document, k, { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); });
     const vis = await page.evaluate(() => document.visibilityState);
     check('the tab is hidden for the background check', vis === 'hidden' && await page.evaluate(() => document.hidden), vis);
-    const t0 = Date.now(); x = await Promise.race([call('set_adjustments', { values: { contrast: 15 } }), sleep(20000).then(() => ({ r: { isError: true }, t: 'timeout' }))]);
-    check('works while the tab is in the background', !x.r.isError, (Date.now() - t0) + ' ms ' + x.t.slice(0, 80));
-    await page.evaluate(() => { delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
+    try { const t0 = Date.now(); x = await Promise.race([call('set_adjustments', { values: { contrast: 15 } }), sleep(20000).then(() => ({ r: { isError: true }, t: 'timeout' }))]);
+      check('works while the tab is in the background', !x.r.isError, (Date.now() - t0) + ' ms ' + x.t.slice(0, 80)); }
+    finally { await page.evaluate(() => { delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); }); }
 
     // another site may not save files through the server
     const r = await fetch(ORIGIN + '/api/exports?name=x.jpg', { method: 'POST', headers: { origin: 'https://evil.example' }, body: 'x' });
