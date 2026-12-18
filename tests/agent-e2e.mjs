@@ -56,6 +56,7 @@ const toLab = (r, g, b) => { const l = Math.cbrt(0.4122214708 * r + 0.5363325363
 fs.mkdirSync(PHOTOS + '/truth');
 // moiré: a scene with real colour edges and a woven grey-blue fabric (fine lightness texture) in the box MOIRE_BOX;
 // on the fabric, rainbow colour waves whose period drifts from about 7 to 18 px
+/* global MOIRE_BOX */
 globalThis.MOIRE_BOX = [0.3, 0.25, 0.85, 0.8];
 { const w = 1024, h = 768, clean = Buffer.alloc(w * h * 3), moir = Buffer.alloc(w * h * 3), [bx0, by0, bx1, by1] = MOIRE_BOX;
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
