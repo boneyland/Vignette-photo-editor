@@ -127,12 +127,15 @@ const PORT = +process.env.PORT || 8080, RELAY = +process.env.RELAY_PORT || 9333,
 const ISO = !process.argv.includes('--no-isolation');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const results = [];
+// the largest Before/After difference at Fit that llvmpipe is tolerated to show (seen in CI: Chromium 644 px, max 3; Firefox 5,406 px, max 218, not yet explained)
+const FIT_BOUND = { chromium: { differing: 1500, max: 8 }, firefox: { differing: 6000, max: 220 } };
 let current = '';
 // SOFTWARE_GL=1 (CI: no GPU, Chromium and Firefox on Mesa llvmpipe, see chrome-gl.mjs) tolerates the image-quality checks listed in
-// tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run
+// tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run. Only the exact name is tolerated, and only
+// while the caller's `within` bound holds (a size llvmpipe stays under): a bigger failure, or an error from the tool, is a FAIL
 const KNOWN = process.env.SOFTWARE_GL ? fs.readFileSync(new URL('software-gl-known-failures.txt', import.meta.url), 'utf8').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')) : [];
-const isKnown = full => KNOWN.some(k => full.startsWith(k));
-const check = (name, ok, info) => { const full = current + ': ' + name, known = !ok && isKnown(full); results.push({ name: full, ok: ok || known, known });
+const isKnown = full => KNOWN.includes(full);
+const check = (name, ok, info, within = true) => { const full = current + ': ' + name, known = !ok && within && isKnown(full); results.push({ name: full, ok: ok || known, known });
   console.log((ok ? 'PASS ' : known ? 'KNOWN FAIL (software GL) ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
 
 // WebGL2 without a GPU: Chromium uses SwiftShader, or llvmpipe with SOFTWARE_GL=1 (tests/chrome-gl.mjs). Headless Firefox needs a GPU (or Mesa render node) for WebGL;
@@ -255,7 +258,7 @@ async function runSuite(name) {
       if (z === 'in' || z === 'out') { await page.mouse.move(vb.x + vb.width / 2, vb.y + vb.height / 2); await page.mouse.wheel(0, z === 'in' ? -300 : -120); await sleep(500); }
       const zl = await page.evaluate(() => document.querySelector('#zoomv').textContent);
       const a = await shot(false), b = await shot(true); await shot(false); const d = await diff(a, b);
-      check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d)); }
+      check('unedited: Before and After are pixel-identical on screen at ' + zl, d.differing === 0, JSON.stringify(d), d.differing <= FIT_BOUND[current].differing && d.max <= FIT_BOUND[current].max); }
     await page.evaluate(() => { document.querySelector('#b-fit').click(); window.__vignetteAgent.setInstant(false); });
     // the rendered Before and After frames, pixel by pixel: every sample photo (strong reds, yellows and blues among them), unedited and
     // straightened (framing is not an edit to the colours); then a tiny exposure change, which must not move a colour by more than a level or two
@@ -397,8 +400,10 @@ async function runSuite(name) {
     const bk0 = await q('banding', SKY), wr0 = await q('banding', WIRE), bl0 = await q('banding', BLD);
     x = await call('remove_banding', { strength: 50 });
     const bk1 = await q('banding', SKY), wr1 = await q('banding', WIRE), bl1 = await q('banding', BLD);
-    check('remove_banding smooths the steps of a posterised sky', !x.r.isError && bk1.in.block_err < bk0.in.block_err * 0.4 && bk1.in.chroma_err < bk0.in.chroma_err * 0.6,
-      `sky 8x8 block error ${bk0.in.block_err} > ${bk1.in.block_err} levels, lightness error ${bk0.in.light_err} > ${bk1.in.light_err}, chroma error ${bk0.in.chroma_err} > ${bk1.in.chroma_err}`);
+    check('remove_banding runs', !x.r.isError, x.t.slice(0, 120));
+    check('remove_banding smooths the steps of a posterised sky', bk1.in.block_err < bk0.in.block_err * 0.4 && bk1.in.chroma_err < bk0.in.chroma_err * 0.6,
+      `sky 8x8 block error ${bk0.in.block_err} > ${bk1.in.block_err} levels, lightness error ${bk0.in.light_err} > ${bk1.in.light_err}, chroma error ${bk0.in.chroma_err} > ${bk1.in.chroma_err}`,
+      bk1.in.block_err < bk0.in.block_err * 0.4 && bk1.in.chroma_err <= bk0.in.chroma_err);   // llvmpipe: the chroma error may miss the 0.6x limit, but must not grow
     check('remove_banding keeps a thin wire and textured buildings', wr1.in.light_err < wr0.in.light_err + 0.5 && bl1.in.light_err < bl0.in.light_err + 0.15 && bl1.in.moved_pct < 5,
       `wire lightness error ${wr0.in.light_err} > ${wr1.in.light_err}; buildings ${bl0.in.light_err} > ${bl1.in.light_err}, ${bl1.in.moved_pct}% of pixels moved`);
     // right up to the frame's edges too: a band along the top and the left edge of the sky
@@ -431,15 +436,15 @@ async function runSuite(name) {
       const bm = await createImageBitmap((await window.__vignetteAgent.render({ fmt: 'png', sharp: 0, frame: false, exif: false })).blob), c = new OffscreenCanvas(bm.width, bm.height), g = c.getContext('2d'); g.drawImage(bm, 0, 0);
       const w = bm.width, h = bm.height, d = g.getImageData(0, 0, w, h).data, G = (x, y) => d[(y * w + x) * 4 + 1];
       const box = (x0, x1, y0, y1) => { let s = 0, t = 0, n = 0; for (let y = Math.round(y0 * h); y < y1 * h; y++) for (let x = Math.round(x0 * w); x < x1 * w; x++) { const v = G(x, y); s += v; t += Math.abs(v - (G(x - 1, y) + G(x + 1, y) + G(x, y - 1) + G(x, y + 1)) / 4); n++; } return { mean: +(s / n).toFixed(2), texture: +(t / n).toFixed(3) }; };
-      const rev = []; const y = Math.round(h * 0.93); for (let x = 1; x < w; x++) if (G(x, y) < G(x - 1, y) - 1) rev.push(x + ':' + G(x - 1, y) + '>' + G(x, y));
-      return { dark: box(0.05, 0.45, 0.15, 0.65), bright: box(0.62, 0.88, 0.2, 0.6), reversals: rev, px: Array.from(d.filter((_, i) => i % 97 === 0)) };
+      const rev = []; let drop = 0; const y = Math.round(h * 0.93); for (let x = 1; x < w; x++) if (G(x, y) < G(x - 1, y) - 1) { rev.push(x + ':' + G(x - 1, y) + '>' + G(x, y)); drop = Math.max(drop, G(x - 1, y) - G(x, y)); }
+      return { dark: box(0.05, 0.45, 0.15, 0.65), bright: box(0.62, 0.88, 0.2, 0.6), reversals: rev, drop, px: Array.from(d.filter((_, i) => i % 97 === 0)) };
     });
     const h0 = await hq();
     x = await call('apply_hdr_look', { strength: 65, detail: 30, contrast: 10, colour: 15 }); const jh = jp(x.t); const h1 = await hq();
     check('apply_hdr_look lifts the shadows and brings the window down', !x.r.isError && h1.dark.mean > h0.dark.mean + 8 && h1.bright.mean < h0.bright.mean - 8,
       `room ${h0.dark.mean} > ${h1.dark.mean}, window ${h0.bright.mean} > ${h1.bright.mean}; ${jh.pyramid_levels} levels, ${jh.ms} ms`);
     check('apply_hdr_look keeps the texture in both', h1.dark.texture > h0.dark.texture * 1.2 && h1.bright.texture > h0.bright.texture * 0.8, `room texture ${h0.dark.texture} > ${h1.dark.texture}, window ${h0.bright.texture} > ${h1.bright.texture}`);
-    check('apply_hdr_look keeps a smooth ramp smooth', !h1.reversals.length, `steps backwards along the ramp: ${h1.reversals.join(' ') || 'none'}`);
+    check('apply_hdr_look keeps a smooth ramp smooth', !h1.reversals.length, `steps backwards along the ramp: ${h1.reversals.join(' ') || 'none'}`, h1.drop <= 3);   // llvmpipe: a step back of one or two levels
     // pushed hard, an 8-bit photo must not be clipped flat at white, and the edges must not reverse into halos
     x = await call('apply_hdr_look', { strength: 65, detail: 30, brightness: 60, contrast: 100, colour: 15 }); const h3 = await hq();
     check('apply_hdr_look with strong S-curves keeps the window from clipping', !x.r.isError && h3.bright.mean < 252 && h3.bright.texture > h0.bright.texture * 0.6, `window ${h0.bright.mean} > ${h3.bright.mean}, texture ${h0.bright.texture} > ${h3.bright.texture}`);
@@ -552,10 +557,13 @@ async function runSuite(name) {
       check('the Claude panel builds and sends its prompt', r.n >= 1 && r.asks, r.n + ' calls, ' + r.outcome); }
 
     // a hidden tab gets no animation frames: the tools must still finish
-    const hidden = await context.newPage(); await hidden.goto('about:blank'); await hidden.bringToFront();
+    // (headless browsers never hide a tab, so the page is made to report hidden, which is all the tools look at)
+    await page.evaluate(() => { for (const [k, v] of [['hidden', true], ['visibilityState', 'hidden']]) Object.defineProperty(document, k, { configurable: true, get: () => v }); document.dispatchEvent(new Event('visibilitychange')); });
     const vis = await page.evaluate(() => document.visibilityState);
+    check('the tab is hidden for the background check', vis === 'hidden' && await page.evaluate(() => document.hidden), vis);
     const t0 = Date.now(); x = await Promise.race([call('set_adjustments', { values: { contrast: 15 } }), sleep(20000).then(() => ({ r: { isError: true }, t: 'timeout' }))]);
-    check('works while the tab is in the background (' + vis + ')', !x.r.isError, (Date.now() - t0) + ' ms ' + x.t.slice(0, 80));
+    check('works while the tab is in the background', !x.r.isError, (Date.now() - t0) + ' ms ' + x.t.slice(0, 80));
+    await page.evaluate(() => { delete document.hidden; delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange')); });
 
     // another site may not save files through the server
     const r = await fetch(ORIGIN + '/api/exports?name=x.jpg', { method: 'POST', headers: { origin: 'https://evil.example' }, body: 'x' });

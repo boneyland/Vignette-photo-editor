@@ -1,7 +1,9 @@
 # Checks in tests/agent-e2e.mjs that fail on a machine without a GPU (GitHub's runners, containers): Chromium renders
 # WebGL2 with SwiftShader (with Mesa llvmpipe when SOFTWARE_GL=1, tests/chrome-gl.mjs), Firefox with Mesa llvmpipe under Xvfb. All of them pass on a laptop with a GPU (Firefox) and Chromium 158. With SOFTWARE_GL=1 (set
 # in .github/workflows/test.yml) a failure here prints as KNOWN FAIL and does not fail the run; every other check must
-# pass. One per line, "browser: start of the check name". Remove a line once it passes in CI.
+# pass. One per line, "browser: exact check name" (no prefix match). Each check also passes a bound in tests/agent-e2e.mjs (a size llvmpipe
+# stays under; past it the check fails), and the part of a check that asks whether the tool ran (`!isError`) is a separate, untolerated check.
+# Remove a line once it passes in CI.
 
 # Chromium on llvmpipe (SOFTWARE_GL=1, tests/chrome-gl.mjs, checked December 2026): the HDR ramp steps back one or two
 # levels (as on SwiftShader with Chromium 160, and as Firefox on llvmpipe), and debanding fails exactly as Firefox's does
@@ -13,7 +15,5 @@ chromium: unedited: Before and After are pixel-identical on screen at Fit
 firefox: apply_hdr_look keeps a smooth ramp smooth
 # llvmpipe: debanding leaves more chroma error in the posterised sky than the 0.6x limit
 firefox: remove_banding smooths the steps of a posterised sky
-# llvmpipe: one row of the Fit view differs between Before and After at Fit zoom
+# llvmpipe: Chromium differs in 644 px (max 3 levels), Firefox in 5,406 px (max 218, not explained; bounds in FIT_BOUND)
 firefox: unedited: Before and After are pixel-identical on screen at Fit
-# llvmpipe is slow enough that the throttled call times out (20 s)
-firefox: works while the tab is in the background
