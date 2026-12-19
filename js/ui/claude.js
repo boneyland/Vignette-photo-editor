@@ -562,7 +562,7 @@ export async function askClaude(text) {
     // a provider from More > AI provider and key: its own words, so a failure can be told apart from a dropped line
     const said =
       sample && /** @type {any} */ (sample).viaKey && e && typeof e.message === 'string' && e.message !== code
-        ? ' ' + AI() + ' said: “' + e.message.slice(0, 240) + '”'
+        ? ' ' + AI() + ' said: “' + (e.message.length > 240 ? e.message.slice(0, 239) + '…' : e.message) + '”'
         : '';
     rec.said = said;
     const kept = steps.length ? steps.join('  ·  ') : '';
