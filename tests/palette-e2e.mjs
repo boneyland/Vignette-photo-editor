@@ -10,6 +10,7 @@ import { exposeHooks } from './hooks.mjs';
 const PORT = +process.env.PORT || 8080,
   ORIGIN = `http://localhost:${PORT}`,
   HEADED = !!process.env.HEADED;
+const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
 const results = [];
@@ -41,6 +42,7 @@ async function run(name) {
   current = name;
   const PHOTOS = tmpDir('vignette-pal-'),
     EXPORTS = tmpDir('vignette-pal-exports-');
+  for (let i = 0; i < 3; i++) fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/p' + i + '.png'); // photos for Compare and Survey
   let srv;
   let browser;
   try {
@@ -289,6 +291,178 @@ async function run(name) {
       inB === 'trap-b' && stacked.lib && stacked.b && stillB === 'trap-b' && clean,
       JSON.stringify({ inB, stacked, stillB, clean }),
     );
+
+    // ---- keyboard: a control reached with Tab keeps Enter, Space and the arrows; a mouse click leaves Space on before/after
+    const probe = () =>
+      page.evaluate(() => {
+        const p = (window.__probe = window.__probe || { n: 0 });
+        return p.n;
+      });
+    await page.evaluate(() => {
+      // a Pro-mode toolbar button that counts its clicks, focused as Tab would: :focus-visible is set by the keyboard
+      const b = document.createElement('button');
+      b.id = 'kb-probe';
+      b.textContent = 'probe';
+      window.__probe = { n: 0, ev: [] };
+      b.addEventListener('click', () => window.__probe.n++);
+      document.querySelector('#top').appendChild(b);
+    });
+    // Space or an arrow left to the button is not defaultPrevented; taken for before/after or the next photo, it is
+    const spaceDefault = () =>
+      page.evaluate(() => {
+        const b = document.querySelector('#kb-probe');
+        const e = new KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+        b.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+    const arrowDefault = () =>
+      page.evaluate(() => {
+        const b = document.querySelector('#kb-probe');
+        const e = new KeyboardEvent('keydown', { key: 'ArrowRight', code: 'ArrowRight', bubbles: true, cancelable: true });
+        b.dispatchEvent(e);
+        return e.defaultPrevented;
+      });
+    // focus the probe, then reach it again with real keys (Shift+Tab from the first stop would leave the page in Firefox)
+    await page.evaluate(() => document.querySelector('#kb-probe').focus());
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    const onProbe = await page.evaluate(() => document.activeElement && document.activeElement.id === 'kb-probe');
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Space');
+    check('a keyboard-focused toolbar button is activated by Enter and Space', onProbe && (await probe()) === 2, JSON.stringify({ onProbe, n: await probe() }));
+    check('Space on a keyboard-focused button is not taken for before/after', (await spaceDefault()) === false);
+    check('arrows on a keyboard-focused button are not taken for the next photo', (await arrowDefault()) === false);
+    // after a mouse click the button keeps focus, but Space is before/after again
+    await page.evaluate(() => document.activeElement.blur());
+    await page.click('#kb-probe');
+    const mouseState = await page.evaluate(() => ({ on: document.activeElement.id, fv: document.activeElement.matches(':focus-visible') }));
+    check('after a mouse click Space still toggles before/after', mouseState.on === 'kb-probe' && (await spaceDefault()) === true, JSON.stringify(mouseState));
+    await page.evaluate(() => document.querySelector('#kb-probe').remove());
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+
+    // Ctrl+. matches the physical key: on a German layout Shift+. types ':' (code stays Period)
+    const hid = () =>
+      page.evaluate(() => ({
+        l: document.querySelector('#app').classList.contains('hide-l'),
+        r: document.querySelector('#app').classList.contains('hide-r'),
+        s: document.querySelector('#app').classList.contains('hide-strip'),
+      }));
+    if ((await hid()).l) await page.keyboard.press('Control+.'); // the Tab check above left them hidden
+    const h0 = await hid();
+    await page.evaluate(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ':', code: 'Period', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })),
+    );
+    const h1 = await hid();
+    check('Ctrl+Shift+Period (key ":") hides the panels and the filmstrip', !h0.l && h1.l && h1.r && h1.s, JSON.stringify({ h0, h1 }));
+    await page.evaluate(() =>
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ':', code: 'Period', ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true })),
+    );
+    check('and again shows them', JSON.stringify(await hid()) === JSON.stringify(h0), JSON.stringify(await hid()));
+    await page.evaluate(() => {
+      const i = document.createElement('input');
+      i.id = 'kb-text';
+      document.querySelector('#app').appendChild(i);
+      i.focus();
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: '.', code: 'Period', ctrlKey: true, bubbles: true, cancelable: true }));
+    });
+    check('Ctrl+. does nothing while typing in a text field', JSON.stringify(await hid()) === JSON.stringify(h0));
+    await page.evaluate(() => document.querySelector('#kb-text').remove());
+
+    // the toast stays live (never inert) under a dialog; an overlay added after the trap keeps Tab; a dialog body that
+    // fills later gets a keyboard stop only while it scrolls with nothing to focus
+    await page.evaluate(() => window.__app.openKeys());
+    await until(() => page.evaluate(() => !!document.querySelector('.dlg')));
+    const toastLive = await page.evaluate(() => {
+      const t = document.querySelector('#toast');
+      return !!t && !t.closest('[inert]') && !!document.querySelector('#top').closest('[inert]');
+    });
+    check('a dialog leaves #toast live and makes the rest of the app inert', toastLive);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => {
+      const d = document.createElement('div');
+      d.id = 'late-a';
+      d.innerHTML = '<button id="late-b1">one</button>';
+      document.querySelector('#app').appendChild(d);
+      window.__lateTrap = window.__app.trapFocus(d);
+      const o = document.createElement('div');
+      o.id = 'late-o';
+      o.innerHTML = '<button id="late-o1">x</button><button id="late-o2">y</button>';
+      document.querySelector('#app').appendChild(o); // added after the trap opened, like the palette
+      document.querySelector('#late-o1').focus();
+    });
+    await page.keyboard.press('Tab');
+    const late = await page.evaluate(() => document.activeElement && document.activeElement.id);
+    check('an overlay added after a trap opened keeps its own Tab', late === 'late-o2', String(late));
+    await page.evaluate(() => {
+      window.__lateTrap();
+      document.querySelector('#late-a').remove();
+      document.querySelector('#late-o').remove();
+    });
+    await page.evaluate(() => {
+      const d = window.__app.openDialog('Late body', document.createElement('div'), null);
+      const bd = d.querySelector('.bd');
+      window.__lateBd = bd;
+      bd.style.maxHeight = '80px';
+      bd.style.overflow = 'auto';
+      const p = document.createElement('div');
+      p.style.height = '400px';
+      p.textContent = 'tall';
+      bd.appendChild(p);
+    });
+    const stop1 = await until(() => page.evaluate(() => window.__lateBd.getAttribute('tabindex') === '0'), 4000);
+    await page.evaluate(() => {
+      window.__lateBd.appendChild(Object.assign(document.createElement('button'), { textContent: 'later' }));
+    });
+    const stop2 = await until(() => page.evaluate(() => !window.__lateBd.hasAttribute('tabindex')), 4000);
+    check(
+      'a body filled after openDialog that scrolls with nothing to focus gets a tab stop, and loses it with a button',
+      !!stop1 && !!stop2,
+      JSON.stringify({ stop1, stop2 }),
+    );
+    await page.keyboard.press('Escape');
+
+    // ---- Compare and Survey: focus goes in, comes back; Enter on a button is the button's
+    await page.evaluate(() => window.__app.openLibrary());
+    await until(() => page.evaluate(() => window.__app.lib().length >= 3));
+    await page.evaluate(() => window.__app.closeLibrary && window.__app.closeLibrary());
+    for (const kind of ['Compare', 'Survey', 'Survey buttons']) {
+      await page.focus('#b-lib');
+      await page.evaluate(k => (k === 'Compare' ? window.__app.openCompare : window.__app.openSurvey)(window.__app.lib().slice(0, 3)), kind);
+      await until(() => page.evaluate(() => !!document.querySelector('#cmpv')));
+      await sleep(400);
+      const f = await page.evaluate(() => ({
+        cls: document.activeElement.className,
+        inV: !!document.activeElement.closest('#cmpv'),
+        x: document.activeElement.classList.contains('cmp-x'),
+      }));
+      if (kind !== 'Survey buttons') check(kind + ' moves focus to its close button', f.inV && f.x, JSON.stringify(f));
+      if (kind === 'Survey buttons') {
+        // Enter on a tile's × and on a footer button is that button's, not "compare the last two"
+        const n0 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
+        await page.focus('.srv-t .srv-x');
+        await page.keyboard.press('Enter');
+        await sleep(600);
+        const st = await page.evaluate(() => ({
+          survey: !!document.querySelector('#cmpv.survey'),
+          cmp: !!document.querySelector('#cmpv.compare'),
+          n: document.querySelectorAll('.srv-t').length,
+        }));
+        check('Survey: Enter on a tile × drops it and does not open Compare', st.survey && !st.cmp && st.n === n0 - 1, JSON.stringify({ n0, st }));
+        await page.focus('#srv-pick');
+        await page.keyboard.press('Enter');
+        await sleep(600);
+        const afterPick = await page.evaluate(() => ({ cmp: !!document.querySelector('#cmpv.compare') }));
+        check('Survey: Enter on a footer button activates it and does not open Compare', !afterPick.cmp, JSON.stringify(afterPick));
+        await page.evaluate(() => window.__app.closeCmp());
+        await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
+        await page.focus('#b-lib');
+        continue;
+      }
+      await page.keyboard.press('Escape');
+      await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
+      const back = await page.evaluate(() => document.activeElement && document.activeElement.id);
+      check(kind + ' closing with Escape returns focus to the opener', back === 'b-lib', String(back));
+    }
 
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {

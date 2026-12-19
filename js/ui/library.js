@@ -493,6 +493,7 @@ export function renderLibrary() {
   }
   hooks.renderLibFoot();
 }
+let selSrN = 0;
 function libTileEl(img) {
   const t = el('div', 'ltile');
   // a group, not a button: the open control is the inner button, so the ⋯ button is not nested in another control
@@ -511,7 +512,9 @@ function libTileEl(img) {
   const open = el('button', 'lopen');
   open.type = 'button';
   open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
-  t.append(fr, open, chk, badges, name, moreBtn(img, 'lmore'));
+  const sr = el('span', 'lsr'); // "Selected" for the Open button's description (Space toggles the selection)
+  sr.id = 'lsel' + ++selSrN;
+  t.append(fr, open, chk, badges, name, moreBtn(img, 'lmore'), sr);
   LV.tiles.set(img, t);
   libTile(img);
   t.onclick = e => {
@@ -590,7 +593,15 @@ export function libTile(img) {
   }
   const ar = img.w / img.h;
   t.style.setProperty('--ar', String(clamp(ar, 0.5, 2)));
-  t.classList.toggle('sel', LV.sel.has(img));
+  const sel = LV.sel.has(img);
+  t.classList.toggle('sel', sel);
+  const sr = t.querySelector('.lsr'),
+    open = t.querySelector('.lopen');
+  if (sr && open) {
+    sr.textContent = sel ? 'Selected' : '';
+    if (sel) open.setAttribute('aria-describedby', sr.id);
+    else open.removeAttribute('aria-describedby');
+  }
   t.classList.toggle('rej', m.flag === -1);
   t.classList.toggle('cur', img === S.cur);
   t.classList.toggle('stale', !!m.stale && !LV.before);

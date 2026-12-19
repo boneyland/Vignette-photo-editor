@@ -45,6 +45,7 @@ async function run(name) {
   const PHOTOS = tmpDir('vignette-sel-'),
     EXPORTS = tmpDir('vignette-sel-exports-');
   for (let i = 0; i < N; i++) fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/p' + i + '.png');
+  fs.copyFileSync(APP + '/samples/portrait.jpg', PHOTOS + '/zz-portrait.jpg'); // a tall thumb for the filmstrip check
   let srv;
   let browser;
   try {
@@ -312,6 +313,26 @@ async function run(name) {
       n1 === n0 + 1 && stayed && (await nSel()) === n0 && (await libOn()),
       [n0, n1, stayed].join(),
     );
+    // the selection is spoken, not pressed: the Open button is described by "Selected" while selected, with no aria-pressed
+    await page.focus('.ltile .lopen');
+    const sd = async () =>
+      page.evaluate(() => {
+        const o = document.querySelector('.ltile .lopen'),
+          id = o.getAttribute('aria-describedby');
+        return { id, text: id ? document.getElementById(id)?.textContent : null, pressed: o.hasAttribute('aria-pressed') };
+      });
+    const d0 = await sd();
+    await page.keyboard.press('Space');
+    await sleep(300);
+    const d1 = await sd();
+    await page.keyboard.press('Space');
+    await sleep(300);
+    const d2 = await sd();
+    check(
+      'a selected card\'s Open button is described as "Selected"; deselected it has no description; never aria-pressed',
+      !d0.id && d1.text === 'Selected' && !d2.id && !d0.pressed && !d1.pressed && !d2.pressed,
+      JSON.stringify({ d0, d1, d2 }),
+    );
     await page.keyboard.press('Escape');
     await page.locator('.ltile').first().click();
     check('a click opens the photo as before', (await until(async () => !(await libOn()))) && !!(await cur()));
@@ -320,6 +341,38 @@ async function run(name) {
     await page.focus('.ltile .lopen');
     await page.keyboard.press('Enter');
     check('Enter on a card opens the photo', (await until(async () => !(await libOn()))) && !!(await cur()));
+    // filmstrip: on a tall thumb the × and ⋯ buttons are each at least 24 px and do not overlap
+    await page.evaluate(() => window.__app.openLibrary());
+    await until(libOn);
+    const opened = await page.evaluate(() => {
+      const i = window.__app.lib().find(x => x.name === 'zz-portrait');
+      if (!i) return false;
+      window.__app.libOpen(i);
+      return true;
+    });
+    await until(async () => !(await libOn()));
+    const geo = await until(() =>
+      page.evaluate(() => {
+        const t = document.querySelector('#strip .th-i.on');
+        if (!t) return null;
+        t.focus();
+        const r = q => {
+          const e = t.querySelector(q);
+          if (!e) return null;
+          const b = e.getBoundingClientRect();
+          return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height };
+        };
+        const x = r('.x'),
+          m = r('.more');
+        return x && m && x.w && m.w ? { x, m, ph: t.getBoundingClientRect().height > t.getBoundingClientRect().width } : null;
+      }),
+    );
+    const overlap = !!geo && !(geo.x.r <= geo.m.l || geo.m.r <= geo.x.l || geo.x.b <= geo.m.t || geo.m.b <= geo.x.t);
+    check(
+      'filmstrip portrait thumb: × and ⋯ are each at least 24 px and do not overlap',
+      opened && !!geo && !overlap && geo.x.w >= 24 && geo.x.h >= 24 && geo.m.w >= 24 && geo.m.h >= 24,
+      JSON.stringify(geo),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
