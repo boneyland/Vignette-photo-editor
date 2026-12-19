@@ -4,7 +4,7 @@
   color-scheme:dark;
   --bg0:#0c0c0c; --bg1:#151515; --bg2:#1c1c1c; --bg3:#252525; --bg4:#303030;
   --ln:#262626; --ln2:#383838; --ln3:#4a4a4a;
-  --t1:#ececec; --t2:#a9a9a9; --t3:#737373; --t4:#525252;
+  --t1:#ececec; --t2:#a9a9a9; --t3:#8f8f8f; --t4:#858585;
   --hi:#ffffff; --warn:#e0b25a; --red:#e2564a; --blu:#5a8fe0;
   --f:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --m:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,"Liberation Mono",monospace;
@@ -12,7 +12,7 @@
   --r:3px;
 }
 /* light option: the same calm chrome, inverted; the bench around the photo stays a neutral mid grey */
-#app[data-theme="light"]{--bg0:#e9e9e7;--bg1:#f6f6f4;--bg2:#ececea;--bg3:#e0e0de;--bg4:#d2d2d0;--ln:#dcdcda;--ln2:#c9c9c7;--ln3:#b2b2b0;--t1:#141414;--t2:#4a4a4a;--t3:#767676;--t4:#9b9b9b;--bench:#b4b4b4;color-scheme:light;background:var(--bg0);color:var(--t1)}
+#app[data-theme="light"]{--bg0:#e9e9e7;--bg1:#f6f6f4;--bg2:#ececea;--bg3:#e0e0de;--bg4:#d2d2d0;--ln:#dcdcda;--ln2:#c9c9c7;--ln3:#b2b2b0;--t1:#141414;--t2:#4a4a4a;--t3:#666666;--t4:#6e6e6e;--bench:#b4b4b4;color-scheme:light;background:var(--bg0);color:var(--t1)}
 #app[data-theme="light"] #top,#app[data-theme="light"] #simple{border-color:var(--ln2)}
 #app[data-theme="light"] .btn.pri,#app[data-theme="light"] .cchip.on,#app[data-theme="light"] .seg2 button.on,#app[data-theme="light"] .ib.on{background:#161616;color:#f4f4f4;border-color:#161616}
 #app[data-theme="light"] #menu button.danger{color:#b3261e}#app[data-theme="light"] #menu button.danger:hover{background:rgba(179,38,30,.1);color:#8c1d18}
@@ -58,7 +58,7 @@
 #cullflash.go{animation:cflash .7s cubic-bezier(.2,.7,.2,1)}
 @keyframes cflash{0%{opacity:0;transform:translate(-50%,-50%) scale(.92)}18%{opacity:1;transform:translate(-50%,-50%) scale(1)}70%{opacity:1}100%{opacity:0;transform:translate(-50%,-56%) scale(1)}}
 /* things that float on the photo keep the dark glass in the light theme, so they read over any picture */
-#app[data-theme="light"] #view>:not(canvas){--bg0:#0c0c0c;--bg1:#151515;--bg2:#1c1c1c;--bg3:#252525;--bg4:#303030;--ln:#262626;--ln2:#383838;--ln3:#4a4a4a;--t1:#ececec;--t2:#a9a9a9;--t3:#737373;--t4:#525252;color-scheme:dark;color:var(--t1)}
+#app[data-theme="light"] #view>:not(canvas){--bg0:#0c0c0c;--bg1:#151515;--bg2:#1c1c1c;--bg3:#252525;--bg4:#303030;--ln:#262626;--ln2:#383838;--ln3:#4a4a4a;--t1:#ececec;--t2:#a9a9a9;--t3:#8f8f8f;--t4:#858585;color-scheme:dark;color:var(--t1)}
 #app[data-theme="light"] .hud{color:#f4f4f4}#app[data-theme="light"] #hint{color:#f4f4f4}#app[data-theme="light"] .look.on{outline-color:#161616}#app[data-theme="light"] .look.on span{color:var(--t1);font-weight:600}#app[data-theme="light"] .lk.on{border-color:#161616}
 html,body{height:100%}
 body{margin:0;background:var(--bg0);color:var(--t1);font:12px/1.35 var(--f);overflow:hidden;-webkit-font-smoothing:antialiased;
@@ -728,7 +728,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .pal-i.on .pal-ic{color:var(--t1)}
 .pal-n{flex:none;white-space:nowrap}
 .pal-p{margin-left:auto;font-size:11px;color:var(--t4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.pal-i.on .pal-p{color:var(--t3)}
+.pal-i.on .pal-p{color:var(--t2)}
 .pal-s{font-size:11px;color:var(--t4)}
 .pal-hl{outline:1.5px solid var(--hi)!important;outline-offset:1px;background:var(--bg3);border-radius:var(--r)}
 #b-search.on{background:var(--bg3);color:var(--t1)}

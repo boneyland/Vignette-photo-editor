@@ -95,6 +95,33 @@ async function run(name) {
       JSON.stringify(names.curve),
     );
 
+    // WCAG 1.4.3: secondary text (group labels, inactive tabs) is at least 4.5:1 on the surface it sits on
+    const contrast = await page.evaluate(() => {
+      const lum = c => {
+        const [r, g, b] = c.map(v => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const rgb = s => (s.match(/[\d.]+/g) || []).map(Number);
+      const ratio = sel => {
+        const el = document.querySelector(sel);
+        if (!el) return 0;
+        // the first fully opaque background up the tree; with none (text over a translucent layer or the photo) the
+        // measure would be a guess, so it reports 0 and the check fails rather than assuming black
+        let bg = null;
+        for (let n = el; n && !bg; n = n.parentElement) {
+          const c = rgb(getComputedStyle(n).backgroundColor);
+          if (c.length === 3 || (c.length === 4 && c[3] === 1)) bg = c;
+        }
+        if (!bg) return 0;
+        const f = lum(rgb(getComputedStyle(el).color)),
+          b = lum(bg);
+        return (Math.max(f, b) + 0.05) / (Math.min(f, b) + 0.05);
+      };
+      return { glab: ratio('.glab'), tab: ratio('#ltabs .tab:not(.on)') };
+    });
+    check('group label contrast >= 4.5', contrast.glab >= 4.5, contrast.glab.toFixed(2));
+    check('inactive tab contrast >= 4.5', contrast.tab >= 4.5, contrast.tab.toFixed(2));
+
     const btn = await page.evaluate(() => {
       const b = document.querySelector('#b-search');
       return b && b.getClientRects().length ? b.dataset.tip : null;
