@@ -1324,9 +1324,16 @@ export function renderStrip() {
   st.textContent = '';
   for (const img of stripList()) {
     const t = el('div', 'th-i' + (img === S.cur ? ' on' : ''));
-    t.tabIndex = 0;
-    t.setAttribute('role', 'button');
+    // a group, not a button: the open control is the inner button, so the ⋯ and × buttons are not nested in another control
+    t.setAttribute('role', 'group');
     t.setAttribute('aria-label', img.name);
+    const open = el('button', 'th-open');
+    open.type = 'button';
+    open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
+    if (img === S.cur) open.setAttribute('aria-current', 'true');
+    open.onclick = () => {
+      if (S.cur !== img) openImg(img);
+    };
     if (!img.thumb) {
       img.thumb = el('canvas');
       img.thumb.width = Math.round((60 * img.w) / img.h);
@@ -1334,7 +1341,7 @@ export function renderStrip() {
       if (S.imgs.indexOf(img) >= 0) queueThumb(img);
       else stripLibThumb(img);
     }
-    t.append(img.thumb, el('span', 'nm', img.name));
+    t.append(img.thumb, el('span', 'nm', img.name), open);
     t.appendChild(moreBtn(img, 'more'));
     if (img.kind === 'user') {
       const x = el('button', 'x');
@@ -1347,15 +1354,6 @@ export function renderStrip() {
       };
       t.appendChild(x);
     }
-    t.onclick = () => {
-      if (S.cur !== img) openImg(img);
-    };
-    t.onkeydown = e => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        t.onclick();
-      }
-    };
     st.appendChild(t);
   }
   const add = el('button', 'th-add');

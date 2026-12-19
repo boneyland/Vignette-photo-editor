@@ -355,7 +355,6 @@ async function run(name) {
       page.evaluate(() => {
         const t = document.querySelector('#strip .th-i.on');
         if (!t) return null;
-        t.focus();
         const r = q => {
           const e = t.querySelector(q);
           if (!e) return null;
@@ -368,6 +367,30 @@ async function run(name) {
       }),
     );
     const overlap = !!geo && !(geo.x.r <= geo.m.l || geo.m.r <= geo.x.l || geo.x.b <= geo.m.t || geo.m.b <= geo.x.t);
+    const nested = await page.evaluate(
+      () =>
+        [...document.querySelectorAll('#strip .th-i')].filter(
+          t => t.matches('button,[tabindex],[role="button"]') || t.querySelector('button button,[role="button"],[tabindex] button'),
+        ).length,
+    );
+    check('filmstrip: no thumb is a control containing another button', nested === 0, String(nested));
+    // Tab reaches a thumb's open button, and Enter opens that photo
+    const other = await page.evaluate(() => {
+      const t = [...document.querySelectorAll('#strip .th-i:not(.on)')][0];
+      if (!t) return null;
+      const b = t.querySelector('.th-open');
+      b.focus();
+      return { name: t.getAttribute('aria-label'), focused: document.activeElement === b };
+    });
+    if (other) {
+      await page.keyboard.press('Enter');
+      await until(() => page.evaluate(n => document.querySelector('#strip .th-i.on')?.getAttribute('aria-label') === n, other.name));
+      const cur2 = await page.evaluate(() => ({
+        n: document.querySelector('#strip .th-i.on')?.getAttribute('aria-label'),
+        ac: !!document.querySelector('#strip .th-i.on .th-open[aria-current="true"]'),
+      }));
+      check('filmstrip: Enter on a thumb’s open button opens that photo', other.focused && cur2.n === other.name && cur2.ac, JSON.stringify({ other, cur2 }));
+    } else check('filmstrip: a second thumb exists to open', false);
     check(
       'filmstrip portrait thumb: × and ⋯ are each at least 24 px and do not overlap',
       opened && !!geo && !overlap && geo.x.w >= 24 && geo.x.h >= 24 && geo.m.w >= 24 && geo.m.h >= 24,

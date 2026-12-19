@@ -495,15 +495,20 @@ export async function openSurvey(list) {
       im = el('img'),
       bad = el('div', 'cmp-badges'),
       x = ibtn('x', 'Drop ' + img.name, () => drop(img));
-    t.tabIndex = 0;
+    // a group, not a button: the focusable tile control is the inner button, so the × button is not nested in another control
+    t.setAttribute('role', 'group');
     t.setAttribute('aria-label', img.name);
+    const hold = el('button', 'srv-open');
+    hold.type = 'button';
+    hold.setAttribute('aria-label', 'Photo'); // the group carries the name; Delete, P and Enter act on this button (see state.CV.key)
+    hold.setAttribute('aria-keyshortcuts', 'Delete P Enter'); // it has no click of its own: say what its keys do
     im.alt = img.name;
     im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
     x.classList.add('srv-x');
     const cap = el('div', 'srv-cap');
     cap.append(el('span', 'srv-nm', img.name), bad);
     fr.append(im);
-    t.append(fr, cap, x);
+    t.append(fr, cap, hold, x);
     sh.body.appendChild(t);
     tiles.set(img, t);
     t.onkeydown = e => {
@@ -513,7 +518,7 @@ export async function openSurvey(list) {
         const i = st.list.indexOf(img);
         drop(img);
         const n = st.list[Math.min(i, st.list.length - 1)];
-        n && tiles.get(n) && tiles.get(n).focus();
+        n && tiles.get(n) && tiles.get(n).querySelector('.srv-open').focus();
       } else if (e.key === 'p' || e.key === 'P') {
         e.stopPropagation();
         flagOf(img, 1);
@@ -562,7 +567,7 @@ export async function openSurvey(list) {
     } else if (
       e.key === 'Enter' &&
       st.list.length >= 2 &&
-      !(e.target instanceof Element && e.target.closest('button,a,input,select,textarea,summary,[role="button"]'))
+      !(e.target instanceof Element && !e.target.closest('.srv-open') && e.target.closest('button,a,input,select,textarea,summary,[role="button"]'))
     ) {
       e.preventDefault();
       e.stopImmediatePropagation();

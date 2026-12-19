@@ -438,6 +438,22 @@ async function run(name) {
       if (kind !== 'Survey buttons') check(kind + ' moves focus to its close button', f.inV && f.x, JSON.stringify(f));
       if (kind === 'Survey buttons') {
         // Enter on a tile's × and on a footer button is that button's, not "compare the last two"
+        const nest = await page.evaluate(
+          () =>
+            [...document.querySelectorAll('.srv-t')].filter(
+              t => t.matches('button,[tabindex],[role="button"]') || t.querySelector('button button,[role="button"],[tabindex] button'),
+            ).length,
+        );
+        check('Survey: no tile is a control containing another button', nest === 0, String(nest));
+        await page.focus('.srv-t .srv-open');
+        await page.keyboard.press('Enter');
+        await until(() => page.evaluate(() => !!document.querySelector('#cmpv.compare')), 3000);
+        check('Survey: Enter on a focused tile compares the last two', await page.evaluate(() => !!document.querySelector('#cmpv.compare')));
+        await page.evaluate(() => window.__app.closeCmp());
+        await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
+        await page.evaluate(() => window.__app.openSurvey(window.__app.lib().slice(0, 3)));
+        await until(() => page.evaluate(() => !!document.querySelector('#cmpv.survey .srv-t')), 3000);
+        await sleep(400);
         const n0 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
         await page.focus('.srv-t .srv-x');
         await page.keyboard.press('Enter');
@@ -448,6 +464,13 @@ async function run(name) {
           n: document.querySelectorAll('.srv-t').length,
         }));
         check('Survey: Enter on a tile × drops it and does not open Compare', st.survey && !st.cmp && st.n === n0 - 1, JSON.stringify({ n0, st }));
+        const n1 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
+        await page.focus('.srv-t .srv-open');
+        const inTile = await page.evaluate(() => !!document.activeElement.closest('.srv-t'));
+        await page.keyboard.press('Delete');
+        await sleep(600);
+        const n2 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
+        check('Survey: Delete on a focused tile button drops that tile', inTile && n2 === n1 - 1, JSON.stringify({ n1, n2 }));
         await page.focus('#srv-pick');
         await page.keyboard.press('Enter');
         await sleep(600);
