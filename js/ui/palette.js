@@ -477,7 +477,7 @@ export function openKeys() {
         ['A', 'Auto tone'],
         [MODK + ' Z', 'Undo'],
         [MODK + ' Shift Z', 'Redo'],
-        [MODK + ' \\', 'Hide or show the panels (Shift: filmstrip too)'],
+        [MODK + ' .', 'Hide or show the panels (Shift: filmstrip too)'],
         [MODK + ' Shift C', 'Copy edits, by group'],
         [MODK + ' Shift V', 'Paste edits, by group'],
         ['E', 'Export'],

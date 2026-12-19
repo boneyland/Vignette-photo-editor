@@ -156,15 +156,15 @@ async function run(name) {
     await page.mouse.click(1300, 800);
     check('a click outside closes it', await page.evaluate(() => !document.querySelector('#pal')));
 
-    // Tab belongs to the browser: it moves focus and leaves the panels alone; Ctrl+\ hides them
+    // Tab belongs to the browser: it moves focus and leaves the panels alone; Ctrl+. hides them
     const panels = () => page.evaluate(() => document.querySelector('#app').classList.contains('hide-l'));
     await page.focus('#b-lib');
     const before = await panels();
     await page.keyboard.press('Tab');
     const moved = await page.evaluate(() => document.activeElement && document.activeElement.id !== 'b-lib');
     check('Tab moves focus and does not toggle the panels', moved && (await panels()) === before);
-    await page.keyboard.press('Control+\\');
-    check('Ctrl+Backslash toggles the panels', (await panels()) === !before);
+    await page.keyboard.press('Control+.');
+    check('Ctrl+. toggles the panels', (await panels()) === !before);
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
