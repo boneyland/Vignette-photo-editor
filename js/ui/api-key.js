@@ -81,7 +81,10 @@ function turnOn(sample, name) {
 export function useKey(key) {
   turnOn(apiSample(key, { onRejected }), 'Claude');
 }
-/** an OpenAI-compatible provider: its id in PROVIDERS, the address, the key (if any) and the model */
+/**
+ * an OpenAI-compatible provider: its id in PROVIDERS, the address, the key (if any), the model and the model for quick tasks
+ * @param {string} id @param {string} base @param {string} key @param {string} model @param {string} [quickModel] empty: the model
+ */
 export function useProvider(id, base, key, model, quickModel) {
   const p = PROVIDERS[id] || PROVIDERS.other;
   turnOn(openaiSample({ base, key, model, quickModel: quickModel || undefined, onRejected }), p.name);
