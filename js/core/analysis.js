@@ -229,6 +229,7 @@ export function healSource(img, x, y, r) {
     return [s / n, Math.sqrt(Math.max(0, s2 / n - (s * s) / n / n))];
   };
   const around = ring(x, y, r * 1.5);
+  /** @type {{ cost: number, dx: number, dy: number, m: number } | null} */
   let best = null;
   for (const d of [2.4, 3.4])
     for (let k = 0; k < 12; k++) {
@@ -242,8 +243,8 @@ export function healSource(img, x, y, r) {
         cost = p[1] * 3 + Math.abs(p[0] - around[0]) + d * 0.002;
       if (!best || cost < best.cost) best = { cost, dx, dy, m: p[0] };
     }
-  if (!best) best = { dx: (r * 2.4) / asp, dy: 0, m: around[0] };
-  return { dx: best.dx, dy: best.dy, g: clamp(around[0] / Math.max(best.m, 1e-4), 0.7, 1.4) };
+  const b = best || { dx: (r * 2.4) / asp, dy: 0, m: around[0] };
+  return { dx: b.dx, dy: b.dy, g: clamp(around[0] / Math.max(b.m, 1e-4), 0.7, 1.4) };
 }
 // EXIF, read from the JPEG's APP1 segment here in the page. Returns {} when there is none.
 export function readExif(buf) {

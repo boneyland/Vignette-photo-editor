@@ -1,6 +1,6 @@
 // The undo history (docs/es-modules-migration.md, step 2.1).
 import { clamp, $ } from '../core/util.js';
-import { store, S, state } from '../core/state.js';
+import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, rangeOf, recipeDiff } from '../core/model.js';
 import { libSave, libDirty } from './library.js';
 import { syncers, syncAll, invalidate, cancelTweens, queueThumb } from './render.js';
@@ -62,14 +62,14 @@ export function dropReward() {
   if (r) r.remove();
 }
 export function setP(np) {
-  const I = S.cur;
+  const I = curPhoto();
   I.P = state.P = np;
   S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1);
   syncAll();
   invalidate(0);
 }
 export function goHist(i) {
-  const I = S.cur;
+  const I = curPhoto();
   if (i < 0 || i >= I.hist.length || i === I.hi) return;
   cancelTweens();
   I.hi = i;
@@ -77,15 +77,17 @@ export function goHist(i) {
   afterChange();
 }
 export const undo = () => {
-  if (S.cur.hi > 0) {
-    goHist(S.cur.hi - 1);
-    hooks.toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100);
+  const I = S.cur;
+  if (I && I.hi > 0) {
+    goHist(I.hi - 1);
+    hooks.toast('Undo: ' + I.hist[I.hi + 1].label, 1100);
   }
 };
 export const redo = () => {
-  if (S.cur.hi < S.cur.hist.length - 1) {
-    goHist(S.cur.hi + 1);
-    hooks.toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100);
+  const I = S.cur;
+  if (I && I.hi < I.hist.length - 1) {
+    goHist(I.hi + 1);
+    hooks.toast('Redo: ' + I.hist[I.hi].label, 1100);
   }
 };
 export function persist() {

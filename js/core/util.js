@@ -27,3 +27,8 @@ export function sub(t) {
   d.append(el('span', null, t), el('i', 'ln'));
   return d;
 }
+// a canvas's 2D context, for the type checker never null: getContext('2d') returns null only for a canvas that already
+// has another kind of context, and the editor asks for 2D only on canvases made for it, or on #gl in the 2D fallback,
+// where WebGL2 never started
+/** @param {HTMLCanvasElement} c @param {CanvasRenderingContext2DSettings} [o] @returns {CanvasRenderingContext2D} */
+export const ctx2d = (c, o) => /** @type {CanvasRenderingContext2D} */ (c.getContext('2d', o));

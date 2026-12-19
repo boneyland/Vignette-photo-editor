@@ -1,7 +1,7 @@
 // The library's selection bar: rate, flag, label, album, sync, match, quick develop, stack, export, copy, delete, and the
 // dialogs behind them; withPhoto() and deliver() are shared with batch and templates (docs/es-modules-migration.md,
 // step 4.6). Moved out of vignette.js without changes.
-import { $, el, icon, clamp, sub } from '../core/util.js';
+import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { APP_SLUG, MAXM } from '../core/constants.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, lookById, rangeOf, recipeDiff } from '../core/model.js';
@@ -542,7 +542,7 @@ export async function libStats(img) {
   if (!img.lib.thumb0) return null;
   const b = await createImageBitmap(img.lib.thumb0),
     c = smallCanvas(b, b.width, b.height, 200),
-    x = c.getContext('2d', { willReadFrequently: true });
+    x = ctx2d(c, { willReadFrequently: true });
   img.stats = computeStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
   return img.stats;
 }

@@ -1,6 +1,6 @@
 // The edit recipe, looks, colour maths, geometry, curves, image statistics and automatic masks (docs/es-modules-migration.md, step 1.7).
 import { MAXM, MASK_RES, LUT_N, FILM_W } from './constants.js';
-import { clamp } from './util.js';
+import { clamp, ctx2d } from './util.js';
 import { S, state, __last } from './state.js';
 import { VL } from '../layers.js';
 import { hooks } from './hooks.js';
@@ -136,11 +136,11 @@ export const DEF = {
   lookAmt: 70,
   lookMood: 0,
   geo: { crop: [0, 0, 1, 1], angle: 0, rot: 0, flipH: false, flipV: false, perspV: 0, perspH: 0, aspect: 'orig' },
-  masks: [],
-  spots: [], // heal spots: {x, y, r, dx, dy, g} in source coordinates
+  masks: /** @type {any[]} */ ([]),
+  spots: /** @type {any[]} */ ([]), // heal spots: {x, y, r, dx, dy, g} in source coordinates
   frame: { style: 'none', size: 5, color: '#f3efe6', aspect: 'fit', date: false, dateText: '' },
-  text: [], // text layers: {t, font, size, x, y, color, align, hide}
-  layers: [], // layers, bottom to top (js/layers.js): {id, name, on, blend, opacity, x, y, scale, rot, flipH, exposure, contrast, saturation} and, for a picture,
+  text: /** @type {any[]} */ ([]), // text layers: {t, font, size, x, y, color, align, hide}
+  layers: /** @type {any[]} */ ([]), // layers, bottom to top (js/layers.js): {id, name, on, blend, opacity, x, y, scale, rot, flipH, exposure, contrast, saturation} and, for a picture,
   // {src, w, h}; for text {kind: 'text', text, font, color, align, ls, lh, outline, outlineW}; for a shape {kind: 'shape', shape, fill, stroke, strokeW, radius, w, h}
 };
 // slider ranges: [min, max, step, decimals]
@@ -2121,7 +2121,7 @@ function fullTails(st) {
       const cv = document.createElement('canvas');
       cv.width = w;
       cv.height = h;
-      const x = cv.getContext('2d', { willReadFrequently: true });
+      const x = ctx2d(cv, { willReadFrequently: true });
       x.drawImage(img.bitmap, 0, 0);
       px = x.getImageData(0, 0, w, h).data;
     }
@@ -2264,6 +2264,7 @@ export function printTone(pr) {
 }
 // Auto: a tone and colour starting point from the statistics alone
 export function autoParams(st) {
+  /** @type {Record<string, number>} */
   const o = {};
   {
     const ft = fullTails(st);

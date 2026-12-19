@@ -1,6 +1,6 @@
 // The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
 // Listener order matters: wiring.js imports this module after every other one.
-import { clamp } from '../core/util.js';
+import { clamp, ctx2d } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { MAX_SPOTS } from '../core/model.js';
 import { healSource } from '../core/analysis.js';
@@ -96,7 +96,7 @@ viewEl.addEventListener(
 export function drawExtra() {
   // heal circles, drawn over the overlay canvas
   if (S.tool !== 'heal' || !S.cur) return;
-  const x = ovc.getContext('2d'),
+  const x = ctx2d(ovc),
     d = DPR();
   x.save();
   x.setTransform(d, 0, 0, d, 0, 0);

@@ -1,6 +1,6 @@
 // Export: tiled rendering of the original, the encoders, EXIF and file names (docs/es-modules-migration.md, step 2.6).
 import { E, GL } from './gl.js';
-import { store, S, state } from '../core/state.js';
+import { store, S, state, curPhoto } from '../core/state.js';
 import { newP, outSize } from '../core/model.js';
 import { syncMasks, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
 import { cpuRender } from './fallback2d.js';
@@ -12,6 +12,7 @@ import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
 import { libOriginal } from './folders.js';
 import { hooks } from '../core/hooks.js';
+import { ctx2d } from '../core/util.js';
 
 export const canvasBlob = (cv, type, q) => new Promise(res => cv.toBlob(res, type, q));
 export function rawOf(p) {
@@ -53,7 +54,7 @@ export function composePair(after, before, layout, mark) {
     const gap = Math.max(2, Math.round(w * 0.012));
     cv.width = w * 2 + gap;
     cv.height = h;
-    x = cv.getContext('2d');
+    x = ctx2d(cv);
     x.fillStyle = '#0c0c0c';
     x.fillRect(0, 0, cv.width, cv.height);
     x.drawImage(before, 0, 0);
@@ -63,7 +64,7 @@ export function composePair(after, before, layout, mark) {
   } else {
     cv.width = w;
     cv.height = h;
-    x = cv.getContext('2d');
+    x = ctx2d(cv);
     x.drawImage(after, 0, 0);
     x.drawImage(before, 0, 0, w >> 1, h, 0, 0, w >> 1, h);
     x.fillStyle = '#fff';
@@ -75,8 +76,8 @@ export function composePair(after, before, layout, mark) {
   return cv;
 }
 export const fileBase = () =>
-  S.cur.name
-    .replace(/[^\w\- ]+/g, '')
+  curPhoto()
+    .name.replace(/[^\w\- ]+/g, '')
     .trim()
     .replace(/\s+/g, '-')
     .toLowerCase() || 'photo';
@@ -146,7 +147,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   if (!x) throw new Error('canvas');
   syncMasks(img, p);
   // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
@@ -208,7 +209,7 @@ export function renderTiledSync(img, p, w, h) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   if (!x) return null;
   const [ow] = outSize(img, p.geo),
     pipe = E.pipe();
@@ -470,7 +471,7 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
     k = Math.sqrt(maxBytes / Math.max(1, (b && b.size) || maxBytes * 2)) * 0.95;
   c2.width = Math.max(64, Math.round(cv.width * k));
   c2.height = Math.max(64, Math.round(cv.height * k));
-  const x = c2.getContext('2d');
+  const x = ctx2d(c2);
   x.imageSmoothingQuality = 'high';
   x.drawImage(cv, 0, 0, c2.width, c2.height);
   return canvasBlob(c2, type, 0.8);
@@ -479,7 +480,7 @@ export function coverInto(src, W, H, fill) {
   const cv = document.createElement('canvas');
   cv.width = W;
   cv.height = H;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   x.imageSmoothingQuality = 'high';
   if (fill === 'blur') {
     const s = Math.max(W / src.width, H / src.height) * 1.15;
@@ -544,7 +545,7 @@ export async function renderExport(o) {
     }
   } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, state.P, img);
   if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
-  else if (o.mark === true) cornerMark(cv.getContext('2d'), cv.width, cv.height);
+  else if (o.mark === true) cornerMark(ctx2d(cv), cv.width, cv.height);
   let fmt = o.fmt || 'jpg',
     blob = await encodeTo(cv, fmt, o.q, o.maxBytes);
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';

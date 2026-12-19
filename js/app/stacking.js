@@ -6,6 +6,7 @@ import { invalidate, freeImpulse, freeStripes, freeDeblock, freeTone } from './r
 import { SRC_MAX, makeImage, openFiles } from './photos.js';
 import { decodeOriginal } from './formats.js';
 import { hooks } from '../core/hooks.js';
+import { ctx2d } from '../core/util.js';
 
 // ============================================================================
 // Stacking: several shots of the same scene, lined up on one of them and merged pixel by pixel, so noise falls by about
@@ -14,7 +15,17 @@ import { hooks } from '../core/hooks.js';
 // ============================================================================
 // MEM: what the worker may hold at once (every frame, the alignment planes, the merged picture and its TIFF); IDLE: how
 // long a call may go without a reply or progress before the worker is taken for dead (killed for memory, say) and replaced
-export const STACK = { worker: null, broken: false, seq: 0, wait: new Map(), MAX: 16, MEM: 480e6, ALIGN_MEM: 12e6, IDLE: 180000, busy: false };
+export const STACK = {
+  worker: /** @type {Worker | null} */ (null),
+  broken: false,
+  seq: 0,
+  wait: new Map(),
+  MAX: 16,
+  MEM: 480e6,
+  ALIGN_MEM: 12e6,
+  IDLE: 180000,
+  busy: false,
+};
 function stackKill(w, why) {
   try {
     w.terminate();
@@ -141,6 +152,7 @@ export async function stackPhotos(srcs, o) {
     skipped = [],
     used = [],
     SR = STACK_SCALES.some(z => z[0] === +o.scale && z[0] > 1) ? +o.scale : 0;
+  /** @type {Awaited<ReturnType<typeof stackJob>> | null} */
   let job = null,
     W = 0,
     H = 0,
@@ -151,7 +163,9 @@ export async function stackPhotos(srcs, o) {
     for (let i = 0; i < N; i++) {
       const s = srcs[i];
       hooks.busy(true, 'Reading ' + (i + 1) + ' of ' + N, (0.4 * i) / N);
+      /** @type {any} */
       let dec = null,
+        /** @type {Blob | null} */
         blob = null;
       try {
         blob = s.blob || (await s.get());
@@ -159,7 +173,8 @@ export async function stackPhotos(srcs, o) {
       } catch (e) {
         console.warn(e);
       }
-      if (!dec) {
+      if (!dec || !blob) {
+        // (dec is there only when blob is)
         if (i === o.ref) throw new Error('the reference photo, ' + s.name + ', could not be read');
         skipped.push(s.name + ' (could not be read)');
         continue;
@@ -201,7 +216,7 @@ export async function stackPhotos(srcs, o) {
       const c = document.createElement('canvas');
       c.width = W;
       c.height = H;
-      const x = c.getContext('2d', { willReadFrequently: true });
+      const x = ctx2d(c, { willReadFrequently: true });
       x.imageSmoothingQuality = 'high';
       x.drawImage(bmp, 0, 0, W, H);
       if (bmp.close) bmp.close();
@@ -283,7 +298,7 @@ async function stackBase(s, W, H) {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   x.imageSmoothingQuality = 'high';
   x.drawImage(bmp, 0, 0, W, H);
   if (bmp.close) bmp.close();
@@ -361,7 +376,7 @@ export function baseFor(img) {
   if (B && B.for === img) return B.b;
   if (B) freeBase();
   if (!GL || !img || !img.lib || !img.lib.base) return null;
-  const me = (S.baseCmp = { for: img, b: null });
+  const me = (S.baseCmp = { for: img, b: /** @type {import('./photos.js').Photo | null} */ (null) });
   (async () => {
     const blob = await dbGet('blobs', img.dbid + '.base');
     if (!blob) throw new Error('the base photo is missing');
@@ -371,13 +386,13 @@ export function baseFor(img) {
       c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const x = c.getContext('2d', { willReadFrequently: true });
+    const x = ctx2d(c, { willReadFrequently: true });
     x.drawImage(bmp, 0, 0);
     if (bmp.close) bmp.close();
     const up = bicubicUp(x.getImageData(0, 0, w, h).data, w, h, img.w, img.h);
     c.width = img.w;
     c.height = img.h;
-    c.getContext('2d').putImageData(new ImageData(up, img.w, img.h), 0, 0);
+    ctx2d(c).putImageData(new ImageData(up, img.w, img.h), 0, 0);
     if (S.baseCmp !== me) return;
     me.b = makeImage({
       name: img.lib.base.name,

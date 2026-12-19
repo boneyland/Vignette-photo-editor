@@ -1,7 +1,7 @@
 // Templates for posting: a story of 2 to 4 photos, and a panorama carousel (one wide photo cut into 3 to 10 slides
 // that line up when swiped). Everything is rendered through the full pipeline, then laid out here.
 // Moved out of vignette.js without changes.
-import { clamp, el } from '../core/util.js';
+import { clamp, el, ctx2d } from '../core/util.js';
 import { S, state, __last } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
@@ -80,7 +80,7 @@ async function composeStory(canvases, o) {
   const cv = document.createElement('canvas');
   cv.width = STORY.W;
   cv.height = STORY.H;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   x.fillStyle = o.paper;
   x.fillRect(0, 0, cv.width, cv.height);
   const cells = storyCells(canvases.length, o.style, o.margin, o.gap);
@@ -148,10 +148,10 @@ export async function openStory(preset) {
     c.width = 84;
     c.height = 60;
     const src = img.thumb && img.thumb.width ? img.thumb : null;
-    if (src) drawCover(c.getContext('2d'), src, 0, 0, 84, 60);
+    if (src) drawCover(ctx2d(c), src, 0, 0, 84, 60);
     else if (img.lib && (img.lib.thumb || img.lib.thumb0))
       createImageBitmap(img.lib.thumb || img.lib.thumb0).then(
-        bm => drawCover(c.getContext('2d'), bm, 0, 0, 84, 60),
+        bm => drawCover(ctx2d(c), bm, 0, 0, 84, 60),
         () => {},
       );
     t.appendChild(c);
@@ -263,7 +263,7 @@ export async function openStory(preset) {
     const cs = await canvasesFor(720);
     if (my !== seq || cs.some(c => !c)) return;
     const cv = await composeStory(cs, o);
-    const x = prev.getContext('2d');
+    const x = ctx2d(prev);
     x.clearRect(0, 0, prev.width, prev.height);
     x.drawImage(cv, 0, 0, prev.width, prev.height);
     msg.textContent = chosen.length + ' photos';
@@ -296,7 +296,7 @@ function carouselSlices(src, n, aspect) {
     const c = document.createElement('canvas');
     c.width = sw;
     c.height = sh;
-    const x = c.getContext('2d');
+    const x = ctx2d(c);
     x.imageSmoothingQuality = 'high';
     x.drawImage(src, ox - i * sw, oy, dw, dh);
     out.push(c);
@@ -367,7 +367,7 @@ export async function openCarousel() {
       const pv = el('canvas');
       pv.width = 108;
       pv.height = Math.round((108 * c.height) / c.width);
-      pv.getContext('2d').drawImage(c, 0, 0, pv.width, pv.height);
+      ctx2d(pv).drawImage(c, 0, 0, pv.width, pv.height);
       w.append(pv, el('span', 'num', String(i + 1)));
       w.style.animationDelay = i * 30 + 'ms';
       strip.appendChild(w);

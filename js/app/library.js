@@ -1,6 +1,6 @@
 // The library's storage: IndexedDB (photos, originals, saved looks, folders), the records, and the grid thumbnails.
 // The grid itself, and opening and decoding a photo, stay in vignette.js until the UI moves.
-import { clamp } from '../core/util.js';
+import { clamp, ctx2d } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
 import { cloneP, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
@@ -133,6 +133,7 @@ export function libTx(store, mode, fn) {
   return new Promise((res, rej) => {
     let out;
     try {
+      if (!LIB.db) throw new Error('the library is not open');
       const tx = LIB.db.transaction(store, mode),
         rq = fn(tx.objectStore(store));
       if (rq)
@@ -312,7 +313,7 @@ export const smallCanvas = (src, sw, sh, long) => {
     c = document.createElement('canvas');
   c.width = Math.max(8, Math.round(sw * s));
   c.height = Math.max(8, Math.round(sh * s));
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   x.imageSmoothingQuality = 'high';
   x.drawImage(src, 0, 0, c.width, c.height);
   return c;
@@ -372,7 +373,9 @@ export async function libCanvas(img, p, long) {
     s = long / Math.max(ow, oh),
     w = Math.max(8, Math.round(ow * s)),
     h = Math.max(8, Math.round(oh * s));
+  /** @type {HTMLCanvasElement | null} */
   let cv = null,
+    /** @type {any} */
     tmp = null;
   if (GL) {
     let src = img.src;
@@ -388,7 +391,7 @@ export async function libCanvas(img, p, long) {
     cv = document.createElement('canvas');
     cv.width = w;
     cv.height = h;
-    cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
+    ctx2d(cv).putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
     if (tmp) E.freeTex(tmp.tex);
     state.lutKey = '';
     invalidate(1);

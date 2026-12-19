@@ -77,6 +77,7 @@ import { agentLinks } from '../js/core/agent-links.js';
     }
   };
 
+  /** @type {Promise<any[]> | null} */
   let toolsP = null;
   const getTools = () => toolsP || (toolsP = buildTools());
   async function buildTools() {
@@ -157,7 +158,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           const r = await fetch(new URL('photos/' + rel, root));
           if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
           const blob = await r.blob(),
-            name = path.split('/').pop();
+            name = String(path.split('/').pop());
           await A.open([new File([blob], name, { type: blob.type || '' })]);
           const cur = A.current();
           if (!cur || cur.name !== name.replace(/\.[a-z0-9]+$/i, '')) throw new Error('the editor could not open ' + path);
@@ -195,7 +196,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           const r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root));
           if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
           const blob = await r.blob(),
-            layer = await A.addLayer(new File([blob], path.split('/').pop(), { type: blob.type || '' }), { preset, blend, opacity, mask });
+            layer = await A.addLayer(new File([blob], String(path.split('/').pop()), { type: blob.type || '' }), { preset, blend, opacity, mask });
           if (!layer) throw new Error('the editor could not add ' + path + ' as a layer');
           return text({ added: path, layer });
         } catch (e) {
@@ -335,7 +336,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           const o = { fmt, q: clampInt(quality, 1, 100, 92) };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
-          const base = String(name || A.current().name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
+          const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
           if (!folders) {
             const file = base.replace(/[^\w .()-]+/g, '_').slice(0, 120) + '.' + r.fmt,
               a = document.createElement('a'),
@@ -431,7 +432,20 @@ import { agentLinks } from '../js/core/agent-links.js';
   // page -> relay: hello { session | token, tabId, title, url, tools }, tools/changed, result { callId, result }, ping
   // relay -> page: hello/accepted { session, code }, hello/rejected { message }, replaced, code { code } (a new pairing
   //   code after one was used), authorized { client }, invoke { callId, toolName, args }, cancel, pong
-  const R = { ws: null, state: 'off', message: '', url: '', mcpUrl: '', code: '', mode: '', auto: '', tries: 0, timer: 0, ping: 0, gen: 0 };
+  const R = {
+    ws: /** @type {WebSocket | null} */ (null),
+    state: 'off',
+    message: '',
+    url: '',
+    mcpUrl: '',
+    code: '',
+    mode: '',
+    auto: /** @type {string | null} */ (''),
+    tries: 0,
+    timer: 0,
+    ping: 0,
+    gen: 0,
+  };
   // the deployment's relay, from relay.json next to the page ({ "url": "https://…" }); '' when there is none
   let autoUrl = null;
   async function findAuto() {
@@ -682,6 +696,7 @@ import { agentLinks } from '../js/core/agent-links.js';
   };
 
   // registered once per page: the tool list is built once (getTools() caches it), so a later start() has nothing new to add
+  /** @type {Promise<void> | null} */
   let webmcpStart = null;
   async function start() {
     await findAuto();

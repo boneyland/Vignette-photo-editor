@@ -1,5 +1,5 @@
 // Frames, borders, date stamp and text (docs/es-modules-migration.md, step 3.2).
-import { clamp, $, el, icon, sub } from '../core/util.js';
+import { clamp, $, el, icon, sub, ctx2d } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
 import { S, state } from '../core/state.js';
 import { DEF, FRAME_ASPECTS, FRAME_STYLES, TEXT_FONTS, fitCrop } from '../core/model.js';
@@ -352,7 +352,7 @@ export async function composeFrame(photo, P, img) {
     cv = document.createElement('canvas');
   cv.width = W;
   cv.height = H;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   const ph = L ? [Math.round(L.x), Math.round(L.y), ow, oh] : [0, 0, ow, oh];
   if (L) {
     x.fillStyle = framePaper(F);
@@ -384,7 +384,7 @@ export async function composeFrame(photo, P, img) {
     const c2 = document.createElement('canvas');
     c2.width = W;
     c2.height = H;
-    const y = c2.getContext('2d');
+    const y = ctx2d(c2);
     y.fillStyle = '#ffffff';
     y.fillRect(0, 0, W, H);
     y.drawImage(cv, 0, 0);
@@ -407,7 +407,7 @@ function frameTile(style) {
   const cv = el('canvas');
   cv.width = 112;
   cv.height = 112;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   const F = Object.assign({}, DEF.frame, { style, size: style === 'none' ? 0 : 8, color: '#c9b79a' }),
     L = frameLayout(60, 40, F) || { W: 60, H: 40, x: 0, y: 0, w: 60, h: 40, r: 0, or: 0 };
   const k = Math.min(96 / L.W, 96 / L.H),
@@ -789,7 +789,7 @@ function templateTile(T) {
   const cv = el('canvas');
   cv.width = 112;
   cv.height = 112;
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   const F = Object.assign({}, DEF.frame, T.frame),
     pw = T.geo === '4:5' ? 48 : 60,
     phh = T.geo === '1:1' || T.geo === '4:5' ? 60 : 40,

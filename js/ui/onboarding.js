@@ -2,7 +2,7 @@
 // the edit replay, auto level, the heal tool's brush size and bar, soft proof, and photo info.
 // Moved out of vignette.js without changes. The heal tool's pointer handling and the Q and P keys stay in vignette.js
 // (their listener order matters).
-import { clamp, lerp, $, el } from '../core/util.js';
+import { clamp, lerp, $, el, ctx2d } from '../core/util.js';
 import { S, state, __last } from '../core/state.js';
 import { MAXM, APP_NAME } from '../core/constants.js';
 import {
@@ -640,7 +640,7 @@ export async function threeVersions() {
     await new Promise(r => requestAnimationFrame(r));
     if (closed || S.cur !== I) break;
     try {
-      v.cv.getContext('2d').drawImage(renderCanvas(withDevelop(v.d), w, h, s, 0), 0, 0);
+      ctx2d(v.cv).drawImage(renderCanvas(withDevelop(v.d), w, h, s, 0), 0, 0);
     } catch (e) {}
   }
   state.uploaded = [];
@@ -696,7 +696,7 @@ export async function exportReplay(btn, msg, body) {
     const cv = document.createElement('canvas');
     cv.width = w;
     cv.height = h;
-    const x = cv.getContext('2d'),
+    const x = ctx2d(cv),
       fs = Math.max(11, Math.round(Math.min(w, h) * 0.026));
     const paint = (p, label) => {
       x.drawImage(renderCanvas(p, w, h, s, 0), 0, 0);

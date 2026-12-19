@@ -1,7 +1,7 @@
 // Actions: Auto and straighten, the dialogs (about, agent relay), the share link, the export dialog and its
 // settings (EXP), and copy and paste of settings by group.
 // Moved out of vignette.js without changes.
-import { clamp, $, el, icon } from '../core/util.js';
+import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { MAXM, APP_NAME, APP_SLUG } from '../core/constants.js';
 import { DEMO_ORDER } from '../core/demo.js';
@@ -453,7 +453,7 @@ export function renderCanvas(p, w, h, s, sharp) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
+  ctx2d(cv).putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   return cv;
 }
 export const fmtBytes = n => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
@@ -849,7 +849,7 @@ function exportReward(r, name, info, delivered) {
   const k = Math.min(1, 220 / Math.max(src.width, src.height));
   th.width = Math.round(src.width * k);
   th.height = Math.round(src.height * k);
-  th.getContext('2d').drawImage(src, 0, 0, th.width, th.height);
+  ctx2d(th).drawImage(src, 0, 0, th.width, th.height);
   const tx = el('div', 'rtx');
   tx.append(el('b', null, delivered ? 'Sent' : 'Saved'), el('span', null, name), el('span', 'num', info));
   const acts = el('div', 'racts');

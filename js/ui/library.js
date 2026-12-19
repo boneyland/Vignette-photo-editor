@@ -28,7 +28,6 @@ import { hooks } from '../core/hooks.js';
 // memory for this visit and says so.
 // ============================================================================
 const LAST_PHOTO = store.get('lastPhoto', null); // read before boot selects a built-in photo
-S.lib = [];
 // decode the stored original back into a working image
 export async function libLoad(img) {
   if (img.src || img.bitmap) return true;

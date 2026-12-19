@@ -1,5 +1,5 @@
 import { S, state, __last, store } from '../core/state.js';
-import { $, clamp, el, icon } from '../core/util.js';
+import { $, clamp, el, icon, ctx2d } from '../core/util.js';
 import { showAsk, renditionBlob, stateForClaude, ADJ_DOC, askIsBusy, placeFix } from './claude.js';
 import { GL, E } from '../app/gl.js';
 import {
@@ -120,7 +120,7 @@ export function sourcePixels(img, long) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const x = c.getContext('2d', { willReadFrequently: true });
+  const x = ctx2d(c, { willReadFrequently: true });
   x.drawImage(img.bitmap, 0, 0, w, h);
   return { px: x.getImageData(0, 0, w, h).data, w, h };
 }
@@ -397,7 +397,7 @@ export function zoneStats(px, w, h) {
 export async function statsOfBlob(blob, long) {
   const b = await createImageBitmap(blob),
     c = smallCanvas(b, b.width, b.height, long || 320),
-    x = c.getContext('2d', { willReadFrequently: true });
+    x = ctx2d(c, { willReadFrequently: true });
   if (b.close) b.close();
   return { st: zoneStats(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height), canvas: c };
 }
@@ -638,7 +638,7 @@ export async function sharpExpo(img) {
   if (!blob) return { sharp: 0, expo: 0 };
   const b = await createImageBitmap(blob),
     c = smallCanvas(b, b.width, b.height, 320),
-    x = c.getContext('2d', { willReadFrequently: true }),
+    x = ctx2d(c, { willReadFrequently: true }),
     w = c.width,
     h = c.height,
     d = x.getImageData(0, 0, w, h).data;

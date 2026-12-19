@@ -3,6 +3,9 @@
 // line (the first line, by convention), which must be listed in tests/ts-nocheck.txt. The list only shrinks: this fails when a file has the
 // marker and is not listed (a new file is checked from the start), and when a listed file no longer has it (take it
 // off the list). Options: --list-errors-by-file prints the error count of every file, the marked ones included.
+// strictNullChecks (step 5.3, docs/es-modules-migration.md) runs as a second pass with the option on: every file must pass
+// it except those listed in tests/strict-null-pending.txt, a list that also only shrinks (a listed file that passes must
+// come off it). When the list is empty the option moves into jsconfig.json and the second pass and the list go.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -15,20 +18,27 @@ const failures = [];
 // skips must be on the list
 const MARK = /^[ \t]*\/\/\/?[ \t]*@ts-nocheck\b/gm;
 
-// the marked files against the list
-const listFile = path.join(root, 'tests/ts-nocheck.txt');
-const listed = new Set(
-  fs
-    .readFileSync(listFile, 'utf8')
-    .split('\n')
-    .map(l => l.replace(/#.*/, '').trim())
-    .filter(Boolean),
-);
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
 const files = ['js', 'agent'].flatMap(d => walk(path.join(root, d))).filter(f => f.endsWith('.js'));
 // the page's files, and the module workers on their own (they need the worker's types, not the page's)
 const CONFIGS = ['jsconfig.json', 'jsconfig.workers.json'];
-const runTsc = dir => CONFIGS.map(c => spawnSync(tsc, ['-p', path.join(dir, c), '--pretty', 'false'], { cwd: dir, encoding: 'utf8' }));
+const runTsc = (dir, extra = []) => CONFIGS.map(c => spawnSync(tsc, ['-p', path.join(dir, c), '--pretty', 'false', ...extra], { cwd: dir, encoding: 'utf8' }));
+const readList = f =>
+  new Set(
+    fs
+      .readFileSync(path.join(root, f), 'utf8')
+      .split('\n')
+      .map(l => l.replace(/#.*/, '').trim())
+      .filter(Boolean),
+  );
+// error counts by file in tsc's output
+const countErrors = out => {
+  const counts = new Map();
+  for (const m of out.matchAll(/^([^\s(]+\.js)\(\d+,\d+\): error/gm)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+  return counts;
+};
+// the marked files against the list
+const listed = readList('tests/ts-nocheck.txt');
 const marked = new Set(files.filter(f => fs.readFileSync(f, 'utf8').search(MARK) >= 0).map(rel));
 for (const f of marked)
   if (!listed.has(f)) failures.push(`${f}: has // @ts-nocheck but is not in tests/ts-nocheck.txt; a new file is type-checked: fix its errors instead`);
@@ -67,8 +77,7 @@ if (byFile) {
     const all = runTsc(tmp)
       .map(r => r.stdout + r.stderr)
       .join('\n');
-    const counts = new Map();
-    for (const m of all.matchAll(/^([^\s(]+\.js)\(\d+,\d+\): error/gm)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+    const counts = countErrors(all);
     for (const [f, n] of [...counts].sort((a, b) => b[1] - a[1])) console.log(`${String(n).padStart(4)}  ${f}${marked.has(f) ? '  (marked)' : ''}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -76,8 +85,27 @@ if (byFile) {
 }
 if (runs.some(r => r.status !== 0)) failures.push('tsc:\n' + out);
 
+// the strictNullChecks pass: its errors count only in files not on the pending list
+const pending = readList('tests/strict-null-pending.txt');
+const strictOut = runTsc(root, ['--strictNullChecks'])
+  .map(r => r.stdout + r.stderr)
+  .join('\n');
+const strictCounts = countErrors(strictOut);
+const strictErrs = strictOut.split('\n').filter(l => /^[^\s(]+\.js\(\d+,\d+\): error/.test(l) && !pending.has(l.slice(0, l.indexOf('('))));
+if (strictErrs.length) failures.push('tsc --strictNullChecks (a file not in tests/strict-null-pending.txt):\n' + strictErrs.join('\n'));
+for (const f of pending)
+  if (!fs.existsSync(path.join(root, f))) failures.push(`${f}: listed in tests/strict-null-pending.txt but does not exist`);
+  else if (!strictCounts.has(f)) failures.push(`${f}: passes strictNullChecks now: take it off tests/strict-null-pending.txt`);
+if (byFile && strictCounts.size) {
+  console.log('\nstrictNullChecks:');
+  for (const [f, n] of [...strictCounts].sort((a, b) => b[1] - a[1])) console.log(`${String(n).padStart(4)}  ${f}${pending.has(f) ? '  (pending)' : ''}`);
+}
+
 if (failures.length) {
   console.error(failures.map(f => '✗ ' + f).join('\n'));
   process.exit(1);
 }
-console.log(`${files.length - marked.size} of ${files.length} files type-checked (${marked.size} marked // @ts-nocheck): no errors`);
+console.log(
+  `${files.length - marked.size} of ${files.length} files type-checked (${marked.size} marked // @ts-nocheck), ` +
+    `${files.length - pending.size} with strictNullChecks (${pending.size} pending): no errors`,
+);

@@ -1,7 +1,7 @@
 // Rendering: scheduling and the view's geometry, the CPU-cleaned source passes, tweens and the thumbnail queue (docs/es-modules-migration.md, step 2.1).
 import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
-import { S, state } from '../core/state.js';
+import { S, state, curPhoto } from '../core/state.js';
 import { LOOKS, buildLut, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
@@ -137,7 +137,8 @@ export function previewSize() {
   let long = S.zoom == null || shown <= fitShown * 1.05 ? clamp(fitShown, 360, PROXY_MAX) : shown <= PROXY_MAX * 1.1 ? PROXY_MAX : full;
   if (S.draft && long > PROXY_MAX) long = PROXY_MAX;
   long = Math.min(full, Math.ceil(long / 16) * 16);
-  if (!S.cur.full) long = Math.min(long, Math.max(S.cur.src.w, S.cur.src.h) * 2);
+  const I = curPhoto();
+  if (!I.full) long = Math.min(long, Math.max(I.src.w, I.src.h) * 2);
   const s = long / full;
   return [Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s];
 }
@@ -222,6 +223,7 @@ async function impulsePump(img) {
         px0 = src.hdr ? px.slice() : null,
         t0 = performance.now();
       let n = 0,
+        /** @type {{ tiles?: any, pitch?: number, screens?: number, ms?: number, none?: boolean } | null} */
         dsr = null;
       try {
         if (ds) {
@@ -479,15 +481,16 @@ export function renderMain(stage) {
   else if (S.baseCmp) hooks.freeBase();
   const sp = cmpSnapP();
   // the base shot of a super-resolution: the current edit, so it renders whenever After does
-  if (sp && S.cmpSnap.base) {
-    const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), S.cmpSnap.seq]),
+  const cs = S.cmpSnap; // cmpSnapP() returns a recipe only when there is one
+  if (sp && cs && cs.base) {
+    const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), cs.seq]),
       st = sk === state.snapKey ? stage : 0;
     syncMasks(img, state.P);
     renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 });
     state.snapKey = sk;
     stage = Math.min(stage, st);
-  } else if (sp) {
-    const sk = JSON.stringify([img.id, w, h, s, cropMode(), S.cmpSnap.seq, state.P.geo]);
+  } else if (sp && cs) {
+    const sk = JSON.stringify([img.id, w, h, s, cropMode(), cs.seq, state.P.geo]);
     if (sk !== state.snapKey) {
       syncMasks(img, sp);
       renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 });
