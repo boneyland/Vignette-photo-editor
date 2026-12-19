@@ -87,10 +87,12 @@ export function forgetKey() {
   syncClaudeUI();
 }
 
+const CHECK_S = 15; // how long the check may take before the dialog gives up
 const WHY = {
   key_rejected: 'The provider did not accept that key. Check it was copied whole.',
   key_forbidden: 'That key is not allowed to use this API.',
   offline: 'Could not reach the provider. Check the address and the connection.',
+  timeout: 'The provider did not answer within ' + CHECK_S + ' seconds. Check the address and the connection.',
   upstream_error: 'The provider did not answer as expected. Check the address, or try again in a moment.',
 };
 
@@ -210,14 +212,19 @@ export function openApiKey() {
     busy = true;
     go.disabled = true;
     st.textContent = 'Checking…';
-    const r = id === 'anthropic' ? await checkKey(key) : await listModels(addr, key);
+    // an address that swallows connections would otherwise leave the dialog checking for minutes
+    const ctl = new AbortController(),
+      timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
+    const r0 = id === 'anthropic' ? await checkKey(key, ctl.signal) : await listModels(addr, key, ctl.signal);
+    clearTimeout(timer);
+    const r = !r0.ok && ctl.signal.aborted ? { ok: false, code: 'timeout' } : r0;
     busy = false;
     go.disabled = false;
     if (!d.isConnected) return;
     if (!r.ok) {
       // a CORS refusal looks like any network failure to the page, so name the likely causes
       const tip =
-        r.code !== 'offline'
+        r.code !== 'offline' && r.code !== 'timeout'
           ? ''
           : id === 'ollama'
             ? ' Is Ollama running, with OLLAMA_ORIGINS set to ' + location.origin + '?'

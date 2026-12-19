@@ -411,6 +411,15 @@ async function run(name) {
       15000,
     );
     check('an unreachable custom address explains CORS and names this page’s address', !!tip && tip.includes(new URL(ORIGIN).origin), tip);
+    // an address that never answers: the check gives up after 15 s instead of hanging
+    await page.route('https://silent.test/**', () => {}); // never fulfilled
+    await page.fill('#ai-base', 'https://silent.test/v1');
+    const t0w = Date.now();
+    await page.click('#apikey-use');
+    const gaveUp = await until(() => page.evaluate(() => /within 15 seconds/.test(document.querySelector('#apikey-status').textContent)), 25000);
+    const waited = (Date.now() - t0w) / 1000;
+    check('a check that gets no answer gives up after 15 s and says so', !!gaveUp && waited >= 14 && waited < 22, waited.toFixed(1) + ' s');
+    check('the Use button works again after the time limit', !(await page.isDisabled('#apikey-use')));
     await page.selectOption('#ai-provider', 'ollama');
     check('Ollama asks for no key', !(await page.isVisible('#apikey-input')) && (await page.inputValue('#ai-base')) === 'http://localhost:11434/v1');
     await page.keyboard.press('Escape');
