@@ -90,7 +90,6 @@ export function setClip(on) {
   S.clip = on === true ? 3 : on || 0;
   $('#b-clip').classList.toggle('on', !!S.clip);
   schedule();
-  if (S.scopeDirty !== undefined) S.scopeDirty = true;
 }
 window.addEventListener('keydown', e => {
   const t = e.target,
