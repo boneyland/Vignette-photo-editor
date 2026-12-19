@@ -283,6 +283,19 @@ async function run(name) {
     );
     check('the Label button shows the label in use', await page.evaluate(() => !!document.querySelector('#lib-label .ldoti').style.background));
 
+    // no focusable control sits inside another control (4.1.2): the open button and the ⋯ button are siblings in a group
+    check(
+      'a photo card nests no control inside a button',
+      await page.evaluate(() => {
+        const t = document.querySelector('.ltile');
+        return (
+          t.getAttribute('role') === 'group' &&
+          !t.closest('[role=button]') &&
+          !t.querySelector('[role=button] button, button button') &&
+          t.querySelectorAll('button').length === 2
+        );
+      }),
+    );
     // out of select mode a click on a tile still opens it
     await page.keyboard.press('Escape');
     await page.locator('.ltile').first().click();

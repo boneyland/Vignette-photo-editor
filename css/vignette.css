@@ -109,7 +109,8 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;stro
 .ltile{position:relative;border-radius:6px;cursor:pointer;outline:none;animation:tin .3s both}
 @keyframes tin{from{opacity:0;transform:translateY(6px)}}
 .ltile .lfr{aspect-ratio:1;display:flex;align-items:center;justify-content:center;border-radius:6px;background:var(--bg1);transition:background .15s}
-.ltile:hover .lfr,.ltile:focus-visible .lfr{background:var(--bg2)}
+.ltile .lopen{position:absolute;inset:0;width:100%;padding:0;border:0;border-radius:6px;background:none;cursor:pointer;outline:none}
+.ltile:hover .lfr,.ltile:has(.lopen:focus-visible) .lfr{background:var(--bg2)}
 .ltile img{max-width:88%;max-height:88%;display:block;box-shadow:0 6px 18px rgba(0,0,0,.45);transition:opacity .25s,transform .2s,filter .2s}
 .ltile.stale img{opacity:.75}
 .ltile.rej img{opacity:.32;filter:grayscale(.6)}
@@ -127,7 +128,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;stro
 .lpk.rj{color:#f0a49c}
 .llb{width:8px;height:8px;border-radius:50%;margin-left:auto;display:block;box-shadow:0 0 0 1.5px rgba(0,0,0,.5)}
 .lnm{position:absolute;left:0;right:0;top:100%;margin-top:4px;font-size:11px;color:var(--t3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center;opacity:0;transition:opacity .15s}
-.ltile:hover .lnm,.ltile:focus-visible .lnm{opacity:1}
+.ltile:hover .lnm,.ltile:has(.lopen:focus-visible) .lnm{opacity:1}
 .lempty{margin:auto;max-width:380px;text-align:center;padding:40px 20px 120px;color:var(--t2)}
 .lempty h4{margin:16px 0 6px;font-size:17px;color:var(--t1);font-weight:600}
 .lempty p{margin:0 0 16px;line-height:1.5}
