@@ -2,6 +2,8 @@
 
 A photo editor that runs in the browser. No build step, no framework, no install for users: serve the folder and open the page. Edits are non-destructive and rendered with WebGL2.
 
+![Thumbnail](thumb.png)
+
 ## Features
 
 - **Develop**: light, white balance, colour mixer (HSL), tone curve, colour grading, lens corrections and defringe, effects (vignette, grain, halation, bloom, film damage, light leaks, tilt-shift and motion blur).
