@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Actions: Auto and straighten, the dialogs (about, agent relay), the share link, the export dialog and its
 // settings (EXP), and copy and paste of settings by group.
 // Moved out of vignette.js without changes.
@@ -341,7 +340,7 @@ export function openRelay() {
   };
   window.addEventListener('vignette-relay', on);
 }
-window.addEventListener('vignette-relay', e => {
+window.addEventListener('vignette-relay', (/** @type {CustomEvent} */ e) => {
   if (e.detail && e.detail.notice) toast(e.detail.notice, 4000);
 });
 
@@ -909,6 +908,8 @@ function exportReward(r, name, info, delivered) {
     }, 400);
   }, 9000);
 }
+/** @type {number | undefined} its timer */
+exportReward.t = undefined;
 
 // ---- copy and paste settings, by group -------------------------------------------------------------------------
 export const CLIP_DEFAULT = ['light', 'wb', 'color', 'curve', 'grade', 'look', 'detail', 'fx'];

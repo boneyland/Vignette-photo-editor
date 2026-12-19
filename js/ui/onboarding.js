@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me", three versions,
 // the edit replay, auto level, the heal tool's brush size and bar, soft proof, and photo info.
 // Moved out of vignette.js without changes. The heal tool's pointer handling and the Q and P keys stay in vignette.js
@@ -66,6 +65,8 @@ export function cap(text, why, done) {
       c.hidden = true;
     }, 3200);
 }
+/** @type {number | undefined} its timer */
+cap.t = undefined;
 state.showBusy = false;
 let showStop = false;
 export function ctaChips(host) {
@@ -156,10 +157,12 @@ export async function developShow() {
   if (state.showBusy) {
     showStop = true;
     if (!S.sample) return;
-    await new Promise(r => {
-      const t = () => (state.showBusy ? setTimeout(t, 30) : r());
-      t();
-    });
+    await /** @type {Promise<void>} */ (
+      new Promise(r => {
+        const t = () => (state.showBusy ? setTimeout(t, 30) : r());
+        t();
+      })
+    );
   }
   try {
     await developShow2();
@@ -169,6 +172,7 @@ export async function developShow() {
     S.show = false;
   }
 }
+/** @returns {Promise<void>} */
 function sweepSplit(ms) {
   // after wipes in over before, right to left
   return new Promise(res => {
@@ -783,6 +787,8 @@ export async function exportReplay(btn, msg, body) {
   invalidate(0);
   btn.disabled = false;
 }
+/** @type {string | undefined} the last replay's object URL, revoked by the next */
+exportReplay.url = undefined;
 // ---- heal spots ----------------------------------------------------------------------------
 S.healSize = 2.2;
 S.healMode = 'heal';

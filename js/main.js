@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
 import './wiring.js'; // every other module, in their old evaluation order, then the bind*() calls
 import { toast, busy } from './ui/toast.js';
@@ -139,7 +138,7 @@ function wire() {
   document.addEventListener(
     'pointerdown',
     e => {
-      if (askShown() && !e.target.closest('#ask,.dlg,#b-claude,#toast')) askDismiss();
+      if (askShown() && !(/** @type {HTMLElement} */ (e.target).closest('#ask,.dlg,#b-claude,#toast'))) askDismiss();
     },
     true,
   );
@@ -206,7 +205,7 @@ function wire() {
     if (f.length) openFiles(f, { ask: true });
   });
   window.addEventListener('paste', e => {
-    const t = e.target;
+    const t = /** @type {HTMLElement} */ (e.target);
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) {
       const tx = e.clipboardData && e.clipboardData.getData('text');
       if (tx) return;
@@ -381,7 +380,7 @@ function boot() {
   wire();
   setMode(store.get('mode', isPhone() ? 'simple' : 'pro'), true);
   if (!GL) {
-    document.querySelectorAll('[data-gl]').forEach(e => {
+    document.querySelectorAll('[data-gl]').forEach((/** @type {HTMLElement} */ e) => {
       e.hidden = true;
     });
     appEl.querySelectorAll('#g-tools [data-tool="brush"],#g-tools [data-tool="linear"],#g-tools [data-tool="radial"],#b-clip,#b-one').forEach(b => {

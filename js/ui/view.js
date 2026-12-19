@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js, step 4.11).
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el } from '../core/util.js';
@@ -148,6 +147,8 @@ export function frame(ts) {
   }
   if (again || state.thumbJobs.length) schedule();
 }
+/** @type {number | undefined} the last frame's time */
+frame.lt = undefined;
 export function drawView() {
   const r = viewRect(),
     [vw, vh] = viewSize();
@@ -188,7 +189,7 @@ export function drawView() {
   const ovMode = !ovCol && ov > 0 && S.overlay ? { bw: 1, edge: 2 }[S.ovMode] || 0 : 0;
   const vo = {
     split,
-    clip: S.clip === true ? 3 : S.clip || 0,
+    clip: S.clip || 0,
     overlay: ov,
     ovCol,
     ovMode,
@@ -220,6 +221,10 @@ export function drawView() {
   const zv = $('#zoomv');
   if (zv.textContent !== zt) zv.textContent = zt;
 }
+/** @type {string} the last view drawn, to skip a redraw */
+drawView.key = undefined;
+/** @type {number | undefined} the marching ants' timer */
+drawView.ant = undefined;
 
 export function runThumbJob() {
   const j = state.thumbJobs.shift();
@@ -343,7 +348,7 @@ export function updateScope() {
   $('#clip-l').classList.toggle('hot', cl / n > 0.002);
   $('#clip-h').classList.toggle('hot', chh / n > 0.002);
   {
-    const c = S.clip === true ? 3 : S.clip || 0;
+    const c = S.clip || 0;
     $('#clip-l').classList.toggle('on', !!(c & 2));
     $('#clip-h').classList.toggle('on', !!(c & 1));
   }
@@ -414,6 +419,12 @@ export function updateScope() {
   }
   if (typeof drawCurve === 'function') drawCurve();
 }
+/** @type {Uint16Array | undefined} */
+updateScope.acc = undefined;
+/** @type {HTMLCanvasElement | undefined} */
+updateScope.cv = undefined;
+/** @type {ImageData | undefined} the scope's buffers, made on first use */
+updateScope.id = undefined;
 // RGB under the pointer, from the scope's downsampled frame
 export function readoutAt(u, v) {
   const sp = $('#scope-rd').querySelectorAll('b');

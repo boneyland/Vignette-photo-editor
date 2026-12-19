@@ -1,9 +1,3 @@
 # Files that still start with // @ts-nocheck: their type-check errors are not cleared yet (docs/testing.md, npm run typecheck).
 # The list only shrinks: clear a file's errors, remove its marker and its line here. A new file is checked from the start.
 # npm run typecheck -- --list-errors-by-file shows how many errors each file has.
-js/main.js
-js/ui/actions.js
-js/ui/claude.js
-js/ui/onboarding.js
-js/ui/simple.js
-js/ui/view.js
