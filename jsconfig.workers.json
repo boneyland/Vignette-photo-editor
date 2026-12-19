@@ -1,0 +1,6 @@
+{
+  "extends": "./jsconfig.json",
+  "compilerOptions": { "lib": ["es2023", "webworker"] },
+  "include": ["js/*-worker.js", "types/workers/*.d.ts"],
+  "exclude": []
+}

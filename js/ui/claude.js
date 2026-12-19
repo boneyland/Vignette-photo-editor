@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The in-app Claude panel: the ask bar on the photo, its reply line and details, asking Claude (askClaude), the state and
 // rendition it is shown, and a test double for the `sample` capability. makeTools() is in js/ui/tools.js.
 import { APP_NAME } from '../core/constants.js';
@@ -158,6 +157,10 @@ export function askUI(o) {
     }, 6000);
   syncAskPanel();
 }
+/** @type {number | undefined} its timer */
+askUI.t = undefined;
+/** @type {{ text: string, steps: any } | undefined} the full answer, when the bubble shows a short one */
+askUI.full = undefined;
 // the first sentence, short enough for one line
 function headline(t) {
   t = String(t || '')
@@ -418,6 +421,7 @@ export async function askClaude(text) {
   $('#ask-sug').hidden = true;
   hooks.syncCta();
   askUI({ busy: true, text: 'Thinking…', steps: '', btn: ['Stop', () => ctl.abort()], priv: '' });
+  /** @type {{ text: string, steps: any[], outcome: string, mode: any, reply: any, code: any, checked?: boolean, checkError?: string }} what the last request did (__last.ask, read by the tests) */
   const rec = (__last.ask = { text, steps, outcome: 'running', mode: null, reply: null, code: null });
   try {
     let lim = null;

@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js, step 4.11).
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el } from '../core/util.js';
@@ -148,6 +147,8 @@ export function frame(ts) {
   }
   if (again || state.thumbJobs.length) schedule();
 }
+/** @type {number | undefined} the last frame's time */
+frame.lt = undefined;
 export function drawView() {
   const r = viewRect(),
     [vw, vh] = viewSize();
@@ -220,6 +221,10 @@ export function drawView() {
   const zv = $('#zoomv');
   if (zv.textContent !== zt) zv.textContent = zt;
 }
+/** @type {string} the last view drawn, to skip a redraw */
+drawView.key = undefined;
+/** @type {number | undefined} the marching ants' timer */
+drawView.ant = undefined;
 
 export function runThumbJob() {
   const j = state.thumbJobs.shift();
@@ -414,6 +419,12 @@ export function updateScope() {
   }
   if (typeof drawCurve === 'function') drawCurve();
 }
+/** @type {Uint16Array | undefined} */
+updateScope.acc = undefined;
+/** @type {HTMLCanvasElement | undefined} */
+updateScope.cv = undefined;
+/** @type {ImageData | undefined} the scope's buffers, made on first use */
+updateScope.id = undefined;
 // RGB under the pointer, from the scope's downsampled frame
 export function readoutAt(u, v) {
   const sp = $('#scope-rd').querySelectorAll('b');

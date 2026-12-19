@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Simple mode: the photo, a strip of looks you scrub through, a dial, five tools. Both modes drive the same recipe P;
 // switching never loses work. Also the sound ticks, the dial, the Simple/Pro switch and the invitation (the first
 // screen). Moved out of vignette.js without changes.
@@ -363,6 +362,8 @@ export function dial(o) {
   if (o) bind(o);
   return w;
 }
+/** @type {{ cv: HTMLCanvasElement, t: number } | null | undefined} the last tap, to spot a double tap */
+dial.lastTap = undefined;
 // dial settings for a top-level recipe key
 function dialCfg(k, extra) {
   const r = rangeOf(k),
@@ -1320,7 +1321,7 @@ export function setMode(m, quiet) {
   hooks.syncFolders();
   requestAnimationFrame(() => {
     layoutStrip();
-    document.querySelectorAll('#simple .dialw').forEach(d => d.draw());
+    document.querySelectorAll('#simple .dialw').forEach((/** @type {HTMLElement & { draw: () => void }} */ d) => d.draw());
     invalidate(0);
   });
   if (!quiet && prev && prev !== m) toast(m === 'simple' ? 'Simple: looks, a dial and five tools' : 'Pro: the full develop panel. Same edit.', 1800);
@@ -1488,9 +1489,11 @@ function heroStart(hero, hcap, hstrip) {
   };
   heroStart.t = setTimeout(step, 120);
 }
+/** @type {number | undefined} its timer */
+heroStart.t = undefined;
 function inviteTiles() {
   // each sample tile shows the photo in a look that suits it, rendered once
-  document.querySelectorAll('#invite .itile').forEach(b => {
+  document.querySelectorAll('#invite .itile').forEach((/** @type {HTMLElement & { _done?: boolean, _img?: any }} */ b) => {
     if (b._done || !b._img || !b._img.src) return;
     b._done = true;
     const img = b._img,

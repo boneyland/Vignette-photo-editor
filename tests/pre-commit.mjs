@@ -8,7 +8,7 @@
 //    (.prettierrc.json; `npm run format` fixes them),
 //  - sw.js's PRECACHE lists every shipped file the commit would leave, and nothing it would not (what test:pwa checks),
 //  - test:imports passes when a module under js/, agent/ or tests/in-page/ changes,
-//  - npm run typecheck passes when a file it reads changes (js/, agent/, types/, jsconfig.json, tests/ts-nocheck.txt),
+//  - npm run typecheck passes when a file it reads changes (js/, agent/, types/, jsconfig*.json, tests/ts-nocheck.txt),
 //  - no secrets (.env, private keys), shell or editor config from a home folder, or file over 10 MB is added.
 // `npm install` points git at .githooks (the `prepare` script). Run by hand with `npm run check:staged`;
 // skip once with `git commit --no-verify`.
@@ -151,7 +151,7 @@ if (changed.some(f => /^(js|agent|tests\/in-page)\/.*\.m?js$/.test(f))) {
 }
 
 // ---- the type check (reads the working tree; about a second) ----
-if (changed.some(f => /^(js|agent)\/.*\.js$|^types\/|^jsconfig\.json$|^tests\/ts-nocheck\.txt$/.test(f))) {
+if (changed.some(f => /^(js|agent)\/.*\.js$|^types\/|^jsconfig(\.workers)?\.json$|^tests\/ts-nocheck\.txt$/.test(f))) {
   const r = spawnSync(process.execPath, [path.join(root, 'tests/typecheck.mjs')], { cwd: root, encoding: 'utf8' });
   if (/TypeScript is not installed/.test(r.stderr)) notes.push('the type check needs TypeScript: run `npm install`');
   else if (r.status !== 0) fail('npm run typecheck:\n' + (r.stdout + r.stderr).trim());

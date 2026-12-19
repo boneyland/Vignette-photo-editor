@@ -1,5 +1,5 @@
-// npm run typecheck: TypeScript checks the page's JavaScript from its JSDoc, with no build step (jsconfig.json; the
-// browser still loads the plain .js). Every file under js/ and agent/ is checked, except a file with a `// @ts-nocheck`
+// npm run typecheck: TypeScript checks the page's JavaScript from its JSDoc, with no build step (jsconfig.json, and
+// jsconfig.workers.json for the module workers, which get the worker's types; the browser still loads the plain .js). Every file under js/ and agent/ is checked, except a file with a `// @ts-nocheck`
 // line (the first line, by convention), which must be listed in tests/ts-nocheck.txt. The list only shrinks: this fails when a file has the
 // marker and is not listed (a new file is checked from the start), and when a listed file no longer has it (take it
 // off the list). Options: --list-errors-by-file prints the error count of every file, the marked ones included.
@@ -25,8 +25,10 @@ const listed = new Set(
     .filter(Boolean),
 );
 const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
-// the module workers are left out (jsconfig.json's exclude): they need the worker's types, not the page's
-const files = ['js', 'agent'].flatMap(d => walk(path.join(root, d))).filter(f => f.endsWith('.js') && !/^js\/[^/]+-worker\.js$/.test(rel(f)));
+const files = ['js', 'agent'].flatMap(d => walk(path.join(root, d))).filter(f => f.endsWith('.js'));
+// the page's files, and the module workers on their own (they need the worker's types, not the page's)
+const CONFIGS = ['jsconfig.json', 'jsconfig.workers.json'];
+const runTsc = dir => CONFIGS.map(c => spawnSync(tsc, ['-p', path.join(dir, c), '--pretty', 'false'], { cwd: dir, encoding: 'utf8' }));
 const marked = new Set(files.filter(f => fs.readFileSync(f, 'utf8').search(MARK) >= 0).map(rel));
 for (const f of marked)
   if (!listed.has(f)) failures.push(`${f}: has // @ts-nocheck but is not in tests/ts-nocheck.txt; a new file is type-checked: fix its errors instead`);
@@ -45,8 +47,11 @@ if (!fs.existsSync(tsc)) {
   process.exit(1);
 }
 const byFile = process.argv.includes('--list-errors-by-file');
-const r = spawnSync(tsc, ['-p', path.join(root, 'jsconfig.json'), '--pretty', 'false'], { cwd: root, encoding: 'utf8' });
-const out = (r.stdout + r.stderr).trim();
+const runs = runTsc(root);
+const out = runs
+  .map(r => (r.stdout + r.stderr).trim())
+  .filter(Boolean)
+  .join('\n');
 if (byFile) {
   // a marked file's errors are hidden by its marker, so count them in a copy with the markers taken out
   fs.mkdirSync(path.join(root, 'node_modules/.cache'), { recursive: true });
@@ -57,17 +62,19 @@ if (byFile) {
       const p = path.join(tmp, f);
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(MARK, '//'));
     }
-    fs.copyFileSync(path.join(root, 'jsconfig.json'), path.join(tmp, 'jsconfig.json'));
+    for (const c of CONFIGS) fs.copyFileSync(path.join(root, c), path.join(tmp, c));
     fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'junction'); // a junction needs no admin rights on Windows
-    const all = spawnSync(tsc, ['-p', path.join(tmp, 'jsconfig.json'), '--pretty', 'false'], { cwd: tmp, encoding: 'utf8' });
+    const all = runTsc(tmp)
+      .map(r => r.stdout + r.stderr)
+      .join('\n');
     const counts = new Map();
-    for (const m of (all.stdout + all.stderr).matchAll(/^([^\s(]+\.js)\(\d+,\d+\): error/gm)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+    for (const m of all.matchAll(/^([^\s(]+\.js)\(\d+,\d+\): error/gm)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
     for (const [f, n] of [...counts].sort((a, b) => b[1] - a[1])) console.log(`${String(n).padStart(4)}  ${f}${marked.has(f) ? '  (marked)' : ''}`);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
-if (r.status !== 0) failures.push('tsc:\n' + out);
+if (runs.some(r => r.status !== 0)) failures.push('tsc:\n' + out);
 
 if (failures.length) {
   console.error(failures.map(f => '✗ ' + f).join('\n'));
