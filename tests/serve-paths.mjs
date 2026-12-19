@@ -141,11 +141,14 @@ try {
     'malformed percent 2': '/%zz',
     'lone surrogate': '/%ed%a0%80',
   };
+  // a request line past Node's header limit (16 KB) is answered 431 and the socket closed at once, maybe while the
+  // client is still sending it: the client then sees a reset instead of the 431 (on CI now and then). Both refuse it.
+  const oversize = new Set(['huge path', 'huge dot path']);
   for (const [n, p] of Object.entries(paths)) {
     const r = await req('GET', p);
     check(
       'GET ' + n + ': refused, no outside content',
-      refused(r) && !leaks(r),
+      (refused(r) || (oversize.has(n) && r.status === 0 && /ECONNRESET|EPIPE/.test(r.err))) && !leaks(r),
       r.status + ' ' + (r.err || '') + ' ' + p.slice(0, 60) + (leaks(r) ? ' LEAK' : ''),
     );
   }

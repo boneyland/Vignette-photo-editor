@@ -4,6 +4,7 @@
 // A module worker.
 import { VignetteStack } from './stack.js';
 import './superres.js';
+/** @type {any} */
 let job = null;
 onmessage = async e => {
   const m = e.data || {};

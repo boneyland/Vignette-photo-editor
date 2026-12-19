@@ -1,5 +1,6 @@
 // Installable, offline-capable app: registers the service worker (sw.js) and keeps the browser's install prompt.
 // `pwa`: { canInstall(), install() }; the page asks it for the install menu item.
+/** @type {{ prompt: BeforeInstallPromptEvent | null }} */
 const state = { prompt: null };
 export const pwa = {
   canInstall: () => !!state.prompt,

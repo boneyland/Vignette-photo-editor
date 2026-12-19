@@ -89,6 +89,7 @@ export const VignetteFormats = (function (G) {
     }
     return s | ((e << 10) + ((m + 0x1000) >> 13));
   }
+  /** @type {Float32Array | null} */
   let LIN16 = null; // sRGB-encoded 16-bit value to linear light
   function lin16() {
     if (LIN16) return LIN16;
@@ -140,6 +141,7 @@ export const VignetteFormats = (function (G) {
   const SRGB_XYZ = [0.4360747, 0.3850649, 0.1430804, 0.2225045, 0.7168786, 0.0606169, 0.0139322, 0.0971045, 0.7141733],
     XYZ_SRGB = inv3(SRGB_XYZ);
   const srgbDecode = v => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  /** @type {Float32Array | null} */
   let ENC = null; // linear 0..1 (65536 steps) to sRGB-encoded 0..1
   function enc() {
     if (ENC) return ENC;
@@ -206,7 +208,8 @@ export const VignetteFormats = (function (G) {
         g = L1[Math.round(C[1] * 65535)],
         b = L2[Math.round(C[2] * 65535)];
       let x, y, z;
-      if (gray) x = y = z = r;
+      // T is null for a gray image
+      if (!T) x = y = z = r;
       else {
         x = T[0] * r + T[1] * g + T[2] * b;
         y = T[3] * r + T[4] * g + T[5] * b;
@@ -381,7 +384,8 @@ export const VignetteFormats = (function (G) {
         n = Math.min(len, data.length - offs[i]);
       if (!(offs[i] < data.length) || !(n > 0)) continue;
       const base = p * rowB * h;
-      if (!tiled) {
+      if (!tmp) {
+        // strips (tmp is there for tiles only)
         U.decode._decompress(one, ifds, data, offs[i], n, code, out, base + cy * rowB, fo);
         continue;
       }
@@ -499,7 +503,8 @@ export const VignetteFormats = (function (G) {
       C[2] = b;
       C[3] = a;
       if (X) X.apply(C, CL);
-      else if (hdr) {
+      else if (L) {
+        // L is there for hdr only
         CL[0] = L[Math.round(r * 65535)];
         CL[1] = L[Math.round(gr * 65535)];
         CL[2] = L[Math.round(b * 65535)];
@@ -516,7 +521,7 @@ export const VignetteFormats = (function (G) {
     for (let y = 0; y < yEnd; y++) {
       readRow(y);
       const in8 = y < h8 * g,
-        inL = hdr && y < oh * f;
+        inL = AL !== null && lin !== null && y < oh * f; // both are there for hdr only
       for (let x = 0, xe = Math.max(inL ? xL : 0, in8 ? x8 : 0); x < xe; x++) {
         color(x);
         if (in8 && x < x8) {
