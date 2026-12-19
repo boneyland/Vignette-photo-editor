@@ -797,9 +797,10 @@ export function makeTools(log) {
     },
   ];
 }
+/** @returns {Promise<void>} */
 function tweenMask(m, adj, ms) {
   // animate one mask's adjustment sliders
-  return new Promise((/** @type {(v?: any) => void} */ res) => {
+  return new Promise(res => {
     const items = [];
     for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] });
     if (!items.length || state.reduceMotion) {

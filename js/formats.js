@@ -625,8 +625,12 @@ export const VignetteFormats = (function (G) {
         h = im.get_height();
       if (!(w > 0 && h > 0) || w * h > 4e8) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
       const rgba = new Uint8ClampedArray(w * h * 4);
-      await new Promise((/** @type {(v?: any) => void} */ res, rej) =>
-        im.display({ data: rgba, width: w, height: h }, r => (r ? res() : rej(new Error('This HEIF image could not be decoded (its codec may not be HEVC)')))),
+      await /** @type {Promise<void>} */ (
+        new Promise((res, rej) =>
+          im.display({ data: rgba, width: w, height: h }, r =>
+            r ? res() : rej(new Error('This HEIF image could not be decoded (its codec may not be HEVC)')),
+          ),
+        )
       );
       // libheif hands back the stored RGB; its colour profile is applied here
       const X = heifProfile(lh, im.handle);
