@@ -151,7 +151,7 @@ window.addEventListener('keydown', e => {
     return;
   }
   // Hide or show the panels (with Shift, the filmstrip too). This was Tab, which keyboard users need for moving focus.
-  if (mod && (k === '.' || e.code === 'Period') && appEl.dataset.mode === 'pro' && !isPhone()) {
+  if (mod && (k === '.' || k === '>') && appEl.dataset.mode === 'pro' && !isPhone()) {
     e.preventDefault();
     togglePanels(e.shiftKey);
     return;
