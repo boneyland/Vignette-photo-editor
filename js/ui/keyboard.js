@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 import { clamp, $ } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { appEl, isPhone, viewRect, syncAll, invalidate, schedule } from '../app/render.js';
@@ -92,7 +91,7 @@ export function setClip(on) {
   schedule();
 }
 window.addEventListener('keydown', e => {
-  const t = e.target,
+  const t = /** @type {HTMLElement} */ (e.target),
     typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
   const mod = e.metaKey || e.ctrlKey,
     k = e.key.length === 1 ? e.key.toLowerCase() : e.key;

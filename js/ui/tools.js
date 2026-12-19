@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The editing tools offered to Claude (makeTools()), shared by the in-app Claude panel and agents (agentHooks.tools() in agent-hooks.js), with the helpers they use: vecState, vecFromTool, lineFrom and tweenMask. Moved out of vignette.js without changes.
 
 import { MAXM } from '../core/constants.js';
@@ -800,7 +799,7 @@ export function makeTools(log) {
 }
 function tweenMask(m, adj, ms) {
   // animate one mask's adjustment sliders
-  return new Promise(res => {
+  return new Promise((/** @type {(v?: any) => void} */ res) => {
     const items = [];
     for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] });
     if (!items.length || state.reduceMotion) {

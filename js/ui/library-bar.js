@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The library's selection bar: rate, flag, label, album, sync, match, quick develop, stack, export, copy, delete, and the
 // dialogs behind them; withPhoto() and deliver() are shared with batch and templates (docs/es-modules-migration.md,
 // step 4.6). Moved out of vignette.js without changes.
@@ -357,6 +356,7 @@ function libAlbumDialog(list) {
   inp.focus();
 }
 // what Sync can carry, grouped the way a photographer thinks about it
+/** @type {[string, string, string[]][]} id, label, the recipe keys it syncs */
 export const SYNC_GROUPS = [
   ['light', 'Light', ['exposure', 'contrast', 'highlights', 'shadows', 'whites', 'blacks', 'fade']],
   ['hdr', 'HDR look', ['hdr', 'hdrDetail', 'hdrBright', 'hdrContrast', 'hdrColor']],

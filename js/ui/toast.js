@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The toast and the busy bar (moved out of js/vignette.js, docs/es-modules-migration.md step 4.11).
 import { $ } from '../core/util.js';
 
@@ -9,6 +8,8 @@ export function toast(msg, ms) {
   clearTimeout(toast.t);
   toast.t = setTimeout(() => t.classList.remove('show'), ms || 2200);
 }
+/** @type {number | undefined} its timer */
+toast.t = undefined;
 export function busy(on, label, frac) {
   const b = $('#busy');
   if (on) {

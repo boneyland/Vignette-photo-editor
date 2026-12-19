@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The command palette (Ctrl or ⌘ K) and the keyboard shortcuts sheet. Moved out of vignette.js without changes.
 
 import { clamp, $, el, icon } from '../core/util.js';
@@ -41,6 +40,13 @@ export function commands() {
       setTool(id);
     },
   });
+  /**
+   * @typedef {object} Command a row of the command palette
+   * @property {string} g its group @property {string} name @property {string} [keys] its shortcut @property {() => any} run
+   * @property {() => boolean} [when] shown only when it returns true @property {any} [sub] @property {string} [ic] its icon
+   * @property {string | (() => any)} [at] where it lives in the editor (a tab, or a function that finds the element)
+   */
+  /** @type {Command[]} */
   const out = [
     { g: 'File', name: 'Open photos…', keys: '', run: () => $('#file').click() },
     { g: 'File', name: 'Library', keys: 'G', run: () => hooks.openLibrary(), when: () => !lib() },
@@ -248,7 +254,7 @@ const PAL_RECENT = 6;
 export function focusSlider(k) {
   const inp = document.getElementById('sl-' + k);
   if (!inp) return false;
-  const tr = inp.parentElement.querySelector('.tr');
+  const tr = /** @type {HTMLElement} */ (inp.parentElement.querySelector('.tr'));
   const sec = inp.closest('.sec');
   if (sec && sec.classList.contains('shut')) sec.querySelector('h3').click();
   if (appEl.dataset.mode === 'pro' && typeof hooks.setRightTab === 'function' && !inp.offsetParent) hooks.setRightTab('develop');

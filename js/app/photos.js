@@ -17,6 +17,20 @@ import { hooks } from '../core/hooks.js';
 export const SRC_MAX = GL ? Math.min(E.maxTex, coarse ? 3072 : 4096) : 1600;
 // ---- photos ---------------------------------------------------------------------
 let imgSeq = 1;
+/**
+ * A photo the editor has open (S.cur, S.imgs) or lists in the library (S.lib).
+ * @typedef {object} Photo
+ * @property {number} id @property {string} name @property {string} kind @property {number} w @property {number} h
+ * @property {any} src @property {any} proxy @property {any} stats @property {import('../core/model.js').Recipe} P
+ * @property {any[]} hist @property {number} hi @property {any[]} snaps @property {any} thumb @property {boolean} full
+ * Set later:
+ * @property {any} [lib] its library record (app/library.js) @property {string} [dbid] its library id (uid()) @property {string} [key] a built-in photo's DEMO key
+ * @property {ImageBitmap | (HTMLCanvasElement & { close?: () => void })} [bitmap] the decoded original (2D fallback; a canvas for a built-in photo) @property {number} [origW] @property {number} [origH] the original's size, when src is smaller
+ * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha
+ * @property {any} [imp] @property {any} [dbk] @property {any} [stp] @property {any} [tmo] cached clean-up and tone passes (app/render.js)
+ * @property {boolean} [fresh] just opened (app/photos.js) @property {boolean} [upgrading] the full-size source is loading @property {boolean} [ghosted] the idle suggestion ran (ui/assist.js)
+ */
+/** @returns {Photo} */
 export function makeImage(o) {
   return Object.assign(
     {

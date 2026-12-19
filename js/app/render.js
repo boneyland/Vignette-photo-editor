@@ -195,7 +195,7 @@ function ensureTrans(img) {
   if (E.transFor !== key) E.setTrans(img.trans.data, img.trans.w, img.trans.h, key);
 }
 let transSeq = 0;
-const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || /** @type {Record<string, number>} */ (lookById(p.look).adj || {}).dehaze; // a look's adj may hold any slider
+const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || (lookById(p.look).adj || {}).dehaze;
 // the CPU clean-ups of the source, as one job: descreen, then impulse noise
 const cpuOpts = p => {
   const im = impulseOpts(p),

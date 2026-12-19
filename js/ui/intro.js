@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The hint line and the intro wipe (moved out of js/vignette.js, step 4.11).
 import { lerp, $ } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
@@ -34,6 +33,8 @@ export function hint(msg, ms) {
       }, 300);
     }, ms);
 }
+/** @type {number | undefined} its timer */
+hint.t = undefined;
 
 // ---- intro: the before/after wipe sweeps once ---------------------------------------------------
 export function startIntro() {

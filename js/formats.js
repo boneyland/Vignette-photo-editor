@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // TIFF and HEIF/HEIC decoding for Vignette. A module: js/formats-worker.js runs it off the page, and the page
 // imports it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
 // lib/utif (UTIF.js with pako) for TIFF, lib/libheif (libheif compiled to WebAssembly) for HEIF/HEIC.
@@ -626,7 +625,7 @@ export const VignetteFormats = (function (G) {
         h = im.get_height();
       if (!(w > 0 && h > 0) || w * h > 4e8) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
       const rgba = new Uint8ClampedArray(w * h * 4);
-      await new Promise((res, rej) =>
+      await new Promise((/** @type {(v?: any) => void} */ res, rej) =>
         im.display({ data: rgba, width: w, height: h }, r => (r ? res() : rej(new Error('This HEIF image could not be decoded (its codec may not be HEVC)')))),
       );
       // libheif hands back the stored RGB; its colour profile is applied here

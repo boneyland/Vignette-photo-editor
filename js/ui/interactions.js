@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Direct interactions on the photo: the pointer handlers, the overlay, hold to compare, touch to adjust, painting light and shadow, the 100% loupe,
 // pan inertia, the develop-in animation and the shimmer, and the steerable looks of Simple mode (docs/es-modules-migration.md, step 3.5).
 import { MAXM, MASK_RES, LOOK_AMT0 } from '../core/constants.js';
@@ -70,7 +69,7 @@ viewEl.addEventListener('pointerdown', e => {
   e.preventDefault();
   hooks.endIntro();
   hooks.hideInvite(true);
-  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+  if (document.activeElement && document.activeElement !== document.body) /** @type {HTMLElement} */ (document.activeElement).blur();
   viewEl.setPointerCapture(e.pointerId);
   const p = vpos(e);
   ptrs.set(e.pointerId, p);
@@ -1112,6 +1111,8 @@ function badge(t, ms) {
   clearTimeout(badge.t);
   badge.t = setTimeout(() => b.classList.remove('show'), ms || 700);
 }
+/** @type {number | undefined} its timer */
+badge.t = undefined;
 
 // ---- drawn on the overlay ---------------------------------------------------------------------------------
 export function drawDirect() {

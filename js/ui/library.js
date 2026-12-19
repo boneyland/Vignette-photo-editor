@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The library UI: decoding a stored photo and opening it, the boot that reads the library, the grid, and choosing what
 // is selected (all, none, invert, by flag, rating or label, a box dragged over the grid, the keyboard)
 // (docs/es-modules-migration.md, step 4.6). Moved out of vignette.js without changes. The selection bar is in
@@ -148,7 +147,7 @@ export async function libBoot() {
 }
 
 // ---- the grid ---------------------------------------------------------------------------------------
-export const LV = {
+const lv0 = {
   filter: store.get('libFilter', 'all'),
   sort: store.get('libSort', 'added'),
   size: store.get(isPhone() ? 'libSizeM' : 'libSize', isPhone() ? 112 : 176),
@@ -161,6 +160,8 @@ export const LV = {
   last: null,
   tiles: new Map(),
 };
+/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token */
+export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
   hideInvite(true);
@@ -678,6 +679,7 @@ export function libSelBy(fn, add) {
   toast(n ? (add ? 'Added ' : 'Selected ') + n + (n === 1 ? ' photo' : ' photos') : 'No photos here match', 1400);
   return n;
 }
+/** @type {[string, (img: any) => boolean][]} */
 export const LIB_SEL_BY = [
   ['Picks', i => i.lib.flag === 1],
   ['Rejected', i => i.lib.flag === -1],
@@ -688,7 +690,7 @@ export const LIB_SEL_BY = [
   ['Unrated', i => !i.lib.rating],
   ['Edited', i => Object.keys(recipeDiff(i.P)).length > 0],
   ['Not edited', i => !Object.keys(recipeDiff(i.P)).length],
-  ...LABELS.slice(1).map(([id]) => [id[0].toUpperCase() + id.slice(1) + ' label', i => i.lib.label === id]),
+  ...LABELS.slice(1).map(([id]) => /** @type {[string, (img: any) => boolean]} */ ([id[0].toUpperCase() + id.slice(1) + ' label', i => i.lib.label === id])),
 ];
 function libSelMenu(anchor) {
   const old = $('#menu');
