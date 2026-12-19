@@ -114,7 +114,8 @@ function lineFrom(a, b) {
     rot: (Math.atan2(P1[1] - P0[1], (P1[0] - P0[0]) * A) * 180) / Math.PI,
   };
 }
-export function makeTools(log) {
+/** who: the History label's prefix, the name of the AI in the panel (agents keep the default) */
+export function makeTools(log, who = 'Claude') {
   let chain = Promise.resolve();
   const q = fn => (input, ctx) => {
     const run = chain.then(async () => {
@@ -129,7 +130,7 @@ export function makeTools(log) {
     if (target) await tweenTo(target, ms || 520);
     syncAll();
     invalidate(0);
-    commit('Claude: ' + label);
+    commit(who + ': ' + label);
   };
   const adjIn = (src, lim) => {
     const out = {};
@@ -482,7 +483,7 @@ export function makeTools(log) {
         for (const k in adj) items[k] = adj[k];
         cancelTweens(true);
         await tweenMask(m, items, 520);
-        commit('Claude: mask ' + m.name);
+        commit(who + ': mask ' + m.name);
         return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj };
       }),
     },
@@ -529,7 +530,7 @@ export function makeTools(log) {
         if (Object.keys(adj).length) {
           cancelTweens(true);
           await tweenMask(m, adj, 520);
-          commit('Claude: ' + m.name);
+          commit(who + ': ' + m.name);
         }
         return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
       }),
@@ -566,7 +567,7 @@ export function makeTools(log) {
         log('Mask ' + m.name + ': ' + (short(a) || 'updated'));
         await tweenMask(m, a, 480);
         syncAll();
-        commit('Claude: mask ' + m.name);
+        commit(who + ': mask ' + m.name);
         return { applied: a };
       }),
     },

@@ -23,7 +23,7 @@ A photo editor that runs in the browser. No build step, no framework, no install
 - **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
 - **Transparency**: a transparent SVG, PNG, WebP, GIF or AVIF stays transparent: the view shows it over grey checks, PNG and WebP exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts.
 - **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
-- **Claude**: when the page runs where Claude is available (as a claude.ai artifact), or anywhere with a provider you bring (More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, Ollama on your own computer, or any other OpenAI-compatible API; the key is kept in the tab's memory only and sent only to that provider), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
+- **Claude**: when the page runs where Claude is available (as a claude.ai artifact), or anywhere with a provider you bring (More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, a Google Gemini key from AI Studio, Ollama on your own computer, or any other OpenAI-compatible API; the key is kept in the tab's memory only and sent only to that provider), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
 - **Agents (MCP/WebMCP)**: on localhost, the editing tools are exposed to MCP clients such as Claude Code through a local relay. See [AGENTS.md](AGENTS.md).
 
 ## Run

@@ -6,7 +6,27 @@ import { parseJSON } from './api-sample.js';
 
 const MAX_ROUNDS = 16;
 const JSON_SYSTEM = 'Reply with only the JSON value the request asks for: no prose before or after it, no code fences.';
-const join = (base, p) => String(base).replace(/\/+$/, '') + p;
+// the path goes before any query (an address such as …/v1?api-version=… keeps its query)
+/** @type {(base: string, p: string) => string} */
+const join = (base, p) => {
+  const b = String(base),
+    q = b.indexOf('?');
+  return q < 0 ? b.replace(/\/+$/, '') + p : b.slice(0, q).replace(/\/+$/, '') + p + b.slice(q);
+};
+// an error body's message: { error: { message } }, { error: '…' }, { message }, or Gemini's [{ error: { … } }]
+/** @type {(j: any) => string} */
+const errorMessage = j => {
+  const o = Array.isArray(j) ? j[0] : j,
+    e = o && (o.error || o);
+  const m = e && (typeof e === 'string' ? e : e.message);
+  return m == null ? '' : typeof m === 'string' ? m : JSON.stringify(m);
+};
+// a refused key is not always a 401: Gemini answers 400 'API key not valid' or 'Please pass a valid API key'
+/** @type {(status: number, msg: string) => boolean} */
+const keyRefused = (status, msg) => status === 401 || (status === 400 && /api.?key.*(not valid|invalid|expired)|(valid|invalid|expired).*api.?key/i.test(msg));
+// ids in a model list that cannot hold a conversation (embeddings, speech, image and video generation, moderation)
+const NOT_CHAT =
+  /embed|whisper|\btts\b|-tts|dall-e|imagen|\bveo|moderation|transcribe|realtime|audio|davinci|babbage|\baqa\b|sora|gpt-image|-image(-|$)|image-generation|rerank/i;
 
 // an address as typed, made usable: a missing scheme becomes http:// for this computer and private networks (Ollama,
 // LM Studio) and https:// otherwise; anything but http(s) is refused (null)
@@ -52,14 +72,12 @@ export function openaiSample(cfg) {
     if (r.ok) return r;
     let msg = 'HTTP ' + r.status;
     try {
-      const j = await r.json();
-      const e = j && (j.error || j);
-      msg = (e && (e.message || (typeof e === 'string' ? e : ''))) || msg;
+      msg = errorMessage(await r.json()) || msg;
     } catch (e) {}
     throw classify(r.status, msg);
   }
   function classify(status, msg) {
-    if (status === 401) {
+    if (keyRefused(status, msg)) {
       onRejected('key_rejected');
       return err('key_rejected', msg);
     }
@@ -79,14 +97,15 @@ export function openaiSample(cfg) {
     if (!r.body) throw err('upstream_error', 'no response body');
     const reader = r.body.getReader(),
       dec = new TextDecoder();
-    /** @type {{ id: string, name: string, args: string }[]} */
+    /** @type {{ id: string, name: string, args: string, extra?: any }[]} */
     const calls = [];
     let buf = '',
       text = '',
       finish = null,
       done = false;
     const handle = j => {
-      if (j.error) throw classify(Number(j.error.code) || 0, j.error.message || 'stream error');
+      if (Array.isArray(j)) j = j[0] || {};
+      if (j.error) throw classify(Number(j.error.code) || 0, errorMessage(j) || 'stream error');
       const c = j.choices && j.choices[0];
       if (!c) return;
       const d = c.delta || c.message || {};
@@ -103,6 +122,8 @@ export function openaiSample(cfg) {
         const i = typeof t.index === 'number' ? t.index : calls.length;
         const slot = calls[i] || (calls[i] = { id: '', name: '', args: '' });
         if (t.id) slot.id = t.id;
+        // Gemini's thought signature: it must go back with the call, or the next round is refused
+        if (t.extra_content) slot.extra = Object.assign(slot.extra || {}, t.extra_content);
         if (t.function && t.function.name) slot.name += t.function.name;
         if (t.function && t.function.arguments)
           slot.args += typeof t.function.arguments === 'string' ? t.function.arguments : JSON.stringify(t.function.arguments);
@@ -193,7 +214,9 @@ export function openaiSample(cfg) {
       messages.push({
         role: 'assistant',
         content: res.text || null,
-        tool_calls: calls.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } })),
+        tool_calls: calls.map(c =>
+          Object.assign({ id: c.id, type: 'function', function: { name: c.name, arguments: c.args || '{}' } }, c.extra ? { extra_content: c.extra } : {}),
+        ),
       });
       for (const c of calls) {
         if (signal && signal.aborted) throw err('cancelled', undefined, acc.text);
@@ -249,14 +272,28 @@ export async function listModels(base, key, signal) {
   } catch (e) {
     return { ok: false, code: 'offline' };
   }
-  if (!r.ok) return { ok: false, code: r.status === 401 ? 'key_rejected' : r.status === 403 ? 'key_forbidden' : 'upstream_error', status: r.status };
+  if (!r.ok) {
+    let msg = '';
+    try {
+      msg = errorMessage(await r.json());
+    } catch (e) {}
+    return { ok: false, code: keyRefused(r.status, msg) ? 'key_rejected' : r.status === 403 ? 'key_forbidden' : 'upstream_error', status: r.status };
+  }
   /** @type {string[]} */
   let ids = [];
   try {
     const j = await r.json();
     ids = (Array.isArray(j && j.data) ? j.data : Array.isArray(j && j.models) ? j.models : [])
-      .map(m => (m && (m.id || m.name)) || '')
-      .filter(Boolean)
+      .filter(m => {
+        if (!m || typeof m !== 'object') return !!m;
+        // where the list says what a model takes (OpenRouter), keep those that read images and call tools
+        const inp = m.architecture && m.architecture.input_modalities;
+        if (Array.isArray(inp) && !inp.includes('image')) return false;
+        if (Array.isArray(m.supported_parameters) && !m.supported_parameters.includes('tools')) return false;
+        return true;
+      })
+      .map(m => String((m && typeof m === 'object' ? m.id || m.name : m) || '').replace(/^models\//, ''))
+      .filter(id => id && !NOT_CHAT.test(id))
       .sort();
   } catch (e) {}
   return { ok: true, models: ids };

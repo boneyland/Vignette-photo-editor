@@ -108,7 +108,11 @@ async function run(name) {
       window.__apiBodies = [];
       const f = window.fetch;
       window.fetch = function (u, o) {
-        if (/^https:\/\/(api\.anthropic\.com\/v1\/messages|llm\.test\/v1\/chat)/.test(String(u)) && o && typeof o.body === 'string')
+        if (
+          /^https:\/\/(api\.anthropic\.com\/v1\/messages|llm\.test\/v1\/chat|generativelanguage\.googleapis\.com\/v1beta\/openai\/chat)/.test(String(u)) &&
+          o &&
+          typeof o.body === 'string'
+        )
           window.__apiBodies.push(o.body);
         return f.apply(this, arguments);
       };
@@ -423,6 +427,209 @@ async function run(name) {
     await page.selectOption('#ai-provider', 'ollama');
     check('Ollama asks for no key', !(await page.isVisible('#apikey-input')) && (await page.inputValue('#ai-base')) === 'http://localhost:11434/v1');
     await page.keyboard.press('Escape');
+
+    // ---- Google Gemini with an AI Studio key, through its OpenAI-compatible endpoint ----
+    const GKEY = 'AIza-test-good',
+      gem = [];
+    await page.route('https://generativelanguage.googleapis.com/**', async route => {
+      const req = route.request(),
+        url = new URL(req.url());
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const auth = req.headers().authorization || '';
+      const json = { ...CORS, 'content-type': 'application/json' };
+      // as Gemini answers a bad key: 400, the error inside an array
+      if (auth !== 'Bearer ' + GKEY)
+        return route.fulfill({
+          status: 400,
+          headers: json,
+          body: JSON.stringify([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }]),
+        });
+      if (url.pathname === '/v1beta/openai/models')
+        return route.fulfill({
+          status: 200,
+          headers: json,
+          body: JSON.stringify({
+            object: 'list',
+            data: ['models/gemini-x-pro', 'models/gemini-x-flash-lite', 'models/text-embedding-004', 'models/imagen-4.0-generate-001'].map(id => ({
+              id,
+              object: 'model',
+              owned_by: 'google',
+            })),
+          }),
+        });
+      const raw = req.postDataBuffer();
+      const body = JSON.parse(raw ? raw.toString() : await page.evaluate(() => window.__apiBodies.shift() || '{}'));
+      if (raw) await page.evaluate(() => window.__apiBodies.shift());
+      gem.push({ path: url.pathname, body });
+      const last = body.messages[body.messages.length - 1];
+      if (JSON.stringify(body.messages[body.messages.length - 1]).includes('PLEASE-FAIL'))
+        return route.fulfill({
+          status: 400,
+          headers: json,
+          body: JSON.stringify([{ error: { code: 400, message: 'Something specific went wrong', status: 'INVALID_ARGUMENT' } }]),
+        });
+      let out;
+      if (body.messages[0].role === 'system') out = oaiSse('{"note":"ok"}');
+      else if (last.role === 'tool') out = oaiSse('Cooler now.');
+      else if (body.tools) {
+        // Gemini sends the whole call in one chunk, with its thought signature in extra_content
+        const ev = [];
+        const ch = (delta, finish) => ev.push('data: ' + JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish || null }] }) + '\n\n');
+        ch({
+          role: 'assistant',
+          tool_calls: [
+            {
+              id: 'g1',
+              type: 'function',
+              function: { name: 'set_adjustments', arguments: JSON.stringify({ values: { temp: -15 }, why: 'Cooler' }) },
+              extra_content: { google: { thought_signature: 'sig-abc' } },
+            },
+          ],
+        });
+        ch({}, 'tool_calls');
+        ev.push('data: [DONE]\n\n');
+        out = ev.join('');
+      } else out = oaiSse('Hello.');
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: out });
+    });
+    await page.click('#b-more');
+    await page.click('#m-apikey');
+    await page.selectOption('#ai-provider', 'gemini');
+    check(
+      'Gemini asks for a key and a model, not an address',
+      !(await page.isVisible('#ai-base')) &&
+        (await page.isVisible('#apikey-input')) &&
+        (await page.getAttribute('#apikey-input', 'placeholder')) === 'AIza…' &&
+        (await page.isVisible('#ai-model')) &&
+        (await page.isVisible('#ai-quick-model')),
+    );
+    await page.fill('#apikey-input', 'AIza-wrong');
+    await page.click('#apikey-use');
+    const gBad = await until(() => page.evaluate(() => /did not accept that key/.test(document.querySelector('#apikey-status').textContent)), 8000);
+    check('a key Gemini refuses (400, error in an array) is named as a refused key', !!gBad, await page.textContent('#apikey-status'));
+    await page.fill('#apikey-input', GKEY);
+    await page.click('#apikey-use');
+    await until(() => page.evaluate(() => /Pick a model/.test(document.querySelector('#apikey-status').textContent)), 8000);
+    check(
+      'Gemini’s models are offered without models/, and without embedding or image-generation models',
+      await page.evaluate(
+        () =>
+          Array.from(document.querySelectorAll('#ai-models option'))
+            .map(o => o.value)
+            .join(',') === 'gemini-x-flash-lite,gemini-x-pro',
+      ),
+    );
+    await page.fill('#ai-model', 'gemini-x-pro');
+    await page.fill('#ai-quick-model', 'gemini-x-flash-lite');
+    await page.click('#apikey-use');
+    await until(() => page.evaluate(() => !!(window.__app.S.sample && window.__app.S.sample.viaKey)), 8000);
+    check('the AI button says Gemini', (await page.textContent('#b-claude span')).trim() === 'Gemini');
+    await page.evaluate(() => window.__app.ask('make it cooler'));
+    const a3 = await until(
+      () =>
+        page.evaluate(
+          () =>
+            window.__app.last.ask && window.__app.last.ask.text === 'make it cooler' && window.__app.last.ask.outcome !== 'running' && window.__app.last.ask,
+        ),
+      20000,
+    );
+    check(
+      'the Gemini ask finished with tools',
+      a3 && a3.outcome === 'done' && a3.mode === 'tools',
+      JSON.stringify(a3 && { outcome: a3.outcome, code: a3.code }),
+    );
+    check('the tool call set Temp', (await page.evaluate(() => window.__app.P.temp)) === -15);
+    const gLabel = await page.evaluate(() => window.__app.S.cur.hist.at(-1).label);
+    check('History names Gemini for its edit', /^Gemini: /.test(gLabel), gLabel);
+    // a finished reply waits while the pointer is over it, then hides itself after its reading time (6 s for a short one)
+    const stShown = () => page.evaluate(() => !document.querySelector('#ask-st').hidden);
+    await page.hover('#ask-head');
+    await sleep(7500);
+    check('a finished reply stays while the pointer is over it', await stShown());
+    await page.mouse.move(5, 5);
+    const tLeave = Date.now();
+    await until(async () => !(await stShown()), 12000);
+    const hidAfter = (Date.now() - tLeave) / 1000;
+    check('then it hides itself after its reading time', !(await stShown()) && hidAfter >= 5 && hidAfter < 10, hidAfter.toFixed(1) + ' s');
+    const g2 = gem.find(c => c.body.messages.some(m => m.role === 'tool'));
+    check(
+      'requests go to the chat endpoint with the model, and the thought signature goes back with the call',
+      gem[0].path === '/v1beta/openai/chat/completions' &&
+        gem[0].body.model === 'gemini-x-pro' &&
+        !!g2 &&
+        g2.body.messages.some(
+          m => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].extra_content && m.tool_calls[0].extra_content.google.thought_signature === 'sig-abc',
+        ),
+    );
+    if (!(await page.isVisible('#ask-in'))) await page.click('#b-claude'); // the panel opens from the AI button
+    await page.fill('#ask-in', 'PLEASE-FAIL make it cooler');
+    await page.press('#ask-in', 'Enter');
+    const a4 = await until(
+      () =>
+        page.evaluate(
+          () => window.__app.last.ask && /PLEASE-FAIL/.test(window.__app.last.ask.text) && window.__app.last.ask.outcome !== 'running' && window.__app.last.ask,
+        ),
+      20000,
+    );
+    await sleep(8000);
+    check(
+      'an error stays past the reading time, with the prompt kept to send again',
+      (await stShown()) && /Gemini said/.test(await page.textContent('#ask-tx')) && (await page.inputValue('#ask-in')) === 'PLEASE-FAIL make it cooler',
+    );
+    check(
+      'a failed ask shows what Gemini said',
+      !!a4 && a4.outcome === 'error' && /Gemini said: “Something specific went wrong”/.test(a4.said || ''),
+      JSON.stringify(a4),
+    );
+    await page.evaluate(() => window.__app.S.sample.json('name it', { modelTier: 'quick' }));
+    check('the quick tier uses the model for quick tasks', gem[gem.length - 1].body.model === 'gemini-x-flash-lite');
+    const g0 = await page.evaluate(() => window.__app.S.sample.json('plain', {}));
+    check('the default tier uses the main model', g0 && g0.note === 'ok' && gem[gem.length - 1].body.model === 'gemini-x-pro');
+    await page.reload({ waitUntil: 'load' });
+    await until(() => page.evaluate(() => !!(window.__app && window.__app.S.cur)));
+    await page.click('#b-more');
+    await page.click('#m-apikey');
+    check(
+      'Gemini, its model and quick model are remembered, the key is not',
+      (await page.inputValue('#ai-provider')) === 'gemini' &&
+        (await page.inputValue('#ai-model')) === 'gemini-x-pro' &&
+        (await page.inputValue('#ai-quick-model')) === 'gemini-x-flash-lite' &&
+        (await page.evaluate(k => !JSON.stringify(localStorage).includes(k), GKEY)),
+    );
+    await page.keyboard.press('Escape');
+
+    // the model list: where it says what each model takes (OpenRouter), only those that read images and call tools;
+    // an address with a query keeps it after the path
+    const seen = [];
+    await page.route('https://list.test/**', route => {
+      seen.push(route.request().url());
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      return route.fulfill({
+        status: 200,
+        headers: { ...CORS, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          data: [
+            { id: 'a/vision-tools', architecture: { input_modalities: ['text', 'image'] }, supported_parameters: ['tools', 'max_tokens'] },
+            { id: 'b/text-only', architecture: { input_modalities: ['text'] }, supported_parameters: ['tools'] },
+            { id: 'c/no-tools', architecture: { input_modalities: ['text', 'image'] }, supported_parameters: ['max_tokens'] },
+          ],
+        }),
+      });
+    });
+    const listed = await page.evaluate(async () => {
+      const { listModels } = await import('/js/core/openai-sample.js');
+      return listModels('https://list.test/v1?api-version=1', '');
+    });
+    check(
+      'a model list that names capabilities offers only models with images and tools',
+      JSON.stringify(listed.models) === '["a/vision-tools"]',
+      JSON.stringify(listed),
+    );
+    check(
+      'an address with a query keeps it after the path',
+      seen.some(u => u === 'https://list.test/v1/models?api-version=1'),
+      seen.join(' '),
+    );
 
     check('no page errors', !errs.length, errs.slice(0, 3).join(' | '));
   } catch (e) {

@@ -29,6 +29,6 @@ How it behaves:
 
 ## AI features on the hosted site
 
-Outside Claude, the in-app AI features need a provider under More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, Ollama, or another OpenAI-compatible API that lets web pages call it. The page calls the provider directly; nothing goes through Render or the relay. The key is kept in the tab's memory only.
+Outside Claude, the in-app AI features need a provider under More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, a Google Gemini key from AI Studio, Ollama, or another OpenAI-compatible API that lets web pages call it. The page calls the provider directly; nothing goes through Render or the relay. The key is kept in the tab's memory only.
 
 To use Ollama on your own computer with the hosted editor, start it with the site's address allowed, such as `OLLAMA_ORIGINS=https://vignette-photo-editor.onrender.com ollama serve`. The browser may also ask whether the page may reach devices on your network.

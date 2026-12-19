@@ -835,7 +835,7 @@ export async function writeAlt(host, kit) {
         g.crop = fitCrop(I, g, [clamp(cx - m[2] / 2, 0, 1 - m[2]), clamp(cy - m[3] / 2, 0, 1 - m[3]), m[2], m[3]]);
         syncAll();
         invalidate(0);
-        commit('Claude: 4:5 crop');
+        commit(AI() + ': 4:5 crop');
         b.disabled = true;
         b.lastChild.textContent = 'Cropped to 4:5';
       };
