@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
 // Listener order matters: wiring.js imports this module after every other one.
 import { clamp } from '../core/util.js';
@@ -137,7 +136,15 @@ export function drawExtra() {
 }
 // Q heal, P soft proof
 window.addEventListener('keydown', e => {
-  if (e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '') || state.dlgEl || libVisible()) return;
+  if (
+    e.ctrlKey ||
+    e.metaKey ||
+    e.altKey ||
+    /^(INPUT|TEXTAREA|SELECT)$/.test((e.target && /** @type {HTMLElement} */ (e.target).tagName) || '') ||
+    state.dlgEl ||
+    libVisible()
+  )
+    return;
   const k = e.key.toLowerCase();
   if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal');
   else if (k === 'p' && GL) setProof(!S.proof);

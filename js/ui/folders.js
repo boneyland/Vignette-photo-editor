@@ -141,7 +141,7 @@ export function syncFolders() {
   const pro = appEl.dataset.mode === 'pro';
   s.hidden = !pro && !FOLD.roots.length;
   LIB.el.classList.toggle('side-on', !s.hidden);
-  const lh = LIB.el.querySelector('.lhd');
+  const lh = /** @type {HTMLElement} */ (LIB.el.querySelector('.lhd'));
   if (lh && lh.offsetHeight) LIB.el.style.setProperty('--sidetop', lh.offsetHeight + 'px');
   const hd = el('div', 'ls-h');
   hd.append(el('b', null, 'Folders'));

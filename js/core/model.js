@@ -395,6 +395,11 @@ const xt = (a, b, c) => {
   }
   return m;
 };
+/**
+ * A look: the built-in ones below, and the saved, Claude and per-photo looks added to LOOKS at run time.
+ * @typedef {{ id: string, name: string, tag?: string, fam?: string, adj?: Record<string, number>, fx?: Record<string, number>, mtx?: number[], [k: string]: any }} Look
+ */
+/** @type {Look[]} */
 export const LOOKS = [
   { id: 'none', name: 'None', tag: '' },
   {

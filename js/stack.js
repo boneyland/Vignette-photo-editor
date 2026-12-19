@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Multi-shot stacking for Vignette: several frames of the same scene, lined up on one of them and merged pixel by pixel.
 // Random noise is independent from frame to frame, so averaging N frames divides it by about √N (4 frames: half).
 // A module: js/stack-worker.js runs it off the page, and the page imports it itself when workers are unavailable.
@@ -441,7 +440,7 @@ export const VignetteStack = (function () {
     report.left_out = N - use.length;
     if (use.length < 2) {
       report.ms = Date.now() - t0;
-      const e = new Error('none of the other frames lined up with the reference');
+      const e = /** @type {Error & { report?: any }} */ (new Error('none of the other frames lined up with the reference'));
       e.report = report;
       throw e;
     }
@@ -620,7 +619,7 @@ export const VignetteStack = (function () {
           for (let x = 0; x < w; x++) {
             const b = box(lumR, r + 1, x);
             boxR[r * w + x] = b;
-            okR[r * w + x] = b >= 0;
+            okR[r * w + x] = Number(b >= 0);
           }
       }
       for (let k = 1; k < M; k++) {

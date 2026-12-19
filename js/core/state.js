@@ -73,7 +73,7 @@ const s0 = {
 // property S does not have. Add a new one here, or give it a starting value above.
 /**
  * @typedef {object} SLater
- * @property {any[]} [lib] the library's photos (ui/library.js)
+ * @property {import('../app/photos.js').Photo[]} [lib] the library's photos (ui/library.js)
  * @property {boolean} [cull] cull mode (ui/cull.js) @property {boolean} [cullAdvance] cull moves on after a rating
  * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
  * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
@@ -86,7 +86,7 @@ const s0 = {
  * @property {(...a: any[]) => void} [syncFrameSub] @property {number} [healSize] @property {string} [healMode] @property {boolean} [proof] @property {boolean} [adjusting] @property {boolean} [maskPanel]
  * @property {any} [fstat] @property {number} [fview] @property {number} [frameMs] @property {any} [fxu] the view loop's timings (ui/view.js) @property {any} [lastStack] the last stack's report
  */
-/** @type {import('./util.js').Closed<typeof s0> & SLater} the view and UI state */
+/** @type {Omit<import('./util.js').Closed<typeof s0>, 'cur' | 'imgs'> & { cur: import('../app/photos.js').Photo, imgs: import('../app/photos.js').Photo[] } & SLater} the view and UI state */
 export const S = s0;
 const st0 = {
   P: undefined,
@@ -117,7 +117,7 @@ const st0 = {
 /** @type {Omit<import('./util.js').Closed<typeof st0>, 'P'> & { P: import('./model.js').Recipe }} the values that get replaced: read state.P every time */
 export const state = st0;
 // the photo library (IndexedDB), camera RAW decoder and format worker, and the last export and Claude request
-export const LIB = {
+const lib0 = {
   db: null,
   full: false,
   memRecs: new Map(),
@@ -130,6 +130,15 @@ export const LIB = {
   jobs: [],
   pumping: false,
 };
+// the library window's elements, which ui/library.js and ui/library-bar.js build and keep here
+/**
+ * @typedef {object} LibLater
+ * @property {HTMLElement} [el] the window @property {HTMLElement} [grid] @property {HTMLElement} [side] @property {HTMLElement} [foot] @property {HTMLElement} [emptyEl]
+ * @property {HTMLElement} [noteEl] @property {HTMLInputElement} [zoomEl] the size slider @property {HTMLElement} [filEl] @property {HTMLElement} [countEl] @property {HTMLElement} [selB]
+ * @property {HTMLElement} [moreB] @property {any[]} [footItems] @property {ResizeObserver} [footRO]
+ */
+/** @type {import('./util.js').Closed<typeof lib0> & LibLater} */
+export const LIB = lib0;
 export const RAW = { lib: null, how: '', err: '' };
 export const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
 export const __last = { export: null, ask: null };

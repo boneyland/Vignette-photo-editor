@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 import { S, state, __last, store } from '../core/state.js';
 import { $, clamp, el, icon } from '../core/util.js';
 import { showAsk, renditionBlob, stateForClaude, ADJ_DOC, askIsBusy, placeFix } from './claude.js';
@@ -55,7 +54,7 @@ import { endIntro, hint } from './intro.js';
 export const CL = { cool: 0, busy: false };
 export const claudeOK = () => !!S.sample;
 export function syncClaudeUI() {
-  document.querySelectorAll('[data-claude]').forEach(e => {
+  document.querySelectorAll('[data-claude]').forEach((/** @type {HTMLElement} */ e) => {
     e.hidden = !S.sample;
   });
   const b = $('#b-claude');
@@ -1021,7 +1020,7 @@ export function ghostClear() {
     g.hidden = true;
     g.classList.remove('out');
   }
-  const d = document.querySelector('#b-claude .gdot');
+  const d = /** @type {HTMLElement} */ (document.querySelector('#b-claude .gdot'));
   if (d) d.hidden = true;
 }
 // the suggestion sits on the Claude button: a small dot, and one line just above it that fades after 8 s
@@ -1049,7 +1048,7 @@ export function ghostArm() {
       id = sc.night ? 'neon' : sc.backlit ? 'pacific' : I.stats.chroma > 0.06 ? 'goldenhr' : 'verde',
       L = lookById(id);
     const g = $('#ghosttip'),
-      d = document.querySelector('#b-claude .gdot');
+      d = /** @type {HTMLElement} */ (document.querySelector('#b-claude .gdot'));
     g.textContent = 'Try ' + L.name + ': ' + (sc.night ? 'made for night light' : sc.backlit ? 'soft on backlit skin' : 'suits this light');
     g.hidden = false;
     g.classList.remove('out');

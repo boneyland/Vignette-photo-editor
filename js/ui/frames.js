@@ -1,4 +1,3 @@
-// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Frames, borders, date stamp and text (docs/es-modules-migration.md, step 3.2).
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
@@ -267,7 +266,7 @@ function paintDate(x, ph, F, img) {
   x.fillText(s, px, py);
   x.restore();
 }
-const fontFor = (t, px) => (TEXT_FONTS.find(f => f[0] === t.font) || TEXT_FONTS[0])[2].replace('{s}', Math.round(px));
+const fontFor = (t, px) => (TEXT_FONTS.find(f => f[0] === t.font) || TEXT_FONTS[0])[2].replace('{s}', String(Math.round(px)));
 // text boxes, in outer-frame coordinates (0..1), for hit testing on screen
 function paintText(x, o, P, hitOut) {
   const sh = Math.min(o[2], o[3]);
@@ -780,7 +779,7 @@ export function applyTemplate(T) {
 }
 export function refreshTemplateTiles() {
   // the template tiles show the photo you are on
-  document.querySelectorAll('canvas[data-tpl]').forEach(c => {
+  document.querySelectorAll('canvas[data-tpl]').forEach((/** @type {HTMLCanvasElement} */ c) => {
     const T = TPL.find(t => t.id === c.dataset.tpl);
     if (T) c.replaceWith(templateTile(T));
   });
