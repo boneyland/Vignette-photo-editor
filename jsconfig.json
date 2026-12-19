@@ -12,6 +12,7 @@
       "dom.iterable"
     ],
     "strict": false,
+    "strictNullChecks": true,
     "skipLibCheck": true
   },
   "include": [

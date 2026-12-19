@@ -3,9 +3,7 @@
 // line (the first line, by convention), which must be listed in tests/ts-nocheck.txt. The list only shrinks: this fails when a file has the
 // marker and is not listed (a new file is checked from the start), and when a listed file no longer has it (take it
 // off the list). Options: --list-errors-by-file prints the error count of every file, the marked ones included.
-// strictNullChecks (step 5.3, docs/es-modules-migration.md) runs as a second pass with the option on: every file must pass
-// it except those listed in tests/strict-null-pending.txt, a list that also only shrinks (a listed file that passes must
-// come off it). When the list is empty the option moves into jsconfig.json and the second pass and the list go.
+// strictNullChecks is on (jsconfig.json; step 5.3, docs/es-modules-migration.md).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -85,27 +83,8 @@ if (byFile) {
 }
 if (runs.some(r => r.status !== 0)) failures.push('tsc:\n' + out);
 
-// the strictNullChecks pass: its errors count only in files not on the pending list
-const pending = readList('tests/strict-null-pending.txt');
-const strictOut = runTsc(root, ['--strictNullChecks'])
-  .map(r => r.stdout + r.stderr)
-  .join('\n');
-const strictCounts = countErrors(strictOut);
-const strictErrs = strictOut.split('\n').filter(l => /^[^\s(]+\.js\(\d+,\d+\): error/.test(l) && !pending.has(l.slice(0, l.indexOf('('))));
-if (strictErrs.length) failures.push('tsc --strictNullChecks (a file not in tests/strict-null-pending.txt):\n' + strictErrs.join('\n'));
-for (const f of pending)
-  if (!fs.existsSync(path.join(root, f))) failures.push(`${f}: listed in tests/strict-null-pending.txt but does not exist`);
-  else if (!strictCounts.has(f)) failures.push(`${f}: passes strictNullChecks now: take it off tests/strict-null-pending.txt`);
-if (byFile && strictCounts.size) {
-  console.log('\nstrictNullChecks:');
-  for (const [f, n] of [...strictCounts].sort((a, b) => b[1] - a[1])) console.log(`${String(n).padStart(4)}  ${f}${pending.has(f) ? '  (pending)' : ''}`);
-}
-
 if (failures.length) {
   console.error(failures.map(f => '✗ ' + f).join('\n'));
   process.exit(1);
 }
-console.log(
-  `${files.length - marked.size} of ${files.length} files type-checked (${marked.size} marked // @ts-nocheck), ` +
-    `${files.length - pending.size} with strictNullChecks (${pending.size} pending): no errors`,
-);
+console.log(`${files.length - marked.size} of ${files.length} files type-checked (${marked.size} marked // @ts-nocheck), with strictNullChecks: no errors`);
