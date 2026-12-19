@@ -8,30 +8,101 @@ import { sampleStore } from './photos.js';
 import { hooks } from '../core/hooks.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
-  const I = S.cur; if (!I) return;
-  const top = I.hist[I.hi], now = Date.now();
-  if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) { top.P = cloneP(state.P); top.label = label; top.t = now; }
-  else { I.hist.length = I.hi + 1; I.hist.push({ label, P: cloneP(state.P), t: now, key }); if (I.hist.length > 80) I.hist.shift(); I.hi = I.hist.length - 1; }
+  const I = S.cur;
+  if (!I) return;
+  const top = I.hist[I.hi],
+    now = Date.now();
+  if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) {
+    top.P = cloneP(state.P);
+    top.label = label;
+    top.t = now;
+  } else {
+    I.hist.length = I.hi + 1;
+    I.hist.push({ label, P: cloneP(state.P), t: now, key });
+    if (I.hist.length > 80) I.hist.shift();
+    I.hi = I.hist.length - 1;
+  }
   afterChange();
 }
 // Undo and Redo say which history step they would take back or put back
 function syncUndoTips() {
-  const I = S.cur, u = $('#b-undo'), r = $('#b-redo'); if (!u || !r) return;
-  const nm = s => { s = String(s || 'edit'); return s.length > 48 ? s.slice(0, 47) + '…' : s; };
+  const I = S.cur,
+    u = $('#b-undo'),
+    r = $('#b-redo');
+  if (!u || !r) return;
+  const nm = s => {
+    s = String(s || 'edit');
+    return s.length > 48 ? s.slice(0, 47) + '…' : s;
+  };
   const ut = I && I.hi > 0 && I.hist[I.hi] ? 'Undo: ' + nm(I.hist[I.hi].label) : 'Nothing to undo';
   const rt = I && I.hi < I.hist.length - 1 && I.hist[I.hi + 1] ? 'Redo: ' + nm(I.hist[I.hi + 1].label) : 'Nothing to redo';
-  const set = (b, t, k) => { const v = t + '  ' + k; if (b.dataset.tip !== v) { b.dataset.tip = v; b.setAttribute('aria-label', t); } };
-  set(u, ut, 'Ctrl Z'); set(r, rt, 'Ctrl Shift Z');
+  const set = (b, t, k) => {
+    const v = t + '  ' + k;
+    if (b.dataset.tip !== v) {
+      b.dataset.tip = v;
+      b.setAttribute('aria-label', t);
+    }
+  };
+  set(u, ut, 'Ctrl Z');
+  set(r, rt, 'Ctrl Shift Z');
 }
 syncers.push(syncUndoTips);
-export function afterChange() { syncUndoTips(); hooks.renderHistory(); persist(); queueThumb(S.cur); hooks.syncModDots(); if (!S.intro) hooks.hideInvite(true); dropReward(); hooks.syncCta(); }
-export function dropReward() { const r = $('#reward'); if (r) r.remove(); }
-export function setP(np) { const I = S.cur; I.P = state.P = np; S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1); syncAll(); invalidate(0); }
-export function goHist(i) { const I = S.cur; if (i < 0 || i >= I.hist.length || i === I.hi) return; cancelTweens(); I.hi = i; setP(cloneP(I.hist[i].P)); afterChange(); }
-export const undo = () => { if (S.cur.hi > 0) { goHist(S.cur.hi - 1); hooks.toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100); } };
-export const redo = () => { if (S.cur.hi < S.cur.hist.length - 1) { goHist(S.cur.hi + 1); hooks.toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100); } };
-export function persist() {
-  const I = S.cur; if (I && I.dbid) { libSave(I); libDirty(I); return; } if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
-  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, { P: recipeDiff(state.P), snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })) });
+export function afterChange() {
+  syncUndoTips();
+  hooks.renderHistory();
+  persist();
+  queueThumb(S.cur);
+  hooks.syncModDots();
+  if (!S.intro) hooks.hideInvite(true);
+  dropReward();
+  hooks.syncCta();
 }
-export const fmtVal = (k, v) => { const d = rangeOf(k)[3]; const s = d ? v.toFixed(d) : String(Math.round(v)); return (v > 0 && rangeOf(k)[0] < 0 ? '+' : '') + s; };
+export function dropReward() {
+  const r = $('#reward');
+  if (r) r.remove();
+}
+export function setP(np) {
+  const I = S.cur;
+  I.P = state.P = np;
+  S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1);
+  syncAll();
+  invalidate(0);
+}
+export function goHist(i) {
+  const I = S.cur;
+  if (i < 0 || i >= I.hist.length || i === I.hi) return;
+  cancelTweens();
+  I.hi = i;
+  setP(cloneP(I.hist[i].P));
+  afterChange();
+}
+export const undo = () => {
+  if (S.cur.hi > 0) {
+    goHist(S.cur.hi - 1);
+    hooks.toast('Undo: ' + S.cur.hist[S.cur.hi + 1].label, 1100);
+  }
+};
+export const redo = () => {
+  if (S.cur.hi < S.cur.hist.length - 1) {
+    goHist(S.cur.hi + 1);
+    hooks.toast('Redo: ' + S.cur.hist[S.cur.hi].label, 1100);
+  }
+};
+export function persist() {
+  const I = S.cur;
+  if (I && I.dbid) {
+    libSave(I);
+    libDirty(I);
+    return;
+  }
+  if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
+  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, {
+    P: recipeDiff(state.P),
+    snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })),
+  });
+}
+export const fmtVal = (k, v) => {
+  const d = rangeOf(k)[3];
+  const s = d ? v.toFixed(d) : String(Math.round(v));
+  return (v > 0 && rangeOf(k)[0] < 0 ? '+' : '') + s;
+};

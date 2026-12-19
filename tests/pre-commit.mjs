@@ -10,7 +10,7 @@
 //  - no secrets (.env, private keys), shell or editor config from a home folder, or file over 10 MB is added.
 // `npm install` points git at .githooks (the `prepare` script). Run by hand with `npm run check:staged`;
 // skip once with `git commit --no-verify`.
-import './main-deps.mjs';   // first: in a worktree without node_modules, packages come from the main checkout's
+import './main-deps.mjs'; // first: in a worktree without node_modules, packages come from the main checkout's
 import { execFileSync, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -18,14 +18,20 @@ import { checkMarkdown } from './markdown.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const git = (...args) => execFileSync('git', args, { cwd: root, maxBuffer: 64 << 20 });
-const failures = [], notes = [];
+const failures = [],
+  notes = [];
 const fail = msg => failures.push(msg);
 
 const staged = git('diff', '--cached', '--name-only', '--diff-filter=ACMR', '-z').toString().split('\0').filter(Boolean);
 const added = new Set(git('diff', '--cached', '--name-only', '--diff-filter=AR', '-z').toString().split('\0').filter(Boolean));
-const changed = git('diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean);   // deletions included
-const MAX_FILE = 10 << 20;   // bigger files are refused, so the text checks below see every other one
-const size = f => Number(git('cat-file', '-s', ':' + f).toString().trim());
+const changed = git('diff', '--cached', '--name-only', '-z').toString().split('\0').filter(Boolean); // deletions included
+const MAX_FILE = 10 << 20; // bigger files are refused, so the text checks below see every other one
+const size = f =>
+  Number(
+    git('cat-file', '-s', ':' + f)
+      .toString()
+      .trim(),
+  );
 const blob = f => git('show', ':' + f);
 
 // ---- names: secrets, home-folder config, huge files ----
@@ -35,10 +41,13 @@ for (const f of added) {
   if (SECRET.test(f)) fail(`${f}: looks like a secret (an env file or a private key); unstage it with \`git reset -- ${f}\``);
   if (HOME_DOTFILES.test(f)) fail(`${f}: shell or editor config that belongs in a home folder, not this repo; unstage it with \`git reset -- ${f}\``);
 }
-for (const f of staged) { const n = size(f); if (n > MAX_FILE) fail(`${f}: ${(n / 1048576).toFixed(1)} MB; files over 10 MB do not belong in the repo`); }
+for (const f of staged) {
+  const n = size(f);
+  if (n > MAX_FILE) fail(`${f}: ${(n / 1048576).toFixed(1)} MB; files over 10 MB do not belong in the repo`);
+}
 
 // ---- text: conflict markers, JSON ----
-const texts = new Map();   // file -> staged text, for files that are not binary (no NUL byte) and not refused for size
+const texts = new Map(); // file -> staged text, for files that are not binary (no NUL byte) and not refused for size
 for (const f of staged) {
   if (size(f) > MAX_FILE) continue;
   const b = blob(f);
@@ -48,24 +57,40 @@ for (const f of staged) {
 for (const [f, t] of texts) {
   const m = /^(<{7}|>{7})(?: |$)/m.exec(t);
   if (m) fail(`${f}:${t.slice(0, m.index).split('\n').length}: merge-conflict marker '${m[1]}'`);
-  if (/\.(json|webmanifest)$/.test(f)) try { JSON.parse(t); } catch (e) { fail(`${f}: not valid JSON: ${e.message}`); }
+  if (/\.(json|webmanifest)$/.test(f))
+    try {
+      JSON.parse(t);
+    } catch (e) {
+      fail(`${f}: not valid JSON: ${e.message}`);
+    }
 }
 
 // ---- Markdown, links resolved against the files the commit leaves ----
 const indexed = new Set(git('ls-files', '-z').toString().split('\0').filter(Boolean));
-const dirs = new Set([...indexed].flatMap(f => f.split('/').slice(0, -1).map((_, k, a) => a.slice(0, k + 1).join('/'))));
-const readStaged = f => dirs.has(f) ? '' : !indexed.has(f) ? null : texts.has(f) ? texts.get(f) : /\.md$/.test(f) ? blob(f).toString('utf8') : '';
+const dirs = new Set(
+  [...indexed].flatMap(f =>
+    f
+      .split('/')
+      .slice(0, -1)
+      .map((_, k, a) => a.slice(0, k + 1).join('/')),
+  ),
+);
+const readStaged = f => (dirs.has(f) ? '' : !indexed.has(f) ? null : texts.has(f) ? texts.get(f) : /\.md$/.test(f) ? blob(f).toString('utf8') : '');
 for (const [f, t] of texts) if (/\.md$/.test(f) && !f.startsWith('lib/')) failures.push(...checkMarkdown(f, t, readStaged));
 
 // ---- ESLint on the staged copies ----
 const lintable = [...texts.keys()].filter(f => /\.m?js$/.test(f));
 if (lintable.length) {
   let ESLint;
-  try { ({ ESLint } = await import('eslint')); } catch { notes.push('ESLint is not installed: run `npm install` to lint staged files'); }
+  try {
+    ({ ESLint } = await import('eslint'));
+  } catch {
+    notes.push('ESLint is not installed: run `npm install` to lint staged files');
+  }
   if (ESLint) {
     const eslint = new ESLint({ cwd: root });
     const results = [];
-    for (const f of lintable) results.push(...await eslint.lintText(texts.get(f), { filePath: path.join(root, f), warnIgnored: false }));
+    for (const f of lintable) results.push(...(await eslint.lintText(texts.get(f), { filePath: path.join(root, f), warnIgnored: false })));
     const bad = results.filter(r => r.errorCount);
     if (bad.length) fail('ESLint:\n' + (await (await eslint.loadFormatter('stylish')).format(bad)).trim());
   }
@@ -96,7 +121,10 @@ if (changed.some(f => SHIPPED_DIRS.test(f) || f === 'sw.js')) {
 
 // ---- the import graph (reads the working tree) ----
 if (changed.some(f => /^(js|agent|tests\/in-page)\/.*\.m?js$/.test(f))) {
-  const r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'tests/main-deps.mjs')).href, path.join(root, 'tests/imports.mjs')], { cwd: root, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, ['--import', pathToFileURL(path.join(root, 'tests/main-deps.mjs')).href, path.join(root, 'tests/imports.mjs')], {
+    cwd: root,
+    encoding: 'utf8',
+  });
   if (/ERR_MODULE_NOT_FOUND/.test(r.stderr)) notes.push('test:imports needs its packages: run `npm install`');
   else if (r.status !== 0) fail('test:imports:\n' + (r.stdout + r.stderr).trim());
 }
@@ -104,6 +132,8 @@ if (changed.some(f => /^(js|agent|tests\/in-page)\/.*\.m?js$/.test(f))) {
 for (const n of notes) console.error('pre-commit: skipped: ' + n);
 if (failures.length) {
   console.error(failures.map(f => '✗ ' + f).join('\n'));
-  console.error(`\npre-commit: ${failures.length} problem${failures.length > 1 ? 's' : ''}; fix and stage again, or commit with --no-verify to skip the checks`);
+  console.error(
+    `\npre-commit: ${failures.length} problem${failures.length > 1 ? 's' : ''}; fix and stage again, or commit with --no-verify to skip the checks`,
+  );
   process.exit(1);
 }

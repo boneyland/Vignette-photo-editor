@@ -2,10 +2,14 @@
   "name": "vignette-photo-editor",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node serve.mjs",
     "lint": "eslint .",
+    "format": "prettier --write \"**/*.{js,mjs}\"",
+    "format:check": "prettier --check \"**/*.{js,mjs}\"",
     "lint:md": "node tests/markdown.mjs",
     "test:markdown": "node tests/markdown-cases.mjs",
     "check:staged": "node tests/pre-commit.mjs",
@@ -49,6 +53,7 @@
     "espree": "10.4.0",
     "globals": "17.15.0",
     "playwright": "1.66.0",
+    "prettier": "3.10.3",
     "ws": "8.23.2"
   }
 }

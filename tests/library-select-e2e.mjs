@@ -9,138 +9,299 @@ import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
 
 const APP = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const PORT = +process.env.PORT || 8080,
+  ORIGIN = `http://localhost:${PORT}`,
+  HEADED = !!process.env.HEADED;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
-const results = []; let current = '';
-const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
-const launch = name => name === 'chromium'
-  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
-  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
-async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+const results = [];
+let current = '';
+const check = (name, ok, info) => {
+  results.push(ok);
+  console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : ''));
+};
+const launch = name =>
+  name === 'chromium'
+    ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
+    : firefox.launch({
+        headless: !HEADED,
+        firefoxUserPrefs: { 'webgl.force-enabled': true },
+        ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}),
+      });
+async function until(fn, ms = 15000) {
+  const t = Date.now();
+  let v;
+  while (Date.now() - t < ms) {
+    v = await fn();
+    if (v) return v;
+    await sleep(250);
+  }
+  return v;
+}
 const N = 8;
 
 async function run(name) {
   current = name;
-  const PHOTOS = tmpDir('vignette-sel-'), EXPORTS = tmpDir('vignette-sel-exports-');
+  const PHOTOS = tmpDir('vignette-sel-'),
+    EXPORTS = tmpDir('vignette-sel-exports-');
   for (let i = 0; i < N; i++) fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/p' + i + '.png');
   let srv;
   let browser;
   try {
     srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
     browser = await launch(name);
-    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    const errs = [];
+    page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
-    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // also runs on about:blank, where Firefox refuses storage
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    }); // also runs on about:blank, where Firefox refuses storage
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
-    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name && document.querySelector('#b-lib')); }));
+    await until(() =>
+      page.evaluate(() => {
+        const c = window.__vignetteAgent && window.__vignetteAgent.current();
+        return !!(c && c.name && document.querySelector('#b-lib'));
+      }),
+    );
     await page.evaluate(() => document.querySelector('#b-lib').click());
     await until(() => page.evaluate(n => document.querySelectorAll('.ltile').length >= n, N));
     const nTiles = await page.evaluate(() => document.querySelectorAll('.ltile').length);
-    const sel = () => page.evaluate(() => [...document.querySelectorAll('.ltile.sel')].map(t => t.getAttribute('aria-label')).sort().join(','));
+    const sel = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.ltile.sel')]
+          .map(t => t.getAttribute('aria-label'))
+          .sort()
+          .join(','),
+      );
     const nSel = () => page.evaluate(() => document.querySelectorAll('.ltile.sel').length);
-    const cur = () => page.evaluate(() => { const c = window.__vignetteAgent.current(); return c && c.name; });
+    const cur = () =>
+      page.evaluate(() => {
+        const c = window.__vignetteAgent.current();
+        return c && c.name;
+      });
     const libOn = () => page.evaluate(() => !document.querySelector('#lib').hidden);
 
     check('there is a menu button beside Select', await page.evaluate(() => !!document.querySelector('#lib-selmenu')?.getClientRects().length));
     await page.click('#lib-selmenu');
     const items = await page.evaluate(() => [...document.querySelectorAll('#menu button')].map(b => b.textContent));
-    check('the menu offers all, none, invert and select-by', ['Select all', 'Select none', 'Invert selection', 'Picks', 'Rejected', 'Unflagged', '3 stars or more', 'Unrated', 'Edited', 'Red label'].every(s => items.some(t => t.startsWith(s))), JSON.stringify(items));
+    check(
+      'the menu offers all, none, invert and select-by',
+      ['Select all', 'Select none', 'Invert selection', 'Picks', 'Rejected', 'Unflagged', '3 stars or more', 'Unrated', 'Edited', 'Red label'].every(s =>
+        items.some(t => t.startsWith(s)),
+      ),
+      JSON.stringify(items),
+    );
     await page.click('#ls-all');
-    check('Select all selects every photo shown', await nSel() === nTiles, String(await nSel()));
-    check('the selection bar shows the count and quick buttons', await page.evaluate(n => /^\d+ selected$/.test(document.querySelector('.lcount').textContent) && !!document.querySelector('#lib-sel-none') && !!document.querySelector('#lib-sel-inv') && document.querySelector('#lib-sel-all').disabled, nTiles));
+    check('Select all selects every photo shown', (await nSel()) === nTiles, String(await nSel()));
+    check(
+      'the selection bar shows the count and quick buttons',
+      await page.evaluate(
+        n =>
+          /^\d+ selected$/.test(document.querySelector('.lcount').textContent) &&
+          !!document.querySelector('#lib-sel-none') &&
+          !!document.querySelector('#lib-sel-inv') &&
+          document.querySelector('#lib-sel-all').disabled,
+        nTiles,
+      ),
+    );
     await page.click('#lib-sel-none');
-    check('None clears it, select mode stays on', await nSel() === 0 && await page.evaluate(() => document.querySelector('#lib').classList.contains('selecting')));
+    check(
+      'None clears it, select mode stays on',
+      (await nSel()) === 0 && (await page.evaluate(() => document.querySelector('#lib').classList.contains('selecting'))),
+    );
 
     // rate and flag two photos, then select by them
-    await page.evaluate(() => { const L = window.__app.lib(); const by = n => L.find(i => i.name === n); window.__app.libSetMeta([by('p1'), by('p2')], m => { m.rating = 4; }); window.__app.libSetMeta([by('p3')], m => { m.flag = 1; m.label = 'red'; }); });
-    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("4 stars or more")');
-    check('select by rating', await sel() === 'p1,p2', await sel());
-    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("Picks")', { modifiers: ['Shift'] });
-    check('Shift-click in the menu adds', await sel() === 'p1,p2,p3', await sel());
-    await page.click('#lib-selmenu'); await page.click('#menu button:has-text("Red label")');
-    check('select by label replaces', await sel() === 'p3', await sel());
+    await page.evaluate(() => {
+      const L = window.__app.lib();
+      const by = n => L.find(i => i.name === n);
+      window.__app.libSetMeta([by('p1'), by('p2')], m => {
+        m.rating = 4;
+      });
+      window.__app.libSetMeta([by('p3')], m => {
+        m.flag = 1;
+        m.label = 'red';
+      });
+    });
+    await page.click('#lib-selmenu');
+    await page.click('#menu button:has-text("4 stars or more")');
+    check('select by rating', (await sel()) === 'p1,p2', await sel());
+    await page.click('#lib-selmenu');
+    await page.click('#menu button:has-text("Picks")', { modifiers: ['Shift'] });
+    check('Shift-click in the menu adds', (await sel()) === 'p1,p2,p3', await sel());
+    await page.click('#lib-selmenu');
+    await page.click('#menu button:has-text("Red label")');
+    check('select by label replaces', (await sel()) === 'p3', await sel());
     await page.click('#lib-sel-inv');
-    check('Invert', await nSel() === nTiles - 1 && !(await sel()).split(',').includes('p3'), await sel());
+    check('Invert', (await nSel()) === nTiles - 1 && !(await sel()).split(',').includes('p3'), await sel());
 
     // keys
     await page.locator('.ltile').first().hover();
     await page.keyboard.press('Control+d');
-    check('Ctrl+D selects none', await nSel() === 0);
+    check('Ctrl+D selects none', (await nSel()) === 0);
     await page.keyboard.press('Control+a');
-    check('Ctrl+A selects all', await nSel() === nTiles);
+    check('Ctrl+A selects all', (await nSel()) === nTiles);
     await page.keyboard.press('Control+i');
-    check('Ctrl+I inverts', await nSel() === 0);
+    check('Ctrl+I inverts', (await nSel()) === 0);
     await page.keyboard.press('Escape');
-    check('Escape leaves select mode', await page.evaluate(() => !document.querySelector('#lib').classList.contains('selecting')) && await libOn());
+    check('Escape leaves select mode', (await page.evaluate(() => !document.querySelector('#lib').classList.contains('selecting'))) && (await libOn()));
 
     // drag a box: from the empty grid padding across the first row
-    const box = await page.evaluate(() => { const t = [...document.querySelectorAll('.ltile')].slice(0, 3).map(x => x.getBoundingClientRect()); const g = document.querySelector('#lib-grid').getBoundingClientRect(); return { x0: t[0].left - 4, y0: Math.max(g.top + 4, t[0].top - 6), x1: t[1].left + 20, y1: t[1].top + 30, t2: [t[2].left + t[2].width / 2, t[2].top + t[2].height / 2] }; });
-    const first2 = await page.evaluate(() => [...document.querySelectorAll('.ltile')].slice(0, 2).map(t => t.getAttribute('aria-label')).sort().join(','));
-    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, { steps: 4 });
-    check('a box is drawn while dragging', await page.evaluate(() => { const m = document.querySelector('.lmarq'); return !!m && !m.hidden && m.offsetWidth > 10; }));
-    await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
-    check('dragging selects the photos the box touches', await sel() === first2, await sel() + ' vs ' + first2);
+    const box = await page.evaluate(() => {
+      const t = [...document.querySelectorAll('.ltile')].slice(0, 3).map(x => x.getBoundingClientRect());
+      const g = document.querySelector('#lib-grid').getBoundingClientRect();
+      return {
+        x0: t[0].left - 4,
+        y0: Math.max(g.top + 4, t[0].top - 6),
+        x1: t[1].left + 20,
+        y1: t[1].top + 30,
+        t2: [t[2].left + t[2].width / 2, t[2].top + t[2].height / 2],
+      };
+    });
+    const first2 = await page.evaluate(() =>
+      [...document.querySelectorAll('.ltile')]
+        .slice(0, 2)
+        .map(t => t.getAttribute('aria-label'))
+        .sort()
+        .join(','),
+    );
+    await page.mouse.move(box.x0, box.y0);
+    await page.mouse.down();
+    await page.mouse.move((box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2, { steps: 4 });
+    check(
+      'a box is drawn while dragging',
+      await page.evaluate(() => {
+        const m = document.querySelector('.lmarq');
+        return !!m && !m.hidden && m.offsetWidth > 10;
+      }),
+    );
+    await page.mouse.move(box.x1, box.y1, { steps: 6 });
+    await page.mouse.up();
+    check('dragging selects the photos the box touches', (await sel()) === first2, (await sel()) + ' vs ' + first2);
     check('the box is gone after', await page.evaluate(() => document.querySelector('.lmarq').hidden));
     check('the drag did not open a photo', await libOn());
 
     // a plain drag starting on a tile replaces the selection and does not open it
     const third = await page.evaluate(() => document.querySelectorAll('.ltile')[2].getAttribute('aria-label'));
-    await page.mouse.move(box.t2[0], box.t2[1]); await page.mouse.down(); await page.mouse.move(box.t2[0] + 30, box.t2[1] + 20, { steps: 5 }); await page.mouse.up();
-    check('a drag from a tile replaces the selection, without opening it', await sel() === third && await libOn(), await sel());
+    await page.mouse.move(box.t2[0], box.t2[1]);
+    await page.mouse.down();
+    await page.mouse.move(box.t2[0] + 30, box.t2[1] + 20, { steps: 5 });
+    await page.mouse.up();
+    check('a drag from a tile replaces the selection, without opening it', (await sel()) === third && (await libOn()), await sel());
 
     // Shift-drag adds, Alt-drag takes away
     await page.keyboard.down('Shift');
-    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
+    await page.mouse.move(box.x0, box.y0);
+    await page.mouse.down();
+    await page.mouse.move(box.x1, box.y1, { steps: 6 });
+    await page.mouse.up();
     await page.keyboard.up('Shift');
-    check('Shift-drag adds', await sel() === [first2, third].join(',').split(',').sort().join(','), await sel());
+    check('Shift-drag adds', (await sel()) === [first2, third].join(',').split(',').sort().join(','), await sel());
     await page.keyboard.down('Alt');
-    await page.mouse.move(box.x0, box.y0); await page.mouse.down(); await page.mouse.move(box.x1, box.y1, { steps: 6 }); await page.mouse.up();
+    await page.mouse.move(box.x0, box.y0);
+    await page.mouse.down();
+    await page.mouse.move(box.x1, box.y1, { steps: 6 });
+    await page.mouse.up();
     await page.keyboard.up('Alt');
-    check('Alt-drag takes away', await sel() === third, await sel());
+    check('Alt-drag takes away', (await sel()) === third, await sel());
 
     // a short click on a tile in select mode toggles it; a click on the empty grid clears
     await page.mouse.click(box.t2[0], box.t2[1]);
-    check('a click still toggles a tile', await nSel() === 0, String(await nSel()));
+    check('a click still toggles a tile', (await nSel()) === 0, String(await nSel()));
     await page.mouse.click(box.t2[0], box.t2[1]);
-    const gEmpty = await page.evaluate(() => { const g = document.querySelector('#lib-grid').getBoundingClientRect(); const t = [...document.querySelectorAll('.ltile')].pop().getBoundingClientRect(); return [g.left + g.width / 2, Math.min(t.bottom + 40, g.bottom - 120)]; });
+    const gEmpty = await page.evaluate(() => {
+      const g = document.querySelector('#lib-grid').getBoundingClientRect();
+      const t = [...document.querySelectorAll('.ltile')].pop().getBoundingClientRect();
+      return [g.left + g.width / 2, Math.min(t.bottom + 40, g.bottom - 120)];
+    });
     const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.id, gEmpty);
     await page.mouse.click(gEmpty[0], gEmpty[1]);
-    check('a click on the empty grid clears the selection', hit === 'lib-grid' && await nSel() === 0, hit);
+    check('a click on the empty grid clears the selection', hit === 'lib-grid' && (await nSel()) === 0, hit);
 
     // the selection bar fits the window: what does not fit goes into More, and stars and labels are one button each
     await page.keyboard.press('Control+a');
-    const fit = () => page.evaluate(() => { const f = document.querySelector('#lib-foot'), r = f.getBoundingClientRect(), L = document.querySelector('#lib').getBoundingClientRect(); return { inside: r.left >= L.left - 1 && r.right <= L.right + 1, noScroll: f.scrollWidth <= f.clientWidth + 1, more: !document.querySelector('#lib-more').hidden, folded: [...f.querySelectorAll('.lact[hidden]:not(#lib-more)')].map(b => b.id), stars: f.querySelectorAll('.lstar').length, dots: f.querySelectorAll('.ldot').length }; });
+    const fit = () =>
+      page.evaluate(() => {
+        const f = document.querySelector('#lib-foot'),
+          r = f.getBoundingClientRect(),
+          L = document.querySelector('#lib').getBoundingClientRect();
+        return {
+          inside: r.left >= L.left - 1 && r.right <= L.right + 1,
+          noScroll: f.scrollWidth <= f.clientWidth + 1,
+          more: !document.querySelector('#lib-more').hidden,
+          folded: [...f.querySelectorAll('.lact[hidden]:not(#lib-more)')].map(b => b.id),
+          stars: f.querySelectorAll('.lstar').length,
+          dots: f.querySelectorAll('.ldot').length,
+        };
+      });
     let ft = await fit();
     check('the bar is inside the library and nothing is cut off', ft.inside && ft.noScroll, JSON.stringify(ft));
-    check('stars and labels fold into Rate and Label', !ft.stars && !ft.dots && await page.evaluate(() => !!document.querySelector('#lib-rate') && !!document.querySelector('#lib-label')));
-    await page.setViewportSize({ width: 820, height: 800 }); await sleep(300);
+    check(
+      'stars and labels fold into Rate and Label',
+      !ft.stars && !ft.dots && (await page.evaluate(() => !!document.querySelector('#lib-rate') && !!document.querySelector('#lib-label'))),
+    );
+    await page.setViewportSize({ width: 820, height: 800 });
+    await sleep(300);
     ft = await fit();
     check('at a narrow width, the rest goes into More', ft.inside && ft.noScroll && ft.more && ft.folded.length > 3, JSON.stringify(ft));
     await page.click('#lib-more');
     const moreItems = await page.evaluate(() => [...document.querySelectorAll('#menu button')].map(b => b.textContent));
     check('More lists the folded actions', moreItems.length === ft.folded.length && moreItems.includes('Info'), JSON.stringify(moreItems));
     await page.click('#menu button:has-text("Info")');
-    check('an action in More runs', await until(() => page.evaluate(() => !!document.querySelector('#dlg:not([hidden]), .dlg:not([hidden]), dialog[open]') || !!document.querySelector('[role="dialog"]'))), '');
-    await page.keyboard.press('Escape'); await sleep(200);
+    check(
+      'an action in More runs',
+      await until(() =>
+        page.evaluate(() => !!document.querySelector('#dlg:not([hidden]), .dlg:not([hidden]), dialog[open]') || !!document.querySelector('[role="dialog"]')),
+      ),
+      '',
+    );
+    await page.keyboard.press('Escape');
+    await sleep(200);
     if (!(await page.evaluate(() => document.querySelector('#lib').classList.contains('selecting')))) await page.keyboard.press('Control+a');
-    await page.setViewportSize({ width: 1400, height: 900 }); await sleep(300);
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await sleep(300);
     check('wide again, More goes away if all fit, or holds fewer', (await fit()).folded.length < ft.folded.length);
-    await page.click('#lib-rate'); await page.click('#menu button:has-text("No rating")');
-    await page.click('#lib-rate'); await page.click('#menu button >> nth=1');
+    await page.click('#lib-rate');
+    await page.click('#menu button:has-text("No rating")');
+    await page.click('#lib-rate');
+    await page.click('#menu button >> nth=1');
     const rated = await page.evaluate(() => window.__app.lib().map(i => i.lib.rating));
-    check('Rate sets the stars on the selection', rated.every(r => r === 4), JSON.stringify(rated));
-    await page.click('#lib-label'); await page.click('#menu button:has-text("Blue")');
+    check(
+      'Rate sets the stars on the selection',
+      rated.every(r => r === 4),
+      JSON.stringify(rated),
+    );
+    await page.click('#lib-label');
+    await page.click('#menu button:has-text("Blue")');
     const labs = await page.evaluate(() => window.__app.lib().map(i => i.lib.label));
-    check('Label sets the colour label', labs.every(l => l === 'blue'), JSON.stringify(labs));
+    check(
+      'Label sets the colour label',
+      labs.every(l => l === 'blue'),
+      JSON.stringify(labs),
+    );
     check('the Label button shows the label in use', await page.evaluate(() => !!document.querySelector('#lib-label .ldoti').style.background));
 
     // out of select mode a click on a tile still opens it
     await page.keyboard.press('Escape');
     await page.locator('.ltile').first().click();
-    check('a click opens the photo as before', await until(async () => !(await libOn())) && !!(await cur()));
+    check('a click opens the photo as before', (await until(async () => !(await libOn()))) && !!(await cur()));
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
+    fs.rmSync(PHOTOS, { recursive: true, force: true });
+    fs.rmSync(EXPORTS, { recursive: true, force: true });
+  }
 }
-for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
-const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
+for (const b of which.length ? which : ['chromium', 'firefox']) {
+  try {
+    await run(b);
+  } catch (e) {
+    check('suite ran', false, String((e && e.stack) || e));
+  }
+}
+const bad = results.filter(r => !r).length;
+console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed');
+process.exit(bad ? 1 : 0);

@@ -9,107 +9,294 @@ import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
 
-const PORT = +process.env.PORT || 8080, ORIGIN = `http://localhost:${PORT}`, HEADED = !!process.env.HEADED;
+const PORT = +process.env.PORT || 8080,
+  ORIGIN = `http://localhost:${PORT}`,
+  HEADED = !!process.env.HEADED;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
-const results = []; let current = '';
-const check = (name, ok, info) => { results.push(ok); console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : '')); };
-const launch = name => name === 'chromium'
-  ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
-  : firefox.launch({ headless: !HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}) });
-async function until(fn, ms = 15000) { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(250); } return v; }
+const results = [];
+let current = '';
+const check = (name, ok, info) => {
+  results.push(ok);
+  console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : ''));
+};
+const launch = name =>
+  name === 'chromium'
+    ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
+    : firefox.launch({
+        headless: !HEADED,
+        firefoxUserPrefs: { 'webgl.force-enabled': true },
+        ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}),
+      });
+async function until(fn, ms = 15000) {
+  const t = Date.now();
+  let v;
+  while (Date.now() - t < ms) {
+    v = await fn();
+    if (v) return v;
+    await sleep(250);
+  }
+  return v;
+}
 
 // tiny headers, enough for fileFacts: a JPEG with JFIF density 300 dpi and a 3-channel 8-bit SOF0, a 16-bit RGBA PNG at 2835 px/m
-const JPEG = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, 0x4A, 0x46, 0x49, 0x46, 0, 1, 1, 1, 1, 44, 1, 44, 0, 0, 0xFF, 0xC0, 0, 17, 8, 0, 4, 0, 6, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xFF, 0xD9];
-const PNG = [0x89, 0x50, 0x4E, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 6, 0, 0, 0, 4, 16, 6, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 9, 0x70, 0x48, 0x59, 0x73, 0, 0, 0x0B, 0x13, 0, 0, 0x0B, 0x13, 1, 0, 0, 0, 0];
+const JPEG = [
+  0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 1, 1, 44, 1, 44, 0, 0, 0xff, 0xc0, 0, 17, 8, 0, 4, 0, 6, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11,
+  1, 0xff, 0xd9,
+];
+const PNG = [
+  0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 6, 0, 0, 0, 4, 16, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0x70, 0x48, 0x59,
+  0x73, 0, 0, 0x0b, 0x13, 0, 0, 0x0b, 0x13, 1, 0, 0, 0, 0,
+];
 
 async function run(name) {
   current = name;
-  const PHOTOS = tmpDir('vignette-info-'), EXPORTS = tmpDir('vignette-info-exports-');
+  const PHOTOS = tmpDir('vignette-info-'),
+    EXPORTS = tmpDir('vignette-info-exports-');
   let srv;
   let browser;
   try {
     srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
     browser = await launch(name);
-    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage(); const errs = []; page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    const errs = [];
+    page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
     await exposeHooks(page);
-    await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });   // also runs on about:blank, where Firefox refuses storage
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    }); // also runs on about:blank, where Firefox refuses storage
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
-    await until(() => page.evaluate(() => { const c = window.__vignetteAgent && window.__vignetteAgent.current(); return !!(c && c.name); }));
-    const info = () => page.evaluate(async () => { await window.__app.openInfo(); const d = [...document.querySelectorAll('.dlg .kv')].pop(); const o = {}; if (d) { const c = [...d.children]; for (let i = 0; i + 1 < c.length; i += 2) o[c[i].textContent] = c[i + 1].textContent; } document.querySelector('.dlg button')?.click(); return o; });
+    await until(() =>
+      page.evaluate(() => {
+        const c = window.__vignetteAgent && window.__vignetteAgent.current();
+        return !!(c && c.name);
+      }),
+    );
+    const info = () =>
+      page.evaluate(async () => {
+        await window.__app.openInfo();
+        const d = [...document.querySelectorAll('.dlg .kv')].pop();
+        const o = {};
+        if (d) {
+          const c = [...d.children];
+          for (let i = 0; i + 1 < c.length; i += 2) o[c[i].textContent] = c[i + 1].textContent;
+        }
+        document.querySelector('.dlg button')?.click();
+        return o;
+      });
 
     // file headers
-    const facts = await page.evaluate(async ([J, Pn]) => { const a = window.__app;
-      return { jpg: await a.fileFacts(new Blob([new Uint8Array(J)]), 'x.JPG'), png: await a.fileFacts(new Blob([new Uint8Array(Pn)]), 'y.png'),
-        tif: await a.fileFacts(await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(), 'rgb16-le.tif'), raw: await a.fileFacts(new Blob([new Uint8Array([0x49, 0x49, 42, 0])]), 'IMG_1.CR2'),
-        none: await a.fileFacts(new Blob([new Uint8Array(J)]), '') }; }, [JPEG, PNG]);
-    check('a JPEG: format, extension, bits, channels and its JFIF DPI', facts.jpg.fmt === 'JPEG' && facts.jpg.ext === 'jpg' && facts.jpg.bits === 8 && facts.jpg.ch === 3 && facts.jpg.dpi === 300, JSON.stringify(facts.jpg));
-    check('a PNG: 16-bit RGBA, pHYs read as 72 dpi', facts.png.fmt === 'PNG' && facts.png.bits === 16 && facts.png.ch === 4 && Math.abs(facts.png.dpi - 72) < 0.1, JSON.stringify(facts.png));
+    const facts = await page.evaluate(
+      async ([J, Pn]) => {
+        const a = window.__app;
+        return {
+          jpg: await a.fileFacts(new Blob([new Uint8Array(J)]), 'x.JPG'),
+          png: await a.fileFacts(new Blob([new Uint8Array(Pn)]), 'y.png'),
+          tif: await a.fileFacts(await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(), 'rgb16-le.tif'),
+          raw: await a.fileFacts(new Blob([new Uint8Array([0x49, 0x49, 42, 0])]), 'IMG_1.CR2'),
+          none: await a.fileFacts(new Blob([new Uint8Array(J)]), ''),
+        };
+      },
+      [JPEG, PNG],
+    );
+    check(
+      'a JPEG: format, extension, bits, channels and its JFIF DPI',
+      facts.jpg.fmt === 'JPEG' && facts.jpg.ext === 'jpg' && facts.jpg.bits === 8 && facts.jpg.ch === 3 && facts.jpg.dpi === 300,
+      JSON.stringify(facts.jpg),
+    );
+    check(
+      'a PNG: 16-bit RGBA, pHYs read as 72 dpi',
+      facts.png.fmt === 'PNG' && facts.png.bits === 16 && facts.png.ch === 4 && Math.abs(facts.png.dpi - 72) < 0.1,
+      JSON.stringify(facts.png),
+    );
     check('a TIFF: 16-bit, 3 channels', facts.tif.fmt === 'TIFF' && facts.tif.bits === 16 && facts.tif.ch === 3, JSON.stringify(facts.tif));
     check('a camera RAW is named by its extension', /^CR2 \(camera RAW\)$/.test(facts.raw.fmt), JSON.stringify(facts.raw));
     check('no file name: the format comes from the bytes', facts.none.fmt === 'JPEG' && facts.none.ext === '', JSON.stringify(facts.none));
 
     // the sample that opens with the page
     let o = await info();
-    const cur = await page.evaluate(() => { const c = window.__app.S.cur; return { kind: c.kind, w: c.w, h: c.h, ow: c.origW, oh: c.origH }; });
-    console.log('  [' + name + '] ' + JSON.stringify(cur)); console.log('  ' + JSON.stringify(o));
+    const cur = await page.evaluate(() => {
+      const c = window.__app.S.cur;
+      return { kind: c.kind, w: c.w, h: c.h, ow: c.origW, oh: c.origH };
+    });
+    console.log('  [' + name + '] ' + JSON.stringify(cur));
+    console.log('  ' + JSON.stringify(o));
     if (cur.kind === 'sample') {
       check('Format shows the extension', /^JPEG \(\.jpg\)$/.test(o['Format'] || ''), o['Format']);
-      check('Original has megapixels and the size on disk', new RegExp('^' + cur.ow + ' × ' + cur.oh + ' px, [\\d.]+ MP, [\\d.]+ [KM]B on disk$').test(o['Original'] || ''), o['Original']);
-      check('Working size only when smaller than the original', cur.w < cur.ow ? /^\d+ × \d+ px \(/.test(o['Working size'] || '') : !('Working size' in o), o['Working size']);
+      check(
+        'Original has megapixels and the size on disk',
+        new RegExp('^' + cur.ow + ' × ' + cur.oh + ' px, [\\d.]+ MP, [\\d.]+ [KM]B on disk$').test(o['Original'] || ''),
+        o['Original'],
+      );
+      check(
+        'Working size only when smaller than the original',
+        cur.w < cur.ow ? /^\d+ × \d+ px \(/.test(o['Working size'] || '') : !('Working size' in o),
+        o['Working size'],
+      );
     }
     check('Cropped with megapixels', /^\d+ × \d+ px, [\d.]+ MP$/.test(o['Cropped'] || ''), o['Cropped']);
     check('Export size with an estimated file size', /^\d+ × \d+ px (JPEG|PNG|WebP), about [\d.]+ [KM]B/.test(o['Export size'] || ''), o['Export size']);
     check('Print size at 300 dpi in inches and cm', /^[\d.]+ × [\d.]+ in \([\d.]+ × [\d.]+ cm\) at 300 dpi$/.test(o['Print size'] || ''), o['Print size']);
     check('Bit depth', /^8-bit/.test(o['Bit depth'] || ''), o['Bit depth']);
-    if (cur.kind === 'sample') check('In memory is w × h × 3 × 1', (o['In memory'] || '').includes('(' + cur.ow + ' × ' + cur.oh + ' × 3 channels × 1 byte)'), o['In memory']);
+    if (cur.kind === 'sample')
+      check('In memory is w × h × 3 × 1', (o['In memory'] || '').includes('(' + cur.ow + ' × ' + cur.oh + ' × 3 channels × 1 byte)'), o['In memory']);
 
     // the cropped and print sizes follow a crop
-    await page.evaluate(() => { window.__app.P.geo.crop = [0.25, 0.25, 0.5, 0.5]; });
+    await page.evaluate(() => {
+      window.__app.P.geo.crop = [0.25, 0.25, 0.5, 0.5];
+    });
     o = await info();
-    const full = await page.evaluate(() => { const c = window.__app.S.cur; return [c.origW, c.origH]; });
+    const full = await page.evaluate(() => {
+      const c = window.__app.S.cur;
+      return [c.origW, c.origH];
+    });
     const [cw, ch] = (o['Cropped'] || '').match(/\d+/g).map(Number);
     check('Cropped follows the crop, at full resolution', Math.abs(cw - full[0] / 2) <= 2 && Math.abs(ch - full[1] / 2) <= 2, o['Cropped']);
     check('Print size follows the crop', (o['Print size'] || '').startsWith((cw / 300).toFixed(1) + ' × ' + (ch / 300).toFixed(1) + ' in'), o['Print size']);
 
     // the export dialog: the own-size tile is Custom, its size line follows the size setting, and Photo info agrees
     await page.evaluate(() => window.__app.openExport());
-    await page.click('#exp-t-file'); await page.evaluate(() => { document.querySelector('#exp-more').open = true; });
-    await page.click('#exp-more .seg button:has-text("Long edge")'); await page.evaluate(() => { const i = document.querySelector('#exp-more input[aria-label="Long edge in pixels"]'); i.value = '500'; i.dispatchEvent(new Event('input')); });   // Firefox's fill appends to a number input
-    const tile = await page.evaluate(() => [document.querySelector('#exp-t-file b').textContent, document.querySelector('#exp-t-file .num').textContent, document.querySelector('#exp-dims').textContent]);
-    check('the tile is called Custom and shows the size the settings give', tile[0] === 'Custom' && /^\d+ × 500$|^500 × \d+$/.test(tile[1]) && tile[2].startsWith(tile[1]), JSON.stringify(tile));
+    await page.click('#exp-t-file');
+    await page.evaluate(() => {
+      document.querySelector('#exp-more').open = true;
+    });
+    await page.click('#exp-more .seg button:has-text("Long edge")');
+    await page.evaluate(() => {
+      const i = document.querySelector('#exp-more input[aria-label="Long edge in pixels"]');
+      i.value = '500';
+      i.dispatchEvent(new Event('input'));
+    }); // Firefox's fill appends to a number input
+    const tile = await page.evaluate(() => [
+      document.querySelector('#exp-t-file b').textContent,
+      document.querySelector('#exp-t-file .num').textContent,
+      document.querySelector('#exp-dims').textContent,
+    ]);
+    check(
+      'the tile is called Custom and shows the size the settings give',
+      tile[0] === 'Custom' && /^\d+ × 500$|^500 × \d+$/.test(tile[1]) && tile[2].startsWith(tile[1]),
+      JSON.stringify(tile),
+    );
     await page.evaluate(() => document.querySelector('.dlg button').click());
     o = await info();
     check('Photo info shows the capped export size', (o['Export size'] || '').startsWith(tile[1] + ' px'), o['Export size']);
     // export metadata in every format: Keep writes the camera fields and the copyright, Strip only the copyright
     // exiftool and webpinfo: CI installs them and fails without; locally a missing one skips its checks, loudly
-    const exiftool = spawnSync('exiftool', ['-ver']).status === 0, webpinfo = spawnSync('webpinfo', ['-version']).status === 0;
-    for (const [tool, have] of [['exiftool', exiftool], ['webpinfo', webpinfo]]) { if (process.env.CI) check(tool + ' is installed (CI must run the export-metadata checks)', have); else if (!have) console.log('SKIP ' + tool + ' not found: its export-metadata checks do not run'); }
-    for (const fmt of ['jpg', 'png', 'webp']) for (const camera of [true, false]) {
-      const r = await page.evaluate(async ([fmt, camera]) => { const a = window.__app; a.S.cur.exif = { make: 'TestCam', model: 'X1', iso: 400, lens: 'Lens 35' };
-        const o = await a.renderExport({ fmt, q: 90, size: { mode: 'long', long: 240 }, layout: 'edit', exif: camera, copyright: '© Test Person', artist: 'Test Person' });
-        const u = new Uint8Array(await o.blob.arrayBuffer()); let ok = false; try { const b = await createImageBitmap(o.blob); ok = b.width === o.w && b.height === o.h; } catch (e) {}
-        let bin = ''; for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768)); return { b64: btoa(bin), type: o.blob.type, decodes: ok, w: o.w, h: o.h }; }, [fmt, camera]);
-      const buf = Buffer.from(r.b64, 'base64'), str = buf.toString('latin1'), tag = fmt + (camera ? ' Keep' : ' Strip');
-      check(tag + ': still decodes at its size', r.decodes && r.type === 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt), JSON.stringify({ type: r.type, w: r.w, h: r.h }));
-      check(tag + ': ' + (camera ? 'camera fields and copyright' : 'copyright, no camera fields'), str.includes('Test Person') && str.includes('TestCam') === camera && str.includes('Lens 35') === camera);
-      if (exiftool) { const f = path.join(PHOTOS, 'meta.' + fmt); fs.writeFileSync(f, buf); const j = JSON.parse(spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', f]).stdout.toString())[0];
-        if (fmt === 'webp' && webpinfo) { const w = spawnSync('webpinfo', [f]); check(tag + ': webpinfo finds a valid container', w.status === 0 && /EXIF/.test(w.stdout.toString()), w.stdout.toString().split('\n').slice(-3).join(' ')); }
-        check(tag + ': exiftool reads it', j.Copyright === '© Test Person' && (j.Model === 'X1') === camera && (j.ISO === 400) === camera && !j.Error && !j.Warning, JSON.stringify(j)); }
+    const exiftool = spawnSync('exiftool', ['-ver']).status === 0,
+      webpinfo = spawnSync('webpinfo', ['-version']).status === 0;
+    for (const [tool, have] of [
+      ['exiftool', exiftool],
+      ['webpinfo', webpinfo],
+    ]) {
+      if (process.env.CI) check(tool + ' is installed (CI must run the export-metadata checks)', have);
+      else if (!have) console.log('SKIP ' + tool + ' not found: its export-metadata checks do not run');
     }
+    for (const fmt of ['jpg', 'png', 'webp'])
+      for (const camera of [true, false]) {
+        const r = await page.evaluate(
+          async ([fmt, camera]) => {
+            const a = window.__app;
+            a.S.cur.exif = { make: 'TestCam', model: 'X1', iso: 400, lens: 'Lens 35' };
+            const o = await a.renderExport({
+              fmt,
+              q: 90,
+              size: { mode: 'long', long: 240 },
+              layout: 'edit',
+              exif: camera,
+              copyright: '© Test Person',
+              artist: 'Test Person',
+            });
+            const u = new Uint8Array(await o.blob.arrayBuffer());
+            let ok = false;
+            try {
+              const b = await createImageBitmap(o.blob);
+              ok = b.width === o.w && b.height === o.h;
+            } catch (e) {}
+            let bin = '';
+            for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768));
+            return { b64: btoa(bin), type: o.blob.type, decodes: ok, w: o.w, h: o.h };
+          },
+          [fmt, camera],
+        );
+        const buf = Buffer.from(r.b64, 'base64'),
+          str = buf.toString('latin1'),
+          tag = fmt + (camera ? ' Keep' : ' Strip');
+        check(
+          tag + ': still decodes at its size',
+          r.decodes && r.type === 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt),
+          JSON.stringify({ type: r.type, w: r.w, h: r.h }),
+        );
+        check(
+          tag + ': ' + (camera ? 'camera fields and copyright' : 'copyright, no camera fields'),
+          str.includes('Test Person') && str.includes('TestCam') === camera && str.includes('Lens 35') === camera,
+        );
+        if (exiftool) {
+          const f = path.join(PHOTOS, 'meta.' + fmt);
+          fs.writeFileSync(f, buf);
+          const j = JSON.parse(spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', f]).stdout.toString())[0];
+          if (fmt === 'webp' && webpinfo) {
+            const w = spawnSync('webpinfo', [f]);
+            check(
+              tag + ': webpinfo finds a valid container',
+              w.status === 0 && /EXIF/.test(w.stdout.toString()),
+              w.stdout.toString().split('\n').slice(-3).join(' '),
+            );
+          }
+          check(
+            tag + ': exiftool reads it',
+            j.Copyright === '© Test Person' && (j.Model === 'X1') === camera && (j.ISO === 400) === camera && !j.Error && !j.Warning,
+            JSON.stringify(j),
+          );
+        }
+      }
     // a 16-bit TIFF, opened as a file
-    await page.evaluate(async () => { const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob(); await window.__app.openFiles([new File([b], 'rgb16-le.tif', { type: 'image/tiff' })]); });
-    const opened = await until(() => page.evaluate(() => { const c = window.__app.S.cur; return !!(c && c.name === 'rgb16-le' && c.src && c.lib); }), 30000);
-    check('the TIFF opens', opened, await page.evaluate(() => { const c = window.__app.S.cur; return (c && c.name) + '; ' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | '); }));
-    o = await info(); console.log('  ' + JSON.stringify(o));
+    await page.evaluate(async () => {
+      const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob();
+      await window.__app.openFiles([new File([b], 'rgb16-le.tif', { type: 'image/tiff' })]);
+    });
+    const opened = await until(
+      () =>
+        page.evaluate(() => {
+          const c = window.__app.S.cur;
+          return !!(c && c.name === 'rgb16-le' && c.src && c.lib);
+        }),
+      30000,
+    );
+    check(
+      'the TIFF opens',
+      opened,
+      await page.evaluate(() => {
+        const c = window.__app.S.cur;
+        return (c && c.name) + '; ' + [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ');
+      }),
+    );
+    o = await info();
+    console.log('  ' + JSON.stringify(o));
     const float = await page.evaluate(() => !!(window.__app.S.cur.src && window.__app.S.cur.src.hdr));
     check('the TIFF: format and extension', o['Format'] === 'TIFF (.tif)', o['Format']);
-    check('the TIFF: 16-bit' + (float ? ', edited in float' : ''), o['Bit depth'] === '16-bit, ' + (float ? 'edited in float' : 'edited as 8-bit'), o['Bit depth']);
+    check(
+      'the TIFF: 16-bit' + (float ? ', edited in float' : ''),
+      o['Bit depth'] === '16-bit, ' + (float ? 'edited in float' : 'edited as 8-bit'),
+      o['Bit depth'],
+    );
     check('the TIFF: two bytes a channel in memory', /× 3 channels × 2 bytes\)$/.test(o['In memory'] || ''), o['In memory']);
     check('the TIFF: bytes on disk', /[\d.]+ [KM]B on disk$/.test(o['Original'] || ''), o['Original']);
     check('no page errors', !errs.length, errs.join(' | '));
-  } finally { if (browser) await browser.close(); if (srv) await srv.stop(); fs.rmSync(PHOTOS, { recursive: true, force: true }); fs.rmSync(EXPORTS, { recursive: true, force: true }); }
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
+    fs.rmSync(PHOTOS, { recursive: true, force: true });
+    fs.rmSync(EXPORTS, { recursive: true, force: true });
+  }
 }
-for (const b of which.length ? which : ['chromium', 'firefox']) { try { await run(b); } catch (e) { check('suite ran', false, String(e && e.stack || e)); } }
-const bad = results.filter(r => !r).length; console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed'); process.exit(bad ? 1 : 0);
+for (const b of which.length ? which : ['chromium', 'firefox']) {
+  try {
+    await run(b);
+  } catch (e) {
+    check('suite ran', false, String((e && e.stack) || e));
+  }
+}
+const bad = results.filter(r => !r).length;
+console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'all ' + results.length + ' checks passed');
+process.exit(bad ? 1 : 0);

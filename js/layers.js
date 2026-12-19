@@ -12,31 +12,70 @@
 // owns the recipe, the pipeline, the UI and the stored originals. A module: the editor imports VL.
 export const VL = (() => {
   'use strict';
-  const BLENDS = [['normal', 'Normal'], ['multiply', 'Multiply'], ['screen', 'Screen'], ['overlay', 'Overlay'], ['soft', 'Soft light'], ['hard', 'Hard light'],
-    ['lighten', 'Lighten'], ['darken', 'Darken'], ['difference', 'Difference'], ['add', 'Add'], ['color', 'Colour'], ['luminosity', 'Luminosity']];
-  const MAX = 12;                      // layers per photo, of every kind
-  const MAX_IMAGE = 6;                 // image layers per photo (each keeps a decoded picture on the GPU)
+  const BLENDS = [
+    ['normal', 'Normal'],
+    ['multiply', 'Multiply'],
+    ['screen', 'Screen'],
+    ['overlay', 'Overlay'],
+    ['soft', 'Soft light'],
+    ['hard', 'Hard light'],
+    ['lighten', 'Lighten'],
+    ['darken', 'Darken'],
+    ['difference', 'Difference'],
+    ['add', 'Add'],
+    ['color', 'Colour'],
+    ['luminosity', 'Luminosity'],
+  ];
+  const MAX = 12; // layers per photo, of every kind
+  const MAX_IMAGE = 6; // image layers per photo (each keeps a decoded picture on the GPU)
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const num = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? clamp(v, lo, hi) : d; };
-  const hex = (v, d) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : d;
+  const num = (v, lo, hi, d) => {
+    v = Number(v);
+    return Number.isFinite(v) ? clamp(v, lo, hi) : d;
+  };
+  const hex = (v, d) => (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : d);
 
   // Vector layers (kind 'text' or 'shape') carry their drawing instead of a picture: the page draws them again at the
   // size they cover, in the view and in every export, so type and edges stay sharp. Placement works as for a picture,
   // with one difference: a text layer's scale is its type size (the height of one em as a fraction of the photo's
   // height), and a shape's box is w x h in photo heights, times its scale.
-  const FONTS = [['sans', 'Grotesk', '600 {s}px "Inter", "Helvetica Neue", Arial, sans-serif'], ['serif', 'Didone', 'italic 400 {s}px "Playfair Display", "Didot", "Bodoni 72", Georgia, serif'],
-    ['mono', 'Typewriter', '500 {s}px "Courier Prime", "American Typewriter", "Courier New", ui-monospace, monospace'], ['hand', 'Script', '500 {s}px "Caveat", "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive'], ['wide', 'Display', '800 {s}px "Archivo", "Helvetica Neue", Arial Black, sans-serif'], ['mast', 'Masthead', '700 {s}px "Playfair Display", "Didot", "Bodoni 72", Georgia, serif']];
-  const SHAPES = [['rect', 'Rectangle'], ['ellipse', 'Ellipse'], ['line', 'Line']];
+  const FONTS = [
+    ['sans', 'Grotesk', '600 {s}px "Inter", "Helvetica Neue", Arial, sans-serif'],
+    ['serif', 'Didone', 'italic 400 {s}px "Playfair Display", "Didot", "Bodoni 72", Georgia, serif'],
+    ['mono', 'Typewriter', '500 {s}px "Courier Prime", "American Typewriter", "Courier New", ui-monospace, monospace'],
+    ['hand', 'Script', '500 {s}px "Caveat", "Bradley Hand", "Segoe Print", "Comic Sans MS", cursive'],
+    ['wide', 'Display', '800 {s}px "Archivo", "Helvetica Neue", Arial Black, sans-serif'],
+    ['mast', 'Masthead', '700 {s}px "Playfair Display", "Didot", "Bodoni 72", Georgia, serif'],
+  ];
+  const SHAPES = [
+    ['rect', 'Rectangle'],
+    ['ellipse', 'Ellipse'],
+    ['line', 'Line'],
+  ];
   const fontCss = (id, px) => (FONTS.find(f => f[0] === id) || FONTS[0])[2].replace('{s}', (+px).toFixed(2));
   const isVec = L => !!L && (L.kind === 'text' || L.kind === 'shape');
   const TEXT_DEF = { text: 'Your words', font: 'sans', color: '#ffffff', align: 'center', ls: 0, lh: 1.2, outline: '', outlineW: 0 };
   const SHAPE_DEF = { shape: 'rect', fill: '#ffffff', stroke: '', strokeW: 1, radius: 0 };
   // scale limits: an image's 1 covers the photo; a text's is its type size; a shape's multiplies its box
-  const scaleRange = L => L && L.kind === 'text' ? [0.005, 1.5] : [0.05, 8];
+  const scaleRange = L => (L && L.kind === 'text' ? [0.005, 1.5] : [0.05, 8]);
 
   // a layer as the recipe keeps it; src is the key of its original in the library's blob store (image layers)
   function make(o) {
-    const base = { id: 1, name: 'Layer', on: true, blend: 'normal', opacity: 100, x: 0.5, y: 0.5, scale: 1, rot: 0, flipH: false, exposure: 0, contrast: 0, saturation: 0 };
+    const base = {
+      id: 1,
+      name: 'Layer',
+      on: true,
+      blend: 'normal',
+      opacity: 100,
+      x: 0.5,
+      y: 0.5,
+      scale: 1,
+      rot: 0,
+      flipH: false,
+      exposure: 0,
+      contrast: 0,
+      saturation: 0,
+    };
     if (o && o.kind === 'text') return Object.assign(base, { kind: 'text', name: 'Text', scale: 0.08 }, TEXT_DEF, o);
     if (o && o.kind === 'shape') return Object.assign(base, { kind: 'shape', name: 'Shape', w: 0.4, h: 0.3 }, SHAPE_DEF, o);
     return Object.assign(base, { src: '', w: 1, h: 1 }, o || {});
@@ -46,14 +85,23 @@ export const VL = (() => {
     const p = prev || {};
     if (s.kind === 'text') {
       const d = Object.assign({}, TEXT_DEF, p);
-      return { text: typeof s.text === 'string' ? s.text.replace(/\r\n?/g, '\n').slice(0, 500) : d.text, font: FONTS.some(f => f[0] === s.font) ? s.font : d.font, color: hex(s.color, d.color),
-        align: ['left', 'center', 'right'].includes(s.align) ? s.align : d.align, ls: num(s.ls, -0.1, 1, d.ls), lh: num(s.lh, 0.7, 3, d.lh),
-        outline: s.outline === '' || s.outline === null || s.outline === false ? '' : hex(s.outline, d.outline), outlineW: num(s.outlineW, 0, 30, d.outlineW) };
+      return {
+        text: typeof s.text === 'string' ? s.text.replace(/\r\n?/g, '\n').slice(0, 500) : d.text,
+        font: FONTS.some(f => f[0] === s.font) ? s.font : d.font,
+        color: hex(s.color, d.color),
+        align: ['left', 'center', 'right'].includes(s.align) ? s.align : d.align,
+        ls: num(s.ls, -0.1, 1, d.ls),
+        lh: num(s.lh, 0.7, 3, d.lh),
+        outline: s.outline === '' || s.outline === null || s.outline === false ? '' : hex(s.outline, d.outline),
+        outlineW: num(s.outlineW, 0, 30, d.outlineW),
+      };
     }
     const d = Object.assign({}, SHAPE_DEF, { w: 0.4, h: 0.3 }, p);
     const shape = SHAPES.some(x => x[0] === s.shape) ? s.shape : d.shape;
-    const fill = s.fill === '' || s.fill === null || s.fill === false ? '' : hex(s.fill, d.fill), stroke = s.stroke === '' || s.stroke === null || s.stroke === false ? '' : hex(s.stroke, d.stroke);
-    const strokeW = num(s.strokeW, 0, 20, d.strokeW), w = num(s.w, 0.002, 20, d.w);
+    const fill = s.fill === '' || s.fill === null || s.fill === false ? '' : hex(s.fill, d.fill),
+      stroke = s.stroke === '' || s.stroke === null || s.stroke === false ? '' : hex(s.stroke, d.stroke);
+    const strokeW = num(s.strokeW, 0, 20, d.strokeW),
+      w = num(s.w, 0.002, 20, d.w);
     // a line is drawn along its box, as thick as its stroke: its box is exactly that high
     const h = shape === 'line' ? Math.max(0.002, strokeW / 100) : num(s.h, 0.002, 20, d.h);
     return { shape, fill, stroke, strokeW, radius: num(s.radius, 0, 50, d.radius), w, h };
@@ -61,70 +109,142 @@ export const VL = (() => {
   // validate layers that arrive from outside (storage, an agent); unknown keys are dropped
   function sanitize(list) {
     if (!Array.isArray(list)) return [];
-    const out = [], ids = new Set(); let images = 0;
+    const out = [],
+      ids = new Set();
+    let images = 0;
     for (const s of list.slice(0, MAX)) {
       if (!s || typeof s !== 'object') continue;
       const vec = s.kind === 'text' || s.kind === 'shape';
       if (!vec && (typeof s.src !== 'string' || !/^layer:[\w-]{1,80}$/.test(s.src) || images >= MAX_IMAGE)) continue;
-      let id = Math.round(num(s.id, 1, 1e6, 0)); while (!id || ids.has(id)) id++; ids.add(id);
+      let id = Math.round(num(s.id, 1, 1e6, 0));
+      while (!id || ids.has(id)) id++;
+      ids.add(id);
       const sr = scaleRange(s);
-      const common = { id, name: typeof s.name === 'string' && s.name.trim() ? s.name.slice(0, 60) : vec ? (s.kind === 'text' ? 'Text' : 'Shape') : 'Layer',
-        on: s.on !== false, blend: BLENDS.some(b => b[0] === s.blend) ? s.blend : 'normal', opacity: num(s.opacity, 0, 100, 100),
-        x: num(s.x, -1, 2, 0.5), y: num(s.y, -1, 2, 0.5), scale: num(s.scale, sr[0], sr[1], s.kind === 'text' ? 0.08 : 1), rot: num(s.rot, -180, 180, 0), flipH: !!s.flipH,
-        exposure: num(s.exposure, -3, 3, 0), contrast: num(s.contrast, -100, 100, 0), saturation: num(s.saturation, -100, 100, 0) };
+      const common = {
+        id,
+        name: typeof s.name === 'string' && s.name.trim() ? s.name.slice(0, 60) : vec ? (s.kind === 'text' ? 'Text' : 'Shape') : 'Layer',
+        on: s.on !== false,
+        blend: BLENDS.some(b => b[0] === s.blend) ? s.blend : 'normal',
+        opacity: num(s.opacity, 0, 100, 100),
+        x: num(s.x, -1, 2, 0.5),
+        y: num(s.y, -1, 2, 0.5),
+        scale: num(s.scale, sr[0], sr[1], s.kind === 'text' ? 0.08 : 1),
+        rot: num(s.rot, -180, 180, 0),
+        flipH: !!s.flipH,
+        exposure: num(s.exposure, -3, 3, 0),
+        contrast: num(s.contrast, -100, 100, 0),
+        saturation: num(s.saturation, -100, 100, 0),
+      };
       if (vec) out.push(make(Object.assign({ kind: s.kind }, common, vecProps(s))));
-      else { images++; out.push(make(Object.assign(common, { src: s.src, w: Math.round(num(s.w, 1, 1e5, 1)), h: Math.round(num(s.h, 1, 1e5, 1)) }))); }
+      else {
+        images++;
+        out.push(make(Object.assign(common, { src: s.src, w: Math.round(num(s.w, 1, 1e5, 1)), h: Math.round(num(s.h, 1, 1e5, 1)) })));
+      }
     }
     return out;
   }
 
   // ---- text metrics: the block's size in ems, padded so outlines and overhanging letters stay inside it -----------
-  let mctx = null; const mcache = new Map();
+  let mctx = null;
+  const mcache = new Map();
   const ctx2d = () => mctx || (mctx = document.createElement('canvas').getContext('2d'));
   const pad = L => 0.15 + (L.outline ? L.outlineW / 100 : 0);
   const lines = L => String(L.text || '').split('\n');
   function metrics(L) {
-    const key = [L.font, L.text, L.ls, L.lh, L.outline ? L.outlineW : 0].join('\u0001'); let m = mcache.get(key); if (m) return m;
-    const x = ctx2d(); x.font = fontCss(L.font, 100); if ('letterSpacing' in x) x.letterSpacing = (L.ls * 100).toFixed(2) + 'px';
-    let w = 0; for (const l of lines(L)) w = Math.max(w, x.measureText(l).width);
+    const key = [L.font, L.text, L.ls, L.lh, L.outline ? L.outlineW : 0].join('\u0001');
+    let m = mcache.get(key);
+    if (m) return m;
+    const x = ctx2d();
+    x.font = fontCss(L.font, 100);
+    if ('letterSpacing' in x) x.letterSpacing = (L.ls * 100).toFixed(2) + 'px';
+    let w = 0;
+    for (const l of lines(L)) w = Math.max(w, x.measureText(l).width);
     if ('letterSpacing' in x) x.letterSpacing = '0px';
-    const p = pad(L); m = { w: Math.max(0.3, w / 100) + 2 * p, h: lines(L).length * L.lh + 2 * p };
-    if (mcache.size > 200) mcache.clear(); mcache.set(key, m); return m;
+    const p = pad(L);
+    m = { w: Math.max(0.3, w / 100) + 2 * p, h: lines(L).length * L.lh + 2 * p };
+    if (mcache.size > 200) mcache.clear();
+    mcache.set(key, m);
+    return m;
   }
   const clearMetrics = () => mcache.clear();
   // the unscaled box of a vector layer, in photo heights per unit of scale
-  const box = L => L.kind === 'text' ? metrics(L) : { w: L.w, h: L.h };
+  const box = L => (L.kind === 'text' ? metrics(L) : { w: L.w, h: L.h });
 
   // the layer's size in the photo's aspect units (the photo is A wide and 1 high): an image's scale 1 covers the photo
   function size(L, A) {
-    if (isVec(L)) { const b = box(L); return [b.w * L.scale, b.h * L.scale]; }
-    const la = L.w / L.h, s = L.scale; return la > A ? [la * s, s] : [A * s, A / la * s];
+    if (isVec(L)) {
+      const b = box(L);
+      return [b.w * L.scale, b.h * L.scale];
+    }
+    const la = L.w / L.h,
+      s = L.scale;
+    return la > A ? [la * s, s] : [A * s, (A / la) * s];
   }
   // the scale at which the whole layer fits inside the photo
   function fitScale(L, A) {
-    if (isVec(L)) { const b = box(L), r = scaleRange(L); return clamp(Math.min(A / b.w, 1 / b.h) * 0.9, r[0], r[1]); }
-    const la = L.w / L.h; return la > A ? A / la : la / A;
+    if (isVec(L)) {
+      const b = box(L),
+        r = scaleRange(L);
+      return clamp(Math.min(A / b.w, 1 / b.h) * 0.9, r[0], r[1]);
+    }
+    const la = L.w / L.h;
+    return la > A ? A / la : la / A;
   }
   // a point in the layer (u, v in 0..1, v down) -> source uv of the photo
   function toSrc(L, A, u, v) {
-    const [w, h] = size(L, A), t = L.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-    const x = (L.flipH ? 0.5 - u : u - 0.5) * w, y = (v - 0.5) * h;
+    const [w, h] = size(L, A),
+      t = (L.rot * Math.PI) / 180,
+      c = Math.cos(t),
+      s = Math.sin(t);
+    const x = (L.flipH ? 0.5 - u : u - 0.5) * w,
+      y = (v - 0.5) * h;
     return [L.x + (c * x - s * y) / A, L.y + (s * x + c * y)];
   }
   // source uv -> layer uv
   function fromSrc(L, A, sx, sy) {
-    const [w, h] = size(L, A), t = L.rot * Math.PI / 180, c = Math.cos(t), s = Math.sin(t);
-    const X = (sx - L.x) * A, Y = sy - L.y, x = c * X + s * Y, y = -s * X + c * Y;
-    const u = x / w + 0.5; return [L.flipH ? 1 - u : u, y / h + 0.5];
+    const [w, h] = size(L, A),
+      t = (L.rot * Math.PI) / 180,
+      c = Math.cos(t),
+      s = Math.sin(t);
+    const X = (sx - L.x) * A,
+      Y = sy - L.y,
+      x = c * X + s * Y,
+      y = -s * X + c * Y;
+    const u = x / w + 0.5;
+    return [L.flipH ? 1 - u : u, y / h + 0.5];
   }
 
   // Presets: blend, opacity and, where it helps, a mask made from the photo. The double exposure puts the layer inside
   // the subject's silhouette in Screen, so it shows through the darker parts of the figure and the background stays.
   const PRESETS = [
-    { id: 'double', name: 'Double exposure', tip: 'The layer inside the subject’s silhouette, in Screen', blend: 'screen', opacity: 100, mask: 'subject', contrast: 15, saturation: -30 },
-    { id: 'incamera', name: 'In-camera double', tip: 'Both frames over the whole picture, as two exposures on one frame of film', blend: 'screen', opacity: 75, mask: 'none' },
+    {
+      id: 'double',
+      name: 'Double exposure',
+      tip: 'The layer inside the subject’s silhouette, in Screen',
+      blend: 'screen',
+      opacity: 100,
+      mask: 'subject',
+      contrast: 15,
+      saturation: -30,
+    },
+    {
+      id: 'incamera',
+      name: 'In-camera double',
+      tip: 'Both frames over the whole picture, as two exposures on one frame of film',
+      blend: 'screen',
+      opacity: 75,
+      mask: 'none',
+    },
     { id: 'sky', name: 'Sky replacement', tip: 'The layer only where the sky is', blend: 'normal', opacity: 100, mask: 'sky' },
-    { id: 'texture', name: 'Texture', tip: 'Paper, film or grunge over the picture, in Overlay', blend: 'overlay', opacity: 55, mask: 'none', saturation: -100 }
+    {
+      id: 'texture',
+      name: 'Texture',
+      tip: 'Paper, film or grunge over the picture, in Overlay',
+      blend: 'overlay',
+      opacity: 55,
+      mask: 'none',
+      saturation: -100,
+    },
   ];
 
   // ---- GPU --------------------------------------------------------------------------------------------------------
@@ -180,17 +300,37 @@ void main(){
   // run the layer passes of u.layers over src (the geometry pass's target) into the pipe's own targets; returns the result
   function passes(E, p, u, src, MAXM) {
     if (!E.progLayer) E.progLayer = E.prog(fs(MAXM));
-    const gl = E.gl, U = E.U; let cur = src;
+    const gl = E.gl,
+      U = E.U;
+    let cur = src;
     for (let k = 0; k < u.layers.length; k++) {
-      const L = u.layers[k], key = k % 2 ? 'LY1' : 'LY0';
-      if (!p[key] || p[key].w !== p.w || p[key].h !== p.h) { E.freeTarget(p[key]); p[key] = E.target(p.w, p.h, 'f'); }
-      E.use(E.progLayer); E.bind(p[key]);
-      U.t('uBase', 0, cur.tex); U.t('uLay', 1, L.tex); U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
-      U.m3('uH', u.H); U.f('uSrcAspect', u.srcAspect);
-      U.v2('uLC', L.c[0], L.c[1]); U.v2('uLS', L.size[0], L.size[1]); U.v2('uLR', L.cs[0], L.cs[1]); U.f('uFlip', L.flip ? 1 : 0);
-      U.i('uMode', L.mode); U.f('uOpac', L.opac); U.v3('uAdj', L.adj); U.i('uMH', L.mh); U.i('uME', L.me);
-      U.a4('uMA[0]', u.MA); U.a4('uMB[0]', u.MB); U.a4('uMC[0]', u.MC);
-      E.draw(); cur = p[key];
+      const L = u.layers[k],
+        key = k % 2 ? 'LY1' : 'LY0';
+      if (!p[key] || p[key].w !== p.w || p[key].h !== p.h) {
+        E.freeTarget(p[key]);
+        p[key] = E.target(p.w, p.h, 'f');
+      }
+      E.use(E.progLayer);
+      E.bind(p[key]);
+      U.t('uBase', 0, cur.tex);
+      U.t('uLay', 1, L.tex);
+      U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
+      U.m3('uH', u.H);
+      U.f('uSrcAspect', u.srcAspect);
+      U.v2('uLC', L.c[0], L.c[1]);
+      U.v2('uLS', L.size[0], L.size[1]);
+      U.v2('uLR', L.cs[0], L.cs[1]);
+      U.f('uFlip', L.flip ? 1 : 0);
+      U.i('uMode', L.mode);
+      U.f('uOpac', L.opac);
+      U.v3('uAdj', L.adj);
+      U.i('uMH', L.mh);
+      U.i('uME', L.me);
+      U.a4('uMA[0]', u.MA);
+      U.a4('uMB[0]', u.MB);
+      U.a4('uMC[0]', u.MC);
+      E.draw();
+      cur = p[key];
     }
     return cur;
   }
@@ -198,68 +338,155 @@ void main(){
   function uniforms(layers, masks, A, tex, maskOk) {
     const out = [];
     for (const L of layers) {
-      if (!L.on || L.opacity <= 0) continue; const t = tex(L); if (!t) continue;
-      const r = L.rot * Math.PI / 180; let mh = -1, me = -1;
+      if (!L.on || L.opacity <= 0) continue;
+      const t = tex(L);
+      if (!t) continue;
+      const r = (L.rot * Math.PI) / 180;
+      let mh = -1,
+        me = -1;
       const hi = masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op));
-      if (hi >= 0 && masks[hi].on !== false && maskOk(masks[hi])) { mh = hi; me = hi + 1; while (me < masks.length && me < 10 && masks[me].op) me++; }
-      out.push({ tex: t.tex, c: [L.x, L.y], size: size(L, A), cs: [Math.cos(r), Math.sin(r)], flip: L.flipH, mode: Math.max(0, BLENDS.findIndex(b => b[0] === L.blend)), opac: L.opacity / 100,
-        adj: [L.exposure, L.contrast / 100, L.saturation / 100], mh, me });
+      if (hi >= 0 && masks[hi].on !== false && maskOk(masks[hi])) {
+        mh = hi;
+        me = hi + 1;
+        while (me < masks.length && me < 10 && masks[me].op) me++;
+      }
+      out.push({
+        tex: t.tex,
+        c: [L.x, L.y],
+        size: size(L, A),
+        cs: [Math.cos(r), Math.sin(r)],
+        flip: L.flipH,
+        mode: Math.max(
+          0,
+          BLENDS.findIndex(b => b[0] === L.blend),
+        ),
+        opac: L.opacity / 100,
+        adj: [L.exposure, L.contrast / 100, L.saturation / 100],
+        mh,
+        me,
+      });
     }
     return out;
   }
   // the indices of masks that belong to a layer (a layer's mask and the shapes combined with it)
   function maskIndices(masks) {
-    const s = new Set(); let on = false;
-    masks.forEach((m, i) => { if (!(i > 0 && m.op)) on = m.layer != null; if (on) s.add(i); });
+    const s = new Set();
+    let on = false;
+    masks.forEach((m, i) => {
+      if (!(i > 0 && m.op)) on = m.layer != null;
+      if (on) s.add(i);
+    });
     return s;
   }
 
   // ---- drawing a vector layer ---------------------------------------------------------------------------------------
   // what the drawing depends on (not where the layer sits, its blend or its tone): two layers alike share a texture
   function vecKey(L) {
-    return L.kind === 'text' ? JSON.stringify(['t', L.text, L.font, L.color, L.align, L.ls, L.lh, L.outline, L.outlineW])
+    return L.kind === 'text'
+      ? JSON.stringify(['t', L.text, L.font, L.color, L.align, L.ls, L.lh, L.outline, L.outlineW])
       : JSON.stringify(['s', L.shape, L.fill, L.stroke, L.strokeW, L.radius, +L.w.toFixed(5), +L.h.toFixed(5)]);
   }
   // the texture size for a layer drawn at ppu pixels per photo height, at most maxPx on its long edge; the long edge
   // goes up in quarter octaves, so dragging a corner draws the layer again only now and then
   // (exact: the size it covers, for an export, where the texture then maps one texel to one pixel)
   function texSize(L, ppu, maxPx, exact) {
-    const b = box(L), W = b.w * L.scale * ppu, H = b.h * L.scale * ppu, long = Math.max(W, H, 2);
-    const q = Math.min(maxPx, exact ? long : Math.max(16, Math.pow(2, Math.ceil(Math.log2(long) * 4) / 4))), k = q / long;
+    const b = box(L),
+      W = b.w * L.scale * ppu,
+      H = b.h * L.scale * ppu,
+      long = Math.max(W, H, 2);
+    const q = Math.min(maxPx, exact ? long : Math.max(16, Math.pow(2, Math.ceil(Math.log2(long) * 4) / 4))),
+      k = q / long;
     return [Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k))];
   }
   function roundRect(x, X, Y, W, H, r) {
-    r = Math.max(0, Math.min(r, W / 2, H / 2)); x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + W, Y, X + W, Y + H, r); x.arcTo(X + W, Y + H, X, Y + H, r); x.arcTo(X, Y + H, X, Y, r); x.arcTo(X, Y, X + W, Y, r); x.closePath();
+    r = Math.max(0, Math.min(r, W / 2, H / 2));
+    x.beginPath();
+    x.moveTo(X + r, Y);
+    x.arcTo(X + W, Y, X + W, Y + H, r);
+    x.arcTo(X + W, Y + H, X, Y + H, r);
+    x.arcTo(X, Y + H, X, Y, r);
+    x.arcTo(X, Y, X + W, Y, r);
+    x.closePath();
   }
   // draw L into a w x h canvas; returns ImageData whose clear pixels carry the colour of the layer's outer edge, so the
   // GPU's filtering never pulls a dark fringe in from them
   function draw(L, w, h) {
-    const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const x = cv.getContext('2d', { willReadFrequently: true });
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const x = cv.getContext('2d', { willReadFrequently: true });
     let edge = '#ffffff';
     if (L.kind === 'text') {
-      const b = box(L), k = h / b.h, p = pad(L) * k; x.font = fontCss(L.font, k); x.textBaseline = 'middle'; x.textAlign = L.align;
+      const b = box(L),
+        k = h / b.h,
+        p = pad(L) * k;
+      x.font = fontCss(L.font, k);
+      x.textBaseline = 'middle';
+      x.textAlign = L.align;
       if ('letterSpacing' in x && L.ls) x.letterSpacing = (L.ls * k).toFixed(2) + 'px';
       const X = L.align === 'left' ? p : L.align === 'right' ? w - p : w / 2;
-      const ls = lines(L), ow = L.outline ? L.outlineW / 100 * k * 2 : 0;
+      const ls = lines(L),
+        ow = L.outline ? (L.outlineW / 100) * k * 2 : 0;
       ls.forEach((l, i) => {
         const Y = p + (i + 0.5) * L.lh * k;
         // a trailing letter space would push centred and right-aligned lines off centre
-        const sh = 'letterSpacing' in x && L.ls ? (L.align === 'center' ? L.ls * k / 2 : L.align === 'right' ? L.ls * k : 0) : 0;
-        if (ow > 0) { x.lineJoin = 'round'; x.lineWidth = ow; x.strokeStyle = L.outline; x.strokeText(l, X + sh, Y); }
-        x.fillStyle = L.color; x.fillText(l, X + sh, Y);
+        const sh = 'letterSpacing' in x && L.ls ? (L.align === 'center' ? (L.ls * k) / 2 : L.align === 'right' ? L.ls * k : 0) : 0;
+        if (ow > 0) {
+          x.lineJoin = 'round';
+          x.lineWidth = ow;
+          x.strokeStyle = L.outline;
+          x.strokeText(l, X + sh, Y);
+        }
+        x.fillStyle = L.color;
+        x.fillText(l, X + sh, Y);
       });
       edge = ow > 0 ? L.outline : L.color;
     } else {
-      const sw = Math.max(0, L.strokeW / 100 / L.h * h);   // the stroke, in pixels: strokeW is in hundredths of a photo height at scale 1
-      if (L.shape === 'line') { x.lineCap = 'round'; x.strokeStyle = L.stroke || L.fill || '#ffffff'; x.lineWidth = h; x.beginPath(); x.moveTo(h / 2, h / 2); x.lineTo(Math.max(h / 2, w - h / 2), h / 2); x.stroke(); edge = x.strokeStyle; }
-      else {
-        const i = L.stroke ? sw / 2 : 0, path = () => { if (L.shape === 'ellipse') { x.beginPath(); x.ellipse(w / 2, h / 2, Math.max(0.5, w / 2 - i), Math.max(0.5, h / 2 - i), 0, 0, Math.PI * 2); } else roundRect(x, i, i, w - 2 * i, h - 2 * i, L.radius / 100 * Math.min(w, h)); };
-        path(); if (L.fill) { x.fillStyle = L.fill; x.fill(); edge = L.fill; }
-        if (L.stroke && sw > 0) { x.lineJoin = 'round'; x.lineWidth = sw; x.strokeStyle = L.stroke; x.stroke(); edge = L.stroke; }
+      const sw = Math.max(0, (L.strokeW / 100 / L.h) * h); // the stroke, in pixels: strokeW is in hundredths of a photo height at scale 1
+      if (L.shape === 'line') {
+        x.lineCap = 'round';
+        x.strokeStyle = L.stroke || L.fill || '#ffffff';
+        x.lineWidth = h;
+        x.beginPath();
+        x.moveTo(h / 2, h / 2);
+        x.lineTo(Math.max(h / 2, w - h / 2), h / 2);
+        x.stroke();
+        edge = x.strokeStyle;
+      } else {
+        const i = L.stroke ? sw / 2 : 0,
+          path = () => {
+            if (L.shape === 'ellipse') {
+              x.beginPath();
+              x.ellipse(w / 2, h / 2, Math.max(0.5, w / 2 - i), Math.max(0.5, h / 2 - i), 0, 0, Math.PI * 2);
+            } else roundRect(x, i, i, w - 2 * i, h - 2 * i, (L.radius / 100) * Math.min(w, h));
+          };
+        path();
+        if (L.fill) {
+          x.fillStyle = L.fill;
+          x.fill();
+          edge = L.fill;
+        }
+        if (L.stroke && sw > 0) {
+          x.lineJoin = 'round';
+          x.lineWidth = sw;
+          x.strokeStyle = L.stroke;
+          x.stroke();
+          edge = L.stroke;
+        }
       }
     }
-    const id = x.getImageData(0, 0, w, h), d = id.data, n = parseInt(String(edge).slice(1), 16) || 0xffffff, r = n >> 16, g = n >> 8 & 255, bl = n & 255;
-    for (let i = 0; i < d.length; i += 4) if (!d[i + 3]) { d[i] = r; d[i + 1] = g; d[i + 2] = bl; }
+    const id = x.getImageData(0, 0, w, h),
+      d = id.data,
+      n = parseInt(String(edge).slice(1), 16) || 0xffffff,
+      r = n >> 16,
+      g = (n >> 8) & 255,
+      bl = n & 255;
+    for (let i = 0; i < d.length; i += 4)
+      if (!d[i + 3]) {
+        d[i] = r;
+        d[i + 1] = g;
+        d[i + 2] = bl;
+      }
     return id;
   }
   // the fonts a text layer uses, loaded (or given up on after a while)
@@ -268,5 +495,33 @@ void main(){
     return Promise.race([document.fonts.load(fontCss(L.font, 40), L.text || 'A').catch(() => {}), new Promise(r => setTimeout(r, 1500))]);
   }
 
-  return { BLENDS, MAX, MAX_IMAGE, FONTS, SHAPES, fontCss, isVec, vecProps, scaleRange, metrics, clearMetrics, box, vecKey, texSize, draw, fontsReady, PRESETS, make, sanitize, size, fitScale, toSrc, fromSrc, passes, uniforms, maskIndices, fs };
+  return {
+    BLENDS,
+    MAX,
+    MAX_IMAGE,
+    FONTS,
+    SHAPES,
+    fontCss,
+    isVec,
+    vecProps,
+    scaleRange,
+    metrics,
+    clearMetrics,
+    box,
+    vecKey,
+    texSize,
+    draw,
+    fontsReady,
+    PRESETS,
+    make,
+    sanitize,
+    size,
+    fitScale,
+    toSrc,
+    fromSrc,
+    passes,
+    uniforms,
+    maskIndices,
+    fs,
+  };
 })();

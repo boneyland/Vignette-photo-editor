@@ -7,141 +7,400 @@ globalThis.self = globalThis;
 const { newP, DEF, b62enc, b62dec, decodeRecipe, encodeRecipe, sanitizeRecipe, recipeDiff } = await import('../js/core/model.js');
 
 let fails = 0;
-const check = (name, ok, info) => { if (!ok) fails++; console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || info == null ? '' : '  ' + info)); };
+const check = (name, ok, info) => {
+  if (!ok) fails++;
+  console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok || info == null ? '' : '  ' + info));
+};
 const APP = new URL('..', import.meta.url).pathname;
-const regexIn = (file, re) => { const m = re.exec(fs.readFileSync(APP + file, 'utf8')); if (!m) throw new Error('cannot find the share regex in ' + file); return new RegExp(m[1]); };
+const regexIn = (file, re) => {
+  const m = re.exec(fs.readFileSync(APP + file, 'utf8'));
+  if (!m) throw new Error('cannot find the share regex in ' + file);
+  return new RegExp(m[1]);
+};
 const RECIPE_RE = regexIn('js/ui/actions.js', /export function applyCode[^]*?=\s*\/(\^#\?r[^/]*)\/\.exec/);
 const PRESET_RE = regexIn('js/ui/panels.js', /export function importPresetCode[^]*?=\s*\/(#\?p-[^/]*)\/\.exec/);
 const enc = o => b62enc(new TextEncoder().encode(typeof o === 'string' ? o : JSON.stringify(o)));
 const pre = Object.keys(Object.prototype).join();
-const clean = () => ({}).polluted === undefined && ({}).isAdmin === undefined && Object.keys(Object.prototype).join() === pre && !('polluted' in Object.prototype);
+const clean = () =>
+  ({}).polluted === undefined && {}.isAdmin === undefined && Object.keys(Object.prototype).join() === pre && !('polluted' in Object.prototype);
 
 // applyCode's steps up to the state change: the P it would set, or false when it rejects the code
 function applyLike(code) {
-  const m = RECIPE_RE.exec(String(code).trim()); if (!m) return false;
-  const d = decodeRecipe(m[2]); if (!d || typeof d !== 'object') return false;
+  const m = RECIPE_RE.exec(String(code).trim());
+  if (!m) return false;
+  const d = decodeRecipe(m[2]);
+  if (!d || typeof d !== 'object') return false;
   return sanitizeRecipe(d);
 }
 // importPresetCode's steps: the preset it would add, or false
 function presetLike(code) {
-  const m = PRESET_RE.exec(String(code || '').trim()); if (!m) return false;
-  let d; try { d = JSON.parse(new TextDecoder().decode(b62dec(m[1]))); } catch (e) { return false; }
+  const m = PRESET_RE.exec(String(code || '').trim());
+  if (!m) return false;
+  let d;
+  try {
+    d = JSON.parse(new TextDecoder().decode(b62dec(m[1])));
+  } catch (e) {
+    return false;
+  }
   if (!d || typeof d !== 'object' || typeof d.n !== 'string') return false;
-  const c = recipeDiff(sanitizeRecipe(d.P)); delete c.geo; delete c.masks; delete c.spots; delete c.frame; delete c.text;
+  const c = recipeDiff(sanitizeRecipe(d.P));
+  delete c.geo;
+  delete c.masks;
+  delete c.spots;
+  delete c.frame;
+  delete c.text;
   return { name: d.n.replace(/[<>]/g, '').trim().slice(0, 40) || 'Imported preset', P: c, group: typeof d.g === 'string' ? d.g.slice(0, 24) : 'Imported' };
 }
-const noThrow = (name, f) => { try { return { v: f() }; } catch (e) { check(name + ': does not throw', false, String(e)); return { v: undefined, threw: true }; } };
+const noThrow = (name, f) => {
+  try {
+    return { v: f() };
+  } catch (e) {
+    check(name + ': does not throw', false, String(e));
+    return { v: undefined, threw: true };
+  }
+};
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const DEFP = newP();
 
 // ---- round trip --------------------------------------------------------------------------------------------------
 {
-  const P = newP(); P.exposure = 0.7; P.contrast = -23; P.saturation = 31; P.look = 'none'; P.curve.rgb = [[0, 0.05], [0.5, 0.55], [1, 1]]; P.hsl[2] = [5, -10, 7];
-  P.grade.sh = [210, 30, 0]; P.geo.crop = [0.1, 0.1, 0.6, 0.7]; P.geo.angle = 3.5; P.geo.flipH = true; P.frame.style = 'white'; P.frame.size = 5;
-  P.text = sanitizeRecipe({ text: [{ t: 'Hi', size: 7 }] }).text;   // a complete text layer
-  const code = 'r3-' + encodeRecipe(P), got = applyLike(code);
+  const P = newP();
+  P.exposure = 0.7;
+  P.contrast = -23;
+  P.saturation = 31;
+  P.look = 'none';
+  P.curve.rgb = [
+    [0, 0.05],
+    [0.5, 0.55],
+    [1, 1],
+  ];
+  P.hsl[2] = [5, -10, 7];
+  P.grade.sh = [210, 30, 0];
+  P.geo.crop = [0.1, 0.1, 0.6, 0.7];
+  P.geo.angle = 3.5;
+  P.geo.flipH = true;
+  P.frame.style = 'white';
+  P.frame.size = 5;
+  P.text = sanitizeRecipe({ text: [{ t: 'Hi', size: 7 }] }).text; // a complete text layer
+  const code = 'r3-' + encodeRecipe(P),
+    got = applyLike(code);
   check('round trip: recipe code is accepted', !!got);
-  const a = recipeDiff(P), b = got && recipeDiff(got);
+  const a = recipeDiff(P),
+    b = got && recipeDiff(got);
   const ks = Object.keys(a).filter(k => !same(a[k], b && b[k]));
   check('round trip: every setting comes back', ks.length === 0, ks.join() + ' ' + JSON.stringify(ks.map(k => [a[k], b && b[k]])).slice(0, 300));
   check('round trip: leading # and spaces are fine', !!applyLike('  #' + code + ' \n'));
   check('round trip: untouched recipe encodes to an empty diff and decodes to defaults', same(recipeDiff(applyLike('ru-' + encodeRecipe(newP()))), {}));
   const again = 'r3-' + encodeRecipe(got);
   check('round trip: encode(decode(code)) is stable', again === code, again.slice(0, 60));
-  const pc = (() => { const p = { name: 'Mine', group: 'G', P: { exposure: 0.4, vibrance: 20 } }; return 'p-' + enc({ n: p.name, g: p.group, P: p.P }); })(), pr = presetLike('#' + pc);
-  check('round trip: preset code gives name, group and settings', pr && pr.name === 'Mine' && pr.group === 'G' && pr.P.exposure === 0.4 && pr.P.vibrance === 20, JSON.stringify(pr));
+  const pc = (() => {
+      const p = { name: 'Mine', group: 'G', P: { exposure: 0.4, vibrance: 20 } };
+      return 'p-' + enc({ n: p.name, g: p.group, P: p.P });
+    })(),
+    pr = presetLike('#' + pc);
+  check(
+    'round trip: preset code gives name, group and settings',
+    pr && pr.name === 'Mine' && pr.group === 'G' && pr.P.exposure === 0.4 && pr.P.vibrance === 20,
+    JSON.stringify(pr),
+  );
 }
 
 // ---- recipe links: junk that must be refused ---------------------------------------------------------------------
 const valid = enc({ exposure: 0.5 });
 const refused = {
-  'empty': '', 'only #': '#', 'no code': '#r1-', 'no dash': '#r1' + valid, 'wrong prefix': '#x1-' + valid, 'two-digit index': '#r12-' + valid,
-  'letter index': '#rz-' + valid, 'non-base62 characters': '#r1-' + valid + '!!', 'url-ish': '#r1-' + valid + '&x=1', 'space inside': '#r1-ab cd',
-  'bad length (one char tail)': '#r1-' + valid + 'a'.repeat(1), 'not JSON': '#r1-' + enc('not json at all'), 'JSON null': '#r1-' + enc('null'), 'JSON number': '#r1-' + enc('42'),
-  'JSON string': '#r1-' + enc('"hi"'), 'invalid UTF-8': '#r1-' + b62enc(new Uint8Array([0xff, 0xfe, 0x7b, 0x7d])), 'truncated JSON': '#r1-' + enc('{"exposure":0.5,"contr'),
-  'truncated mid-chunk': '#r1-' + valid.slice(0, valid.length - 3), 'null bytes': '#r1-' + valid + '\0', 'emoji': '#r1-🙂🙂'
+  empty: '',
+  'only #': '#',
+  'no code': '#r1-',
+  'no dash': '#r1' + valid,
+  'wrong prefix': '#x1-' + valid,
+  'two-digit index': '#r12-' + valid,
+  'letter index': '#rz-' + valid,
+  'non-base62 characters': '#r1-' + valid + '!!',
+  'url-ish': '#r1-' + valid + '&x=1',
+  'space inside': '#r1-ab cd',
+  'bad length (one char tail)': '#r1-' + valid + 'a'.repeat(1),
+  'not JSON': '#r1-' + enc('not json at all'),
+  'JSON null': '#r1-' + enc('null'),
+  'JSON number': '#r1-' + enc('42'),
+  'JSON string': '#r1-' + enc('"hi"'),
+  'invalid UTF-8': '#r1-' + b62enc(new Uint8Array([0xff, 0xfe, 0x7b, 0x7d])),
+  'truncated JSON': '#r1-' + enc('{"exposure":0.5,"contr'),
+  'truncated mid-chunk': '#r1-' + valid.slice(0, valid.length - 3),
+  'null bytes': '#r1-' + valid + '\0',
+  emoji: '#r1-🙂🙂',
 };
-for (const [n, c] of Object.entries(refused)) { const r = noThrow('recipe ' + n, () => applyLike(c)); if (!r.threw) check('recipe link refused: ' + n, r.v === false || (n === 'truncated mid-chunk'), JSON.stringify(r.v).slice(0, 80)); }
+for (const [n, c] of Object.entries(refused)) {
+  const r = noThrow('recipe ' + n, () => applyLike(c));
+  if (!r.threw) check('recipe link refused: ' + n, r.v === false || n === 'truncated mid-chunk', JSON.stringify(r.v).slice(0, 80));
+}
 check('wrong "version" (r9-, no such photo): still parses; photo falls back to the current one in applyCode', !!applyLike('#r9-' + valid));
 check('refusals leave the prototype alone', clean());
 
 // ---- recipe links: hostile values --------------------------------------------------------------------------------
 const nums = DEF && Object.keys(DEF).filter(k => typeof DEF[k] === 'number');
 {
-  const r = applyLike('#r1-' + enc({ exposure: 1e308, contrast: -1e308, saturation: '9e999', vibrance: 'NaN', temp: 'Infinity', tint: null, clarity: [1], dehaze: {}, sharpen: true, grain: '12abc' }));
+  const r = applyLike(
+    '#r1-' +
+      enc({
+        exposure: 1e308,
+        contrast: -1e308,
+        saturation: '9e999',
+        vibrance: 'NaN',
+        temp: 'Infinity',
+        tint: null,
+        clarity: [1],
+        dehaze: {},
+        sharpen: true,
+        grain: '12abc',
+      }),
+  );
   const bad = nums.filter(k => !Number.isFinite(r[k]));
   check('huge, string, null, array and object numbers: all finite', r && bad.length === 0, bad.join());
   check('huge exposure is clamped to its range, not passed on', r && r.exposure !== 1e308 && Math.abs(r.exposure) < 100, r && r.exposure);
-  check('NaN / Infinity strings and null fall back to the defaults', r && r.vibrance === DEFP.vibrance && r.temp === DEFP.temp && r.tint === DEFP.tint, r && [r.vibrance, r.temp, r.tint].join());
-}
-{ // JSON cannot carry NaN or Infinity as numbers: a hand-built payload with the bare words is not valid JSON and must be refused
-  for (const bare of ['{"exposure":NaN}', '{"exposure":Infinity}', '{"exposure":-Infinity}', '{"exposure":1e999}'])
-    { const r = noThrow('bare ' + bare, () => applyLike('#r1-' + enc(bare))); if (!r.threw) check('bare ' + bare + ' is refused or clamped', r.v === false || (Number.isFinite(r.v.exposure) && Math.abs(r.v.exposure) < 100), JSON.stringify(r.v && r.v.exposure)); }
+  check(
+    'NaN / Infinity strings and null fall back to the defaults',
+    r && r.vibrance === DEFP.vibrance && r.temp === DEFP.temp && r.tint === DEFP.tint,
+    r && [r.vibrance, r.temp, r.tint].join(),
+  );
 }
 {
-  const r = applyLike('#r1-' + enc({ curve: { rgb: [[0, 0], [NaN, 5], [1e9, -1e9]], r: 'x', g: [[0, 0]], b: new Array(50).fill([0.5, 0.5]) }, hsl: [[1e9, 'a', null], 7, 'x'], grade: { sh: [1e9, 1e9, -1e9], blend: 'x' }, geo: { crop: [-5, 9e9, 'a', null], angle: 1e9, rot: 1e9, perspV: -1e9, aspect: { x: 1 } } }));
+  // JSON cannot carry NaN or Infinity as numbers: a hand-built payload with the bare words is not valid JSON and must be refused
+  for (const bare of ['{"exposure":NaN}', '{"exposure":Infinity}', '{"exposure":-Infinity}', '{"exposure":1e999}']) {
+    const r = noThrow('bare ' + bare, () => applyLike('#r1-' + enc(bare)));
+    if (!r.threw)
+      check(
+        'bare ' + bare + ' is refused or clamped',
+        r.v === false || (Number.isFinite(r.v.exposure) && Math.abs(r.v.exposure) < 100),
+        JSON.stringify(r.v && r.v.exposure),
+      );
+  }
+}
+{
+  const r = applyLike(
+    '#r1-' +
+      enc({
+        curve: {
+          rgb: [
+            [0, 0],
+            [NaN, 5],
+            [1e9, -1e9],
+          ],
+          r: 'x',
+          g: [[0, 0]],
+          b: new Array(50).fill([0.5, 0.5]),
+        },
+        hsl: [[1e9, 'a', null], 7, 'x'],
+        grade: { sh: [1e9, 1e9, -1e9], blend: 'x' },
+        geo: { crop: [-5, 9e9, 'a', null], angle: 1e9, rot: 1e9, perspV: -1e9, aspect: { x: 1 } },
+      }),
+  );
   check('curve, hsl, grade, geo with hostile values: accepted and sanitised', !!r);
-  const flat = JSON.stringify(r), ok = r && r.curve.rgb.every(p => p.every(v => v >= 0 && v <= 1)) && r.curve.b.length === DEFP.curve.b.length && r.hsl.every(h => h.every(v => Math.abs(v) <= 100)) && r.grade.sh[1] <= 100 && r.grade.sh[0] >= 0 && r.grade.sh[0] < 360;
+  const flat = JSON.stringify(r),
+    ok =
+      r &&
+      r.curve.rgb.every(p => p.every(v => v >= 0 && v <= 1)) &&
+      r.curve.b.length === DEFP.curve.b.length &&
+      r.hsl.every(h => h.every(v => Math.abs(v) <= 100)) &&
+      r.grade.sh[1] <= 100 &&
+      r.grade.sh[0] >= 0 &&
+      r.grade.sh[0] < 360;
   check('curve points in 0..1, over-long curve ignored, hsl and grade in range', ok, flat.slice(0, 200));
-  const g = r.geo; check('crop stays inside the photo; angle, rotation, perspective clamped', g.crop.every(v => v >= 0 && v <= 1) && g.crop[0] + g.crop[2] <= 1.0001 && g.crop[1] + g.crop[3] <= 1.0001 && Math.abs(g.angle) <= 45 && [0, 1, 2, 3].includes(g.rot) && Math.abs(g.perspV) <= 100, JSON.stringify(g));
+  const g = r.geo;
+  check(
+    'crop stays inside the photo; angle, rotation, perspective clamped',
+    g.crop.every(v => v >= 0 && v <= 1) &&
+      g.crop[0] + g.crop[2] <= 1.0001 &&
+      g.crop[1] + g.crop[3] <= 1.0001 &&
+      Math.abs(g.angle) <= 45 &&
+      [0, 1, 2, 3].includes(g.rot) &&
+      Math.abs(g.perspV) <= 100,
+    JSON.stringify(g),
+  );
 }
 {
-  const r = applyLike('#r1-' + enc({ masks: Array.from({ length: 500 }, (_, i) => i % 3 ? { type: 'radial', c: [1e9, NaN], r: [0, 1e9], feather: 1e9, adj: { exposure: 1e9, nonsense: 5 } } : i % 3 === 0 ? { type: 'brush', raster: 'x' } : null), spots: Array.from({ length: 500 }, () => ({ x: 1e9, y: 'a', r: -1 })), text: Array.from({ length: 50 }, () => ({ t: 'x'.repeat(1e5), size: 1e9 })), layers: 'x' }));
-  check('500 masks, spots and 50 texts: capped and clamped', r && r.masks.length <= 8 + 8 && r.spots.length <= 100 && r.text.length <= 4 && r.text.every(t => t.t.length <= 80 && t.size <= 30), r && [r.masks.length, r.spots.length, r.text.length].join());
+  const r = applyLike(
+    '#r1-' +
+      enc({
+        masks: Array.from({ length: 500 }, (_, i) =>
+          i % 3
+            ? { type: 'radial', c: [1e9, NaN], r: [0, 1e9], feather: 1e9, adj: { exposure: 1e9, nonsense: 5 } }
+            : i % 3 === 0
+              ? { type: 'brush', raster: 'x' }
+              : null,
+        ),
+        spots: Array.from({ length: 500 }, () => ({ x: 1e9, y: 'a', r: -1 })),
+        text: Array.from({ length: 50 }, () => ({ t: 'x'.repeat(1e5), size: 1e9 })),
+        layers: 'x',
+      }),
+  );
+  check(
+    '500 masks, spots and 50 texts: capped and clamped',
+    r && r.masks.length <= 8 + 8 && r.spots.length <= 100 && r.text.length <= 4 && r.text.every(t => t.t.length <= 80 && t.size <= 30),
+    r && [r.masks.length, r.spots.length, r.text.length].join(),
+  );
   check('brush masks in a link are dropped', r && r.masks.every(m => m.type !== 'brush'));
-  check('mask numbers all within bounds', r && r.masks.every(m => m.c[0] <= 2 && m.c[0] >= -1 && m.opacity <= 100 && m.feather <= 100 && Math.abs(m.adj.exposure) <= 4), r && JSON.stringify(r.masks[0]));
+  check(
+    'mask numbers all within bounds',
+    r && r.masks.every(m => m.c[0] <= 2 && m.c[0] >= -1 && m.opacity <= 100 && m.feather <= 100 && Math.abs(m.adj.exposure) <= 4),
+    r && JSON.stringify(r.masks[0]),
+  );
 }
 {
-  const r = applyLike('#r1-' + enc({ look: '<script>alert(1)</script>', frame: { style: 'javascript:', color: 'red; background:url(x)', size: 1e9, dateText: '<img src=x onerror=1>' + '9'.repeat(50) }, text: [{ t: '<b>x</b>', font: '../../etc', color: 'url(x)' }] }));
-  check('look not in the list is dropped; frame style and colour refused', r && r.look === DEFP.look && r.frame.style === DEFP.frame.style && r.frame.color === DEFP.frame.color && r.frame.size <= 30, r && JSON.stringify(r.frame));
+  const r = applyLike(
+    '#r1-' +
+      enc({
+        look: '<script>alert(1)</script>',
+        frame: { style: 'javascript:', color: 'red; background:url(x)', size: 1e9, dateText: '<img src=x onerror=1>' + '9'.repeat(50) },
+        text: [{ t: '<b>x</b>', font: '../../etc', color: 'url(x)' }],
+      }),
+  );
+  check(
+    'look not in the list is dropped; frame style and colour refused',
+    r && r.look === DEFP.look && r.frame.style === DEFP.frame.style && r.frame.color === DEFP.frame.color && r.frame.size <= 30,
+    r && JSON.stringify(r.frame),
+  );
   check('frame date text keeps only digits and a few signs, 12 characters', r && /^[0-9 '.\/-]{0,12}$/.test(r.frame.dateText), r && r.frame.dateText);
-  check('text layer font outside the list becomes the default font', r && r.text.every(t => ['sans', 'serif', 'mono', 'display', 'hand'].includes(t.font) || t.font === 'sans'), r && JSON.stringify(r.text));
+  check(
+    'text layer font outside the list becomes the default font',
+    r && r.text.every(t => ['sans', 'serif', 'mono', 'display', 'hand'].includes(t.font) || t.font === 'sans'),
+    r && JSON.stringify(r.text),
+  );
 }
-{ // a very large code: must neither hang nor throw
-  const big = '#r1-' + enc({ exposure: 1, junk: 'x'.repeat(4e6) }); const t0 = Date.now();
+{
+  // a very large code: must neither hang nor throw
+  const big = '#r1-' + enc({ exposure: 1, junk: 'x'.repeat(4e6) });
+  const t0 = Date.now();
   const r = noThrow('4 MB code', () => applyLike(big));
-  check('a 4 MB code is handled in under 5 s', !r.threw && Date.now() - t0 < 5000, (Date.now() - t0) + ' ms');
+  check('a 4 MB code is handled in under 5 s', !r.threw && Date.now() - t0 < 5000, Date.now() - t0 + ' ms');
   check('its unknown keys are dropped, known ones kept', r.v && r.v.exposure === 1 && !('junk' in r.v));
-  const deep = '['.repeat(5000) + ']'.repeat(5000), rd = noThrow('deeply nested JSON', () => applyLike('#r1-' + enc('{"exposure":2,"x":' + deep + '}')));
+  const deep = '['.repeat(5000) + ']'.repeat(5000),
+    rd = noThrow('deeply nested JSON', () => applyLike('#r1-' + enc('{"exposure":2,"x":' + deep + '}')));
   check('5000 levels of nesting are handled', !rd.threw && rd.v && rd.v.exposure === 2);
-  const r2 = noThrow('2 MB of garbage', () => applyLike('#r1-' + 'z'.repeat(2e6))); check('2 MB of garbage characters are refused', !r2.threw && r2.v === false);
-  const r3 = noThrow('regex backtracking', () => applyLike('#r1-' + 'a'.repeat(5e6) + '!')); check('5 MB then a bad character is refused fast', !r3.threw && r3.v === false);
+  const r2 = noThrow('2 MB of garbage', () => applyLike('#r1-' + 'z'.repeat(2e6)));
+  check('2 MB of garbage characters are refused', !r2.threw && r2.v === false);
+  const r3 = noThrow('regex backtracking', () => applyLike('#r1-' + 'a'.repeat(5e6) + '!'));
+  check('5 MB then a bad character is refused fast', !r3.threw && r3.v === false);
 }
 
 // ---- prototype pollution -----------------------------------------------------------------------------------------
 {
-  const raw = k => enc('{"' + k + '":{"polluted":"yes","isAdmin":true},"exposure":0.25,"curve":{"__proto__":{"polluted":"yes"},"rgb":[[0,0],[1,1]]},"grade":{"__proto__":{"polluted":"yes"}},"geo":{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}},"masks":[{"type":"radial","__proto__":{"polluted":"yes"},"adj":{"__proto__":{"polluted":"yes"}}}],"frame":{"__proto__":{"polluted":"yes"}},"hsl":[{"__proto__":{"polluted":"yes"}}]}');
+  const raw = k =>
+    enc(
+      '{"' +
+        k +
+        '":{"polluted":"yes","isAdmin":true},"exposure":0.25,"curve":{"__proto__":{"polluted":"yes"},"rgb":[[0,0],[1,1]]},"grade":{"__proto__":{"polluted":"yes"}},"geo":{"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}},"masks":[{"type":"radial","__proto__":{"polluted":"yes"},"adj":{"__proto__":{"polluted":"yes"}}}],"frame":{"__proto__":{"polluted":"yes"}},"hsl":[{"__proto__":{"polluted":"yes"}}]}',
+    );
   for (const k of ['__proto__', 'constructor', 'prototype', 'toString', 'hasOwnProperty', 'valueOf']) {
-    const r = noThrow('recipe key ' + k, () => applyLike('#r1-' + raw(k))); if (r.threw) continue;
-    check('recipe with "' + k + '" keys: accepted, exposure kept, prototype untouched', r.v && r.v.exposure === 0.25 && clean() && typeof r.v.toString === 'function' && r.v.polluted === undefined, JSON.stringify(r.v && r.v.exposure));
+    const r = noThrow('recipe key ' + k, () => applyLike('#r1-' + raw(k)));
+    if (r.threw) continue;
+    check(
+      'recipe with "' + k + '" keys: accepted, exposure kept, prototype untouched',
+      r.v && r.v.exposure === 0.25 && clean() && typeof r.v.toString === 'function' && r.v.polluted === undefined,
+      JSON.stringify(r.v && r.v.exposure),
+    );
     check('"' + k + '" does not become a setting', r.v && Object.keys(r.v).every(x => x in DEFP) && !Object.prototype.hasOwnProperty.call(r.v, 'polluted'));
   }
-  for (const k of ['__proto__', 'constructor']) { // as the second layer: a preset
-    const p = presetLike('#p-' + enc('{"n":"x","g":"y","P":{"' + k + '":{"polluted":1},"exposure":9e9},"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}}'));
-    check('preset with "' + k + '" keys: imported, prototype untouched', p && p.name === 'x' && clean() && p.P.polluted === undefined && Object.keys(p.P).every(x => x in DEFP), JSON.stringify(p));
+  for (const k of ['__proto__', 'constructor']) {
+    // as the second layer: a preset
+    const p = presetLike(
+      '#p-' +
+        enc('{"n":"x","g":"y","P":{"' + k + '":{"polluted":1},"exposure":9e9},"__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}}'),
+    );
+    check(
+      'preset with "' + k + '" keys: imported, prototype untouched',
+      p && p.name === 'x' && clean() && p.P.polluted === undefined && Object.keys(p.P).every(x => x in DEFP),
+      JSON.stringify(p),
+    );
   }
   check('Object.prototype unchanged after every case above', clean());
-  const q = applyLike('#r1-' + enc('{"__proto__":{"exposure":999}}')); check('{"__proto__":{"exposure":999}} cannot reach the settings', q && q.exposure === DEFP.exposure && ({}).exposure === undefined, q && q.exposure);
+  const q = applyLike('#r1-' + enc('{"__proto__":{"exposure":999}}'));
+  check('{"__proto__":{"exposure":999}} cannot reach the settings', q && q.exposure === DEFP.exposure && {}.exposure === undefined, q && q.exposure);
 }
 
 // ---- preset links ------------------------------------------------------------------------------------------------
 {
   const rej = {
-    'no code': '#p-', 'wrong prefix': '#q-' + valid, 'not base62 after p-': '#p-!!!', 'not JSON': '#p-' + enc('nope'), 'JSON null': '#p-' + enc('null'), 'array': '#p-' + enc('[1,2]'),
-    'name missing': '#p-' + enc({ P: { exposure: 1 } }), 'name a number': '#p-' + enc({ n: 5, P: {} }), 'name an object': '#p-' + enc({ n: { a: 1 } }), 'truncated': '#p-' + enc({ n: 'abc', P: { exposure: 1 } }).slice(0, 14), 'empty string': '', 'null': null, 'undefined': undefined
+    'no code': '#p-',
+    'wrong prefix': '#q-' + valid,
+    'not base62 after p-': '#p-!!!',
+    'not JSON': '#p-' + enc('nope'),
+    'JSON null': '#p-' + enc('null'),
+    array: '#p-' + enc('[1,2]'),
+    'name missing': '#p-' + enc({ P: { exposure: 1 } }),
+    'name a number': '#p-' + enc({ n: 5, P: {} }),
+    'name an object': '#p-' + enc({ n: { a: 1 } }),
+    truncated: '#p-' + enc({ n: 'abc', P: { exposure: 1 } }).slice(0, 14),
+    'empty string': '',
+    null: null,
+    undefined: undefined,
   };
-  for (const [n, c] of Object.entries(rej)) { const r = noThrow('preset ' + n, () => presetLike(c)); if (!r.threw) check('preset link refused: ' + n, r.v === false, JSON.stringify(r.v).slice(0, 80)); }
-  const p1 = presetLike('#p-' + enc({ n: '  <img src=x onerror=alert(1)>' + 'N'.repeat(500), g: 'G'.repeat(500), P: { exposure: 1e308, contrast: 'NaN', geo: { angle: 40 }, masks: [{ type: 'radial' }], spots: [{ x: 0.1 }], frame: { style: 'white' }, text: [{ t: 'x' }], saturation: -1e308 } }));
-  check('preset name loses < and >, is cut to 40; group cut to 24', p1 && !/[<>]/.test(p1.name) && p1.name.length <= 40 && p1.group.length === 24, p1 && p1.name + ' | ' + p1.group.length);
-  check('preset keeps only develop settings: no geo, masks, spots, frame, text', p1 && !['geo', 'masks', 'spots', 'frame', 'text'].some(k => k in p1.P), p1 && Object.keys(p1.P).join());
-  check('preset numbers are clamped; non-numbers ignored', p1 && Math.abs(p1.P.exposure) < 100 && Math.abs(p1.P.saturation) <= 100 && !('contrast' in p1.P), p1 && JSON.stringify(p1.P));
-  const p2 = presetLike('#p-' + enc({ n: '<>', g: 5, P: 'x' })); check('empty name after cleaning becomes "Imported preset"; group not a string becomes "Imported"; P not an object gives no settings', p2 && p2.name === 'Imported preset' && p2.group === 'Imported' && Object.keys(p2.P).length === 0, JSON.stringify(p2));
-  const p3 = presetLike('some text before #p-' + enc({ n: 'In text', P: {} }) + ' and after'); check('preset regex is unanchored: a code pasted inside text is found (documented behaviour)', p3 && p3.name === 'In text', JSON.stringify(p3));
-  const t0 = Date.now(); const p4 = noThrow('4 MB preset', () => presetLike('#p-' + enc({ n: 'big', P: {}, junk: 'x'.repeat(4e6) }))); check('a 4 MB preset code is handled in under 5 s', !p4.threw && p4.v && Date.now() - t0 < 5000, (Date.now() - t0) + ' ms');
-  const hostile = '#p-' + enc('{"n":"x","P":{"exposure":1}}') + '<script>'; check('trailing junk after a preset code is ignored, not executed (regex stops at non-base62)', (presetLike(hostile) || {}).name === 'x');
+  for (const [n, c] of Object.entries(rej)) {
+    const r = noThrow('preset ' + n, () => presetLike(c));
+    if (!r.threw) check('preset link refused: ' + n, r.v === false, JSON.stringify(r.v).slice(0, 80));
+  }
+  const p1 = presetLike(
+    '#p-' +
+      enc({
+        n: '  <img src=x onerror=alert(1)>' + 'N'.repeat(500),
+        g: 'G'.repeat(500),
+        P: {
+          exposure: 1e308,
+          contrast: 'NaN',
+          geo: { angle: 40 },
+          masks: [{ type: 'radial' }],
+          spots: [{ x: 0.1 }],
+          frame: { style: 'white' },
+          text: [{ t: 'x' }],
+          saturation: -1e308,
+        },
+      }),
+  );
+  check(
+    'preset name loses < and >, is cut to 40; group cut to 24',
+    p1 && !/[<>]/.test(p1.name) && p1.name.length <= 40 && p1.group.length === 24,
+    p1 && p1.name + ' | ' + p1.group.length,
+  );
+  check(
+    'preset keeps only develop settings: no geo, masks, spots, frame, text',
+    p1 && !['geo', 'masks', 'spots', 'frame', 'text'].some(k => k in p1.P),
+    p1 && Object.keys(p1.P).join(),
+  );
+  check(
+    'preset numbers are clamped; non-numbers ignored',
+    p1 && Math.abs(p1.P.exposure) < 100 && Math.abs(p1.P.saturation) <= 100 && !('contrast' in p1.P),
+    p1 && JSON.stringify(p1.P),
+  );
+  const p2 = presetLike('#p-' + enc({ n: '<>', g: 5, P: 'x' }));
+  check(
+    'empty name after cleaning becomes "Imported preset"; group not a string becomes "Imported"; P not an object gives no settings',
+    p2 && p2.name === 'Imported preset' && p2.group === 'Imported' && Object.keys(p2.P).length === 0,
+    JSON.stringify(p2),
+  );
+  const p3 = presetLike('some text before #p-' + enc({ n: 'In text', P: {} }) + ' and after');
+  check('preset regex is unanchored: a code pasted inside text is found (documented behaviour)', p3 && p3.name === 'In text', JSON.stringify(p3));
+  const t0 = Date.now();
+  const p4 = noThrow('4 MB preset', () => presetLike('#p-' + enc({ n: 'big', P: {}, junk: 'x'.repeat(4e6) })));
+  check('a 4 MB preset code is handled in under 5 s', !p4.threw && p4.v && Date.now() - t0 < 5000, Date.now() - t0 + ' ms');
+  const hostile = '#p-' + enc('{"n":"x","P":{"exposure":1}}') + '<script>';
+  check('trailing junk after a preset code is ignored, not executed (regex stops at non-base62)', (presetLike(hostile) || {}).name === 'x');
   check('a recipe applied to the same preset parser is refused', presetLike('#r1-' + valid) === false);
 }
 check('Object.prototype unchanged at the end', clean());
-check('sanitizeRecipe never returns the input object or shares its arrays', (() => { const d = { curve: { rgb: [[0, 0], [1, 1]] }, hsl: [[1, 2, 3]] }, r = sanitizeRecipe(d); return r.curve.rgb !== d.curve.rgb && r.hsl[0] !== d.hsl[0] && r !== d; })());
+check(
+  'sanitizeRecipe never returns the input object or shares its arrays',
+  (() => {
+    const d = {
+        curve: {
+          rgb: [
+            [0, 0],
+            [1, 1],
+          ],
+        },
+        hsl: [[1, 2, 3]],
+      },
+      r = sanitizeRecipe(d);
+    return r.curve.rgb !== d.curve.rgb && r.hsl[0] !== d.hsl[0] && r !== d;
+  })(),
+);
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nall checks passed');
 process.exit(fails ? 1 : 0);
