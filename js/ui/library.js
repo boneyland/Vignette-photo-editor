@@ -221,6 +221,7 @@ function buildLibrary() {
   const imp = el('button', 'btn pri');
   imp.type = 'button';
   imp.id = 'lib-import';
+  imp.setAttribute('aria-label', 'Import');
   imp.append(icon('open'), el('span', null, 'Import'));
   imp.onclick = () => $('#file').click();
   const selB = el('button', 'btn ln');
