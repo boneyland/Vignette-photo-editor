@@ -510,7 +510,7 @@ function libTileEl(img) {
     chk = el('span', 'lchk');
   const open = el('button', 'lopen');
   open.type = 'button';
-  open.setAttribute('aria-label', img.name);
+  open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
   t.append(fr, open, chk, badges, name, moreBtn(img, 'lmore'));
   LV.tiles.set(img, t);
   libTile(img);
