@@ -456,12 +456,11 @@ async function run(name) {
         await page.evaluate(() => window.__app.closeCmp());
         await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
         await page.evaluate(() => window.__app.openSurvey(window.__app.lib().slice(0, 3)));
-        await until(() => page.evaluate(() => !!document.querySelector('#cmpv.survey .srv-t')), 3000);
-        await sleep(400);
+        await until(() => page.evaluate(() => document.querySelectorAll('#cmpv.survey .srv-t').length === 3), 3000);
         const n0 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
         await page.focus('.srv-t .srv-x');
-        await page.keyboard.press('Enter');
-        await sleep(600);
+        await page.keyboard.press('Enter'); // Compare would open within this keydown, before the drop lands
+        await until(() => page.evaluate(n => document.querySelectorAll('.srv-t').length < n, n0), 3000);
         const st = await page.evaluate(() => ({
           survey: !!document.querySelector('#cmpv.survey'),
           cmp: !!document.querySelector('#cmpv.compare'),
@@ -472,14 +471,14 @@ async function run(name) {
         await page.focus('.srv-t .srv-open');
         const inTile = await page.evaluate(() => !!document.activeElement.closest('.srv-t'));
         await page.keyboard.press('Delete');
-        await sleep(600);
+        await until(() => page.evaluate(n => document.querySelectorAll('.srv-t').length < n, n1), 3000);
         const n2 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
         check('Survey: Delete on a focused tile button drops that tile', inTile && n2 === n1 - 1, JSON.stringify({ n1, n2 }));
         await page.focus('#srv-pick');
-        await page.keyboard.press('Enter');
-        await sleep(600);
-        const afterPick = await page.evaluate(() => ({ cmp: !!document.querySelector('#cmpv.compare') }));
-        check('Survey: Enter on a footer button activates it and does not open Compare', !afterPick.cmp, JSON.stringify(afterPick));
+        await page.keyboard.press('Enter'); // "Pick the remaining" picks them and closes the survey
+        await until(() => page.evaluate(() => !document.querySelector('#cmpv.survey')), 3000);
+        const afterPick = await page.evaluate(() => ({ closed: !document.querySelector('#cmpv.survey'), cmp: !!document.querySelector('#cmpv.compare') }));
+        check('Survey: Enter on a footer button activates it and does not open Compare', afterPick.closed && !afterPick.cmp, JSON.stringify(afterPick));
         await page.evaluate(() => window.__app.closeCmp());
         await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
         await page.focus('#b-lib');
