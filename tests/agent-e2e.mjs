@@ -1274,6 +1274,46 @@ async function runSuite(name) {
     });
     check('pasting with Masks ticked adds the masks and commits', !pm.err && pm.n0 > pm.n1 && pm.n2 === pm.n0 && pm.hist === 'Paste edits', JSON.stringify(pm));
     await page.evaluate(() => window.__app.undo());
+
+    // tapping an object when the photo already has the most masks it can carry used to throw a TypeError after the toast
+    // (objectAt() called .then() on the null placeGrown() returns): try points until one finds an object
+    const om = await page.evaluate(() => {
+      const a = window.__app;
+      if (!a.gl()) return { gl: false };
+      const hi0 = a.S.cur.hi,
+        t = /** @type {HTMLElement} */ (document.getElementById('toast'));
+      while (a.addMask('linear', true));
+      const n = a.P.masks.length;
+      let err = null,
+        toast = '';
+      for (const [u, v] of [
+        [0.5, 0.5],
+        [0.3, 0.6],
+        [0.7, 0.6],
+        [0.5, 0.75],
+        [0.3, 0.3],
+        [0.7, 0.3],
+        [0.5, 0.25],
+      ]) {
+        t.textContent = '';
+        try {
+          a.objectAt(u, v);
+        } catch (e) {
+          err = String(e);
+          break;
+        }
+        toast = t.textContent;
+        if (/masks/.test(toast)) break;
+      }
+      const out = { gl: true, err, toast, n, n2: a.P.masks.length };
+      while (a.S.cur.hi > hi0) a.undo();
+      return out;
+    });
+    check(
+      'tapping an object with every mask slot taken only says so',
+      !om.gl || (!om.err && /can carry \d+ masks/.test(om.toast) && om.n2 === om.n && om.n > 0),
+      JSON.stringify(om),
+    );
     for (const f of ['trip/field.png', ...SAMPLES.map(f => 'samples/' + f)]) {
       x = await call('open_photo', { path: f });
       au = await autoOf();

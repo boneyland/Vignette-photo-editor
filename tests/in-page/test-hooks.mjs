@@ -44,7 +44,7 @@ import { LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, 
 import { agentHooks } from '../../js/ui/agent-hooks.js';
 import { presetCode, importPresetCode, renderStrip } from '../../js/ui/panels.js';
 import { setDrawer } from '../../js/ui/layout.js';
-import { syncClaudeUI, selectByDescription, claudeLooks, critique, sourcePixels, applyReference, zoneStats } from '../../js/ui/assist.js';
+import { syncClaudeUI, selectByDescription, claudeLooks, critique, sourcePixels, applyReference, zoneStats, objectAt } from '../../js/ui/assist.js';
 import { growRegion } from '../../js/core/region.js';
 import { lookTransfer } from '../../js/core/look-transfer.js';
 import {
@@ -270,6 +270,8 @@ export const app = {
   commit,
   setTool,
   addMask,
+  objectAt,
+  gl: () => GL,
   undo,
   redo,
   runAuto,
