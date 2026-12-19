@@ -159,6 +159,7 @@ state.CV = null;
 let cmpUntrap = null;
 function cmpShell(title) {
   closeCmp();
+  const back = document.activeElement; // read before the page goes inert: closing puts the focus back here
   const v = el('div', 'cmpv'),
     bar = el('div', 'cmp-bar'),
     body = el('div', 'cmp-body'),
@@ -174,7 +175,8 @@ function cmpShell(title) {
   v.append(bar, body, foot);
   appEl.appendChild(v);
   cmpUntrap = trapFocus(v);
-  return { v, bar, body, foot, hint: bar.querySelector('.cmp-hint') };
+  x.focus();
+  return { v, bar, body, foot, hint: bar.querySelector('.cmp-hint'), back };
 }
 export function closeCmp() {
   if (cmpUntrap) cmpUntrap();
@@ -215,7 +217,7 @@ export async function openCompare(list) {
       badges: /** @type {Map<any, any> | null} */ (null),
       claude: /** @type {Map<any, any> | null} */ (null),
     };
-  state.CV = Object.assign(sh, { kind: 'compare', st, back: document.activeElement });
+  state.CV = Object.assign(sh, { kind: 'compare', st });
   sh.v.classList.add('compare');
   sh.hint.textContent = '← →  next candidate  ·  ↑  make it the select  ·  P / X  pick or reject the select  ·  Z  zoom';
   const pane = role => {
@@ -425,7 +427,7 @@ export async function openSurvey(list) {
   }
   const sh = cmpShell('Survey'),
     st = { list: list.slice(), badges: /** @type {Map<any, any> | null} */ (null), claude: /** @type {Map<any, any> | null} */ (null) };
-  state.CV = Object.assign(sh, { kind: 'survey', st, back: document.activeElement });
+  state.CV = Object.assign(sh, { kind: 'survey', st });
   sh.v.classList.add('survey');
   sh.hint.textContent = 'Drop the ones that lose: × or Delete on a focused photo  ·  P pick  ·  Enter compare the last two';
   const say = el('span', 'msg'),
@@ -557,7 +559,11 @@ export async function openSurvey(list) {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeCmp();
-    } else if (e.key === 'Enter' && st.list.length >= 2) {
+    } else if (
+      e.key === 'Enter' &&
+      st.list.length >= 2 &&
+      !(e.target instanceof Element && e.target.closest('button,a,input,select,textarea,summary,[role="button"]'))
+    ) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const l = st.list.slice(-2);

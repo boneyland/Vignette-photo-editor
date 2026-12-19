@@ -16,7 +16,7 @@ import { endIntro } from './intro.js';
 import { hooks } from '../core/hooks.js';
 
 // ---- keyboard ----------------------------------------------------------------------------------------------------
-// ---- side panels: hide either one, or both with Tab (Shift Tab also hides the filmstrip) ----
+// ---- side panels: hide either one, or both with Ctrl/⌘ + . (Shift: the filmstrip too) ----
 export function setPanels(l, r, strip) {
   const c = appEl.classList;
   c.toggle('hide-l', !!l);
@@ -90,6 +90,13 @@ export function setClip(on) {
   $('#b-clip').classList.toggle('on', !!S.clip);
   schedule();
 }
+// controls that take Enter, Space or the arrows for themselves when they have keyboard focus
+const CONTROL =
+  'button,a[href],select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=radio],[role=checkbox],[role=switch],[role=option],[role=slider]';
+/** the control a mouse press last focused, until focus moves elsewhere (:focus-visible cannot tell: Firefox drops it on Tab after a script's focus()) */
+let clicked = /** @type {Element | null} */ (null);
+window.addEventListener('pointerdown', e => (clicked = e.target instanceof Element ? e.target.closest(CONTROL) : null), true);
+window.addEventListener('focusin', e => e.target !== clicked && (clicked = null), true);
 window.addEventListener('keydown', e => {
   const t = /** @type {HTMLElement} */ (e.target),
     typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
@@ -151,7 +158,8 @@ window.addEventListener('keydown', e => {
     return;
   }
   // Hide or show the panels (with Shift, the filmstrip too). This was Tab, which keyboard users need for moving focus.
-  if (mod && (k === '.' || k === '>') && appEl.dataset.mode === 'pro' && !isPhone()) {
+  // Match the physical key: Shift+. is ':' on a German layout and AZERTY needs Shift for '.'
+  if (mod && !typing && (e.code ? e.code === 'Period' : k === '.' || k === '>') && appEl.dataset.mode === 'pro' && !isPhone()) {
     e.preventDefault();
     togglePanels(e.shiftKey);
     return;
@@ -167,6 +175,9 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (typing || mod || e.altKey) return;
+  // A control reached with the keyboard keeps Enter, Space and the arrows for itself (a keyboard user's "click").
+  // Not one clicked with the mouse, which keeps focus: Space must still mean before/after then.
+  if ((k === 'Enter' || k === ' ' || k.startsWith('Arrow')) && t !== clicked && t?.closest?.(CONTROL)) return;
   // Space: a tap toggles before/after, a hold shows the original only while held
   if (k === ' ') {
     e.preventDefault();

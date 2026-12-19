@@ -112,12 +112,20 @@ function tabbables(root) {
 const traps = /** @type {HTMLElement[]} */ ([]);
 /** how many open traps made each element inert (an element inert for another reason is not counted, and is left alone) */
 const inertBy = /** @type {Map<HTMLElement, number>} */ (new Map());
+/** the siblings each open trap saw when it opened: an overlay added later (the palette, a menu) is not one of them */
+const seenBy = /** @type {WeakMap<HTMLElement, Set<Element>>} */ (new WeakMap());
+/** screen readers must keep hearing these (the toast), so a trap never makes them inert */
+const LIVE = '[role="status"],[role="alert"],[aria-live]';
 /** @param {KeyboardEvent} e */
 function trapKey(e) {
   const root = traps[traps.length - 1];
   if (!root || e.key !== 'Tab' || e.defaultPrevented) return;
   const list = tabbables(root),
     a = document.activeElement;
+  // focus inside an overlay opened after this trap (and so not inert) is that overlay's own business
+  let top = a;
+  while (top && top.parentElement && top.parentElement !== root.parentElement) top = top.parentElement;
+  if (top && top.parentElement && top !== root && !seenBy.get(root)?.has(top) && !(/** @type {HTMLElement} */ (top).inert)) return;
   if (!list.length) {
     e.preventDefault();
     return;
@@ -137,9 +145,9 @@ function trapKey(e) {
  * @param {HTMLElement} root @returns {() => void} undoes it, once
  */
 export function trapFocus(root) {
-  const made = /** @type {HTMLElement[]} */ ([...(root.parentElement ? root.parentElement.children : [])]).filter(
-    e => e !== root && e instanceof HTMLElement && (inertBy.has(e) || !e.inert),
-  );
+  const sibs = /** @type {HTMLElement[]} */ ([...(root.parentElement ? root.parentElement.children : [])]);
+  seenBy.set(root, new Set(sibs));
+  const made = sibs.filter(e => e !== root && e instanceof HTMLElement && !e.matches(LIVE) && (inertBy.has(e) || !e.inert));
   for (const e of made) {
     inertBy.set(e, (inertBy.get(e) || 0) + 1);
     e.inert = true;
@@ -164,6 +172,8 @@ export function trapFocus(root) {
 }
 /** @type {(() => void) | null} */
 let dlgTrap = null;
+/** @type {(() => void) | null} stops the scroll-stop watchers of the open dialog */
+let dlgWatch = null;
 export function openDialog(title, body, foot) {
   closeDialog();
   dlgReturn = document.activeElement;
@@ -186,14 +196,31 @@ export function openDialog(title, body, foot) {
   appEl.appendChild(d);
   state.dlgEl = d;
   dlgTrap = trapFocus(d);
-  // a body that scrolls but holds nothing to focus (the shortcut list at 200 % zoom) gets a stop, so the keys can scroll it
-  if (bd.scrollHeight > bd.clientHeight + 1 || box.scrollHeight > box.clientHeight + 1) {
-    if (!tabbables(bd).length) {
+  // a body that scrolls but holds nothing to focus (the shortcut list at 200 % zoom) gets a stop, so the keys can scroll it.
+  // Callers keep filling the dialog after this returns, so it is checked again when the body or the box changes size or content.
+  const stop = () => {
+    const need = (bd.scrollHeight > bd.clientHeight + 1 || box.scrollHeight > box.clientHeight + 1) && !tabbables(bd).length;
+    if (need === (bd.getAttribute('tabindex') === '0')) return;
+    if (need) {
       bd.tabIndex = 0;
       bd.setAttribute('role', 'region');
       bd.setAttribute('aria-label', title);
+    } else {
+      bd.removeAttribute('tabindex');
+      bd.removeAttribute('role');
+      bd.removeAttribute('aria-label');
     }
-  }
+  };
+  stop();
+  const ro = new ResizeObserver(stop),
+    mo = new MutationObserver(stop);
+  ro.observe(bd);
+  ro.observe(box);
+  mo.observe(bd, { childList: true, subtree: true });
+  dlgWatch = () => {
+    ro.disconnect();
+    mo.disconnect();
+  };
   x.focus();
   return d;
 }
@@ -205,6 +232,8 @@ export function closeDialog() {
     }
     if (dlgTrap) dlgTrap();
     dlgTrap = null;
+    if (dlgWatch) dlgWatch();
+    dlgWatch = null;
     state.dlgEl.remove();
     state.dlgEl = null;
     if (state.expUrl) {
