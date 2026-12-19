@@ -8,6 +8,28 @@ const MAX_ROUNDS = 16;
 const JSON_SYSTEM = 'Reply with only the JSON value the request asks for: no prose before or after it, no code fences.';
 const join = (base, p) => String(base).replace(/\/+$/, '') + p;
 
+// an address as typed, made usable: a missing scheme becomes http:// for this computer and private networks (Ollama,
+// LM Studio) and https:// otherwise; anything but http(s) is refused (null)
+export function normalizeBase(s) {
+  let a = String(s || '')
+    .trim()
+    .replace(/\/+$/, '');
+  if (!a) return null;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(a)) {
+    const v6 = /^\[([^\]]*)\]/.exec(a),
+      host = v6 ? v6[1] : a.replace(/[:/].*$/, '');
+    const local = /^(localhost|127\.\d+\.\d+\.\d+|::1|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(host);
+    a = (local ? 'http://' : 'https://') + a;
+  }
+  try {
+    const u = new URL(a);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return a;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** @param {{ base: string, key?: string, model: string, quickModel?: string, onRejected?: (code: string) => void }} cfg */
 export function openaiSample(cfg) {
   const onRejected = cfg.onRejected || (() => {});
@@ -106,7 +128,15 @@ export function openaiSample(cfg) {
             done = true;
             break;
           }
-          handle(JSON.parse(data));
+          /** @type {any} */
+          let j;
+          try {
+            j = JSON.parse(data);
+          } catch (e) {
+            // failing is safer than skipping: a dropped event could lose text or a tool call's arguments
+            throw err('upstream_error', 'The provider sent a stream event that is not JSON: ' + data.slice(0, 120), acc.text);
+          }
+          handle(j);
         }
       }
     } catch (e) {

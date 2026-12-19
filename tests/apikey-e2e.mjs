@@ -302,7 +302,7 @@ async function run(name) {
       'the password manager files the key under the provider',
       (await page.evaluate(() => document.querySelector('#apikey-form input[autocomplete="username"]').value)) === 'Other (OpenAI-compatible) API key',
     );
-    await page.fill('#ai-base', 'https://llm.test/v1/');
+    await page.fill('#ai-base', 'llm.test/v1/'); // no scheme: https:// is added
     await page.fill('#apikey-input', GOOD);
     await page.click('#apikey-use');
     await until(() => page.evaluate(() => /Pick a model/.test(document.querySelector('#apikey-status').textContent)), 8000);
@@ -368,6 +368,34 @@ async function run(name) {
         (await page.inputValue('#ai-model')) === 'vision-tools-1' &&
         (await page.inputValue('#apikey-input')) === '' &&
         (await page.evaluate(k => !JSON.stringify(localStorage).includes(k), GOOD)),
+    );
+    const norm = await page.evaluate(async () => {
+      const { normalizeBase } = await import('/js/core/openai-sample.js');
+      return [
+        'localhost:11434/v1',
+        '192.168.1.5:1234/v1/',
+        '[::1]:8080/v1',
+        'api.example.com/v1',
+        'http://localhost:11434/v1/',
+        'ftp://x.test',
+        'javascript:alert(1)',
+        '',
+      ].map(normalizeBase);
+    });
+    check(
+      'addresses without a scheme get http:// on this computer and private networks, https:// otherwise; others are refused',
+      JSON.stringify(norm) ===
+        JSON.stringify([
+          'http://localhost:11434/v1',
+          'http://192.168.1.5:1234/v1',
+          'http://[::1]:8080/v1',
+          'https://api.example.com/v1',
+          'http://localhost:11434/v1',
+          null,
+          null,
+          null,
+        ]),
+      JSON.stringify(norm),
     );
     await page.selectOption('#ai-provider', 'ollama');
     check('Ollama asks for no key', !(await page.isVisible('#apikey-input')) && (await page.inputValue('#ai-base')) === 'http://localhost:11434/v1');

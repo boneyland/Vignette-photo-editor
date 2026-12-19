@@ -7,7 +7,7 @@ import { $, el } from '../core/util.js';
 import { S, store } from '../core/state.js';
 import { ai } from '../core/ai.js';
 import { apiSample, checkKey } from '../core/api-sample.js';
-import { openaiSample, listModels } from '../core/openai-sample.js';
+import { openaiSample, listModels, normalizeBase } from '../core/openai-sample.js';
 import { openDialog, closeDialog } from './actions.js';
 import { syncClaudeUI } from './assist.js';
 import { showAsk } from './claude.js';
@@ -136,7 +136,8 @@ export function openApiKey() {
   user.hidden = true;
   const base = /** @type {HTMLInputElement} */ (el('input', 'tin'));
   base.id = 'ai-base';
-  base.type = 'url';
+  base.type = 'text'; // not 'url': the browser would refuse an address without a scheme before normalizeBase() adds one
+  base.inputMode = 'url';
   base.name = 'address';
   base.setAttribute('autocomplete', 'off');
   base.spellcheck = false;
@@ -199,12 +200,13 @@ export function openApiKey() {
     const id = sel.value,
       p = PROVIDERS[id],
       key = k.value.trim(),
-      addr = (p.editBase ? base.value.trim() : p.base || '').replace(/\/+$/, '');
+      addr = (p.editBase ? normalizeBase(base.value) : p.base) || '';
     if (p.key === 'yes' && !key) return k.focus();
     if (id !== 'anthropic' && !addr) {
-      st.textContent = 'Give the provider’s address.';
+      st.textContent = base.value.trim() ? 'That address is not a web address (http:// or https://).' : 'Give the provider’s address.';
       return base.focus();
     }
+    if (p.editBase) base.value = addr;
     busy = true;
     go.disabled = true;
     st.textContent = 'Checking…';
