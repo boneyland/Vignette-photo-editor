@@ -1528,7 +1528,6 @@ export function inviteThumbs() {
 export function hideInvite(soft) {
   const v = $('#invite');
   if (v.hidden) return;
-  if (soft && S.inviteKeep) return;
   clearTimeout(heroStart.t);
   v.classList.add('gone');
   appEl.classList.remove('empty');
