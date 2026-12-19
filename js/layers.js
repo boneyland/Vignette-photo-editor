@@ -145,9 +145,10 @@ export const VL = (() => {
   }
 
   // ---- text metrics: the block's size in ems, padded so outlines and overhanging letters stay inside it -----------
+  /** @type {CanvasRenderingContext2D | null} */
   let mctx = null;
   const mcache = new Map();
-  const ctx2d = () => mctx || (mctx = document.createElement('canvas').getContext('2d'));
+  const ctx2d = () => mctx || (mctx = /** @type {CanvasRenderingContext2D} */ (document.createElement('canvas').getContext('2d')));
   const pad = L => 0.15 + (L.outline ? L.outlineW / 100 : 0);
   const lines = L => String(L.text || '').split('\n');
   function metrics(L) {
@@ -414,7 +415,7 @@ void main(){
     const cv = document.createElement('canvas');
     cv.width = w;
     cv.height = h;
-    const x = cv.getContext('2d', { willReadFrequently: true });
+    const x = /** @type {CanvasRenderingContext2D} */ (cv.getContext('2d', { willReadFrequently: true })); // a new canvas: never null
     /** @type {string | CanvasGradient | CanvasPattern} */
     let edge = '#ffffff';
     if (L.kind === 'text') {

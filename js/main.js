@@ -305,7 +305,7 @@ function wire() {
       }
       busy(false);
       invalidate(0);
-      if (S.cur.kind === 'demo') upgradeDemo(S.cur);
+      if (S.cur && S.cur.kind === 'demo') upgradeDemo(S.cur);
     };
   }
 }

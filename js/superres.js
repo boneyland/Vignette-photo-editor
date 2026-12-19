@@ -611,10 +611,10 @@ import { VignetteStack } from './stack.js';
     const NB = K.NB,
       st = new Float32Array(4),
       pt = [0, 0],
-      bins = Array.from({ length: NB * 3 }, () => []),
-      all = [[], [], []];
+      bins = Array.from({ length: NB * 3 }, () => /** @type {number[]} */ ([])),
+      all = /** @type {number[][]} */ ([[], [], []]);
     const step = Math.max(2, Math.round(Math.sqrt((w * h) / 60000))),
-      rat = [[], [], []]; // about 60000 samples
+      rat = /** @type {number[][]} */ ([[], [], []]); // about 60000 samples
     for (let y = 1; y < h - 1; y += step) {
       const R = rs.row(y);
       for (let x = 1 + (y % step); x < w - 1; x += step) {
@@ -845,6 +845,7 @@ import { VignetteStack } from './stack.js';
     P.sigma = sigma0 * Math.min(1.4, Math.max(1, Math.pow(8 / N, 0.25)));
     report.kernel_sigma = +P.sigma.toFixed(3);
     for (const f of F) f.kc = new KernelCache(f.fr, w, h, nv);
+    /** @type {any} */
     let backend = null;
     if (o.gpu !== false && K.srGPU)
       try {
@@ -1136,7 +1137,7 @@ void main() {
     const maxT = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     if (w > maxT || gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) < N) return null;
     const sh = (t, src) => {
-      const x = gl.createShader(t);
+      const x = /** @type {WebGLShader} */ (gl.createShader(t)); // null only when the context is lost
       gl.shaderSource(x, src);
       gl.compileShader(x);
       if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error('super-resolution shader: ' + gl.getShaderInfoLog(x));
@@ -1208,6 +1209,7 @@ void main() {
     gl.texStorage3D(T2, 1, gl.R32F, w, RMAX, N);
     const tOut = tex(5, gl.TEXTURE_2D);
     gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, Math.max(Math.min(CW, OW), BW * N), BAND);
+    /** @type {WebGLTexture | null} */
     let tFr = null,
       frRows = 0;
     const fb = gl.createFramebuffer();

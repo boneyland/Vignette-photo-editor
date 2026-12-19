@@ -391,7 +391,7 @@ export const VignetteStack = (function () {
       cx = (ref.small.w * f - 1) / 2,
       cy = (ref.small.h * f - 1) / 2;
     const T = [],
-      report = { method, reference: ri, reference_chosen: auto ? 'sharpest' : 'given', width: w, height: h, frames: [] };
+      report = { method, reference: ri, reference_chosen: auto ? 'sharpest' : 'given', width: w, height: h, frames: /** @type {any[]} */ ([]) };
     let done = 0;
     for (let i = 0; i < N; i++) {
       const fr = Fr[i];
@@ -667,7 +667,7 @@ export const VignetteStack = (function () {
     const w = this.w,
       h = this.h,
       st = Math.max(4, Math.round(Math.sqrt((w * h) / 60000))),
-      bins = Array.from({ length: NB }, () => []),
+      bins = Array.from({ length: NB }, () => /** @type {number[]} */ ([])),
       all = [];
     const rowsR = [0, 1, 2].map(() => ({ c: new Float32Array(w * 3), v: new Uint8Array(w) })),
       rowsF = [0, 1, 2].map(() => ({ c: new Float32Array(w * 3), v: new Uint8Array(w) }));
@@ -799,7 +799,7 @@ export const VignetteStack = (function () {
       } else at.push(-1);
     }
     let data = off;
-    const so = E.find(e => e[0] === 273)[2];
+    const so = /** @type {any[]} */ (E.find(e => e[0] === 273))[2]; // 273 is always in E
     for (let i = 0; i < strips.length; i++) {
       so[i] = data;
       data += strips[i].length;

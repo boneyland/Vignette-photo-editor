@@ -16,3 +16,11 @@ interface Window {
   /** the Claude artifact host's API, when the page runs inside a Claude artifact, js/main.js */
   claude?: any;
 }
+/** the install prompt (Chromium), js/pwa.js */
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+interface WindowEventMap {
+  beforeinstallprompt: BeforeInstallPromptEvent;
+}
