@@ -1,7 +1,7 @@
 // Direct interactions on the photo: the pointer handlers, the overlay, hold to compare, touch to adjust, painting light and shadow, the 100% loupe,
 // pan inertia, the develop-in animation and the shimmer, and the steerable looks of Simple mode (docs/es-modules-migration.md, step 3.5).
 import { MAXM, MASK_RES, LOOK_AMT0 } from '../core/constants.js';
-import { clamp, $, el } from '../core/util.js';
+import { clamp, $, el, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { HSL_BANDS, HSL_HUES, NAMES, frameSize, lookById, m3ap, moodOf, newMask, oklab, outSize, toLin, wbFromColor } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
@@ -378,7 +378,7 @@ viewEl.addEventListener(
 );
 
 // ---- overlay ------------------------------------------------------------------------------------------------
-const ovx = ovc.getContext('2d');
+const ovx = ctx2d(ovc);
 export function drawOverlay() {
   const d = DPR(),
     x = ovx,
@@ -537,10 +537,10 @@ export function drawOverlay() {
       const h = radialHandles(m);
       const ell = (k, dash) => {
         x.setLineDash(dash ? [5, 4] : []);
-        for (const [col, lw] of [
+        for (const [col, lw] of /** @type {[string, number][]} */ ([
           ['rgba(0,0,0,.55)', 3],
           ['#fff', 1],
-        ]) {
+        ])) {
           x.strokeStyle = col;
           x.lineWidth = lw;
           x.beginPath();
@@ -855,7 +855,7 @@ function colorOverlay(w) {
   const cv = document.createElement('canvas');
   cv.width = W;
   cv.height = H;
-  const x = cv.getContext('2d'),
+  const x = ctx2d(cv),
     id = x.createImageData(W, H),
     M = Hcur();
   for (let j = 0; j < H; j++)
@@ -1005,7 +1005,7 @@ function loupeAt(x, y) {
   loupeCv.height = R;
   const id = new ImageData(new Uint8ClampedArray(px.buffer), R, R);
   for (let i = 3; i < px.length; i += 4) px[i] = 255;
-  loupeCv.getContext('2d').putImageData(id, 0, 0);
+  ctx2d(loupeCv).putImageData(id, 0, 0);
   S.loupe = { x, y };
   invalidate(1);
 }

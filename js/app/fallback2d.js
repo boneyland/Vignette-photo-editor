@@ -1,5 +1,5 @@
 // Canvas-2D fallback (no WebGL2): a reduced pipeline, honest about what is missing (docs/es-modules-migration.md, step 2.8).
-import { clamp, lerp, $ } from '../core/util.js';
+import { clamp, lerp, $, ctx2d } from '../core/util.js';
 import { LUT_N, PIVOT } from '../core/constants.js';
 import { S, state } from '../core/state.js';
 import { frameSize, effective, buildLut, wbGain, invFilm, film, toSRGB, toLin, I3 } from '../core/model.js';
@@ -10,7 +10,7 @@ export function paintDemo2D(key, w, h) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   const g = x.createLinearGradient(0, 0, 0, h * 0.72);
   g.addColorStop(0, '#39486a');
   g.addColorStop(0.6, '#8f8c98');
@@ -63,7 +63,7 @@ function geo2D(img, geo, w, h, full) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const x = c.getContext('2d'),
+  const x = ctx2d(c),
     [fw, fh] = frameSize(img, geo),
     cr = full ? [0, 0, 1, 1] : geo.crop,
     s = w / (cr[2] * fw);
@@ -84,14 +84,14 @@ export function cpuRender(img, p, w, h, full) {
     after = document.createElement('canvas');
   after.width = w;
   after.height = h;
-  const x = before.getContext('2d', { willReadFrequently: true }),
+  const x = ctx2d(before, { willReadFrequently: true }),
     id = x.getImageData(0, 0, w, h),
     d = id.data;
   const e = effective(p),
     L = e._look,
     a = e._a;
   if (devIdentity(p, e)) {
-    after.getContext('2d').drawImage(before, 0, 0);
+    ctx2d(after).drawImage(before, 0, 0);
     return { before: geo2D(img, p.geo, w, h, full), after };
   } // nothing to develop: the same pixels as Before
   state.lutKey = '';
@@ -173,7 +173,7 @@ export function cpuRender(img, p, w, h, full) {
       d[i + 1] = clamp(G, 0, 1) * 255 + 0.5;
       d[i + 2] = clamp(B, 0, 1) * 255 + 0.5;
     }
-  after.getContext('2d').putImageData(id, 0, 0);
+  ctx2d(after).putImageData(id, 0, 0);
   return { before: geo2D(img, p.geo, w, h, full), after };
 }
 state.r2d = null;
@@ -184,7 +184,7 @@ export function render2D() {
   state.r2d = cpuRender(S.cur, state.P, Math.round(ow * s), Math.round(oh * s), cropMode());
 }
 export function view2D(r, split) {
-  if (!x2d) x2d = glc.getContext('2d');
+  if (!x2d) x2d = ctx2d(glc);
   const d = DPR(),
     x = x2d;
   x.setTransform(d, 0, 0, d, 0, 0);
@@ -210,7 +210,7 @@ export function small2D() {
   const c = small2D.c || (small2D.c = document.createElement('canvas'));
   c.width = 320;
   c.height = 214;
-  const x = c.getContext('2d', { willReadFrequently: true });
+  const x = ctx2d(c, { willReadFrequently: true });
   x.drawImage(state.r2d.after, 0, 0, 320, 214);
   return { px: x.getImageData(0, 0, 320, 214).data, w: 320, h: 214 };
 }

@@ -1,7 +1,7 @@
 // Compare and survey, for culling: the sharpness badges, Claude's eyes and picks, and the two overlays; and the one-at-a-time cull
 // (step 4.6). Moved out of vignette.js without changes.
 
-import { $, el, icon, clamp } from '../core/util.js';
+import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { appEl, DPR, invalidate, schedule } from '../app/render.js';
@@ -57,7 +57,7 @@ export async function focusSharp(img) {
   try {
     // the bitmap is closed whatever happens below
     const c = smallCanvas(src, src.width, src.height, 1200),
-      x = c.getContext('2d', { willReadFrequently: true });
+      x = ctx2d(c, { willReadFrequently: true });
     w = c.width;
     h = c.height;
     if (!(w > 0 && h > 0)) return { score: 0, box: null };
@@ -244,7 +244,7 @@ export async function openCompare(list) {
         cv.width = W;
         cv.height = H;
       }
-      const x = cv.getContext('2d');
+      const x = ctx2d(cv);
       x.fillStyle = '#0b0b0b';
       x.fillRect(0, 0, W, H);
       const s = srcs.get(img);

@@ -4,7 +4,7 @@ import { libCanvas, blobOf } from '../app/library.js';
 import { libStats, libQuick, withPhoto, deliver } from './library-bar.js';
 import { autoParams, cloneP, DEVELOP_KEYS, rangeOf, toLin } from '../core/model.js';
 import { curP } from '../app/photos.js';
-import { clamp, el } from '../core/util.js';
+import { clamp, el, ctx2d } from '../core/util.js';
 import { sharpExpo, claudeJSON, clMsg } from './assist.js';
 import { renderExport } from '../app/export.js';
 import { invalidate } from '../app/render.js';
@@ -33,7 +33,7 @@ export const cloneV = v => (typeof v === 'object' ? JSON.parse(JSON.stringify(v)
 export async function setMeasure(img, p) {
   const c = await libCanvas(img, p, 96);
   if (!c) return [128, 0];
-  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  const d = ctx2d(c).getImageData(0, 0, c.width, c.height).data;
   let y = 0,
     w = 0,
     n = 0;
@@ -145,7 +145,7 @@ export async function setSheet(items) {
     c = document.createElement('canvas');
   c.width = cols * cw;
   c.height = rows * ch;
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   x.fillStyle = '#111';
   x.fillRect(0, 0, c.width, c.height);
   for (let i = 0; i < n; i++) {
@@ -380,7 +380,7 @@ export async function openSet(list) {
         if (!c) return;
         cv.width = c.width;
         cv.height = c.height;
-        cv.getContext('2d').drawImage(c, 0, 0);
+        ctx2d(cv).drawImage(c, 0, 0);
         bf.setAttribute('aria-pressed', on ? 'true' : 'false');
         bf.classList.toggle('on', on);
         s.classList.toggle('before', on);

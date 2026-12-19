@@ -6,6 +6,7 @@ import { invalidate, freeImpulse, freeStripes, freeDeblock, freeTone } from './r
 import { SRC_MAX, makeImage, openFiles } from './photos.js';
 import { decodeOriginal } from './formats.js';
 import { hooks } from '../core/hooks.js';
+import { ctx2d } from '../core/util.js';
 
 // ============================================================================
 // Stacking: several shots of the same scene, lined up on one of them and merged pixel by pixel, so noise falls by about
@@ -201,7 +202,7 @@ export async function stackPhotos(srcs, o) {
       const c = document.createElement('canvas');
       c.width = W;
       c.height = H;
-      const x = c.getContext('2d', { willReadFrequently: true });
+      const x = ctx2d(c, { willReadFrequently: true });
       x.imageSmoothingQuality = 'high';
       x.drawImage(bmp, 0, 0, W, H);
       if (bmp.close) bmp.close();
@@ -283,7 +284,7 @@ async function stackBase(s, W, H) {
   const c = document.createElement('canvas');
   c.width = W;
   c.height = H;
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   x.imageSmoothingQuality = 'high';
   x.drawImage(bmp, 0, 0, W, H);
   if (bmp.close) bmp.close();
@@ -371,13 +372,13 @@ export function baseFor(img) {
       c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const x = c.getContext('2d', { willReadFrequently: true });
+    const x = ctx2d(c, { willReadFrequently: true });
     x.drawImage(bmp, 0, 0);
     if (bmp.close) bmp.close();
     const up = bicubicUp(x.getImageData(0, 0, w, h).data, w, h, img.w, img.h);
     c.width = img.w;
     c.height = img.h;
-    c.getContext('2d').putImageData(new ImageData(up, img.w, img.h), 0, 0);
+    ctx2d(c).putImageData(new ImageData(up, img.w, img.h), 0, 0);
     if (S.baseCmp !== me) return;
     me.b = makeImage({
       name: img.lib.base.name,

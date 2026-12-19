@@ -1,5 +1,5 @@
 // Slider and the shared panel components (docs/es-modules-migration.md, step 3.1).
-import { clamp, el, icon } from '../core/util.js';
+import { clamp, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { DEF, NAMES, rangeOf } from '../core/model.js';
 import { syncers, syncAll, stageFor, invalidate, schedule } from '../app/render.js';
@@ -66,7 +66,7 @@ export function slider(o) {
   }
   function drawHist() {
     if (!hc) return;
-    const x = hc.getContext('2d'),
+    const x = ctx2d(hc),
       W = hc.width,
       H = hc.height;
     x.clearRect(0, 0, W, H);

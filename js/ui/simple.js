@@ -1,7 +1,7 @@
 // Simple mode: the photo, a strip of looks you scrub through, a dial, five tools. Both modes drive the same recipe P;
 // switching never loses work. Also the sound ticks, the dial, the Simple/Pro switch and the invitation (the first
 // screen). Moved out of vignette.js without changes.
-import { clamp, $, el, icon } from '../core/util.js';
+import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
 import { rangeOf, NAMES, DEF, LOOKS, fitCrop, ASPECTS, cloneP, newP, outSize, lookById } from '../core/model.js';
@@ -122,7 +122,7 @@ export function dial(o) {
     cv = el('canvas');
   hd.append(lb, dv);
   w.append(hd, fn, cv);
-  const x = cv.getContext('2d');
+  const x = ctx2d(cv);
   let cfg = null,
     anim = 0,
     drag = null,
@@ -418,7 +418,7 @@ export function lookThumbDone(id) {
   const c = state.SL.cells.find(c => c.L.id === id);
   if (!c) return;
   const src = hooks.lookCanvas[id],
-    x = c.cv.getContext('2d');
+    x = ctx2d(c.cv);
   if (!src || !src.width) return;
   const s = Math.min(src.width, src.height),
     sx = (src.width - s) / 2,
@@ -915,7 +915,7 @@ function paneGhost(old) {
     dst = g.querySelectorAll('canvas');
   dst.forEach((c, i) => {
     try {
-      c.getContext('2d').drawImage(src[i], 0, 0);
+      ctx2d(c).drawImage(src[i], 0, 0);
     } catch (e) {}
   });
   old.parentNode.appendChild(g);
@@ -1426,7 +1426,7 @@ function heroStart(hero, hcap, hstrip) {
     const chip = el('canvas', 'ihc');
     chip.width = 72;
     chip.height = 72;
-    const cx = chip.getContext('2d'),
+    const cx = ctx2d(chip),
       s2 = Math.max(72 / cv.width, 72 / cv.height);
     cx.drawImage(cv, (72 - cv.width * s2) / 2, (72 - cv.height * s2) / 2, cv.width * s2, cv.height * s2);
     hstrip.appendChild(chip);
@@ -1511,7 +1511,7 @@ function inviteTiles() {
       b._done = false;
       return;
     }
-    const x = cv.getContext('2d'),
+    const x = ctx2d(cv),
       s2 = Math.max(cv.width / r.width, cv.height / r.height);
     x.drawImage(r, (cv.width - r.width * s2) / 2, (cv.height - r.height * s2) / 2, r.width * s2, r.height * s2);
   });
@@ -1523,7 +1523,7 @@ export function inviteThumbs() {
     const t = b._img.thumb,
       cv = b.querySelector('canvas');
     if (b._done || !t || !t.width) return;
-    const x = cv.getContext('2d'),
+    const x = ctx2d(cv),
       s = Math.max(cv.width / t.width, cv.height / t.height);
     x.drawImage(t, (cv.width - t.width * s) / 2, (cv.height - t.height * s) / 2, t.width * s, t.height * s);
   });

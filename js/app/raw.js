@@ -1,6 +1,7 @@
 // Camera RAW decoding and the float RAW path (docs/es-modules-migration.md, step 2.4). The RAW developer's glue lives here.
 import { E, GL } from './gl.js';
 import { RAW } from '../core/state.js';
+import { ctx2d } from '../core/util.js';
 
 // ============================================================================
 // Camera RAW. Canon, Nikon, Sony, Fujifilm, Panasonic, OM System / Olympus,
@@ -86,7 +87,7 @@ export async function orientBitmap(b, o) {
     c = document.createElement('canvas');
   c.width = sw ? b.height : b.width;
   c.height = sw ? b.width : b.height;
-  const x = c.getContext('2d'),
+  const x = ctx2d(c),
     W = b.width,
     H = b.height;
   const T = {

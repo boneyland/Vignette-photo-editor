@@ -1,7 +1,7 @@
 // Conversational batch editing in the library: the ask box, the plan (Claude’s or the phrase reader’s), the review dialog and the library’s own undo. Moved out of vignette.js without changes.
 
 import { APP_SLUG, LOOK_AMT0 } from '../core/constants.js';
-import { $, el, icon, clamp } from '../core/util.js';
+import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { S, state, __last } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { syncAll, syncers, invalidate } from '../app/render.js';
@@ -83,7 +83,7 @@ async function batchSheet(list) {
   const c = document.createElement('canvas');
   c.width = cols * cw;
   c.height = rows * ch;
-  const x = c.getContext('2d');
+  const x = ctx2d(c);
   x.fillStyle = '#111';
   x.fillRect(0, 0, c.width, c.height);
   for (let i = 0; i < n; i++) {
@@ -606,7 +606,7 @@ export async function openBatch(text) {
     if (!src) continue;
     e.cv.width = src.width;
     e.cv.height = src.height;
-    e.cv.getContext('2d').drawImage(src, 0, 0);
+    ctx2d(e.cv).drawImage(src, 0, 0);
     if (!cv && src.close) src.close();
   }
 }

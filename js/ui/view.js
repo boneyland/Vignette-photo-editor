@@ -1,6 +1,6 @@
 // The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js, step 4.11).
 import { LOOK_AMT0 } from '../core/constants.js';
-import { clamp, $, el } from '../core/util.js';
+import { clamp, $, el, ctx2d } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { cloneP, newP, outSize } from '../core/model.js';
 import { glc, E, GL } from '../app/gl.js';
@@ -253,7 +253,7 @@ export function runThumbJob() {
       cv.width = w;
       cv.height = h;
     }
-    cv.getContext('2d').drawImage(r.after, 0, 0);
+    ctx2d(cv).drawImage(r.after, 0, 0);
     return;
   }
   if (img === S.cur) syncMasks(img, p);
@@ -264,7 +264,7 @@ export function runThumbJob() {
     cv.height = h;
   }
   const id = new ImageData(new Uint8ClampedArray(px.buffer), w, h);
-  cv.getContext('2d').putImageData(id, 0, 0);
+  ctx2d(cv).putImageData(id, 0, 0);
   state.lutKey = '';
   if (j.kind === 'look') lookThumbDone(j.look);
   else {
@@ -275,7 +275,7 @@ export function runThumbJob() {
 
 // ---- scopes -------------------------------------------------------------------------------
 const scopeC = $('#scope-c'),
-  scopeX = scopeC.getContext('2d');
+  scopeX = ctx2d(scopeC);
 let scopeData = null;
 // does anything visible need the scope live right now: the histogram, a slider's drag histogram, a picker readout
 const shown = e => !!(e && e.offsetWidth && e.offsetHeight && !e.closest('[hidden]'));
@@ -406,7 +406,7 @@ export function updateScope() {
       id.data[i * 4 + 2] = Math.min(255, 12 + acc[i * 3 + 2] * k);
       id.data[i * 4 + 3] = 255;
     }
-    updateScope.cv.getContext('2d').putImageData(id, 0, 0);
+    ctx2d(updateScope.cv).putImageData(id, 0, 0);
     scopeX.imageSmoothingEnabled = true;
     scopeX.drawImage(updateScope.cv, 0, 0, W, H);
     scopeX.strokeStyle = 'rgba(255,255,255,.12)';

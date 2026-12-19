@@ -1,6 +1,6 @@
 // The panels: Light, Colour, Detail, Effects, the tone curve, the colour mixer, the grading wheels, looks, presets,
 // history and snapshots, and the filmstrip (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes.
-import { $, el, icon, clamp, sub } from '../core/util.js';
+import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { APP_NAME, LOOK_AMT0 } from '../core/constants.js';
 import { store, S, state, __last } from '../core/state.js';
 import {
@@ -366,7 +366,7 @@ function buildCurve() {
   curveCv = el('canvas');
   curveCv.id = 'curve';
   b.appendChild(curveCv);
-  curveX = curveCv.getContext('2d');
+  curveX = ctx2d(curveCv);
   const note = el(
     'p',
     'note',
@@ -718,7 +718,7 @@ function buildGrade() {
   ].forEach(([z, name]) => {
     const wr = el('div', 'wheel'),
       cv = el('canvas'),
-      x = cv.getContext('2d');
+      x = ctx2d(cv);
     wr.append(cv, el('div', 'lb', name));
     wr.appendChild(
       slider({
@@ -1296,7 +1296,7 @@ function stripLibThumb(img) {
       const c = img.thumb;
       if (!c) return;
       c.width = Math.round((60 * bm.width) / bm.height);
-      c.getContext('2d').drawImage(bm, 0, 0, c.width, 60);
+      ctx2d(c).drawImage(bm, 0, 0, c.width, 60);
       bm.close && bm.close();
     },
     () => {},

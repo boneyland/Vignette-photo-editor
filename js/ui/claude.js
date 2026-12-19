@@ -1,7 +1,7 @@
 // The in-app Claude panel: the ask bar on the photo, its reply line and details, asking Claude (askClaude), the state and
 // rendition it is shown, and a test double for the `sample` capability. makeTools() is in js/ui/tools.js.
 import { APP_NAME } from '../core/constants.js';
-import { $, el, icon } from '../core/util.js';
+import { $, el, icon, ctx2d } from '../core/util.js';
 import { S, store, __last, state } from '../core/state.js';
 import { outSize, recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
@@ -248,7 +248,7 @@ export async function renditionBlob(long) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  cv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
+  ctx2d(cv).putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   return canvasBlob(cv, 'image/jpeg', 0.86);
 }
 const fitWH = long => {

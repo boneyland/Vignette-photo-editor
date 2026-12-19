@@ -3,6 +3,7 @@ import { E, GL } from './gl.js';
 import { FMT } from '../core/state.js';
 import { readExif } from '../core/analysis.js';
 import { decodeRaw, isRawFile, orientBitmap, rawFloatOK, RAW_CR, headBytes, plainTiff } from './raw.js';
+import { ctx2d } from '../core/util.js';
 
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
 // TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
@@ -42,7 +43,7 @@ export async function splitAlpha(dec, long, o, may) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
-  const x = c.getContext('2d', { willReadFrequently: true });
+  const x = ctx2d(c, { willReadFrequently: true });
   x.imageSmoothingQuality = 'high';
   x.drawImage(b, 0, 0, w, h);
   const d = x.getImageData(0, 0, w, h).data,
@@ -183,7 +184,7 @@ export async function decodeSvg(file, long, o) {
     const c = document.createElement('canvas');
     c.width = w;
     c.height = h;
-    const x = c.getContext('2d');
+    const x = ctx2d(c);
     x.drawImage(im, 0, 0, w, h);
     const bmp = await createImageBitmap(c);
     c.width = c.height = 0;
