@@ -465,8 +465,10 @@ async function run(name) {
           survey: !!document.querySelector('#cmpv.survey'),
           cmp: !!document.querySelector('#cmpv.compare'),
           n: document.querySelectorAll('.srv-t').length,
+          focus: !!document.activeElement?.matches('.srv-t:not(.gone) .srv-open'),
         }));
         check('Survey: Enter on a tile × drops it and does not open Compare', st.survey && !st.cmp && st.n === n0 - 1, JSON.stringify({ n0, st }));
+        check('Survey: focus moves to the next photo, not the page', st.focus, JSON.stringify(st));
         const n1 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
         await page.focus('.srv-t .srv-open');
         const inTile = await page.evaluate(() => !!document.activeElement.closest('.srv-t'));

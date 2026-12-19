@@ -473,6 +473,11 @@ export async function openSurvey(list) {
     st.list.splice(i, 1);
     const t = tiles.get(img);
     tiles.delete(img);
+    // focus in the dropped tile (its button, or its × pressed with the keyboard) moves on to the next photo, not to the page
+    if (t.contains(document.activeElement)) {
+      const n = st.list[Math.min(i, st.list.length - 1)];
+      /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-open'))?.focus();
+    }
     t.classList.add('gone');
     setTimeout(
       () => {
@@ -523,10 +528,7 @@ export async function openSurvey(list) {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         e.stopPropagation();
-        const i = st.list.indexOf(img);
         drop(img);
-        const n = st.list[Math.min(i, st.list.length - 1)];
-        if (n) /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-open'))?.focus();
       } else if (e.key === 'p' || e.key === 'P') {
         e.stopPropagation();
         flagOf(img, 1);
