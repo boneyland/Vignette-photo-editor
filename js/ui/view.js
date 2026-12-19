@@ -188,7 +188,7 @@ export function drawView() {
   const ovMode = !ovCol && ov > 0 && S.overlay ? { bw: 1, edge: 2 }[S.ovMode] || 0 : 0;
   const vo = {
     split,
-    clip: S.clip === true ? 3 : S.clip || 0,
+    clip: S.clip || 0,
     overlay: ov,
     ovCol,
     ovMode,
@@ -343,7 +343,7 @@ export function updateScope() {
   $('#clip-l').classList.toggle('hot', cl / n > 0.002);
   $('#clip-h').classList.toggle('hot', chh / n > 0.002);
   {
-    const c = S.clip === true ? 3 : S.clip || 0;
+    const c = S.clip || 0;
     $('#clip-l').classList.toggle('on', !!(c & 2));
     $('#clip-h').classList.toggle('on', !!(c & 1));
   }

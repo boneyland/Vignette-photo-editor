@@ -50,6 +50,7 @@ const s0 = {
   split: 0.5,
   cmpSnap: null,
   before: false,
+  /** @type {false | number} off (false or 0), or which warnings show: 1 shadows, 2 highlights, 3 both (setClip turns true into 3) */
   clip: false,
   overlay: true,
   zoom: null,
