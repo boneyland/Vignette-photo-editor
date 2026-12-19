@@ -131,6 +131,9 @@ jobs:
       - name: WebMCP on document and navigator modelContext
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/webmcp-native-e2e.mjs ${{ matrix.browser }}
+      - name: Claude with your own API key (faked API)
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/apikey-e2e.mjs ${{ matrix.browser }}
       - name: Pointer handling on the photo
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/pointer-e2e.mjs ${{ matrix.browser }}

@@ -16,6 +16,7 @@ import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedul
 import { setTool, zoomFit, zoom100, buildMasks, buildGeo } from './ui/masks.js';
 import { S, state, store, LIB } from './core/state.js';
 import { runAuto, copySettings, pasteSettings, openShare, openAbout, openExport, openRelay, applyCode } from './ui/actions.js';
+import { keyOffered, openApiKey } from './ui/api-key.js';
 import { undo, redo } from './app/history.js';
 import { openKeys, openPalette, MODK } from './ui/palette.js';
 import { setMode, setSound, SFX, buildSimple, showInvite } from './ui/simple.js';
@@ -360,6 +361,7 @@ function openMenu() {
   it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
   it('link', 'Share the recipe', openShare);
   if (agentLinks.relay) it('sparkle', 'Agent relay', openRelay, 'm-relay');
+  if (keyOffered()) it('sparkle', 'Claude API key', openApiKey, 'm-apikey');
   if (!ph) it('keys', 'Keyboard shortcuts', openKeys);
   if (pwa.canInstall()) it('export', 'Install app', () => pwa.install(), 'm-install');
   it('info', 'About', openAbout);

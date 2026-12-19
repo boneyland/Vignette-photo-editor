@@ -74,6 +74,9 @@ const CL_ERR = {
   session_expired: 'Your Claude session has expired. Reload to sign in again.',
   empty_completion: 'Claude sent an empty answer. Try again.',
   upstream_error: 'Claude is not answering right now. Try again in a moment.',
+  key_rejected: 'The Claude API refused the API key.',
+  key_forbidden: 'That API key is not allowed to use this model.',
+  no_credit: 'The API key’s organization is out of credit.',
 };
 // one guarded call: limits check for images, a cool-down after rate limits, absence handled once
 export async function claudeJSON(prompt, o) {

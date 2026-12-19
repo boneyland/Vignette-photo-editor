@@ -391,6 +391,9 @@ const ASK_ERR = {
   empty_completion: 'Claude returned nothing. Try a simpler request.',
   prompt_too_large: 'That request is too long. Shorten it and try again.',
   upstream_error: 'The connection to Claude dropped before it finished.',
+  key_rejected: 'The Claude API refused the API key. Enter another under More > Claude API key.',
+  key_forbidden: 'That API key is not allowed to use this model.',
+  no_credit: 'The API key’s organization is out of credit. Add some in the Claude Console.',
 };
 export async function askClaude(text) {
   text = String(text || '').trim();
