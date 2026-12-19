@@ -215,7 +215,18 @@ export function openApiKey() {
     go.disabled = false;
     if (!d.isConnected) return;
     if (!r.ok) {
-      st.textContent = (WHY[r.code] || WHY.upstream_error) + (id === 'ollama' && r.code === 'offline' ? ' Is Ollama running, with OLLAMA_ORIGINS set?' : '');
+      // a CORS refusal looks like any network failure to the page, so name the likely causes
+      const tip =
+        r.code !== 'offline'
+          ? ''
+          : id === 'ollama'
+            ? ' Is Ollama running, with OLLAMA_ORIGINS set to ' + location.origin + '?'
+            : id === 'other'
+              ? ' If the address is right, the API may not let web pages call it: its settings must allow ' +
+                location.origin +
+                ' (CORS). From an https page, an http address other than this computer is blocked too.'
+              : '';
+      st.textContent = (WHY[r.code] || WHY.upstream_error) + tip;
       (p.key === 'no' ? base : k).focus();
       return;
     }

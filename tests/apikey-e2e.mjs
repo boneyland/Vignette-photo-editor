@@ -94,7 +94,11 @@ async function run(name) {
     browser = await launch(name);
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
     const errs = [];
-    page.on('pageerror', e => errs.push(String(e)));
+    page.on('pageerror', e => {
+      // Firefox reports the request this test blocks on purpose (unreachable.test) as a page error
+      if (/Cross-Origin Request Blocked.*unreachable\.test/.test(String(e))) return;
+      errs.push(String(e));
+    });
     await exposeHooks(page);
     await page.addInitScript(() => {
       try {
@@ -397,6 +401,16 @@ async function run(name) {
         ]),
       JSON.stringify(norm),
     );
+    await page.selectOption('#ai-provider', 'other');
+    await page.route('https://unreachable.test/**', route => route.abort('failed')); // as a CORS refusal looks to the page
+    await page.fill('#ai-base', 'https://unreachable.test/v1');
+    await page.click('#apikey-use');
+    const tip = await until(
+      () =>
+        page.evaluate(() => (/CORS/.test(document.querySelector('#apikey-status').textContent) ? document.querySelector('#apikey-status').textContent : '')),
+      15000,
+    );
+    check('an unreachable custom address explains CORS and names this page’s address', !!tip && tip.includes(new URL(ORIGIN).origin), tip);
     await page.selectOption('#ai-provider', 'ollama');
     check('Ollama asks for no key', !(await page.isVisible('#apikey-input')) && (await page.inputValue('#ai-base')) === 'http://localhost:11434/v1');
     await page.keyboard.press('Escape');
