@@ -118,12 +118,14 @@ export function openaiSample(cfg) {
     return { text, calls: calls.filter(c => c && c.name), finish };
   }
 
-  async function dataUrl(blob) {
-    const u = new Uint8Array(await blob.arrayBuffer());
-    let s = '';
-    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, Array.from(u.subarray(i, i + 0x8000)));
-    return 'data:' + (blob.type || 'image/jpeg') + ';base64,' + btoa(s);
-  }
+  // the browser encodes it: no string building, so no argument-count or stack limits on large images
+  const dataUrl = blob =>
+    new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).replace(/^data:[^;,]*/, 'data:' + (blob.type || 'image/jpeg')));
+      r.onerror = () => rej(err('image_rejected', 'could not read the image'));
+      r.readAsDataURL(blob);
+    });
 
   async function run(json, prompt, opts) {
     opts = opts || {};

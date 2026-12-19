@@ -150,12 +150,14 @@ export function apiSample(key, o = {}) {
     return c;
   };
 
-  async function b64(blob) {
-    const u = new Uint8Array(await blob.arrayBuffer());
-    let s = '';
-    for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, Array.from(u.subarray(i, i + 0x8000)));
-    return btoa(s);
-  }
+  // the browser encodes it: no string building, so no argument-count or stack limits on large images
+  const b64 = blob =>
+    new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result).slice(String(r.result).indexOf(',') + 1));
+      r.onerror = () => rej(err('image_rejected', 'could not read the image'));
+      r.readAsDataURL(blob);
+    });
 
   async function userContent(prompt, images) {
     const list = images ? (Array.isArray(images) ? images : [images]) : [];
