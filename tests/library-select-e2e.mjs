@@ -298,8 +298,28 @@ async function run(name) {
     );
     // out of select mode a click on a tile still opens it
     await page.keyboard.press('Escape');
+    // the keyboard reaches the same two actions through the card's open button: Space toggles the selection, Enter opens
+    const n0 = await nSel();
+    await page.focus('.ltile .lopen');
+    await page.keyboard.press('Space');
+    await sleep(300);
+    const n1 = await nSel(),
+      stayed = await libOn();
+    await page.keyboard.press('Space');
+    await sleep(300);
+    check(
+      'Space on a card toggles its selection without opening it',
+      n1 === n0 + 1 && stayed && (await nSel()) === n0 && (await libOn()),
+      [n0, n1, stayed].join(),
+    );
+    await page.keyboard.press('Escape');
     await page.locator('.ltile').first().click();
     check('a click opens the photo as before', (await until(async () => !(await libOn()))) && !!(await cur()));
+    await page.evaluate(() => window.__app.openLibrary());
+    await until(libOn);
+    await page.focus('.ltile .lopen');
+    await page.keyboard.press('Enter');
+    check('Enter on a card opens the photo', (await until(async () => !(await libOn()))) && !!(await cur()));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
