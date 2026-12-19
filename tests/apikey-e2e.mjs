@@ -1,6 +1,7 @@
 // Claude with your own API key: More > Claude API key checks the key, keeps it in memory only, and the Claude panel then
 // works through the Messages API with tools (the stream, a tool call that moves a slider, the reply), JSON requests, a
-// refused key and Forget. api.anthropic.com is faked with page.route, so no key or network is needed.
+// refused key and Forget; then the same through an OpenAI-compatible provider (address, model list, tool calls, the
+// provider's name in the UI). Both APIs are faked with page.route, so no key or network is needed.
 // usage: node tests/apikey-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import { chromium, firefox } from 'playwright';
@@ -68,6 +69,23 @@ function sse(text, tool, stop) {
   return ev.join('');
 }
 
+// an OpenAI-compatible Chat Completions stream: text, then optionally one tool call split over two chunks
+function oaiSse(text, tool) {
+  const ev = [];
+  const add = o => ev.push('data: ' + JSON.stringify(o) + '\n\n');
+  const ch = (delta, finish) => add({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: finish || null }] });
+  ch({ role: 'assistant', content: '' });
+  for (const part of text.match(/.{1,6}/g) || []) ch({ content: part });
+  if (tool) {
+    const js = JSON.stringify(tool.input);
+    ch({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: tool.name, arguments: js.slice(0, 7) } }] });
+    ch({ tool_calls: [{ index: 0, function: { arguments: js.slice(7) } }] });
+  }
+  ch({}, tool ? 'tool_calls' : 'stop');
+  ev.push('data: [DONE]\n\n');
+  return ev.join('');
+}
+
 async function run(name) {
   current = name;
   let srv, browser;
@@ -86,7 +104,8 @@ async function run(name) {
       window.__apiBodies = [];
       const f = window.fetch;
       window.fetch = function (u, o) {
-        if (String(u).startsWith('https://api.anthropic.com/v1/messages') && o && typeof o.body === 'string') window.__apiBodies.push(o.body);
+        if (/^https:\/\/(api\.anthropic\.com\/v1\/messages|llm\.test\/v1\/chat)/.test(String(u)) && o && typeof o.body === 'string')
+          window.__apiBodies.push(o.body);
         return f.apply(this, arguments);
       };
     });
@@ -244,6 +263,115 @@ async function run(name) {
     await page.reload({ waitUntil: 'load' });
     await until(() => page.evaluate(() => !!(window.__app && window.__app.S.cur)));
     check('a reload forgets the key', await page.evaluate(() => !window.__app.S.sample));
+
+    // ---- an OpenAI-compatible provider (Other), with a model picked from its list ----
+    const oai = [];
+    await page.route('https://llm.test/**', async route => {
+      const req = route.request(),
+        url = new URL(req.url());
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
+      const auth = req.headers().authorization || '';
+      if (url.pathname === '/v1/models')
+        return route.fulfill({
+          status: auth === 'Bearer ' + GOOD ? 200 : 401,
+          headers: { ...CORS, 'content-type': 'application/json' },
+          body: JSON.stringify(
+            auth === 'Bearer ' + GOOD ? { object: 'list', data: [{ id: 'vision-tools-1' }, { id: 'tiny-text' }] } : { error: { message: 'bad key' } },
+          ),
+        });
+      const raw = req.postDataBuffer();
+      const body = JSON.parse(raw ? raw.toString() : await page.evaluate(() => window.__apiBodies.shift() || '{}'));
+      if (raw) await page.evaluate(() => window.__apiBodies.shift());
+      oai.push({ auth, body });
+      const last = body.messages[body.messages.length - 1];
+      const firstText = typeof last.content === 'string' ? last.content : ((last.content || []).find(c => c.type === 'text') || {}).text || '';
+      let out;
+      if (body.messages[0].role === 'system') out = oaiSse('```json\n{"note":"ok"}\n```');
+      else if (firstText.startsWith('[check]')) out = oaiSse('Checked.');
+      else if (last.role === 'tool') out = oaiSse('Warmer now.');
+      else if (body.tools) out = oaiSse('Warming it. ', { name: 'set_adjustments', input: { values: { temp: 25 }, why: 'Warmer' } });
+      else out = oaiSse('Hello.');
+      return route.fulfill({ status: 200, headers: { ...CORS, 'content-type': 'text/event-stream' }, body: out });
+    });
+    await page.click('#b-more');
+    check('the menu item is named for any provider', (await page.textContent('#m-apikey')).includes('AI provider and key'));
+    await page.click('#m-apikey');
+    await page.selectOption('#ai-provider', 'other');
+    check('Other shows the address and model fields', (await page.isVisible('#ai-base')) && (await page.isVisible('#ai-model')));
+    check(
+      'the password manager files the key under the provider',
+      (await page.evaluate(() => document.querySelector('#apikey-form input[autocomplete="username"]').value)) === 'Other (OpenAI-compatible) API key',
+    );
+    await page.fill('#ai-base', 'https://llm.test/v1/');
+    await page.fill('#apikey-input', GOOD);
+    await page.click('#apikey-use');
+    await until(() => page.evaluate(() => /Pick a model/.test(document.querySelector('#apikey-status').textContent)), 8000);
+    check(
+      'with no model given, the models it lists are offered',
+      await page.evaluate(
+        () =>
+          Array.from(document.querySelectorAll('#ai-models option'))
+            .map(o => o.value)
+            .join(',') === 'tiny-text,vision-tools-1',
+      ),
+    );
+    check('nothing is turned on before a model is picked', await page.evaluate(() => !window.__app.S.sample));
+    await page.fill('#ai-model', 'vision-tools-1');
+    await page.click('#apikey-use');
+    await until(() => page.evaluate(() => !!(window.__app.S.sample && window.__app.S.sample.viaKey)), 8000);
+    check('the provider turns the AI features on', await page.evaluate(() => !!window.__app.S.sample));
+    check('the AI button carries the provider’s name', (await page.textContent('#b-claude span')).trim() === 'AI');
+    const t0 = await page.evaluate(() => window.__app.P.temp);
+    await page.evaluate(() => window.__app.ask('make it warmer'));
+    const a2 = await until(
+      () =>
+        page.evaluate(
+          () =>
+            window.__app.last.ask && window.__app.last.ask.text === 'make it warmer' && window.__app.last.ask.outcome !== 'running' && window.__app.last.ask,
+        ),
+      20000,
+    );
+    check('the ask finished with tools', a2 && a2.outcome === 'done' && a2.mode === 'tools', JSON.stringify(a2 && { outcome: a2.outcome, code: a2.code }));
+    const t1 = await page.evaluate(() => window.__app.P.temp);
+    check('the tool call set Temp', t1 === 25 && t1 !== t0, t0 + ' -> ' + t1);
+    check('the reply is the model’s text', a2 && /Warmer now/.test(a2.reply), a2 && a2.reply);
+    const o1 = oai[0];
+    check(
+      'requests go to the address with the bearer key, the model, tools and the photo',
+      !!o1 &&
+        o1.auth === 'Bearer ' + GOOD &&
+        o1.body.model === 'vision-tools-1' &&
+        o1.body.stream === true &&
+        o1.body.tools.some(t => t.type === 'function' && t.function.name === 'set_adjustments' && t.function.parameters.type === 'object') &&
+        o1.body.messages[0].content.some(c => c.type === 'image_url' && /^data:image\/jpeg;base64,/.test(c.image_url.url)),
+    );
+    const o2 = oai.find(c => c.body.messages.some(m => m.role === 'tool'));
+    check(
+      'the tool result goes back after the assistant’s tool call',
+      !!o2 &&
+        o2.body.messages.some(
+          m => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].id === 'call_1' && JSON.parse(m.tool_calls[0].function.arguments).values.temp === 25,
+        ) &&
+        o2.body.messages.some(m => m.role === 'tool' && m.tool_call_id === 'call_1'),
+    );
+    const j2 = await page.evaluate(() => window.__app.S.sample.json('give json', {}));
+    check('json() reads JSON inside a code fence', j2 && j2.note === 'ok', JSON.stringify(j2));
+    await page.reload({ waitUntil: 'load' });
+    await until(() => page.evaluate(() => !!(window.__app && window.__app.S.cur)));
+    check('a reload forgets the key and puts the name back', await page.evaluate(() => !window.__app.S.sample));
+    await page.click('#b-more');
+    await page.click('#m-apikey');
+    check(
+      'the provider, address and model are remembered, the key is not',
+      (await page.inputValue('#ai-provider')) === 'other' &&
+        (await page.inputValue('#ai-base')) === 'https://llm.test/v1' &&
+        (await page.inputValue('#ai-model')) === 'vision-tools-1' &&
+        (await page.inputValue('#apikey-input')) === '' &&
+        (await page.evaluate(k => !JSON.stringify(localStorage).includes(k), GOOD)),
+    );
+    await page.selectOption('#ai-provider', 'ollama');
+    check('Ollama asks for no key', !(await page.isVisible('#apikey-input')) && (await page.inputValue('#ai-base')) === 'http://localhost:11434/v1');
+    await page.keyboard.press('Escape');
 
     check('no page errors', !errs.length, errs.slice(0, 3).join(' | '));
   } catch (e) {

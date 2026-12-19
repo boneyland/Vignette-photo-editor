@@ -20,6 +20,7 @@ import { curP } from '../app/photos.js';
 import { claudeJSON, clMsg } from './assist.js';
 import { stripList } from './panels.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 
 // ---- compare and survey, for culling ----------------------------------------------------------------------------
 // Compare: the select on the left, a candidate on the right, zoom and pan locked together. Survey: up to twelve tiled,
@@ -150,8 +151,8 @@ export async function claudeCull(list) {
 }
 function claudeBadges(host, o) {
   if (!o) return;
-  if (o.eyes === 'closed') host.appendChild(Object.assign(el('span', 'cbadge cl warn', 'Eyes closed?'), { title: 'Claude’s opinion' }));
-  if (o.pick) host.appendChild(Object.assign(el('span', 'cbadge cl pick', 'Claude’s pick'), { title: 'Claude’s opinion' }));
+  if (o.eyes === 'closed') host.appendChild(Object.assign(el('span', 'cbadge cl warn', 'Eyes closed?'), { title: AI() + '’s opinion' }));
+  if (o.pick) host.appendChild(Object.assign(el('span', 'cbadge cl pick', AI() + '’s pick'), { title: AI() + '’s opinion' }));
 }
 // ---- the overlay shared by both views ------------------------------------------------------------------------------
 state.CV = null;
@@ -234,7 +235,7 @@ export async function openCompare(list) {
   const swap = el('button', 'btn', 'Swap'),
     next = el('button', 'btn', 'Next candidate'),
     pick = el('button', 'btn pri', 'Pick the select'),
-    ask = el('button', 'btn', 'Ask Claude: eyes and picks'),
+    ask = el('button', 'btn', 'Ask ' + AI() + ': eyes and picks'),
     zb = el('button', 'btn', 'Zoom');
   [swap, next, pick, ask, zb].forEach(b => {
     b.type = 'button';
@@ -370,10 +371,10 @@ export async function openCompare(list) {
   }
   ask.onclick = async () => {
     ask.disabled = true;
-    say.textContent = 'Sending one small contact sheet to Claude…';
+    say.textContent = 'Sending one small contact sheet to ' + AI() + '…';
     try {
       st.claude = await claudeCull(st.list);
-      say.textContent = 'Badges marked Claude are Claude’s opinion, not a measurement.';
+      say.textContent = 'Badges marked ' + AI() + ' are ' + AI() + '’s opinion, not a measurement.';
       labels();
     } catch (e) {
       say.textContent = clMsg(e);
@@ -435,7 +436,7 @@ export async function openSurvey(list) {
   sh.v.classList.add('survey');
   sh.hint.textContent = 'Drop the ones that lose: × or Delete on a focused photo  ·  P pick  ·  Enter compare the last two';
   const say = el('span', 'msg'),
-    ask = el('button', 'btn', 'Ask Claude: eyes and picks'),
+    ask = el('button', 'btn', 'Ask ' + AI() + ': eyes and picks'),
     pickAll = el('button', 'btn pri', 'Pick the remaining');
   ask.type = pickAll.type = 'button';
   ask.id = 'srv-claude';
@@ -547,10 +548,10 @@ export async function openSurvey(list) {
   })();
   ask.onclick = async () => {
     ask.disabled = true;
-    say.textContent = 'Sending one small contact sheet to Claude…';
+    say.textContent = 'Sending one small contact sheet to ' + AI() + '…';
     try {
       st.claude = await claudeCull(st.list);
-      say.textContent = 'Badges marked Claude are Claude’s opinion, not a measurement.';
+      say.textContent = 'Badges marked ' + AI() + ' are ' + AI() + '’s opinion, not a measurement.';
       st.list.forEach(badgeOf);
     } catch (e) {
       say.textContent = clMsg(e);

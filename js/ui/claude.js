@@ -14,6 +14,7 @@ import { layerMaskHead } from './layers-panel.js';
 import { toast } from './toast.js';
 import { layersReady } from '../app/layer-tex.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 
 // whether a request is running (for the keyboard and the ghost tip), and a reset for the test double
 export const askIsBusy = () => askBusy;
@@ -125,7 +126,7 @@ export function askUI(o) {
   clearTimeout(askUI.t);
   const res = !o.busy && !!o.text;
   a.classList.toggle('res', res);
-  $('#ask-tx').textContent = o.busy ? (simple ? 'Claude is working' + (o.steps ? '' : '…') : lastLine(o.text) || 'Working…') : o.text || '';
+  $('#ask-tx').textContent = o.busy ? (simple ? AI() + ' is working' + (o.steps ? '' : '…') : lastLine(o.text) || 'Working…') : o.text || '';
   if (o.steps != null) $('#ask-steps').textContent = o.steps;
   if (res) {
     askUI.full = { text: o.text, steps: o.steps != null ? o.steps : $('#ask-steps').textContent };
@@ -210,7 +211,7 @@ export function askDetails() {
     b.appendChild(ul);
   }
   if (tail) b.appendChild(el('p', 'meta', tail[1]));
-  hooks.openDialog('Claude', b).classList.add('ask-d');
+  hooks.openDialog(AI(), b).classList.add('ask-d');
 }
 // Fix it and Ideas always sit above the ask bar, whatever its height, so the bar never swallows their taps
 export function placeFix() {
@@ -383,18 +384,19 @@ function buildPrompt(text, withImage, withTools) {
       '\nExample: {"note":"Warmed it and opened the shadows.","steps":[{"tool":"set_adjustments","args":{"values":{"temp":18,"shadows":25}}}]}';
   return s;
 }
-const ASK_ERR = {
-  rate_limited: 'Claude is busy, or you have reached a usage limit. Try again in a little while.',
-  refused: 'Claude declined that request. Try wording it differently.',
-  session_expired: 'Your Claude session has expired. Sign in again, then retry.',
-  image_rejected: 'Claude could not read the rendition of this photo.',
-  empty_completion: 'Claude returned nothing. Try a simpler request.',
+const askErr = () => ({
+  rate_limited: AI() + ' is busy, or you have reached a usage limit. Try again in a little while.',
+  refused: AI() + ' declined that request. Try wording it differently.',
+  session_expired: 'Your ' + AI() + ' session has expired. Sign in again, then retry.',
+  image_rejected: AI() + ' could not read the rendition of this photo.',
+  empty_completion: AI() + ' returned nothing. Try a simpler request.',
   prompt_too_large: 'That request is too long. Shorten it and try again.',
-  upstream_error: 'The connection to Claude dropped before it finished.',
-  key_rejected: 'The Claude API refused the API key. Enter another under More > Claude API key.',
+  upstream_error: 'The connection to ' + AI() + ' dropped before it finished.',
+  key_rejected: 'The API refused the key. Enter another under More > AI provider and key.',
   key_forbidden: 'That API key is not allowed to use this model.',
-  no_credit: 'The API key’s organization is out of credit. Add some in the Claude Console.',
-};
+  model_missing: 'The provider does not have that model. Pick another under More > AI provider and key.',
+  no_credit: 'The API key’s account is out of credit. Add some with the provider.',
+});
 export async function askClaude(text) {
   text = String(text || '').trim();
   if (!text || !S.sample) return;
@@ -438,8 +440,8 @@ export async function askClaude(text) {
       text: 'Thinking…',
       btn: ['Stop', () => ctl.abort()],
       priv: canImg
-        ? 'A 768 px copy of this edit is being sent to Claude with your request. The full-size photo stays in this page.'
-        : 'No image is sent in this view: Claude gets your request and numbers describing the photo (histogram, average colour).',
+        ? 'A 768 px copy of this edit is being sent to ' + AI() + ' with your request. The full-size photo stays in this page.'
+        : 'No image is sent in this view: ' + AI() + ' gets your request and numbers describing the photo (histogram, average colour).',
     });
     let blob = null;
     if (canImg) blob = await renditionBlob(768);
@@ -463,7 +465,7 @@ export async function askClaude(text) {
       // look at the result: a second, short round with the rendered edit, so Claude can check its work and correct it
       if (blob && S.cur === img0 && S.cur.hi > hi0 && !ctl.signal.aborted) {
         askUI({ busy: true, text: 'Checking the result…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
-        hooks.cap('Claude is checking the result');
+        hooks.cap(AI() + ' is checking the result');
         try {
           const b2 = await renditionBlob(768),
             fix = tools.filter(t => t.name !== 'get_photo_state');
@@ -540,18 +542,19 @@ export async function askClaude(text) {
     rec.code = code;
     const kept = steps.length ? steps.join('  ·  ') : '';
     const retry = ['Try again', () => askClaude(askLastText)];
-    if (code === 'cancelled') askUI({ text: steps.length ? 'Stopped. What Claude had already changed is in History.' : 'Stopped.', steps: kept, priv: '' });
+    if (code === 'cancelled')
+      askUI({ text: steps.length ? 'Stopped. What ' + AI() + ' had already changed is in History.' : 'Stopped.', steps: kept, priv: '' });
     else if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) {
       S.sample = null;
       showAsk(false);
-      toast('Claude is not available here. Auto and the looks do the same job by hand.', 3600);
+      toast(AI() + ' is not available here. Auto and the looks do the same job by hand.', 3600);
     } else if (code === 'images_unavailable') {
       askNoImg = true;
-      askUI({ text: 'This view cannot send images to Claude. Ask again and it will work from the numbers instead.', steps: kept, btn: retry, priv: '' });
+      askUI({ text: 'This view cannot send images to ' + AI() + '. Ask again and it will work from the numbers instead.', steps: kept, btn: retry, priv: '' });
     } else if (code === 'tools_unavailable') {
       askNoTools = true;
       askUI({
-        text: 'This view cannot let Claude drive the sliders directly. Ask again and it will send a recipe instead.',
+        text: 'This view cannot let ' + AI() + ' drive the sliders directly. Ask again and it will send a recipe instead.',
         steps: kept,
         btn: retry,
         priv: '',
@@ -559,20 +562,20 @@ export async function askClaude(text) {
     } else if (code === 'invalid_json') {
       askRepairs++;
       askUI({
-        text: askRepairs < 3 ? 'Claude’s answer was not a usable recipe.' : 'Still not a usable recipe. Try a simpler request.',
+        text: askRepairs < 3 ? AI() + '’s answer was not a usable recipe.' : 'Still not a usable recipe. Try a simpler request.',
         steps: kept,
         btn: askRepairs < 3 ? retry : null,
         priv: '',
       });
     } else if (code === 'rate_limited') {
       askCool = Date.now() + 20000;
-      askUI({ text: ASK_ERR.rate_limited, steps: kept, priv: '' });
-    } else if (code === 'refused') askUI({ text: ASK_ERR.refused, steps: kept, priv: '' });
+      askUI({ text: askErr().rate_limited, steps: kept, priv: '' });
+    } else if (code === 'refused') askUI({ text: askErr().refused, steps: kept, priv: '' });
     else
       askUI({
-        text: (ASK_ERR[code] || ASK_ERR.upstream_error) + (steps.length ? ' The steps listed were applied and are in History.' : ''),
+        text: (askErr()[code] || askErr().upstream_error) + (steps.length ? ' The steps listed were applied and are in History.' : ''),
         steps: kept,
-        btn: code === 'upstream_error' || !ASK_ERR[code] ? retry : null,
+        btn: code === 'upstream_error' || !askErr()[code] ? retry : null,
         priv: '',
       });
   }

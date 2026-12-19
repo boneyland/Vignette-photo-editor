@@ -39,6 +39,7 @@ import { cap, sceneGuess } from './onboarding.js';
 import { persistPhotoLooks } from './vibe.js';
 import { toast } from './toast.js';
 import { endIntro, hint } from './intro.js';
+import { AI } from '../core/ai.js';
 
 // ============================================================================
 // Claude where a human editor would want a second pair of eyes, and the
@@ -59,25 +60,35 @@ export function syncClaudeUI() {
   });
   const b = $('#b-claude');
   if (b) {
-    b.querySelector('span').textContent = S.sample ? 'Claude' : 'Fix it';
-    b.title = S.sample ? 'Claude: fix it, versions, ideas, or ask (/)' : 'Fix it: an automatic edit worked out here, without Claude';
-    b.setAttribute('aria-label', S.sample ? 'Claude' : 'Fix it (automatic, without Claude)');
+    b.querySelector('span').textContent = S.sample ? AI() : 'Fix it';
+    b.title = S.sample ? AI() + ': fix it, versions, ideas, or ask (/)' : 'Fix it: an automatic edit worked out here, without ' + AI();
+    b.setAttribute('aria-label', S.sample ? AI() : 'Fix it (automatic, without ' + AI() + ')');
   }
+  // text made once at load that names the AI
+  const pa = $('#preset-ai');
+  if (pa) {
+    pa.title = 'Let ' + AI() + ' name it';
+    pa.setAttribute('aria-label', pa.title);
+  }
+  const ai = $('#ask-in');
+  if (ai && /^Ask \S.* to retouch this photo$/.test(/** @type {HTMLInputElement} */ (ai).placeholder))
+    /** @type {HTMLInputElement} */ (ai).placeholder = 'Ask ' + AI() + ' to retouch this photo';
 }
-const CL_ERR = {
-  rate_limited: 'Claude is busy for this view. Give it a moment, then try again.',
-  refused: 'Claude would not do that one.',
+const clErr = () => ({
+  rate_limited: AI() + ' is busy for this view. Give it a moment, then try again.',
+  refused: AI() + ' would not do that one.',
   prompt_too_large: 'That was too much to send in one go.',
   image_rejected: 'That image could not be sent.',
-  images_unavailable: 'This view cannot send images to Claude.',
-  invalid_json: 'Claude’s answer was not usable. Try again.',
-  session_expired: 'Your Claude session has expired. Reload to sign in again.',
-  empty_completion: 'Claude sent an empty answer. Try again.',
-  upstream_error: 'Claude is not answering right now. Try again in a moment.',
-  key_rejected: 'The Claude API refused the API key.',
+  images_unavailable: 'This view cannot send images to ' + AI() + '.',
+  invalid_json: AI() + '’s answer was not usable. Try again.',
+  session_expired: 'Your ' + AI() + ' session has expired. Reload to sign in again.',
+  empty_completion: AI() + ' sent an empty answer. Try again.',
+  upstream_error: AI() + ' is not answering right now. Try again in a moment.',
+  key_rejected: 'The API refused the key.',
   key_forbidden: 'That API key is not allowed to use this model.',
-  no_credit: 'The API key’s organization is out of credit.',
-};
+  model_missing: 'The provider does not have that model.',
+  no_credit: 'The API key’s account is out of credit.',
+});
 // one guarded call: limits check for images, a cool-down after rate limits, absence handled once
 export async function claudeJSON(prompt, o) {
   o = o || {};
@@ -105,14 +116,14 @@ export async function claudeJSON(prompt, o) {
       S.sample = null;
       showAsk(false);
       syncClaudeUI();
-      toast('Claude is not available here. Everything else still works.', 3400);
+      toast(AI() + ' is not available here. Everything else still works.', 3400);
     }
     if (code === 'rate_limited') CL.cool = Date.now() + 20000;
     throw e;
   }
 }
-export const clMsg = e => (e && e.code === 'cancelled' ? 'Stopped.' : CL_ERR[e && e.code] || CL_ERR.upstream_error);
-const sendNote = long => 'A ' + long + ' px copy of this photo is sent to Claude. The original stays on this device.';
+export const clMsg = e => (e && e.code === 'cancelled' ? 'Stopped.' : clErr()[e && e.code] || clErr().upstream_error);
+const sendNote = long => 'A ' + long + ' px copy of this photo is sent to ' + AI() + '. The original stays on this device.';
 export const P1000 = v => clamp(Number(v) / 1000, 0, 1);
 
 // ---- edge-aware region growing ---------------------------------------------------------------------
@@ -227,7 +238,7 @@ export async function selectByDescription(desc, ui) {
     return null;
   }
   if (!data || typeof data !== 'object' || data.found === false) {
-    say('Claude did not find ' + desc + ' in this photo.');
+    say(AI() + ' did not find ' + desc + ' in this photo.');
     return null;
   }
   const pts = a =>
@@ -281,7 +292,7 @@ export async function selectByDescription(desc, ui) {
     }
   }
   if (!fg.length && !boxes.length) {
-    say('Claude’s answer had no usable points.');
+    say(AI() + '’s answer had no usable points.');
     return null;
   }
   const r = growRegion(S.cur, fg, bg, boxes);
@@ -507,7 +518,7 @@ export function openReference() {
     cvHost.appendChild(r.refCanvas);
     msg.textContent =
       'Tone curve, grading wheels, colour mixer, grain and vignette were measured from the reference and set here.' +
-      (S.sample ? ' Asking Claude to name it… (the small reference image is sent; your photo is not)' : '');
+      (S.sample ? ' Asking ' + AI() + ' to name it… (the small reference image is sent; your photo is not)' : '');
     undoB.onclick = () => {
       goHist(hi0);
       closeDialog();
@@ -518,7 +529,7 @@ export function openReference() {
     save.disabled = false;
     msg.textContent =
       'Tone curve, grading wheels, colour mixer, grain and vignette were measured from the reference and set here.' +
-      (n.byClaude ? ' Named by Claude.' : n.err ? ' ' + n.err : '');
+      (n.byClaude ? ' Named by ' + AI() + '.' : n.err ? ' ' + n.err : '');
     save.onclick = () => {
       const d = recipeDiff(state.P);
       delete d.geo;
@@ -541,7 +552,7 @@ export async function critique(host) {
   CL.busy = true;
   host.hidden = false;
   host.textContent = '';
-  const st = el('div', 'crit-st', 'Claude is looking…');
+  const st = el('div', 'crit-st', AI() + ' is looking…');
   const pv = el('div', 'crit-pv', sendNote(640));
   host.append(st, pv);
   const ctl = new AbortController();
@@ -568,7 +579,7 @@ export async function critique(host) {
     const list = (Array.isArray(data) ? data : data && Array.isArray(data.suggestions) ? data.suggestions : []).slice(0, 3);
     host.textContent = '';
     if (!list.length) {
-      host.appendChild(el('div', 'crit-st', 'Claude had no suggestions this time.'));
+      host.appendChild(el('div', 'crit-st', AI() + ' had no suggestions this time.'));
     }
     list.forEach((s, i) => {
       const ch = sanitizeChange(s && s.change);
@@ -687,7 +698,7 @@ export async function cullDialog(list) {
   const m = [];
   for (const img of list) m.push(await sharpExpo(img).catch(() => ({ sharp: 0, expo: 0 })));
   const smax = Math.max(1e-6, ...m.map(v => v.sharp));
-  msg.textContent = 'Sending ' + list.length + ' tiny copies (256 px) to Claude to judge expression and composition. The originals stay on this device.';
+  msg.textContent = 'Sending ' + list.length + ' tiny copies (256 px) to ' + AI() + ' to judge expression and composition. The originals stay on this device.';
   /** @type {any} */
   let judged = null;
   try {
@@ -727,7 +738,7 @@ export async function cullDialog(list) {
     })
     .sort((a, b) => b.score - a.score);
   const nPick = Math.max(1, Math.round(rows.length / 3));
-  if (judged) msg.textContent = 'Ranked by Claude’s judgement (60%) and the measured sharpness and exposure (40%). The top ' + nPick + ' are suggested.';
+  if (judged) msg.textContent = 'Ranked by ' + AI() + '’s judgement (60%) and the measured sharpness and exposure (40%). The top ' + nPick + ' are suggested.';
   rows.forEach((r, i) => {
     const row = el('div', 'cullr' + (i < nPick ? ' pick' : '')),
       im = el('img');
@@ -739,7 +750,7 @@ export async function cullDialog(list) {
       el(
         'span',
         null,
-        (r.note ? r.note + '  ·  ' : '') + 'sharp ' + Math.round(r.tech * 100) + (r.cs != null ? '  ·  Claude ' + Math.round(r.cs * 10) + '/10' : ''),
+        (r.note ? r.note + '  ·  ' : '') + 'sharp ' + Math.round(r.tech * 100) + (r.cs != null ? '  ·  ' + AI() + ' ' + Math.round(r.cs * 10) + '/10' : ''),
       ),
     );
     row.append(el('span', 'num', String(i + 1)), im, tx);
@@ -764,7 +775,7 @@ export async function writeAlt(host, kit) {
   if (!S.sample) return;
   host.textContent = '';
   host.hidden = false;
-  const st = el('p', 'note', 'Claude is writing… ' + sendNote(640));
+  const st = el('p', 'note', AI() + ' is writing… ' + sendNote(640));
   host.appendChild(st);
   const I = S.cur;
   try {
@@ -813,7 +824,7 @@ export async function writeAlt(host, kit) {
       const b = el('button', 'chip');
       b.type = 'button';
       b.id = 'kit-crop';
-      b.append(icon('crop'), el('span', null, 'Use Claude’s 4:5 crop'));
+      b.append(icon('crop'), el('span', null, 'Use ' + AI() + '’s 4:5 crop'));
       b.onclick = () => {
         const g = state.P.geo;
         g.aspect = '4:5';
@@ -842,7 +853,7 @@ export async function suggestPresetName(inp) {
   delete d.geo;
   delete d.masks;
   delete d.spots;
-  inp.placeholder = 'Claude is naming it…';
+  inp.placeholder = AI() + ' is naming it…';
   try {
     const r = await claudeJSON(
       'Name a photo editing preset with these settings (2 or 3 words, evocative, like a mood or a place, no quotes, no brand names): ' +
@@ -903,7 +914,7 @@ export async function claudeLooks() {
   endIntro();
   hideInvite(true);
   if (S.stool !== 'looks') setSTool('looks');
-  cap('Claude is looking at this photo…');
+  cap(AI() + ' is looking at this photo…');
   try {
     const blob = await renditionBlob(640);
     const data = await claudeJSON(
@@ -923,7 +934,7 @@ export async function claudeLooks() {
     const arr = (data && Array.isArray(data.looks) ? data.looks : Array.isArray(data) ? data : []).slice(0, 3).filter(v => v && typeof v === 'object');
     if (S.cur !== I) return;
     if (!arr.length) {
-      cap('Claude had no looks for this one.', null, true);
+      cap(AI() + ' had no looks for this one.', null, true);
       return;
     }
     for (const L of I.claudeLooks || []) {
@@ -1007,7 +1018,7 @@ export function pointNote() {
 export function pointDone() {
   const m = S.pointMask;
   S.pointMask = null;
-  $('#ask-in').placeholder = 'Ask Claude to retouch this photo';
+  $('#ask-in').placeholder = 'Ask ' + AI() + ' to retouch this photo';
   if (!m) return;
   const i = state.P.masks.indexOf(m);
   if (i >= 0 && !Object.values(m.adj).some(v => v)) {

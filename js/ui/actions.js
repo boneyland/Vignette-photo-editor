@@ -277,7 +277,7 @@ export function openAbout() {
   );
   hb(
     'Privacy.',
-    'A photo you open stays in this page. Nothing is uploaded. If Claude is available and you ask it to retouch, one small rendition (768 px) of the current edit goes to Claude with your request, and the page says so at that moment. With your own API key (More > Claude API key), that request goes from this page straight to Anthropic\u2019s API, and the key is kept in this tab\u2019s memory only, never saved. Share links carry the recipe only. If an agent is connected through the agent relay (More > Agent relay), what it asks for, such as a preview or an export, goes through that relay to the agent. On a site that has its own relay, this tab keeps a connection to it, with nothing sent until an agent you signed in with the code asks; Turn off there stops it.',
+    'A photo you open stays in this page. Nothing is uploaded. If Claude is available and you ask it to retouch, one small rendition (768 px) of the current edit goes to Claude with your request, and the page says so at that moment. With a provider you choose (More > AI provider and key), that request goes from this page straight to that provider, and its key is kept in this tab\u2019s memory only, never saved. Share links carry the recipe only. If an agent is connected through the agent relay (More > Agent relay), what it asks for, such as a preview or an export, goes through that relay to the agent. On a site that has its own relay, this tab keeps a connection to it, with nothing sent until an agent you signed in with the code asks; Turn off there stops it.',
   );
   hb(
     'Storage.',

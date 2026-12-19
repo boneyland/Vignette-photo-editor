@@ -38,6 +38,7 @@ import { EXP, autoTilt, closeDialog, fmtBytes, openDialog, renderCanvas } from '
 import { folderFile } from '../app/folders.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 
 // ============================================================================
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me",
@@ -600,7 +601,7 @@ export async function threeVersions() {
   let vers = null,
     by = 'engine';
   if (S.sample) {
-    note.textContent = 'Asking Claude for three takes on this photo…';
+    note.textContent = 'Asking ' + AI() + ' for three takes on this photo…';
     try {
       vers = await claudeVersions(ctl.signal);
       by = 'claude';
@@ -618,9 +619,9 @@ export async function threeVersions() {
   __last.versions = { by, names: vers.map(v => v.name) };
   note.textContent =
     (by === 'claude'
-      ? 'Proposed by Claude from a small copy of the photo.'
+      ? 'Proposed by ' + AI() + ' from a small copy of the photo.'
       : S.sample
-        ? 'Claude did not return usable versions, so these come from the built-in engine.'
+        ? AI() + ' did not return usable versions, so these come from the built-in engine.'
         : 'Worked out here from the photo’s histogram and colour.') + ' Pick one to apply it as a single History step.';
   const [ow, oh] = outSize(I, state.P.geo),
     long = isPhone() ? 520 : 640,

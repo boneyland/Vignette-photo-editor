@@ -15,6 +15,7 @@ import { openDialog, closeDialog } from './actions.js';
 import { ibtn } from './components.js';
 import { renderLibrary } from './library.js';
 import { toast } from './toast.js';
+import { AI } from '../core/ai.js';
 
 // ---- edit a set: five to ten photos made to sit together as one carousel ----------------------------------
 // The page balances each photo on its own (exposure, white balance, tones), puts the hero's look on all of them and
@@ -232,7 +233,7 @@ export async function setPlanClaude(plan) {
   plan.by = 'claude';
   plan.title = typeof r.title === 'string' ? r.title.replace(/\s+/g, ' ').trim().slice(0, 40) : '';
   plan.applied = applied;
-  plan.why = 'Claude’s order';
+  plan.why = AI() + '’s order';
   return plan;
 }
 export function setAccept(plan, which) {
@@ -336,7 +337,7 @@ export async function openSet(list) {
   say.hidden = true;
   b.append(head, car, say);
   const ft = el('div', 'ft'),
-    ask = el('button', 'btn', 'Ask Claude for order and cover'),
+    ask = el('button', 'btn', 'Ask ' + AI() + ' for order and cover'),
     ex = el('button', 'btn', 'Export carousel'),
     go = el('button', 'btn pri', 'Accept');
   ask.type = ex.type = go.type = 'button';
@@ -441,7 +442,7 @@ export async function openSet(list) {
     if (!plan) return;
     ask.disabled = true;
     const g = gen;
-    msg.textContent = 'Sending one 900 px contact sheet to Claude. The originals stay on this device…';
+    msg.textContent = 'Sending one 900 px contact sheet to ' + AI() + '. The originals stay on this device…';
     try {
       await setPlanClaude(plan);
       if (g !== gen) return;
@@ -452,7 +453,8 @@ export async function openSet(list) {
       count();
       say.hidden = false;
       say.textContent =
-        'Claude’s opinion' +
+        AI() +
+        '’s opinion' +
         (plan.title ? ', “' + plan.title + '”' : '') +
         ': cover ' +
         plan.cover.name +

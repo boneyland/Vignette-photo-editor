@@ -28,6 +28,7 @@ import { buildLayers } from './ui/layers-panel.js';
 import { buildFrameSection } from './ui/frames.js';
 import { pwa } from './pwa.js';
 import { agentLinks } from './core/agent-links.js';
+import { AI } from './core/ai.js';
 import '../agent/vignette-webmcp.js'; // the agent tools (WebMCP and the relays), after the editor has set up its hooks
 
 // ============================================================================
@@ -235,7 +236,7 @@ function wire() {
       $('#ask-sug').hidden = false;
       placeFix();
       $('#ask-priv').hidden = false;
-      $('#ask-priv').textContent = 'Asking sends your request and a small (768 px) copy of this edit to Claude. The full-size photo stays in this page.';
+      $('#ask-priv').textContent = 'Asking sends your request and a small (768 px) copy of this edit to ' + AI() + '. The full-size photo stays in this page.';
     }
   });
   ai.addEventListener('blur', () => {
@@ -361,7 +362,7 @@ function openMenu() {
   it('contrast', appEl.dataset.theme === 'light' ? 'Dark theme' : 'Light theme', () => setTheme(appEl.dataset.theme === 'light' ? 'dark' : 'light'));
   it('link', 'Share the recipe', openShare);
   if (agentLinks.relay) it('sparkle', 'Agent relay', openRelay, 'm-relay');
-  if (keyOffered()) it('sparkle', 'Claude API key', openApiKey, 'm-apikey');
+  if (keyOffered()) it('sparkle', 'AI provider and key', openApiKey, 'm-apikey');
   if (!ph) it('keys', 'Keyboard shortcuts', openKeys);
   if (pwa.canInstall()) it('export', 'Install app', () => pwa.install(), 'm-install');
   it('info', 'About', openAbout);

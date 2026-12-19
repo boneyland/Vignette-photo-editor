@@ -37,6 +37,7 @@ import { libLoad, libTrimOpen } from './library.js';
 import { toast, busy } from './toast.js';
 import { hint } from './intro.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 // ---- Light / Colour / Detail / Effects ------------------------------------------------------
 export function buildDevelop() {
   let b = section('light', 'Light', {
@@ -949,7 +950,7 @@ export function buildLeft() {
     e.stopPropagation();
     if (e.key === 'Enter') save();
   });
-  const nmB = ibtn('sparkle', 'Let Claude name it', () => hooks.suggestPresetName(pin));
+  const nmB = ibtn('sparkle', 'Let ' + AI() + ' name it', () => hooks.suggestPresetName(pin));
   nmB.dataset.claude = '1';
   nmB.hidden = !S.sample;
   nmB.id = 'preset-ai';

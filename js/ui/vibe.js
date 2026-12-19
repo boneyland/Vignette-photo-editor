@@ -12,6 +12,7 @@ import { renditionBlob, ADJ_DOC } from './claude.js';
 import { toast } from './toast.js';
 import { lookTransfer } from '../core/look-transfer.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 
 // ============================================================================
 // S2. Match a vibe: any reference picture (a film still, a feed screenshot) becomes a look tile you keep.
@@ -244,7 +245,7 @@ export async function makeVibe(file, say) {
     err = null,
     applied = [];
   if (S.sample) {
-    say('Claude is looking at the reference and your photo…');
+    say(AI() + ' is looking at the reference and your photo…');
     try {
       const refBlob = await blobOf(ref.canvas, 0.85),
         me = await renditionBlob(512);
@@ -330,12 +331,12 @@ export function openVibe(file) {
     msg.textContent =
       'Tone, split tone, saturation, colour bands, grain and vignette were measured from the picture.' +
       (r.by === 'claude'
-        ? ' Claude saw both pictures, refined ' + (r.applied.length ? r.applied.join(', ') : 'nothing') + ' and named it.'
+        ? ' ' + AI() + ' saw both pictures, refined ' + (r.applied.length ? r.applied.join(', ') : 'nothing') + ' and named it.'
         : r.err
           ? ' ' + r.err
           : S.sample
             ? ''
-            : ' (Without Claude the look is measured only.)') +
+            : ' (Without ' + AI() + ' the look is measured only.)') +
       ' It is saved in this browser.';
     const rename = () => {
       const v = nm.value.trim();
