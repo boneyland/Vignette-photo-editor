@@ -48,9 +48,12 @@ const SERVE = new URL('../serve.mjs', import.meta.url).pathname,
   serveSrc = fs.readFileSync(SERVE, 'utf8'),
   SERVE_MARK = 'async function saveExport';
 
+// a connection of its own for every request (agent: false): Node's default agent keeps sockets alive and reuses them,
+// and a request sent on a socket the server answered early (a 405 sent before the body is read) can fail with a reset,
+// which read as status 0 on CI now and then (PATCH /photos/ok.jpg, after POST, PUT and DELETE on the same socket)
 const req = (method, rawPath, { headers = {}, body, host = 'localhost:' + PORT } = {}) =>
   new Promise(resolve => {
-    const r = http.request({ host: '127.0.0.1', port: PORT, method, path: rawPath, headers: { host, ...headers } }, res => {
+    const r = http.request({ host: '127.0.0.1', port: PORT, method, path: rawPath, headers: { host, ...headers }, agent: false }, res => {
       const c = [];
       res.on('data', d => c.push(d));
       res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(c).toString('latin1'), headers: res.headers }));
@@ -183,7 +186,11 @@ try {
   }
   for (const m of ['POST', 'PUT', 'DELETE', 'PATCH']) {
     const r = await req(m, '/photos/ok.jpg', { body: 'x' });
-    check(m + ' /photos/ok.jpg: 405, file unchanged', r.status === 405 && read(path.join(photos, 'ok.jpg')) === 'PHOTO-OK', r.status);
+    check(
+      m + ' /photos/ok.jpg: 405, file unchanged',
+      r.status === 405 && read(path.join(photos, 'ok.jpg')) === 'PHOTO-OK',
+      r.status + (r.err ? ' ' + r.err : ''),
+    );
   }
   {
     const r = await req('PUT', '/serve.mjs', { body: 'x' });

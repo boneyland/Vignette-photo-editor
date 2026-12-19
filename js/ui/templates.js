@@ -2,7 +2,7 @@
 // that line up when swiped). Everything is rendered through the full pipeline, then laid out here.
 // Moved out of vignette.js without changes.
 import { clamp, el, ctx2d } from '../core/util.js';
-import { S, state, __last } from '../core/state.js';
+import { S, state, __last, dlgBox } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
 import { canvasBlob, fileBase } from '../app/export.js';
@@ -245,7 +245,7 @@ export async function openStory(preset) {
   go.id = 'story-go';
   ft.append(msg, go);
   hooks.openDialog('Story', b, ft);
-  state.dlgEl.querySelector('.box').classList.add('wide2');
+  dlgBox().classList.add('wide2');
   const cache = new Map();
   let seq = 0;
   async function canvasesFor(long) {
@@ -352,7 +352,7 @@ export async function openCarousel() {
   go.id = 'car-go';
   ft.append(msg, go);
   hooks.openDialog('Panorama carousel', b, ft);
-  state.dlgEl.querySelector('.box').classList.add('wide2');
+  dlgBox().classList.add('wide2');
   let src = null;
   async function redraw() {
     nv.textContent = String(o.n);

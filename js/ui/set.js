@@ -9,7 +9,7 @@ import { sharpExpo, claudeJSON, clMsg } from './assist.js';
 import { renderExport } from '../app/export.js';
 import { invalidate } from '../app/render.js';
 import { makeZip } from '../app/zip.js';
-import { __last, S, state } from '../core/state.js';
+import { __last, S, state, dlgBox } from '../core/state.js';
 import { APP_SLUG } from '../core/constants.js';
 import { openDialog, closeDialog } from './actions.js';
 import { ibtn } from './components.js';
@@ -258,6 +258,7 @@ export async function setExport(plan, which, host) {
       t = curP(o.img),
       keep = {};
     for (const k of DEVELOP_KEYS) keep[k] = cloneV(t[k]);
+    /** @type {{ blob: Blob, w: number, h: number } | null} the rendered JPEG */
     let r = null;
     try {
       r = await withPhoto(o.img, () => {
@@ -301,6 +302,7 @@ export async function openSet(list) {
     car = el('div', 'set-car');
   car.id = 'set-car';
   let hero = null,
+    /** @type {(NonNullable<Awaited<ReturnType<typeof setPlanRule>>> & { title?: string, applied?: any[] }) | null} the plan shown: setPlanRule()'s, then Claude's */
     plan = null,
     use = new Set(),
     gen = 0;
@@ -344,16 +346,18 @@ export async function openSet(list) {
   ask.hidden = !S.sample;
   ft.append(msg, ask, ex, go);
   openDialog('Edit ' + list.length + ' photos as a set', b, ft);
-  state.dlgEl.querySelector('.box').classList.add('wide2');
+  dlgBox().classList.add('wide2');
   const count = () => {
     go.textContent = use.size === (plan ? plan.items.length : 0) ? 'Accept all' : 'Accept ' + use.size;
     go.disabled = !use.size;
     ex.disabled = !use.size;
   };
   async function slides() {
-    const g = gen;
+    const g = gen,
+      pl = plan; // the plan these slides show
+    if (!pl) return;
     car.textContent = '';
-    plan.items.forEach((o, i) => {
+    pl.items.forEach((o, i) => {
       const s = el('div', 'set-s' + (use.has(o) ? '' : ' off')),
         fr = el('div', 'set-fr'),
         cv = el('canvas'),
@@ -389,13 +393,13 @@ export async function openSet(list) {
       const mv = (d, ic, lab) => {
         const m = ibtn(ic, lab, () => {
           const j = i + d;
-          if (j < 0 || j >= plan.items.length) return;
-          plan.items.splice(i, 1);
-          plan.items.splice(j, 0, o);
-          plan.cover = plan.items[0].img;
+          if (j < 0 || j >= pl.items.length) return;
+          pl.items.splice(i, 1);
+          pl.items.splice(j, 0, o);
+          pl.cover = pl.items[0].img;
           slides();
         });
-        m.disabled = i + d < 0 || i + d >= plan.items.length;
+        m.disabled = i + d < 0 || i + d >= pl.items.length;
         return m;
       };
       bar.append(cb, bf, mv(-1, 'back', 'Move earlier'), mv(1, 'fwd', 'Move later'));
@@ -404,7 +408,7 @@ export async function openSet(list) {
       o.show = show;
       car.appendChild(s);
     });
-    for (const o of plan.items) {
+    for (const o of pl.items) {
       if (g !== gen) return;
       if (!o.after) o.after = await libCanvas(o.img, o.p, 420);
       if (!o.before) o.before = await libCanvas(o.img, curP(o.img), 420);
@@ -453,7 +457,7 @@ export async function openSet(list) {
         ': cover ' +
         plan.cover.name +
         ', order as shown' +
-        (plan.applied.length ? ', with ' + plan.applied.length + ' small corrections.' : '.') +
+        (plan.applied && plan.applied.length ? ', with ' + plan.applied.length + ' small corrections.' : '.') +
         ' Move slides or untick any you disagree with.';
       msg.textContent = '';
       __last.set = {

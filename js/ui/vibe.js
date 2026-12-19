@@ -2,7 +2,7 @@
 // (store "looks" in IndexedDB), and dropping a picture on the look strip. Moved out of vignette.js without changes.
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el } from '../core/util.js';
-import { S, LIB, __last, state } from '../core/state.js';
+import { S, LIB, __last, state, curPhoto } from '../core/state.js';
 import { DEF, I3, LOOKS, rangeOf } from '../core/model.js';
 import { syncAll, invalidate, schedule, cancelTweens, queueLooks } from '../app/render.js';
 import { libTx, dbPut, dbDel, uid, blobOf } from '../app/library.js';
@@ -58,7 +58,7 @@ function lookFromRecipe(d, id, name, tag) {
 }
 // Claude's refinement: slider deltas only, each validated against its range and capped, merged into the look
 function refineLook(L, r) {
-  const out = { applied: [] };
+  const out = { applied: /** @type {string[]} */ ([]) };
   if (!r || typeof r !== 'object') return out;
   const v = r.values && typeof r.values === 'object' ? r.values : {};
   for (const k in v) {
@@ -317,7 +317,7 @@ export function openVibe(file) {
     keep.disabled = drop.disabled = true;
     ft.append(drop, keep);
     hooks.openDialog('Match a vibe', b, ft);
-    const hi0 = S.cur.hi,
+    const hi0 = curPhoto().hi,
       r = await makeVibe(f, t => {
         msg.textContent = t;
       });
@@ -344,7 +344,7 @@ export function openVibe(file) {
         saveLook(r.L);
         if (state.SL) hooks.buildCells();
         const t = document.querySelector('#look-grid [data-look="' + CSS.escape(r.L.id) + '"] span');
-        if (t) t.firstChild.textContent = r.L.name;
+        if (t && t.firstChild) t.firstChild.textContent = r.L.name;
       }
     };
     keep.onclick = () => {

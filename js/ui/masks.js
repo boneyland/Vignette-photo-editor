@@ -1,7 +1,7 @@
 // Masks, the crop and geometry panel, the viewport coordinates and the brush (docs/es-modules-migration.md, step 3.3).
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
-import { S, state } from '../core/state.js';
+import { S, state, curPhoto } from '../core/state.js';
 import { ASPECTS, DEF, MASK_ADJ, NAMES, aspectValue, cropInside, fitCrop, frameSize, geoMatrix, m3ap, m3inv, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
@@ -640,6 +640,7 @@ export function buildMasks() {
 }
 
 // ---- geometry panel ---------------------------------------------------------------------------
+/** @type {number[] | null} */
 let cropBase = null;
 export function maxCrop(img, geo) {
   const ar = aspectValue(img, geo);
@@ -797,7 +798,7 @@ export const src2scr = s => {
 };
 export function proxyColorAt(s) {
   // mean of a 5x5 patch of the proxy at source uv
-  const { px, w, h } = S.cur.proxy,
+  const { px, w, h } = curPhoto().proxy,
     cx = Math.round(s[0] * w),
     cy = Math.round(s[1] * h);
   let r = 0,
@@ -850,11 +851,12 @@ export const zoom100 = (cx, cy) => setZoom(1 / DPR(), cx, cy, true);
 
 // ---- brush ---------------------------------------------------------------------------------------------
 export function brushRadiusSrc() {
-  return (S.brush.size / 100) * Math.max(S.cur.w, S.cur.h) * 0.25;
+  const I = curPhoto();
+  return (S.brush.size / 100) * Math.max(I.w, I.h) * 0.25;
 }
 export function stamp(m, layer, s) {
   state.stampGen++;
-  const img = S.cur,
+  const img = curPhoto(),
     rp = brushRadiusSrc(),
     rx = (rp / img.w) * MASK_RES,
     ry = (rp / img.h) * MASK_RES,
@@ -903,7 +905,7 @@ export function gizmoHit(x, y) {
   return null;
 }
 export function radialHandles(m) {
-  const asp = S.cur.w / S.cur.h,
+  const asp = curPhoto().w / curPhoto().h,
     t = (m.rot * Math.PI) / 180,
     cs = Math.cos(t),
     sn = Math.sin(t),

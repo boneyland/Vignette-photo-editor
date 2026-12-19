@@ -1,4 +1,4 @@
-import { S, state, __last, store } from '../core/state.js';
+import { S, state, __last, store, curPhoto } from '../core/state.js';
 import { $, clamp, el, icon, ctx2d } from '../core/util.js';
 import { showAsk, renditionBlob, stateForClaude, ADJ_DOC, askIsBusy, placeFix } from './claude.js';
 import { GL, E } from '../app/gl.js';
@@ -84,6 +84,7 @@ export async function claudeJSON(prompt, o) {
     opts = { signal: o.signal };
   if (o.tier) opts.modelTier = o.tier;
   if (o.images) {
+    /** @type {any} */
     let lim = null;
     try {
       lim = await sample.limits();
@@ -188,7 +189,8 @@ export function objectAt(u, v) {
     toast('Could not find a clear object there. Try the middle of it.');
     return;
   }
-  placeGrown(r, 'Object').then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
+  const placed = placeGrown(r, 'Object'); // null when the photo has no room for another mask (placeGrown said so)
+  if (placed) placed.then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
   setTool('view');
 }
 // select by description: Claude looks at a 512 px rendition and returns boxes and points on it
@@ -493,7 +495,7 @@ export function openReference() {
     undoB.type = 'button';
     ft.append(undoB, save);
     openDialog('Look from a reference', b, ft);
-    const hi0 = S.cur.hi,
+    const hi0 = curPhoto().hi,
       r = await applyReference(f, t => {
         msg.textContent = t;
       });
@@ -683,6 +685,7 @@ export async function cullDialog(list) {
   for (const img of list) m.push(await sharpExpo(img).catch(() => ({ sharp: 0, expo: 0 })));
   const smax = Math.max(1e-6, ...m.map(v => v.sharp));
   msg.textContent = 'Sending ' + list.length + ' tiny copies (256 px) to Claude to judge expression and composition. The originals stay on this device.';
+  /** @type {any} */
   let judged = null;
   try {
     const blobs = [];
@@ -692,6 +695,7 @@ export async function cullDialog(list) {
       if (bm.close) bm.close();
       blobs.push(await blobOf(c, 0.8));
     }
+    /** @type {any} */
     let lim = null;
     try {
       lim = await S.sample.limits();
@@ -926,12 +930,12 @@ export async function claudeLooks() {
         dbDel('looks', L.id);
       }
     }
-    I.claudeLooks = arr.map((v, i) => claudeLookEntry(I, i, v));
+    const looks = (I.claudeLooks = arr.map((v, i) => claudeLookEntry(I, i, v)));
     registerClaudeLooks(I);
     persistPhotoLooks(I); // kept in IndexedDB with the photo
-    __last.claudeLooks = I.claudeLooks.map(l => l.name);
+    __last.claudeLooks = looks.map(l => l.name);
     buildCells();
-    for (const L of I.claudeLooks) state.thumbJobs.push({ kind: 'look', look: L.id });
+    for (const L of looks) state.thumbJobs.push({ kind: 'look', look: L.id });
     schedule();
     glideTo(1, false);
     cap('Three looks made for this photo', 'They are first in the strip. Tap one to try it.', true);

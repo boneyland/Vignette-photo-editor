@@ -272,6 +272,7 @@ export function placeRefined(ras, name, adj) {
 }
 export function addDetected(kind) {
   if (!S.cur || !GL) return null;
+  /** @type {{ raster: Uint8Array, cover: number } | null} */
   let r = null,
     name = kind;
   if (kind === 'skin') {
@@ -296,6 +297,7 @@ export function addDetected(kind) {
       return null;
     }
   }
+  if (!r) return null; // a kind it does not know
   busy(true, 'Refining the edge', 0.5);
   let ras;
   try {

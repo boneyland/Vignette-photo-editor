@@ -1,7 +1,7 @@
 // Image, text and shape layers: adding, masks, presets, the Layers panel and the layer box on the photo (docs/es-modules-migration.md, step 3.4).
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
-import { S, state } from '../core/state.js';
+import { S, state, curPhoto } from '../core/state.js';
 import { MASK_TYPES, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
@@ -193,7 +193,7 @@ export function removeLayer(L) {
   state.P.layers.splice(i, 1);
   if (S.layerSel === L.id) S.layerSel = null;
 }
-const layerAspect = () => S.cur.w / S.cur.h;
+const layerAspect = () => curPhoto().w / curPhoto().h;
 export function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
   const ch = (id, label, ic, fn) => {

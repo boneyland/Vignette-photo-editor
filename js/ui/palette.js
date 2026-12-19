@@ -1,7 +1,7 @@
 // The command palette (Ctrl or ⌘ K) and the keyboard shortcuts sheet. Moved out of vignette.js without changes.
 
 import { clamp, $, el, icon } from '../core/util.js';
-import { store, S, state, __last } from '../core/state.js';
+import { store, S, state, __last, dlgBox } from '../core/state.js';
 import { APP_NAME, LOOK_AMT0 } from '../core/constants.js';
 import { DEF, LOOKS, NAMES } from '../core/model.js';
 import { GL } from '../app/gl.js';
@@ -60,7 +60,7 @@ export function commands() {
     { g: 'Edit', name: 'Copy edits…', keys: MODK + ' Shift C', run: copySettings, when: () => has() && !lib() },
     { g: 'Edit', name: 'Paste edits…', keys: MODK + ' Shift V', run: pasteSettings, when: () => has() && !lib() && !!S.clipP },
     { g: 'Edit', name: 'Reset edits', keys: '', run: () => resetEdits(), when: () => has() && !lib() },
-    { g: 'File', name: 'Delete photo…', keys: '', run: () => deletePhoto(), when: () => has() && !lib() && !!S.cur.dbid },
+    { g: 'File', name: 'Delete photo…', keys: '', run: () => deletePhoto(), when: () => has() && !lib() && !!(S.cur && S.cur.dbid) },
     { g: 'Edit', name: 'Reset all develop settings', keys: '', run: () => hooks.applyDevelop({}, 'Reset develop'), when: () => has() && !lib() },
     T('view', 'Move and zoom'),
     T('crop', 'Crop and straighten'),
@@ -73,7 +73,12 @@ export function commands() {
     T('paint', 'Paint light and shadow'),
     { g: 'View', name: 'Before / after', keys: 'Space', run: () => hooks.setBefore(!S.before), when: () => has() && !lib() },
     { g: 'View', name: 'Before / after split', keys: 'Y', run: () => hooks.setSplit(!S.splitOn), when: () => has() && !lib() },
-    { g: 'View', name: 'Compare with the base photo', run: () => hooks.compareBase(), when: () => has() && !lib() && GL && !!(S.cur.lib && S.cur.lib.base) },
+    {
+      g: 'View',
+      name: 'Compare with the base photo',
+      run: () => hooks.compareBase(),
+      when: () => has() && !lib() && GL && !!(S.cur && S.cur.lib && S.cur.lib.base),
+    },
     { g: 'View', name: 'Clipping warnings', keys: 'J', run: () => hooks.setClip(S.clip ? 0 : 3), when: () => has() && !lib() },
     { g: 'View', name: 'Fit or 100%', keys: 'Z', run: () => (S.zoom == null ? zoom100() : zoomFit()), when: () => has() && !lib() },
     {
@@ -244,6 +249,7 @@ function showPanel(tab, secId) {
 function palLight(c) {
   for (const e of document.querySelectorAll('.pal-hl')) e.classList.remove('pal-hl');
   if (!c || !c.at) return;
+  /** @type {any} */
   let e = null;
   try {
     e = typeof c.at === 'function' ? c.at() : document.querySelector(c.at);
@@ -254,9 +260,9 @@ const PAL_RECENT = 6;
 export function focusSlider(k) {
   const inp = document.getElementById('sl-' + k);
   if (!inp) return false;
-  const tr = /** @type {HTMLElement} */ (inp.parentElement.querySelector('.tr'));
+  const tr = /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (inp.parentElement).querySelector('.tr'));
   const sec = inp.closest('.sec');
-  if (sec && sec.classList.contains('shut')) sec.querySelector('h3').click();
+  if (sec && sec.classList.contains('shut')) /** @type {HTMLElement} */ (sec.querySelector('h3')).click();
   if (appEl.dataset.mode === 'pro' && typeof hooks.setRightTab === 'function' && !inp.offsetParent) hooks.setRightTab('develop');
   tr.scrollIntoView({ block: 'center', behavior: state.reduceMotion ? 'auto' : 'smooth' });
   tr.focus({ preventScroll: true });
@@ -532,7 +538,7 @@ export function openKeys() {
     b.appendChild(sec);
   }
   openDialog('Keyboard shortcuts', b);
-  state.dlgEl.querySelector('.box').classList.add('wide2');
+  dlgBox().classList.add('wide2');
 }
 window.addEventListener(
   'keydown',

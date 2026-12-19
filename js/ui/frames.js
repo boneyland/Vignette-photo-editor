@@ -240,6 +240,7 @@ export const MONO_STACK = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 function dateString(F, img) {
   if (F.dateText) return F.dateText;
   const t = img && img.exif && img.exif.taken;
+  /** @type {any} a Date */
   let d = null;
   if (t && /^\d{4}:\d\d:\d\d/.test(t)) d = new Date(+t.slice(0, 4), +t.slice(5, 7) - 1, +t.slice(8, 10));
   if (!d || isNaN(d)) d = new Date();
@@ -399,9 +400,7 @@ export async function loadFonts(P) {
   } catch (e) {}
 }
 
-// ---- the Frame pane (Simple) ----------------------------------------------------------------------
-S.textSel = -1;
-S.fsub = 'style';
+// ---- the Frame pane (Simple; S.textSel and S.fsub start in core/state.js) ----------------------------------
 function frameTile(style) {
   // a tiny drawing of each frame style
   const cv = el('canvas');

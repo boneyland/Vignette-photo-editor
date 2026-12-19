@@ -47,6 +47,7 @@ export function startIntro() {
 }
 export function stepIntro(ts) {
   const I = S.intro;
+  if (!I) return false; // (the view loop calls it only while there is one)
   if (!I.t0) I.t0 = ts;
   const t = (ts - I.t0) / 1000;
   const ease = x => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);

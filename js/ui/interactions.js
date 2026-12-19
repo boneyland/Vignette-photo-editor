@@ -2,7 +2,7 @@
 // pan inertia, the develop-in animation and the shimmer, and the steerable looks of Simple mode (docs/es-modules-migration.md, step 3.5).
 import { MAXM, MASK_RES, LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el, ctx2d } from '../core/util.js';
-import { store, S, state } from '../core/state.js';
+import { store, S, state, curPhoto } from '../core/state.js';
 import { HSL_BANDS, HSL_HUES, NAMES, frameSize, lookById, m3ap, moodOf, newMask, oklab, outSize, toLin, wbFromColor } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import {
@@ -54,7 +54,9 @@ import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 // ---- pointer handling on the photo ------------------------------------------------------------------------
 const ptrs = new Map();
+/** @type {any} the gesture in progress: pinch, pan, split, crop, gizmo, brush or draw (its kind), with that gesture's own fields */
 let gest = null,
+  /** @type {number[] | null} */
   hover = null,
   lastTapT = 0,
   lastTapP = [0, 0];
@@ -258,8 +260,8 @@ viewEl.addEventListener('pointermove', e => {
       s = scr2src(x, y),
       l = gest.last,
       rp = brushRadiusSrc(),
-      dx = (s[0] - l[0]) * S.cur.w,
-      dy = (s[1] - l[1]) * S.cur.h,
+      dx = (s[0] - l[0]) * curPhoto().w,
+      dy = (s[1] - l[1]) * curPhoto().h,
       dist = Math.hypot(dx, dy),
       stepLen = Math.max(1, rp * 0.3);
     if (dist < stepLen) return;
@@ -277,7 +279,7 @@ viewEl.addEventListener('pointermove', e => {
   const m = selMask();
   if (!m) return;
   const s = scr2src(x, y),
-    asp = S.cur.w / S.cur.h;
+    asp = curPhoto().w / curPhoto().h;
   if (gest.kind === 'draw') {
     if (!gest.moved && Math.hypot((s[0] - gest.s0[0]) * asp, s[1] - gest.s0[1]) < 0.01) return;
     gest.moved = true;
@@ -846,7 +848,7 @@ function readoutFor(g) {
 const fmtS = v => (v > 0 ? '+' : '') + Math.round(v);
 // which pixels a colour touch moves: a small canvas in output space, drawn over the photo while held
 function colorOverlay(w) {
-  const img = S.cur,
+  const img = curPhoto(),
     { px, w: pw, h: ph } = img.proxy,
     [ow, oh] = fullOut(),
     k = 220 / Math.max(ow, oh),
@@ -902,7 +904,7 @@ function paintMask(mode) {
   return i;
 }
 function paintStamp(m, layer, s, pr) {
-  const img = S.cur,
+  const img = curPhoto(),
     rp = (S.paint.size / 100) * Math.max(img.w, img.h) * 0.25,
     rx = (rp / img.w) * MASK_RES,
     ry = (rp / img.h) * MASK_RES,
@@ -947,9 +949,10 @@ function paintStart(x, y, e) {
 function paintMove(g, x, y, e) {
   const s = scr2src(x, y),
     l = g.last,
-    rp = (S.paint.size / 100) * Math.max(S.cur.w, S.cur.h) * 0.25,
-    dx = (s[0] - l[0]) * S.cur.w,
-    dy = (s[1] - l[1]) * S.cur.h,
+    I = curPhoto(),
+    rp = (S.paint.size / 100) * Math.max(I.w, I.h) * 0.25,
+    dx = (s[0] - l[0]) * I.w,
+    dy = (s[1] - l[1]) * I.h,
     dist = Math.hypot(dx, dy),
     st = Math.max(1, rp * 0.25);
   g.trail.push([x, y, performance.now()]);
@@ -978,6 +981,7 @@ function paintEnd(g) {
 
 // ---- 100% loupe ------------------------------------------------------------------------------------------
 const loupePipe = GL ? E.pipe() : null;
+/** @type {HTMLCanvasElement | null} */
 let loupeCv = null;
 function loupeAt(x, y) {
   if (!GL || !S.cur) return;
@@ -1165,7 +1169,7 @@ export function drawDirect() {
     schedule();
   }
   if (S.tool === 'paint' && hover && !(gest && gest.kind === 'paint' && coarse)) {
-    const rp = (S.paint.size / 100) * Math.max(S.cur.w, S.cur.h) * 0.25,
+    const rp = (S.paint.size / 100) * Math.max(curPhoto().w, curPhoto().h) * 0.25,
       r = viewRect();
     const R = Math.max(3, (rp * r[2]) / fullOut()[0]);
     x.strokeStyle = 'rgba(0,0,0,.55)';

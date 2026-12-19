@@ -3,7 +3,7 @@
 // Moved out of vignette.js without changes. The heal tool's pointer handling and the Q and P keys stay in vignette.js
 // (their listener order matters).
 import { clamp, lerp, $, el, ctx2d } from '../core/util.js';
-import { S, state, __last } from '../core/state.js';
+import { S, state, __last, curPhoto } from '../core/state.js';
 import { MAXM, APP_NAME } from '../core/constants.js';
 import {
   DEF,
@@ -112,6 +112,7 @@ export function syncCta() {
       !!S.cur &&
       appEl.dataset.mode !== 'simple' &&
       $('#invite').hidden &&
+      // @ts-ignore -- unreachable (see the eslint comment above), so TypeScript does not narrow S.cur here
       !(S.cur.kind === 'user' && S.cur.hi > 0) &&
       !S.cull &&
       !$('#reward'); // once your own photo has an edit, the prompts get out of the way
@@ -262,7 +263,9 @@ export function fixRecipe(I) {
       maskIx: -1,
     };
   }
+  /** @type {ReturnType<typeof newMask> | null} */
   let sky = null,
+    /** @type {ReturnType<typeof newMask> | null} */
     subj = null;
   // what the masks would hold: a sky has to look like sky (not warmer than it is blue: a cream wall is not a sky)
   const meanIn = ras => {
@@ -369,7 +372,7 @@ async function developShow2() {
   if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view');
   syncCta();
   cancelTweens();
-  const I = S.cur,
+  const I = curPhoto(), // developShow() checked there is one
     t0 = performance.now();
   try {
     cap('Working out the edit…');
@@ -464,7 +467,7 @@ export function showTools(tools) {
 }
 // ---- three versions --------------------------------------------------------------------
 export function ruleVersions() {
-  const st = S.cur.stats,
+  const st = curPhoto().stats,
     t = autoParams(st),
     sc = sceneGuess(st),
     hs = { highlights: Math.min(t.highlights || 0, st.p99 > 0.92 ? -50 : -15), shadows: Math.max(t.shadows || 0, sc.backlit ? 55 : 14) };
@@ -521,12 +524,13 @@ function withDevelop(d) {
 }
 async function claudeVersions(signal) {
   const sample = S.sample;
+  /** @type {any} */
   let lim = null;
   try {
     lim = await sample.limits();
   } catch (e) {}
   const canImg = !!(lim && lim.images) && (!Array.isArray(lim.images.mediaTypes) || lim.images.mediaTypes.includes('image/jpeg'));
-  const st = S.cur.stats,
+  const st = curPhoto().stats,
     opts = { signal, cache: false };
   if (canImg) opts.images = await renditionBlob(768);
   const prompt =
@@ -582,7 +586,7 @@ export async function threeVersions() {
   const d = openDialog('Three versions', body);
   d.querySelector('.box').classList.add('wide');
   const ctl = new AbortController(),
-    I = S.cur;
+    I = curPhoto();
   let closed = false;
   const obs = new MutationObserver(() => {
     if (!d.isConnected) {
@@ -592,6 +596,7 @@ export async function threeVersions() {
     }
   });
   obs.observe(appEl, { childList: true });
+  /** @type {any[] | null} */
   let vers = null,
     by = 'engine';
   if (S.sample) {
@@ -649,7 +654,7 @@ export async function threeVersions() {
 // ---- edit replay: the grade building up, as a short WebM --------------------------------
 export function canReplay() {
   try {
-    return !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream && MediaRecorder.isTypeSupported('video/webm'));
+    return !!(window.MediaRecorder && typeof HTMLCanvasElement.prototype.captureStream === 'function' && MediaRecorder.isTypeSupported('video/webm'));
   } catch (e) {
     return false;
   }
@@ -670,7 +675,7 @@ function lerpP(a, b, t) {
   return p;
 }
 export async function exportReplay(btn, msg, body) {
-  const I = S.cur;
+  const I = curPhoto();
   let steps = I.hist.slice(0, I.hi + 1).map(h => ({ label: h.label, P: h.P }));
   if (steps.length < 2) {
     msg.textContent = 'Make an edit first: the replay plays your History.';
@@ -679,6 +684,7 @@ export async function exportReplay(btn, msg, body) {
   while (steps.length > 12) steps = steps.filter((s, i) => i === 0 || i === steps.length - 1 || i % 2 === 0);
   btn.disabled = true;
   msg.textContent = 'Recording the replay…';
+  /** @type {MediaStream | null} */
   let stream = null;
   try {
     const [ow, oh] = outSize(I, state.P.geo),
@@ -789,9 +795,7 @@ export async function exportReplay(btn, msg, body) {
 }
 /** @type {string | undefined} the last replay's object URL, revoked by the next */
 exportReplay.url = undefined;
-// ---- heal spots ----------------------------------------------------------------------------
-S.healSize = 2.2;
-S.healMode = 'heal';
+// ---- heal spots (S.healSize and S.healMode start in core/state.js) ----------------------------------------
 function healBar() {
   const tb = $('#toolbar2');
   if (S.tool !== 'heal') {

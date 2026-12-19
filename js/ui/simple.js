@@ -25,7 +25,7 @@ const INK = () => (appEl.dataset.theme === 'light' ? '20,20,20' : '255,255,255')
 // ============================================================================
 
 // ---- sound: soft mechanical ticks, only after a gesture, never required -----------------
-export const SFX = { on: store.get('sound', true), ctx: null, last: 0, noise: null };
+export const SFX = { on: store.get('sound', true), ctx: /** @type {AudioContext | null} */ (null), last: 0, noise: /** @type {AudioBuffer | null} */ (null) };
 function sfxInit() {
   if (SFX.ctx || !SFX.on) {
     if (SFX.ctx && SFX.ctx.state === 'suspended') SFX.ctx.resume().catch(() => {});
@@ -123,13 +123,18 @@ export function dial(o) {
   hd.append(lb, dv);
   w.append(hd, fn, cv);
   const x = ctx2d(cv);
+  /** @type {any} the dial's settings: bind() sets them before the dial is shown */
   let cfg = null,
     anim = 0,
+    /** @type {any} */
     drag = null,
     vel = 0,
     rv = 0,
+    /** @type {number | null} */
     shown = null,
+    /** @type {number | null} */
     lastDet = null,
+    /** @type {number | null} */
     lastMaj = null;
   cv.tabIndex = 0;
   cv.setAttribute('role', 'slider');
@@ -203,6 +208,7 @@ export function dial(o) {
     rv = clamp(v, cfg.min, cfg.max);
     let out = rv;
     const mag = 7 / ppu();
+    /** @type {number | null} */
     let det = null;
     for (const dd of cfg.detents)
       if (Math.abs(rv - dd) < mag) {
@@ -441,6 +447,7 @@ function buildLookPane(host) {
   pane.append(strip, ib);
   host.appendChild(pane);
   // scrubbing: the strip follows the finger; the look under the ring blends live on the photo
+  /** @type {{ x: number, x0: number, p0: number, t: number, v: number, moved: boolean } | null} */
   let drag = null;
   strip.addEventListener('pointerdown', e => {
     if (e.button > 0 || e.target.closest('.sref,.lfam')) return;
@@ -727,6 +734,7 @@ function intensityBar() {
   tr.setAttribute('role', 'slider');
   tr.setAttribute('aria-label', 'Look intensity');
   tr.tabIndex = 0;
+  /** @type {{ a0: number, m: number } | null} */
   let drag = null,
     lastTap = 0;
   const val = () => (state.P.look === 'none' ? 0 : state.P.lookAmt);
@@ -746,7 +754,8 @@ function intensityBar() {
       invalidate(1);
       w.sync();
       const m = Math.round(a / 10);
-      if (m !== drag.m) {
+      if (drag && m !== drag.m) {
+        // (called only while dragging)
         drag.m = m;
         sfx('tick', 0.7);
       }
@@ -1229,6 +1238,7 @@ function buildCropPane(host) {
     syncers.push(() => c.classList.toggle('on', state.P.geo.aspect === id));
     ar.appendChild(c);
   }
+  /** @type {number[] | null} */
   let base = null;
   const st = dial({
     label: 'Straighten',
@@ -1413,6 +1423,7 @@ function heroStart(hero, hcap, hstrip) {
       hh = hero.clientHeight || 300,
       dpr = Math.min(devicePixelRatio || 1, 3);
     const sc = Math.min(1, 3000 / Math.max(ow, oh), Math.max(hw / ow, hh / oh) * dpr * 1.05, state.EXPORT_TILE / Math.max(ow, oh)); // one GPU pass: up to the export tile size (1536)
+    /** @type {HTMLCanvasElement | null} */
     let cv = null;
     try {
       cv = renderTiledSync(img, p, Math.round(ow * sc), Math.round(oh * sc));
@@ -1437,7 +1448,7 @@ function heroStart(hero, hcap, hstrip) {
     }
     return true;
   };
-  const idle = fn => (window.requestIdleCallback ? requestIdleCallback(fn, { timeout: 600 }) : setTimeout(fn, 60));
+  const idle = fn => (typeof window.requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 600 }) : setTimeout(fn, 60));
   const step = () => {
     if (!hero.isConnected || $('#invite').hidden) return;
     const img =
@@ -1497,10 +1508,11 @@ function inviteTiles() {
     if (b._done || !b._img || !b._img.src) return;
     b._done = true;
     const img = b._img,
-      cv = b.querySelector('canvas');
+      cv = /** @type {HTMLCanvasElement} every tile has one */ (b.querySelector('canvas'));
     const p = Object.assign(cloneP(img.P || newP()), { look: TILE_LOOK[img.key] || 'saturday', lookAmt: 70 }),
       [ow, oh] = outSize(img, p.geo),
       sc = Math.min(1, 360 / Math.max(ow, oh));
+    /** @type {HTMLCanvasElement | null} */
     let r = null;
     try {
       r = renderTiledSync(img, p, Math.round(ow * sc), Math.round(oh * sc));

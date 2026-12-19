@@ -140,9 +140,10 @@ export function syncFolders() {
   s.textContent = '';
   const pro = appEl.dataset.mode === 'pro';
   s.hidden = !pro && !FOLD.roots.length;
-  LIB.el.classList.toggle('side-on', !s.hidden);
-  const lh = /** @type {HTMLElement} */ (LIB.el.querySelector('.lhd'));
-  if (lh && lh.offsetHeight) LIB.el.style.setProperty('--sidetop', lh.offsetHeight + 'px');
+  const L = /** @type {HTMLElement} made with the sidebar */ (LIB.el);
+  L.classList.toggle('side-on', !s.hidden);
+  const lh = /** @type {HTMLElement} */ (L.querySelector('.lhd'));
+  if (lh && lh.offsetHeight) L.style.setProperty('--sidetop', lh.offsetHeight + 'px');
   const hd = el('div', 'ls-h');
   hd.append(el('b', null, 'Folders'));
   const add = el('button', 'btn ln sm');

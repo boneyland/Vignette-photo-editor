@@ -156,7 +156,7 @@ export function drawView() {
   $('#lab-b').hidden = !(S.splitOn || S.before);
   $('#lab-a').hidden = !S.splitOn || S.before;
   const cs = S.splitOn && !S.before && GL && cmpSnapP() ? S.cmpSnap : null,
-    bs = cs && cs.base && S.cur.lib.base;
+    bs = cs && cs.base && S.cur && S.cur.lib.base;
   const lb = bs ? 'Base photo, bicubic ' + bs.scale + '×' : cs ? cs.snap.name : 'Before',
     la = bs ? 'Super-resolution' : cs ? 'Current' : 'After';
   if ($('#lab-b').textContent !== lb) $('#lab-b').textContent = lb;
@@ -221,7 +221,7 @@ export function drawView() {
   const zv = $('#zoomv');
   if (zv.textContent !== zt) zv.textContent = zt;
 }
-/** @type {string} the last view drawn, to skip a redraw */
+/** @type {string | undefined} the last view drawn, to skip a redraw */
 drawView.key = undefined;
 /** @type {number | undefined} the marching ants' timer */
 drawView.ant = undefined;
@@ -276,6 +276,7 @@ export function runThumbJob() {
 // ---- scopes -------------------------------------------------------------------------------
 const scopeC = $('#scope-c'),
   scopeX = ctx2d(scopeC);
+/** @type {{ px: any, w: number, h: number } | null} the last small read of the render, for the scopes and readouts */
 let scopeData = null;
 // does anything visible need the scope live right now: the histogram, a slider's drag histogram, a picker readout
 const shown = e => !!(e && e.offsetWidth && e.offsetHeight && !e.closest('[hidden]'));
@@ -380,7 +381,8 @@ export function updateScope() {
   } else {
     const WW = 300,
       HH = 112;
-    if (!updateScope.id) {
+    if (!updateScope.id || !updateScope.acc || !updateScope.cv) {
+      // (made together, on first use)
       updateScope.id = new ImageData(WW, HH);
       updateScope.acc = new Uint16Array(WW * HH * 3);
       updateScope.cv = document.createElement('canvas');

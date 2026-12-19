@@ -2,7 +2,7 @@
 // history and snapshots, and the filmstrip (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes.
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { APP_NAME, LOOK_AMT0 } from '../core/constants.js';
-import { store, S, state, __last } from '../core/state.js';
+import { store, S, state, __last, curPhoto } from '../core/state.js';
 import {
   DEVELOP_KEYS,
   HSL_BANDS,
@@ -482,6 +482,7 @@ function buildCurve() {
     });
     return bd < (coarse ? 26 : 13) ? bi : -1;
   };
+  /** @type {{ moved: boolean } | null} */
   let drag = null,
     lastTap = 0;
   curveCv.addEventListener('pointerdown', e => {
@@ -1024,7 +1025,7 @@ export function buildLeft() {
   const sb = el('button', 'btn ln', 'Take');
   sb.type = 'button';
   const take = () => {
-    const I = S.cur;
+    const I = curPhoto();
     I.snaps.push({ name: sin.value.trim() || 'Snapshot ' + (I.snaps.length + 1), P: cloneP(state.P) });
     sin.value = '';
     renderSnaps();

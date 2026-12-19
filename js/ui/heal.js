@@ -1,7 +1,7 @@
 // The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
 // Listener order matters: wiring.js imports this module after every other one.
 import { clamp, ctx2d } from '../core/util.js';
-import { S, state } from '../core/state.js';
+import { S, state, curPhoto } from '../core/state.js';
 import { MAX_SPOTS } from '../core/model.js';
 import { healSource } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
@@ -12,7 +12,9 @@ import { setProof } from './onboarding.js';
 import { libVisible } from './library.js';
 import { toast } from './toast.js';
 
+/** @type {number[] | null} */
 let healHover = null,
+  /** @type {any} the spot or source being dragged */
   healDrag = null;
 viewEl.addEventListener('pointermove', e => {
   if (S.tool !== 'heal') return;
@@ -62,7 +64,7 @@ viewEl.addEventListener(
     try {
       viewEl.setPointerCapture(e.pointerId);
     } catch (er) {}
-    const asp = S.cur.w / S.cur.h,
+    const asp = curPhoto().w / curPhoto().h,
       hs = state.P.spots.findIndex(o => Math.hypot((o.x + o.dx - s[0]) * asp, o.y + o.dy - s[1]) < o.r),
       hit = state.P.spots.findIndex(o => Math.hypot((o.x - s[0]) * asp, o.y - s[1]) < o.r);
     if (hit >= 0) {
