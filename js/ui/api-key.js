@@ -1,131 +1,274 @@
-// More > Claude API key: Claude's features with a key the person brings, where the page does not run inside Claude. The
-// key is kept only in memory (core/api-sample.js holds it in a closure): a reload or a closed tab forgets it. The field
-// is a login form so a password manager can save the key and fill it in next time.
+// More > AI provider and key: the AI features with a provider the person brings, where the page does not run inside
+// Claude. Anthropic goes through core/api-sample.js; OpenAI, OpenRouter, Ollama and any other OpenAI-compatible API
+// through core/openai-sample.js. The key is kept only in memory (in the sample's closure): a reload or a closed tab
+// forgets it. The provider, its address and the model are not secret and are remembered. The fields are a login form,
+// so a password manager can save the key and fill it in next time.
 import { $, el } from '../core/util.js';
-import { S } from '../core/state.js';
+import { S, store } from '../core/state.js';
+import { ai } from '../core/ai.js';
 import { apiSample, checkKey } from '../core/api-sample.js';
+import { openaiSample, listModels, normalizeBase } from '../core/openai-sample.js';
 import { openDialog, closeDialog } from './actions.js';
 import { syncClaudeUI } from './assist.js';
 import { showAsk } from './claude.js';
 import { toast } from './toast.js';
 
-/** true while Claude runs on a key from this dialog (not on the host's own Claude) */
+/** @typedef {{ label: string, name: string, base?: string, key: 'yes' | 'no' | 'optional', editBase?: boolean, hint: string }} Provider */
+/** @type {Record<string, Provider>} */
+export const PROVIDERS = {
+  anthropic: {
+    label: 'Anthropic (Claude)',
+    name: 'Claude',
+    key: 'yes',
+    hint: 'Requests use Claude Opus 5.5, and Claude Haiku 5.5 for quick tasks. Costs are billed to the key’s Claude Console organization.',
+  },
+  openai: {
+    label: 'OpenAI',
+    name: 'OpenAI',
+    base: 'https://api.openai.com/v1',
+    key: 'yes',
+    hint: 'Pick a model that reads images and calls tools. Costs are billed to the key’s OpenAI organization.',
+  },
+  openrouter: {
+    label: 'OpenRouter',
+    name: 'OpenRouter',
+    base: 'https://openrouter.ai/api/v1',
+    key: 'yes',
+    hint: 'One key for many companies’ models. Pick one that reads images and calls tools. Costs are billed to your OpenRouter credits.',
+  },
+  ollama: {
+    label: 'Ollama on this computer',
+    name: 'Ollama',
+    base: 'http://localhost:11434/v1',
+    key: 'no',
+    editBase: true,
+    hint: 'Runs a model on your own computer: no key, and the photo never leaves it. Ollama must let this page in: start it with OLLAMA_ORIGINS set to this page’s address. Small models may call tools badly.',
+  },
+  other: {
+    label: 'Other (OpenAI-compatible)',
+    name: 'AI',
+    base: '',
+    key: 'optional',
+    editBase: true,
+    hint: 'Any API that speaks the OpenAI Chat Completions format and lets web pages call it, such as LM Studio. Give its address up to /v1.',
+  },
+};
+
+/** true while the AI runs on a provider from this dialog (not on the host's own Claude) */
 export const keyInUse = () => !!(S.sample && /** @type {any} */ (S.sample).viaKey);
 // the menu offers the dialog unless the host already provides Claude
 export const keyOffered = () => !S.sample || keyInUse();
 
-export function useKey(key) {
-  S.sample = apiSample(key, {
-    onRejected: () => {
-      if (!keyInUse()) return;
-      forgetKey();
-      toast('The Claude API refused that key, so it was forgotten. Enter another under More > Claude API key.', 5200);
-    },
-  });
+const onRejected = () => {
+  if (!keyInUse()) return;
+  forgetKey();
+  toast('The API refused the key, so it was forgotten. Enter another under More > AI provider and key.', 5200);
+};
+function turnOn(sample, name) {
+  S.sample = sample;
+  ai.name = name;
   showAsk(true);
   syncClaudeUI();
+}
+/** Anthropic, with this key */
+export function useKey(key) {
+  turnOn(apiSample(key, { onRejected }), 'Claude');
+}
+/** an OpenAI-compatible provider: its id in PROVIDERS, the address, the key (if any) and the model */
+export function useProvider(id, base, key, model) {
+  const p = PROVIDERS[id] || PROVIDERS.other;
+  turnOn(openaiSample({ base, key, model, onRejected }), p.name);
 }
 export function forgetKey() {
   if (!keyInUse()) return;
   S.sample = null;
+  ai.name = 'Claude';
   showAsk(false);
   syncClaudeUI();
 }
 
+const CHECK_S = 15; // how long the check may take before the dialog gives up
 const WHY = {
-  key_rejected: 'The Claude API did not accept that key. Check it was copied whole.',
-  key_forbidden: 'That key is not allowed to use the Claude API.',
-  offline: 'Could not reach the Claude API. Check the connection and try again.',
-  upstream_error: 'The Claude API did not answer as expected. Try again in a moment.',
+  key_rejected: 'The provider did not accept that key. Check it was copied whole.',
+  key_forbidden: 'That key is not allowed to use this API.',
+  offline: 'Could not reach the provider. Check the address and the connection.',
+  timeout: 'The provider did not answer within ' + CHECK_S + ' seconds. Check the address and the connection.',
+  upstream_error: 'The provider did not answer as expected. Check the address, or try again in a moment.',
 };
 
 export function openApiKey() {
+  /** @type {{ id?: string, base?: string, model?: string }} */
+  const saved = store.get('aiProvider', {}) || {};
+  const inUse = keyInUse();
   const b = el('div');
   b.appendChild(
     el(
       'p',
       null,
-      'Use Claude in this editor with your own Anthropic API key. The key is kept in this tab’s memory only: it is not saved by the page, and it is sent only to Anthropic’s API. Reloading or closing the tab forgets it, so let your password manager save it and fill it in next time.',
+      'Use the AI features in this editor with a provider of your choice. A key is kept in this tab’s memory only: it is not saved by the page, and it is sent only to that provider. Reloading or closing the tab forgets it, so let your password manager save it and fill it in next time.',
     ),
   );
-  b.appendChild(
-    el(
-      'p',
-      'note',
-      'Costs are billed to the key’s Claude Console organization. A key made only for this editor, in a workspace with a spend limit, keeps the cost of a leaked key small. Requests use Claude Opus 5.5, and Claude Haiku 5.5 for quick tasks.',
-    ),
-  );
+  const hint = el('p', 'note');
   const f = /** @type {HTMLFormElement} */ (el('form'));
   f.id = 'apikey-form';
   f.method = 'post';
   f.action = '#';
-  // a fixed user name, so a password manager files the key as a login for this site
+  const field = (label, input) => {
+    const w = el('div', 'field'),
+      l = el('label', null, label);
+    l.setAttribute('for', input.id);
+    w.append(l, input);
+    return w;
+  };
+  const sel = /** @type {HTMLSelectElement} */ (el('select', 'tin'));
+  sel.id = 'ai-provider';
+  sel.name = 'provider';
+  for (const [id, p] of Object.entries(PROVIDERS)) {
+    const o = /** @type {HTMLOptionElement} */ (el('option', null, p.label));
+    o.value = id;
+    sel.appendChild(o);
+  }
+  sel.value = saved.id && PROVIDERS[saved.id] ? saved.id : 'anthropic';
+  // the user name a password manager files the key under: one entry per provider
   const user = /** @type {HTMLInputElement} */ (el('input'));
   user.type = 'text';
   user.name = 'username';
   user.setAttribute('autocomplete', 'username');
-  user.value = 'Anthropic API key';
   user.readOnly = true;
   user.hidden = true;
-  const fk = el('div', 'field'),
-    lab = el('label', null, 'API key'),
-    k = /** @type {HTMLInputElement} */ (el('input', 'tin'));
+  const base = /** @type {HTMLInputElement} */ (el('input', 'tin'));
+  base.id = 'ai-base';
+  base.type = 'text'; // not 'url': the browser would refuse an address without a scheme before normalizeBase() adds one
+  base.inputMode = 'url';
+  base.name = 'address';
+  base.setAttribute('autocomplete', 'off');
+  base.spellcheck = false;
+  const k = /** @type {HTMLInputElement} */ (el('input', 'tin'));
   k.type = 'password';
   k.id = 'apikey-input';
   k.name = 'password';
   k.setAttribute('autocomplete', 'current-password');
-  k.placeholder = 'sk-ant-…';
   k.spellcheck = false;
-  k.required = true;
-  lab.setAttribute('for', k.id);
-  fk.append(lab, k);
+  const model = /** @type {HTMLInputElement} */ (el('input', 'tin'));
+  model.id = 'ai-model';
+  model.name = 'model';
+  model.setAttribute('autocomplete', 'off');
+  model.spellcheck = false;
+  model.placeholder = 'Model name';
+  const list = el('datalist');
+  list.id = 'ai-models';
+  model.setAttribute('list', list.id);
+  const fBase = field('Address', base),
+    fKey = field('API key', k),
+    fModel = field('Model', model);
   const row = el('div', 'field'),
-    go = el('button', 'btn ln', keyInUse() ? 'Use this key instead' : 'Use key'),
+    go = el('button', 'btn ln', inUse ? 'Use this instead' : 'Use'),
     forget = el('button', 'btn ln', 'Forget key');
   go.type = 'submit';
   go.id = 'apikey-use';
   forget.type = 'button';
   forget.id = 'apikey-forget';
-  forget.hidden = !keyInUse();
+  forget.hidden = !inUse;
   row.append(go, forget);
   const st = el('p', 'note');
   st.id = 'apikey-status';
   st.setAttribute('aria-live', 'polite');
-  st.textContent = keyInUse() ? 'A key is in use in this tab.' : 'No key in use.';
-  f.append(user, fk, row);
-  b.append(f, st);
-  k.addEventListener('keydown', e => e.stopPropagation());
+  st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
+  f.append(field('Provider', sel), user, fBase, fKey, fModel, list, row);
+  b.append(hint, f, st);
+  for (const i of [base, k, model]) i.addEventListener('keydown', e => e.stopPropagation());
+
+  const show = () => {
+    const p = PROVIDERS[sel.value];
+    user.value = p.label + ' API key';
+    hint.textContent = p.hint;
+    fBase.hidden = !p.editBase;
+    if (p.editBase) base.value = saved.id === sel.value && saved.base ? saved.base : p.base || '';
+    base.placeholder = p.base || 'https://…/v1';
+    fKey.hidden = p.key === 'no';
+    k.required = p.key === 'yes';
+    k.placeholder = sel.value === 'anthropic' ? 'sk-ant-…' : p.key === 'optional' ? 'Leave empty if it needs none' : 'API key';
+    fModel.hidden = sel.value === 'anthropic';
+    model.value = saved.id === sel.value && saved.model ? saved.model : '';
+    list.textContent = '';
+  };
+  sel.addEventListener('change', show);
+  show();
+
   let busy = false;
   f.addEventListener('submit', async e => {
     e.preventDefault();
-    const key = k.value.trim();
-    if (!key || busy) return;
+    if (busy) return;
+    const id = sel.value,
+      p = PROVIDERS[id],
+      key = k.value.trim(),
+      addr = (p.editBase ? normalizeBase(base.value) : p.base) || '';
+    if (p.key === 'yes' && !key) return k.focus();
+    if (id !== 'anthropic' && !addr) {
+      st.textContent = base.value.trim() ? 'That address is not a web address (http:// or https://).' : 'Give the provider’s address.';
+      return base.focus();
+    }
+    if (p.editBase) base.value = addr;
     busy = true;
     go.disabled = true;
-    st.textContent = 'Checking the key…';
-    const r = await checkKey(key);
+    st.textContent = 'Checking…';
+    // an address that swallows connections would otherwise leave the dialog checking for minutes
+    const ctl = new AbortController(),
+      timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
+    const r0 = id === 'anthropic' ? await checkKey(key, ctl.signal) : await listModels(addr, key, ctl.signal);
+    clearTimeout(timer);
+    const r = !r0.ok && ctl.signal.aborted ? { ok: false, code: 'timeout' } : r0;
     busy = false;
     go.disabled = false;
     if (!d.isConnected) return;
     if (!r.ok) {
-      st.textContent = WHY[r.code] || WHY.upstream_error;
-      k.focus();
+      // a CORS refusal looks like any network failure to the page, so name the likely causes
+      const tip =
+        r.code !== 'offline' && r.code !== 'timeout'
+          ? ''
+          : id === 'ollama'
+            ? ' Is Ollama running, with OLLAMA_ORIGINS set to ' + location.origin + '?'
+            : id === 'other'
+              ? ' If the address is right, the API may not let web pages call it: its settings must allow ' +
+                location.origin +
+                ' (CORS). From an https page, an http address other than this computer is blocked too.'
+              : '';
+      st.textContent = (WHY[r.code] || WHY.upstream_error) + tip;
+      (p.key === 'no' ? base : k).focus();
       return;
     }
-    useKey(key);
+    if (id !== 'anthropic') {
+      const ids = /** @type {any} */ (r).models || [];
+      list.textContent = '';
+      for (const m of ids.slice(0, 500)) {
+        const o = /** @type {HTMLOptionElement} */ (el('option'));
+        o.value = m;
+        list.appendChild(o);
+      }
+      if (!model.value.trim()) {
+        st.textContent = ids.length
+          ? 'Connected. Pick a model (' + ids.length + ' available), then press Use.'
+          : 'Connected. Type the model name, then press Use.';
+        return model.focus();
+      }
+    }
+    const m = model.value.trim();
+    store.set('aiProvider', { id, base: p.editBase ? addr : undefined, model: id === 'anthropic' ? undefined : m });
+    if (id === 'anthropic') useKey(key);
+    else useProvider(id, addr, key, m);
     k.value = '';
     closeDialog();
-    toast('Claude is on in this tab. Press / to ask.', 3200);
+    toast(ai.name + ' is on in this tab. Press / to ask.', 3200);
   });
   forget.onclick = () => {
     forgetKey();
     forget.hidden = true;
-    go.textContent = 'Use key';
-    st.textContent = 'Key forgotten. Claude is off in this tab.';
+    go.textContent = 'Use';
+    st.textContent = 'Key forgotten. The AI features are off in this tab.';
   };
-  const d = openDialog('Claude API key', b);
+  const d = openDialog('AI provider and key', b);
   setTimeout(() => {
-    const i = $('#apikey-input');
+    const i = $(PROVIDERS[sel.value].key === 'no' ? '#ai-model' : '#apikey-input');
     if (i && d.isConnected) i.focus();
   }, 30);
 }

@@ -14,6 +14,7 @@ import { MODK, CMD_EXTRA } from './palette.js';
 import { curP } from '../app/photos.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
+import { AI } from '../core/ai.js';
 
 // ---- conversational batch editing in the library -------------------------------------------------------------------
 // "warm up everything from the beach by a touch", "make the indoor ones match the third", "export the 4-star ones at
@@ -515,7 +516,7 @@ export async function openBatch(text) {
   openDialog('“' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”', b, ft);
   dlgBox().classList.add('wide2');
   say.textContent = S.sample
-    ? 'Sending one contact sheet of ' + list.length + ' small thumbnails and their details to Claude. The originals stay on this device…'
+    ? 'Sending one contact sheet of ' + list.length + ' small thumbnails and their details to ' + AI() + '. The originals stay on this device…'
     : 'Reading the request…';
   /** @type {{ summary?: string, ops: any[] } | null} */
   let plan = null,
@@ -539,8 +540,10 @@ export async function openBatch(text) {
   if (!plan || !plan.ops.length) {
     say.textContent =
       (by === 'claude'
-        ? 'Claude did not find anything to change for that.'
-        : 'Without Claude only simple requests work: warmer or cooler, brighter or darker, more or less contrast or colour, a look name, auto, match the third one, rate them 4 stars, export at 2048.') +
+        ? AI() + ' did not find anything to change for that.'
+        : 'Without ' +
+          AI() +
+          ' only simple requests work: warmer or cooler, brighter or darker, more or less contrast or colour, a look name, auto, match the third one, rate them 4 stars, export at 2048.') +
       ' Nothing was changed.';
     __last.batch = { by, ops: [] };
     return;
@@ -548,7 +551,7 @@ export async function openBatch(text) {
   const rows = await batchPreview(plan, list);
   if (!state.dlgEl) return;
   say.textContent =
-    (by === 'claude' ? 'Claude’s plan: ' + (plan.summary || 'as below').replace(/[.\s]+$/, '') : 'Read as: ' + plan.ops.map(o => o.op).join(', ')) +
+    (by === 'claude' ? AI() + '’s plan: ' + (plan.summary || 'as below').replace(/[.\s]+$/, '') : 'Read as: ' + plan.ops.map(o => o.op).join(', ')) +
     '. Untick any photo to leave it out; nothing changes until Apply.';
   for (const o of plan.ops)
     opsEl.appendChild(el('span', 'lchip', o.op[0].toUpperCase() + o.op.slice(1) + ' · ' + o.photos.length + (o.photos.length === 1 ? ' photo' : ' photos')));

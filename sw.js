@@ -32,6 +32,8 @@ const PRECACHE = [
   'js/core/state.js',
   'js/core/agent-links.js',
   'js/core/api-sample.js',
+  'js/core/openai-sample.js',
+  'js/core/ai.js',
   'js/core/model.js',
   'js/core/analysis.js',
   'js/gpu/engine.js',
