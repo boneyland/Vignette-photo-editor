@@ -1,7 +1,7 @@
 // More > AI provider and key: the AI features with a provider the person brings, where the page does not run inside
-// Claude. Anthropic goes through core/api-sample.js; OpenAI, OpenRouter, Ollama and any other OpenAI-compatible API
-// through core/openai-sample.js. The key is kept only in memory (in the sample's closure): a reload or a closed tab
-// forgets it. The provider, its address and the model are not secret and are remembered. The fields are a login form,
+// Claude. Anthropic goes through core/api-sample.js; OpenAI, OpenRouter, Google Gemini (its OpenAI-compatible endpoint),
+// Ollama and any other OpenAI-compatible API through core/openai-sample.js. The key is kept only in memory (in the
+// sample's closure): a reload or a closed tab forgets it. The provider, its address and the model are not secret and are remembered. The fields are a login form,
 // so a password manager can save the key and fill it in next time.
 import { $, el } from '../core/util.js';
 import { S, store } from '../core/state.js';
@@ -35,6 +35,13 @@ export const PROVIDERS = {
     base: 'https://openrouter.ai/api/v1',
     key: 'yes',
     hint: 'One key for many companies’ models. Pick one that reads images and calls tools. Costs are billed to your OpenRouter credits.',
+  },
+  gemini: {
+    label: 'Google Gemini',
+    name: 'Gemini',
+    base: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    key: 'yes',
+    hint: 'Takes a Gemini API key from Google AI Studio (aistudio.google.com/apikey). Costs are billed to the key’s Google Cloud project; on the free tier Google may use what is sent to improve its products.',
   },
   ollama: {
     label: 'Ollama on this computer',
@@ -75,9 +82,9 @@ export function useKey(key) {
   turnOn(apiSample(key, { onRejected }), 'Claude');
 }
 /** an OpenAI-compatible provider: its id in PROVIDERS, the address, the key (if any) and the model */
-export function useProvider(id, base, key, model) {
+export function useProvider(id, base, key, model, quickModel) {
   const p = PROVIDERS[id] || PROVIDERS.other;
-  turnOn(openaiSample({ base, key, model, onRejected }), p.name);
+  turnOn(openaiSample({ base, key, model, quickModel: quickModel || undefined, onRejected }), p.name);
 }
 export function forgetKey() {
   if (!keyInUse()) return;
@@ -97,7 +104,7 @@ const WHY = {
 };
 
 export function openApiKey() {
-  /** @type {{ id?: string, base?: string, model?: string }} */
+  /** @type {{ id?: string, base?: string, model?: string, quick?: string }} */
   const saved = store.get('aiProvider', {}) || {};
   const inUse = keyInUse();
   const b = el('div');
@@ -155,12 +162,21 @@ export function openApiKey() {
   model.setAttribute('autocomplete', 'off');
   model.spellcheck = false;
   model.placeholder = 'Model name';
+  // quick calls (names, short judgements) can go to a smaller, cheaper model; empty uses the model above
+  const quick = /** @type {HTMLInputElement} */ (el('input', 'tin'));
+  quick.id = 'ai-quick-model';
+  quick.name = 'quick-model';
+  quick.setAttribute('autocomplete', 'off');
+  quick.spellcheck = false;
+  quick.placeholder = 'Optional: the model above if empty';
   const list = el('datalist');
   list.id = 'ai-models';
   model.setAttribute('list', list.id);
+  quick.setAttribute('list', list.id);
   const fBase = field('Address', base),
     fKey = field('API key', k),
-    fModel = field('Model', model);
+    fModel = field('Model', model),
+    fQuick = field('Model for quick tasks', quick);
   const row = el('div', 'field'),
     go = el('button', 'btn ln', inUse ? 'Use this instead' : 'Use'),
     forget = el('button', 'btn ln', 'Forget key');
@@ -174,9 +190,9 @@ export function openApiKey() {
   st.id = 'apikey-status';
   st.setAttribute('aria-live', 'polite');
   st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
-  f.append(field('Provider', sel), user, fBase, fKey, fModel, list, row);
+  f.append(field('Provider', sel), user, fBase, fKey, fModel, fQuick, list, row);
   b.append(hint, f, st);
-  for (const i of [base, k, model]) i.addEventListener('keydown', e => e.stopPropagation());
+  for (const i of [base, k, model, quick]) i.addEventListener('keydown', e => e.stopPropagation());
 
   const show = () => {
     const p = PROVIDERS[sel.value];
@@ -187,9 +203,11 @@ export function openApiKey() {
     base.placeholder = p.base || 'https://…/v1';
     fKey.hidden = p.key === 'no';
     k.required = p.key === 'yes';
-    k.placeholder = sel.value === 'anthropic' ? 'sk-ant-…' : p.key === 'optional' ? 'Leave empty if it needs none' : 'API key';
-    fModel.hidden = sel.value === 'anthropic';
+    k.placeholder =
+      sel.value === 'anthropic' ? 'sk-ant-…' : sel.value === 'gemini' ? 'AIza…' : p.key === 'optional' ? 'Leave empty if it needs none' : 'API key';
+    fModel.hidden = fQuick.hidden = sel.value === 'anthropic';
     model.value = saved.id === sel.value && saved.model ? saved.model : '';
+    quick.value = saved.id === sel.value && saved.quick ? saved.quick : '';
     list.textContent = '';
   };
   sel.addEventListener('change', show);
@@ -252,10 +270,12 @@ export function openApiKey() {
         return model.focus();
       }
     }
-    const m = model.value.trim();
-    store.set('aiProvider', { id, base: p.editBase ? addr : undefined, model: id === 'anthropic' ? undefined : m });
-    if (id === 'anthropic') useKey(key);
-    else useProvider(id, addr, key, m);
+    const m = model.value.trim(),
+      qm = quick.value.trim();
+    const other = id !== 'anthropic';
+    store.set('aiProvider', { id, base: p.editBase ? addr : undefined, model: other ? m : undefined, quick: other && qm ? qm : undefined });
+    if (!other) useKey(key);
+    else useProvider(id, addr, key, m, qm);
     k.value = '';
     closeDialog();
     toast(ai.name + ' is on in this tab. Press / to ask.', 3200);
