@@ -120,6 +120,7 @@ const WHY = {
 /** @typedef {{ base?: string, model?: string, quick?: string }} ProviderSettings */
 // what each provider was last used with (its address, model and quick model), and which provider was last used; the
 // key never. Earlier versions kept one provider only, as aiProvider: { id, base, model, quick }.
+/** @returns {{ id: string | undefined, each: Record<string, ProviderSettings> }} */
 function loadSettings() {
   /** @type {{ id?: string, base?: string, model?: string, quick?: string }} */
   const last = store.get('aiProvider', {}) || {};
@@ -131,6 +132,11 @@ function loadSettings() {
 
 // a model field: a drop-down of the provider's models once it has listed them, with "Other model…" for a name to type;
 // a plain text field before that, or when the list is empty. With blankLabel, the drop-down starts with an empty entry.
+/**
+ * @param {HTMLInputElement} input the text field, used for a name to type and as the value read on Use
+ * @param {string} [blankLabel]
+ * @returns {{ pick: HTMLSelectElement, reset: () => void, fill: (ids: string[]) => void }}
+ */
 function modelPicker(input, blankLabel) {
   const OTHER = '\u0000other';
   const pick = /** @type {HTMLSelectElement} */ (el('select', 'tin'));
@@ -281,7 +287,15 @@ export function openApiKey() {
   };
   // the list of models, as soon as there is a key to ask with (or none is needed): the drop-downs fill in by themselves
   let listSeq = 0,
-    listFor = '';
+    listFor = '',
+    /** @type {AbortController | null} the list request in flight */
+    listCtl = null;
+  // a newer list, another provider or Use: the request in flight is no longer wanted
+  const stopList = () => {
+    listSeq++;
+    if (listCtl) listCtl.abort();
+    listCtl = null;
+  };
   const loadList = async () => {
     const id = sel.value,
       p = PROVIDERS[id],
@@ -289,8 +303,9 @@ export function openApiKey() {
       addr = (p.editBase ? normalizeBase(base.value) : p.base) || '';
     if (id === 'anthropic' || !addr || (p.key === 'yes' && !key) || busy || listFor === id + '\n' + addr + '\n' + key) return;
     listFor = id + '\n' + addr + '\n' + key;
-    const seq = ++listSeq,
-      ctl = new AbortController(),
+    stopList();
+    const seq = listSeq,
+      ctl = (listCtl = new AbortController()),
       timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
     st.textContent = 'Loading the models…';
     const r = await listModels(addr, key, ctl.signal);
@@ -307,7 +322,7 @@ export function openApiKey() {
     st.textContent = ids.length ? ids.length + ' models available.' : 'Connected. Type the model name.';
   };
   const show = () => {
-    listSeq++;
+    stopList();
     listFor = '';
     const p = PROVIDERS[sel.value],
       sv = saved(sel.value);
@@ -358,7 +373,7 @@ export function openApiKey() {
     }
     if (p.editBase) base.value = addr;
     busy = true;
-    listSeq++;
+    stopList();
     go.disabled = true;
     st.textContent = 'Checking…';
     // an address that swallows connections would otherwise leave the dialog checking for minutes
