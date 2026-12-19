@@ -495,8 +495,8 @@ export function renderLibrary() {
 }
 function libTileEl(img) {
   const t = el('div', 'ltile');
-  t.tabIndex = 0;
-  t.setAttribute('role', 'button');
+  // a group, not a button: the open control is the inner button, so the ⋯ button is not nested in another control
+  t.setAttribute('role', 'group');
   t.setAttribute('aria-label', img.name);
   t.dataset.id = img.dbid;
   t._img = img;
@@ -508,7 +508,10 @@ function libTileEl(img) {
   const badges = el('div', 'lbad'),
     name = el('div', 'lnm'),
     chk = el('span', 'lchk');
-  t.append(fr, chk, badges, name, moreBtn(img, 'lmore'));
+  const open = el('button', 'lopen');
+  open.type = 'button';
+  open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
+  t.append(fr, open, chk, badges, name, moreBtn(img, 'lmore'));
   LV.tiles.set(img, t);
   libTile(img);
   t.onclick = e => {
@@ -518,7 +521,7 @@ function libTileEl(img) {
     }
     libOpen(img);
   };
-  t.onkeydown = e => {
+  open.onkeydown = e => {
     if (e.key === 'Enter') {
       e.preventDefault();
       libOpen(img);
@@ -530,9 +533,9 @@ function libTileEl(img) {
   t.onmouseenter = () => {
     LV.hover = img;
   };
-  t.onfocus = () => {
+  t.addEventListener('focusin', () => {
     LV.hover = img;
-  };
+  });
   // touch: long-press starts selecting
   // the press is also timed from the events themselves, so a busy main thread (thumbnails rendering) cannot turn a long press into a tap
   let lp = 0,
@@ -840,7 +843,7 @@ function libMarquee(grid) {
   };
   grid.addEventListener('pointerdown', e => {
     if (e.pointerType !== 'mouse' || e.button !== 0 || D) return;
-    if (e.target.closest('button, input, select, a, .lmore')) return;
+    if (e.target.closest('button:not(.lopen), input, select, a, .lmore')) return;
     // past the content on the right edge is the scrollbar
     if (e.offsetX > grid.clientWidth && e.target === grid) return;
     D = {

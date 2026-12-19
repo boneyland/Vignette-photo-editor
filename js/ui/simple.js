@@ -166,6 +166,7 @@ export function dial(o) {
     const v = cfg.get();
     dv.textContent = fmt(v);
     cv.setAttribute('aria-valuenow', v);
+    cv.setAttribute('aria-valuetext', fmt(v));
     x.clearRect(0, 0, W, H);
     const cx = W / 2,
       pu = W / cfg.span,
@@ -745,6 +746,7 @@ function intensityBar() {
     th.style.left = a + '%';
     v.textContent = Math.round(a) + '%';
     tr.setAttribute('aria-valuenow', Math.round(a));
+    tr.setAttribute('aria-valuetext', Math.round(a) + '%');
     w.classList.toggle('off', state.P.look === 'none' && !S.scrub);
   };
   const setFrom = x => {
