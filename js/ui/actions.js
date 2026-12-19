@@ -101,6 +101,44 @@ export function autoTilt(I, g) {
 state.dlgEl = null;
 /** @type {any} where the focus was before the dialog opened */
 let dlgReturn = null;
+const TABBABLE = 'a[href],button,input,select,textarea,summary,[tabindex],[contenteditable="true"]';
+/** @param {HTMLElement} root @returns {HTMLElement[]} what Tab reaches inside root, in order */
+function tabbables(root) {
+  return /** @type {HTMLElement[]} */ ([...root.querySelectorAll(TABBABLE)]).filter(
+    e => !(/** @type {any} */ (e).disabled) && e.tabIndex >= 0 && e.getClientRects().length > 0,
+  );
+}
+/**
+ * Make a modal overlay modal for the keyboard: its siblings go inert (so Tab, clicks and screen readers stay inside), and Tab and
+ * Shift Tab wrap at its ends (also when the focus has fallen to the page after a click on plain text).
+ * @param {HTMLElement} root @returns {() => void} undoes it
+ */
+export function trapFocus(root) {
+  const made = [...(root.parentElement ? root.parentElement.children : [])].filter(e => e !== root && e instanceof HTMLElement && !e.inert);
+  for (const e of made) /** @type {HTMLElement} */ (e).inert = true;
+  const onKey = e => {
+    if (e.key !== 'Tab' || e.defaultPrevented) return;
+    const list = tabbables(root),
+      a = document.activeElement;
+    if (!list.length) {
+      e.preventDefault();
+      return;
+    }
+    const first = list[0],
+      last = list[list.length - 1];
+    if (!a || !root.contains(a) || (e.shiftKey && (a === first || a === root)) || (!e.shiftKey && a === last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  };
+  document.addEventListener('keydown', onKey, true);
+  return () => {
+    document.removeEventListener('keydown', onKey, true);
+    for (const e of made) /** @type {HTMLElement} */ (e).inert = false;
+  };
+}
+/** @type {(() => void) | null} */
+let dlgTrap = null;
 export function openDialog(title, body, foot) {
   closeDialog();
   dlgReturn = document.activeElement;
@@ -122,6 +160,7 @@ export function openDialog(title, body, foot) {
   });
   appEl.appendChild(d);
   state.dlgEl = d;
+  dlgTrap = trapFocus(d);
   x.focus();
   return d;
 }
@@ -131,6 +170,8 @@ export function closeDialog() {
       clearTimeout(askUI.t);
       askUI.t = setTimeout(askDismiss, 6000);
     }
+    if (dlgTrap) dlgTrap();
+    dlgTrap = null;
     state.dlgEl.remove();
     state.dlgEl = null;
     if (state.expUrl) {

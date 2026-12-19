@@ -165,6 +165,27 @@ async function run(name) {
     check('Tab moves focus and does not toggle the panels', moved && (await panels()) === before);
     await page.keyboard.press('Control+.');
     check('Ctrl+. toggles the panels', (await panels()) === !before);
+    // dialogs are modal for the keyboard: Tab and Shift+Tab wrap inside, Escape closes and gives the focus back
+    await page.focus('#b-lib');
+    await page.evaluate(() => window.__app.openKeys());
+    check('the shortcuts dialog opens', await until(() => page.evaluate(() => !!document.querySelector('.dlg'))));
+    const trapped = async (key, n) => {
+      for (let i = 0; i < n; i++) {
+        await page.keyboard.press(key);
+        if (!(await page.evaluate(() => !!document.activeElement && !!document.activeElement.closest('.dlg')))) return false;
+      }
+      return true;
+    };
+    check('Tab stays inside the open dialog', await trapped('Tab', 12));
+    check('Shift+Tab stays inside the open dialog', await trapped('Shift+Tab', 13));
+    await page.keyboard.press('Escape');
+    check(
+      'Escape closes the dialog and focus returns',
+      await page.evaluate(
+        () => !document.querySelector('.dlg') && document.activeElement && document.activeElement.id === 'b-lib' && !document.querySelector('[inert]'),
+      ),
+    );
+
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
