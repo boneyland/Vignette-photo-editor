@@ -108,6 +108,7 @@ export function setSound(on) {
     b.textContent = '';
     b.appendChild(icon(on ? 'sound' : 'mute'));
     b.setAttribute('data-tip', on ? 'Sound on' : 'Sound off');
+    b.setAttribute('aria-label', on ? 'Sound on' : 'Sound off');
   }
 }
 

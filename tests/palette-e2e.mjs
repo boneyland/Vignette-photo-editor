@@ -67,6 +67,34 @@ async function run(name) {
     });
     await sleep(300);
 
+    // names for assistive tech: the page language, every visible button, the curve inputs
+    const names = await page.evaluate(() => {
+      const named = b =>
+        !!(
+          (b.getAttribute('aria-label') || '').trim() ||
+          b.getAttribute('aria-labelledby') ||
+          (b.getAttribute('title') || '').trim() ||
+          (b.textContent || '').trim()
+        );
+      return {
+        lang: document.documentElement.lang,
+        unnamed: [...document.querySelectorAll('button')]
+          .filter(b => b.getClientRects().length && !named(b))
+          .map(b => b.id || b.className || b.outerHTML.slice(0, 60)),
+        curve: ['#curve-in', '#curve-out'].map(q => {
+          const e = document.querySelector(q);
+          return e ? e.getAttribute('aria-label') : 'absent';
+        }),
+      };
+    });
+    check('the page declares its language', names.lang === 'en', names.lang);
+    check('every visible button has an accessible name', names.unnamed.length === 0, JSON.stringify(names.unnamed));
+    check(
+      'the curve inputs are labelled',
+      names.curve.every(l => l === 'absent' || !!l),
+      JSON.stringify(names.curve),
+    );
+
     // WCAG 1.4.3: secondary text (group labels, inactive tabs) is at least 4.5:1 on the surface it sits on
     const contrast = await page.evaluate(() => {
       const lum = c => {
@@ -77,13 +105,16 @@ async function run(name) {
       const ratio = sel => {
         const el = document.querySelector(sel);
         if (!el) return 0;
+        // the first fully opaque background up the tree; with none (text over a translucent layer or the photo) the
+        // measure would be a guess, so it reports 0 and the check fails rather than assuming black
         let bg = null;
         for (let n = el; n && !bg; n = n.parentElement) {
           const c = rgb(getComputedStyle(n).backgroundColor);
           if (c.length === 3 || (c.length === 4 && c[3] === 1)) bg = c;
         }
+        if (!bg) return 0;
         const f = lum(rgb(getComputedStyle(el).color)),
-          b = lum(bg || [0, 0, 0]);
+          b = lum(bg);
         return (Math.max(f, b) + 0.05) / (Math.min(f, b) + 0.05);
       };
       return { glab: ratio('.glab'), tab: ratio('#ltabs .tab:not(.on)') };
