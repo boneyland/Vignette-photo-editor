@@ -213,6 +213,41 @@ async function run(name) {
         () => !document.querySelector('.dlg') && document.activeElement && document.activeElement.id === 'b-lib' && !document.querySelector('[inert]'),
       ),
     );
+    // overlays can stack (a dialog over the compare view) and close in any order: the newest holds Tab, the page stays inert
+    // until the last one closes
+    await page.evaluate(() => {
+      const mk = id => {
+        const d = document.createElement('div');
+        d.id = id;
+        d.innerHTML = '<button>one</button><button>two</button>';
+        document.querySelector('#app').appendChild(d);
+        return d;
+      };
+      // each is appended, then trapped, as openDialog and the compare view do
+      window.__traps = [window.__app.trapFocus(mk('trap-a'))];
+      const b = mk('trap-b');
+      window.__traps.push(window.__app.trapFocus(b));
+      b.querySelector('button').focus();
+    });
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+    const inB = await page.evaluate(() => document.activeElement?.parentElement?.id);
+    const stacked = await page.evaluate(() => {
+      window.__traps[0]();
+      return { lib: document.querySelector('#b-lib').closest('[inert]') !== null, b: !document.querySelector('#trap-b').closest('[inert]') };
+    });
+    await page.keyboard.press('Tab');
+    const stillB = await page.evaluate(() => document.activeElement?.parentElement?.id);
+    const clean = await page.evaluate(() => {
+      window.__traps[1]();
+      document.querySelector('#trap-a').remove();
+      document.querySelector('#trap-b').remove();
+      return !document.querySelector('[inert]');
+    });
+    check(
+      'stacked overlays: the newest holds Tab and the page stays inert until the last closes',
+      inB === 'trap-b' && stacked.lib && stacked.b && stillB === 'trap-b' && clean,
+      JSON.stringify({ inB, stacked, stillB, clean }),
+    );
 
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {

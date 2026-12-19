@@ -108,33 +108,58 @@ function tabbables(root) {
     e => !(/** @type {any} */ (e).disabled) && e.tabIndex >= 0 && e.getClientRects().length > 0,
   );
 }
+/** the open modal overlays, oldest first: only the newest one holds the keyboard */
+const traps = /** @type {HTMLElement[]} */ ([]);
+/** how many open traps made each element inert (an element inert for another reason is not counted, and is left alone) */
+const inertBy = /** @type {Map<HTMLElement, number>} */ (new Map());
+/** @param {KeyboardEvent} e */
+function trapKey(e) {
+  const root = traps[traps.length - 1];
+  if (!root || e.key !== 'Tab' || e.defaultPrevented) return;
+  const list = tabbables(root),
+    a = document.activeElement;
+  if (!list.length) {
+    e.preventDefault();
+    return;
+  }
+  const first = list[0],
+    last = list[list.length - 1];
+  if (!a || !root.contains(a) || (e.shiftKey && (a === first || a === root)) || (!e.shiftKey && a === last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+}
 /**
  * Make a modal overlay modal for the keyboard: its siblings go inert (so Tab, clicks and screen readers stay inside), and Tab and
- * Shift Tab wrap at its ends (also when the focus has fallen to the page after a click on plain text).
- * @param {HTMLElement} root @returns {() => void} undoes it
+ * Shift Tab wrap at its ends (also when the focus has fallen to the page after a click on plain text). Overlays can stack (a
+ * dialog over the compare view) and close in any order: the newest open one holds Tab, and an element stays inert while any
+ * open trap still needs it.
+ * @param {HTMLElement} root @returns {() => void} undoes it, once
  */
 export function trapFocus(root) {
-  const made = [...(root.parentElement ? root.parentElement.children : [])].filter(e => e !== root && e instanceof HTMLElement && !e.inert);
-  for (const e of made) /** @type {HTMLElement} */ (e).inert = true;
-  const onKey = e => {
-    if (e.key !== 'Tab' || e.defaultPrevented) return;
-    const list = tabbables(root),
-      a = document.activeElement;
-    if (!list.length) {
-      e.preventDefault();
-      return;
-    }
-    const first = list[0],
-      last = list[list.length - 1];
-    if (!a || !root.contains(a) || (e.shiftKey && (a === first || a === root)) || (!e.shiftKey && a === last)) {
-      e.preventDefault();
-      (e.shiftKey ? last : first).focus();
-    }
-  };
-  document.addEventListener('keydown', onKey, true);
+  const made = /** @type {HTMLElement[]} */ ([...(root.parentElement ? root.parentElement.children : [])]).filter(
+    e => e !== root && e instanceof HTMLElement && (inertBy.has(e) || !e.inert),
+  );
+  for (const e of made) {
+    inertBy.set(e, (inertBy.get(e) || 0) + 1);
+    e.inert = true;
+  }
+  if (!traps.length) document.addEventListener('keydown', trapKey, true);
+  traps.push(root);
+  let done = false;
   return () => {
-    document.removeEventListener('keydown', onKey, true);
-    for (const e of made) /** @type {HTMLElement} */ (e).inert = false;
+    if (done) return;
+    done = true;
+    traps.splice(traps.lastIndexOf(root), 1);
+    if (!traps.length) document.removeEventListener('keydown', trapKey, true);
+    for (const e of made) {
+      const n = (inertBy.get(e) || 1) - 1;
+      if (n > 0) inertBy.set(e, n);
+      else {
+        inertBy.delete(e);
+        e.inert = false;
+      }
+    }
   };
 }
 /** @type {(() => void) | null} */
