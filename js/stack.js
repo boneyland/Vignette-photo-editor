@@ -771,13 +771,14 @@ export const VignetteStack = (function () {
       rps = this.rps,
       strips = this.strips;
     this.strips = [];
+    const so = strips.map(() => 0); // the strip offsets, filled in below
     const E = [
       [256, 4, [w]],
       [257, 4, [h]],
       [258, 3, [16, 16, 16]],
       [259, 3, [zip ? 8 : 1]],
       [262, 3, [2]],
-      [273, 4, strips.map(() => 0)],
+      [273, 4, so],
       [274, 3, [1]],
       [277, 3, [3]],
       [278, 4, [rps]],
@@ -799,7 +800,6 @@ export const VignetteStack = (function () {
       } else at.push(-1);
     }
     let data = off;
-    const so = /** @type {any[]} */ (E.find(e => e[0] === 273))[2]; // 273 is always in E
     for (let i = 0; i < strips.length; i++) {
       so[i] = data;
       data += strips[i].length;
