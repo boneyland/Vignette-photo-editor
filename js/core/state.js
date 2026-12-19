@@ -120,7 +120,7 @@ export function curPhoto() {
 /** @returns {HTMLElement} the box of the dialog openDialog() (ui/actions.js) just opened (an Error when none is open) */
 export function dlgBox() {
   const b = state.dlgEl && state.dlgEl.querySelector('.box');
-  if (!b) throw new Error('no dialog is open');
+  if (!b) throw new Error(state.dlgEl ? 'the open dialog has no .box' : 'no dialog is open');
   return /** @type {HTMLElement} */ (b);
 }
 /** @type {State} */
