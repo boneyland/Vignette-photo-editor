@@ -541,6 +541,16 @@ async function run(name) {
     check('the tool call set Temp', (await page.evaluate(() => window.__app.P.temp)) === -15);
     const gLabel = await page.evaluate(() => window.__app.S.cur.hist.at(-1).label);
     check('History names Gemini for its edit', /^Gemini: /.test(gLabel), gLabel);
+    // a finished reply waits while the pointer is over it, then hides itself after its reading time (6 s for a short one)
+    const stShown = () => page.evaluate(() => !document.querySelector('#ask-st').hidden);
+    await page.hover('#ask-head');
+    await sleep(7500);
+    check('a finished reply stays while the pointer is over it', await stShown());
+    await page.mouse.move(5, 5);
+    const tLeave = Date.now();
+    await until(async () => !(await stShown()), 12000);
+    const hidAfter = (Date.now() - tLeave) / 1000;
+    check('then it hides itself after its reading time', !(await stShown()) && hidAfter >= 5 && hidAfter < 10, hidAfter.toFixed(1) + ' s');
     const g2 = gem.find(c => c.body.messages.some(m => m.role === 'tool'));
     check(
       'requests go to the chat endpoint with the model, and the thought signature goes back with the call',
@@ -551,13 +561,20 @@ async function run(name) {
           m => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].extra_content && m.tool_calls[0].extra_content.google.thought_signature === 'sig-abc',
         ),
     );
-    await page.evaluate(() => window.__app.ask('PLEASE-FAIL make it cooler'));
+    if (!(await page.isVisible('#ask-in'))) await page.click('#b-claude'); // the panel opens from the AI button
+    await page.fill('#ask-in', 'PLEASE-FAIL make it cooler');
+    await page.press('#ask-in', 'Enter');
     const a4 = await until(
       () =>
         page.evaluate(
           () => window.__app.last.ask && /PLEASE-FAIL/.test(window.__app.last.ask.text) && window.__app.last.ask.outcome !== 'running' && window.__app.last.ask,
         ),
       20000,
+    );
+    await sleep(8000);
+    check(
+      'an error stays past the reading time, with the prompt kept to send again',
+      (await stShown()) && /Gemini said/.test(await page.textContent('#ask-tx')) && (await page.inputValue('#ask-in')) === 'PLEASE-FAIL make it cooler',
     );
     check(
       'a failed ask shows what Gemini said',

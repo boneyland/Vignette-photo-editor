@@ -111,8 +111,20 @@ export function showAsk(on) {
   syncAskPanel();
   requestAnimationFrame(placeFix);
 }
+// how long a finished reply stays: 6 s, longer for a long one (about 15 characters a second), at most 30 s
+const readMs = t => Math.min(30000, Math.max(6000, 2000 + String(t || '').length * 65));
+// the timer that hides a finished reply; it waits while the pointer is over the reply or focus is on its buttons (not
+// on the prompt, which keeps focus after a send)
+function armHide() {
+  clearTimeout(askUI.t);
+  const r = $('#ask-st');
+  if (!askUI.ms || r.matches(':hover') || r.contains(document.activeElement)) return;
+  askUI.t = setTimeout(() => {
+    if (!document.querySelector('.dlg.ask-d')) askDismiss();
+  }, askUI.ms);
+}
 export function askUI(o) {
-  // o: {busy, text, steps, btn:[label, fn], priv}
+  // o: {busy, text, steps, btn:[label, fn], priv, keep}; keep: an error or a stop, which stays until closed or a new ask
   const a = $('#ask'),
     st = $('#ask-st'),
     simple = appEl.dataset.mode === 'simple';
@@ -124,6 +136,13 @@ export function askUI(o) {
   a.classList.toggle('working', !!o.busy);
   st.classList.remove('open');
   clearTimeout(askUI.t);
+  if (!st.dataset.holdWired) {
+    st.dataset.holdWired = '1';
+    st.addEventListener('pointerleave', () => setTimeout(armHide, 0));
+    st.addEventListener('focusout', () => setTimeout(armHide, 0));
+    st.addEventListener('pointerenter', () => clearTimeout(askUI.t));
+    st.addEventListener('focusin', () => clearTimeout(askUI.t));
+  }
   const res = !o.busy && !!o.text;
   a.classList.toggle('res', res);
   $('#ask-tx').textContent = o.busy ? (simple ? AI() + ' is working' + (o.steps ? '' : '…') : lastLine(o.text) || 'Working…') : o.text || '';
@@ -152,14 +171,14 @@ export function askUI(o) {
   go.textContent = '';
   go.appendChild(icon(o.busy ? 'stop' : 'send'));
   go.setAttribute('aria-label', o.busy ? 'Stop' : 'Send');
-  if (res)
-    askUI.t = setTimeout(() => {
-      if (!document.querySelector('.dlg.ask-d')) askDismiss();
-    }, 6000);
+  askUI.ms = res && !o.keep ? readMs(o.text) : 0;
+  armHide();
   syncAskPanel();
 }
 /** @type {number | undefined} its timer */
 askUI.t = undefined;
+/** how long the reply shown stays, in ms; 0 while it stays until closed */
+askUI.ms = 0;
 /** @type {{ text: string, steps: any } | undefined} the full answer, when the bubble shows a short one */
 askUI.full = undefined;
 // the first sentence, short enough for one line
@@ -548,18 +567,20 @@ export async function askClaude(text) {
     rec.said = said;
     const kept = steps.length ? steps.join('  ·  ') : '';
     const retry = ['Try again', () => askClaude(askLastText)];
+    // an error or a stop stays until it is closed or the next ask: it carries Try again and the provider's words
+    const show = o => askUI(Object.assign({ keep: true }, o));
     if (code === 'cancelled')
-      askUI({ text: steps.length ? 'Stopped. What ' + AI() + ' had already changed is in History.' : 'Stopped.', steps: kept, priv: '' });
+      show({ text: steps.length ? 'Stopped. What ' + AI() + ' had already changed is in History.' : 'Stopped.', steps: kept, priv: '' });
     else if (['not_granted', 'sampling_disabled', 'not_declared', 'capability_disabled', 'capability_removed'].includes(code)) {
       S.sample = null;
       showAsk(false);
       toast(AI() + ' is not available here. Auto and the looks do the same job by hand.', 3600);
     } else if (code === 'images_unavailable') {
       askNoImg = true;
-      askUI({ text: 'This view cannot send images to ' + AI() + '. Ask again and it will work from the numbers instead.', steps: kept, btn: retry, priv: '' });
+      show({ text: 'This view cannot send images to ' + AI() + '. Ask again and it will work from the numbers instead.', steps: kept, btn: retry, priv: '' });
     } else if (code === 'tools_unavailable') {
       askNoTools = true;
-      askUI({
+      show({
         text: 'This view cannot let ' + AI() + ' drive the sliders directly. Ask again and it will send a recipe instead.' + said,
         steps: kept,
         btn: retry,
@@ -567,7 +588,7 @@ export async function askClaude(text) {
       });
     } else if (code === 'invalid_json') {
       askRepairs++;
-      askUI({
+      show({
         text: askRepairs < 3 ? AI() + '’s answer was not a usable recipe.' : 'Still not a usable recipe. Try a simpler request.',
         steps: kept,
         btn: askRepairs < 3 ? retry : null,
@@ -575,10 +596,10 @@ export async function askClaude(text) {
       });
     } else if (code === 'rate_limited') {
       askCool = Date.now() + 20000;
-      askUI({ text: askErr().rate_limited + said, steps: kept, priv: '' });
-    } else if (code === 'refused') askUI({ text: askErr().refused + said, steps: kept, priv: '' });
+      show({ text: askErr().rate_limited + said, steps: kept, priv: '' });
+    } else if (code === 'refused') show({ text: askErr().refused + said, steps: kept, priv: '' });
     else
-      askUI({
+      show({
         text: (askErr()[code] || askErr().upstream_error) + said + (steps.length ? ' The steps listed were applied and are in History.' : ''),
         steps: kept,
         btn: code === 'upstream_error' || !askErr()[code] ? retry : null,
