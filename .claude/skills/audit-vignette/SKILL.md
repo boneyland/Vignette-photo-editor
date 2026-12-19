@@ -1,7 +1,7 @@
 ---
 name: audit-vignette
 description: Audit the Vignette photo editor repo area by area for bugs, security, performance, test gaps, structure, docs drift, accessibility and UI design, with low-resource parallel agents and a dated report whose fix plan becomes one pull request per item.
-argument-hint: "[area[,area...] | all] [fix] [structure]"
+argument-hint: "[all | render|develop|detail|masks-layers|io|library|state|ui-code|assist-share|agent|server-pwa|relay-deploy|security-privacy|tests|docs|a11y|ui, comma-separated] [fix] [structure]"
 ---
 
 # Audit Vignette
