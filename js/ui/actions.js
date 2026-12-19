@@ -161,6 +161,14 @@ export function openDialog(title, body, foot) {
   appEl.appendChild(d);
   state.dlgEl = d;
   dlgTrap = trapFocus(d);
+  // a body that scrolls but holds nothing to focus (the shortcut list at 200 % zoom) gets a stop, so the keys can scroll it
+  if (bd.scrollHeight > bd.clientHeight + 1 || box.scrollHeight > box.clientHeight + 1) {
+    if (!tabbables(bd).length) {
+      bd.tabIndex = 0;
+      bd.setAttribute('role', 'region');
+      bd.setAttribute('aria-label', title);
+    }
+  }
   x.focus();
   return d;
 }
