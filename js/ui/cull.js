@@ -9,6 +9,7 @@ import { libSave, libCanvas, smallCanvas } from '../app/library.js';
 import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/formats.js';
 import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
+import { trapFocus } from './actions.js';
 import { setTool, zoomFit } from './masks.js';
 import { hideInvite } from './simple.js';
 import { LV, libTile, libVisible, renderLibrary } from './library.js';
@@ -154,6 +155,8 @@ function claudeBadges(host, o) {
 }
 // ---- the overlay shared by both views ------------------------------------------------------------------------------
 state.CV = null;
+/** @type {(() => void) | null} */
+let cmpUntrap = null;
 function cmpShell(title) {
   closeCmp();
   const v = el('div', 'cmpv'),
@@ -162,6 +165,7 @@ function cmpShell(title) {
     foot = el('div', 'cmp-foot');
   v.id = 'cmpv';
   v.setAttribute('role', 'dialog');
+  v.setAttribute('aria-modal', 'true');
   v.setAttribute('aria-label', title);
   bar.append(el('b', null, title), el('span', 'cmp-hint'));
   const x = ibtn('x', 'Close  Esc', closeCmp);
@@ -169,9 +173,12 @@ function cmpShell(title) {
   bar.appendChild(x);
   v.append(bar, body, foot);
   appEl.appendChild(v);
+  cmpUntrap = trapFocus(v);
   return { v, bar, body, foot, hint: bar.querySelector('.cmp-hint') };
 }
 export function closeCmp() {
+  if (cmpUntrap) cmpUntrap();
+  cmpUntrap = null;
   if (!state.CV) {
     const o = $('#cmpv');
     if (o) o.remove();

@@ -193,6 +193,62 @@ async function run(name) {
     check('Tab moves focus and does not toggle the panels', moved && (await panels()) === before);
     await page.keyboard.press('Control+.');
     check('Ctrl+. toggles the panels', (await panels()) === !before);
+    // dialogs are modal for the keyboard: Tab and Shift+Tab wrap inside, Escape closes and gives the focus back
+    await page.focus('#b-lib');
+    await page.evaluate(() => window.__app.openKeys());
+    check('the shortcuts dialog opens', await until(() => page.evaluate(() => !!document.querySelector('.dlg'))));
+    const trapped = async (key, n) => {
+      for (let i = 0; i < n; i++) {
+        await page.keyboard.press(key);
+        if (!(await page.evaluate(() => !!document.activeElement && !!document.activeElement.closest('.dlg')))) return false;
+      }
+      return true;
+    };
+    check('Tab stays inside the open dialog', await trapped('Tab', 12));
+    check('Shift+Tab stays inside the open dialog', await trapped('Shift+Tab', 13));
+    await page.keyboard.press('Escape');
+    check(
+      'Escape closes the dialog and focus returns',
+      await page.evaluate(
+        () => !document.querySelector('.dlg') && document.activeElement && document.activeElement.id === 'b-lib' && !document.querySelector('[inert]'),
+      ),
+    );
+    // overlays can stack (a dialog over the compare view) and close in any order: the newest holds Tab, the page stays inert
+    // until the last one closes
+    await page.evaluate(() => {
+      const mk = id => {
+        const d = document.createElement('div');
+        d.id = id;
+        d.innerHTML = '<button>one</button><button>two</button>';
+        document.querySelector('#app').appendChild(d);
+        return d;
+      };
+      // each is appended, then trapped, as openDialog and the compare view do
+      window.__traps = [window.__app.trapFocus(mk('trap-a'))];
+      const b = mk('trap-b');
+      window.__traps.push(window.__app.trapFocus(b));
+      b.querySelector('button').focus();
+    });
+    for (let i = 0; i < 3; i++) await page.keyboard.press('Tab');
+    const inB = await page.evaluate(() => document.activeElement?.parentElement?.id);
+    const stacked = await page.evaluate(() => {
+      window.__traps[0]();
+      return { lib: document.querySelector('#b-lib').closest('[inert]') !== null, b: !document.querySelector('#trap-b').closest('[inert]') };
+    });
+    await page.keyboard.press('Tab');
+    const stillB = await page.evaluate(() => document.activeElement?.parentElement?.id);
+    const clean = await page.evaluate(() => {
+      window.__traps[1]();
+      document.querySelector('#trap-a').remove();
+      document.querySelector('#trap-b').remove();
+      return !document.querySelector('[inert]');
+    });
+    check(
+      'stacked overlays: the newest holds Tab and the page stays inert until the last closes',
+      inB === 'trap-b' && stacked.lib && stacked.b && stillB === 'trap-b' && clean,
+      JSON.stringify({ inB, stacked, stillB, clean }),
+    );
+
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
