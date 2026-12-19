@@ -270,7 +270,13 @@ export function openApiKey() {
   const st = el('p', 'note');
   st.id = 'apikey-status';
   st.setAttribute('aria-live', 'polite');
-  st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
+  const idle = () => (inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.');
+  // the status line; a problem it names (err) gives way to the idle line as soon as the key or address is changed
+  const say = (t, err = false) => {
+    st.textContent = t;
+    st.dataset.err = err ? '1' : '';
+  };
+  say(idle());
   f.append(field('Provider', sel), user, fBase, fKey, fModel, fQuick, row);
   b.append(hint, f, st);
   for (const i of [base, k, model, quick]) i.addEventListener('keydown', e => e.stopPropagation());
@@ -307,19 +313,19 @@ export function openApiKey() {
     const seq = listSeq,
       ctl = (listCtl = new AbortController()),
       timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
-    st.textContent = 'Loading the models…';
+    say('Loading the models…');
     const r = await listModels(addr, key, ctl.signal);
     clearTimeout(timer);
     if (seq !== listSeq || !d.isConnected || busy) return;
     if (!r.ok) {
       listFor = '';
       const code = ctl.signal.aborted ? 'timeout' : r.code;
-      st.textContent = (WHY[code] || WHY.upstream_error) + tipFor(id, code);
+      say((WHY[code] || WHY.upstream_error) + tipFor(id, code), true);
       return;
     }
     const ids = /** @type {any} */ (r).models || [];
     offer(ids);
-    st.textContent = ids.length ? ids.length + ' models available.' : 'Connected. Type the model name.';
+    say(ids.length ? ids.length + ' models available.' : 'Connected. Type the model name.');
   };
   const show = () => {
     stopList();
@@ -345,7 +351,7 @@ export function openApiKey() {
     mp.reset();
     qp.reset();
     relabel();
-    st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
+    say(idle());
     if (p.key === 'no') loadList();
   };
   let busy = false;
@@ -356,7 +362,12 @@ export function openApiKey() {
   });
   // when the field is left ('blur'; Firefox may not send 'change' for a value set by a script) or a password manager
   // fills it ('change'), not on every key typed
-  for (const i of [k, base]) for (const ev of ['change', 'blur']) i.addEventListener(ev, loadList);
+  for (const i of [k, base]) {
+    for (const ev of ['change', 'blur']) i.addEventListener(ev, loadList);
+    i.addEventListener('input', () => {
+      if (st.dataset.err) say(idle());
+    });
+  }
   show();
 
   f.addEventListener('submit', async e => {
@@ -368,14 +379,14 @@ export function openApiKey() {
       addr = (p.editBase ? normalizeBase(base.value) : p.base) || '';
     if (p.key === 'yes' && !key) return k.focus();
     if (id !== 'anthropic' && !addr) {
-      st.textContent = base.value.trim() ? 'That address is not a web address (http:// or https://).' : 'Give the provider’s address.';
+      say(base.value.trim() ? 'That address is not a web address (http:// or https://).' : 'Give the provider’s address.', true);
       return base.focus();
     }
     if (p.editBase) base.value = addr;
     busy = true;
     stopList();
     go.disabled = true;
-    st.textContent = 'Checking…';
+    say('Checking…');
     // an address that swallows connections would otherwise leave the dialog checking for minutes
     const ctl = new AbortController(),
       timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
@@ -386,7 +397,7 @@ export function openApiKey() {
     go.disabled = false;
     if (!d.isConnected) return;
     if (!r.ok) {
-      st.textContent = (WHY[r.code] || WHY.upstream_error) + tipFor(id, r.code);
+      say((WHY[r.code] || WHY.upstream_error) + tipFor(id, r.code), true);
       (p.key === 'no' ? base : k).focus();
       return;
     }
@@ -394,9 +405,7 @@ export function openApiKey() {
       const ids = /** @type {any} */ (r).models || [];
       if (mp.pick.hidden) offer(ids);
       if (!model.value.trim()) {
-        st.textContent = ids.length
-          ? 'Connected. Pick a model (' + ids.length + ' available), then press Use.'
-          : 'Connected. Type the model name, then press Use.';
+        say(ids.length ? 'Connected. Pick a model (' + ids.length + ' available), then press Use.' : 'Connected. Type the model name, then press Use.');
         return (mp.pick.hidden ? model : mp.pick).focus();
       }
     }
@@ -416,7 +425,7 @@ export function openApiKey() {
     forgetKey();
     forget.hidden = true;
     go.textContent = 'Use';
-    st.textContent = 'Key forgotten. The AI features are off in this tab.';
+    say('Key forgotten. The AI features are off in this tab.');
   };
   const d = openDialog('AI provider and key', b);
   setTimeout(() => {

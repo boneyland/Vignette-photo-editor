@@ -523,6 +523,8 @@ async function run(name) {
     await page.click('#apikey-use');
     const gBad = await until(() => page.evaluate(() => /did not accept that key/.test(document.querySelector('#apikey-status').textContent)), 8000);
     check('a key Gemini refuses (400, error in an array) is named as a refused key', !!gBad, await page.textContent('#apikey-status'));
+    await page.fill('#apikey-input', 'AIza-typing');
+    check('typing another key clears the error', !/did not accept/.test(await page.textContent('#apikey-status')), await page.textContent('#apikey-status'));
     await page.fill('#apikey-input', GKEY);
     await page.press('#apikey-input', 'Tab'); // leaving the field (or a password manager filling it) loads the models
     await until(() => page.isVisible('#ai-model-pick'), 8000);
@@ -620,6 +622,31 @@ async function run(name) {
         (await page.inputValue('#ai-model')) === 'gemini-x-pro' &&
         (await page.inputValue('#ai-quick-model')) === 'gemini-x-flash-lite' &&
         (await page.evaluate(k => !JSON.stringify(localStorage).includes(k), GKEY)),
+    );
+    await page.fill('#apikey-input', GKEY);
+    await page.press('#apikey-input', 'Tab');
+    await until(() => page.isVisible('#ai-model-pick'), 8000);
+    check(
+      'when the list loads, the drop-downs select the remembered models',
+      (await page.inputValue('#ai-model-pick')) === 'gemini-x-pro' && (await page.inputValue('#ai-quick-model-pick')) === 'gemini-x-flash-lite',
+    );
+    // a remembered model the list does not have: Other model…, with its name kept in the field
+    await page.evaluate(() => {
+      const all = JSON.parse(localStorage.getItem('lumens.aiProviders'));
+      all.gemini.model = 'gemini-private-tune';
+      localStorage.setItem('lumens.aiProviders', JSON.stringify(all));
+    });
+    await page.keyboard.press('Escape');
+    await page.click('#b-more');
+    await page.click('#m-apikey');
+    await page.fill('#apikey-input', GKEY);
+    await page.press('#apikey-input', 'Tab');
+    await until(() => page.isVisible('#ai-model-pick'), 8000);
+    check(
+      'a remembered model the list lacks shows as Other model…, its name kept',
+      (await page.inputValue('#ai-model-pick')) === '\u0000other' &&
+        (await page.isVisible('#ai-model')) &&
+        (await page.inputValue('#ai-model')) === 'gemini-private-tune',
     );
     await page.selectOption('#ai-provider', 'other');
     check(
