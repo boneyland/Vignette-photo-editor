@@ -77,6 +77,10 @@ const s0 = {
   curveCh: 'rgb',
   /** @type {import('../app/photos.js').Photo[]} */
   lib: [], // the library's photos (ui/library.js)
+  textSel: -1, // the selected text box (ui/frames.js), -1 for none
+  fsub: 'style', // the Frame pane's sub-tab (ui/frames.js)
+  healSize: 2.2, // the heal brush, % of the long side (ui/onboarding.js)
+  healMode: 'heal', // or 'clone'
   closed: new Set(), // photos you closed with the filmstrip's ×: left out of the strip until you open them again
 };
 // S's properties that modules set later, not above: listed for the type checker (npm run typecheck), which reports a
@@ -86,13 +90,13 @@ const s0 = {
  * @property {boolean} [cull] cull mode (ui/cull.js) @property {boolean} [cullAdvance] cull moves on after a rating
  * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
  * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
- * @property {number} [textSel] @property {string|null} [layerSel] the selected text box and image layer
+ * @property {string|null} [layerSel] the selected image layer
  * @property {boolean} [cropManual] @property {any} [baseCmp] @property {any} [clipP] @property {any[]} [clipGroups] @property {string} [clipFrom] copy and paste (ui/actions.js)
  * @property {any} [paint] @property {boolean} [paintOn] @property {boolean} [paintOv] @property {any} [paintDial] @property {string} [targetMode] @property {string} [colorTouch]
- * @property {string} [stool] @property {any} [sctl] @property {string} [fsub] simple mode (ui/simple.js)
+ * @property {string} [stool] @property {any} [sctl] simple mode (ui/simple.js)
  * @property {boolean} [claudeOpen] @property {any} [pointMask] @property {boolean} [pointArm] the Claude panel (ui/claude.js, ui/assist.js)
  * @property {any} [glow] @property {number|null} [glowSel] @property {any} [shim] @property {any} [devIn] @property {boolean} [flash] @property {boolean} [show] @property {boolean} [ctaOff] animations and onboarding
- * @property {(...a: any[]) => void} [syncFrameSub] @property {number} [healSize] @property {string} [healMode] @property {boolean} [proof] @property {boolean} [adjusting] @property {boolean} [maskPanel]
+ * @property {(...a: any[]) => void} [syncFrameSub] @property {boolean} [proof] @property {boolean} [adjusting] @property {boolean} [maskPanel]
  * @property {any} [fstat] @property {number} [fview] @property {number} [frameMs] @property {any} [fxu] the view loop's timings (ui/view.js) @property {any} [lastStack] the last stack's report
  */
 /** @type {Omit<import('./util.js').Closed<typeof s0>, 'cur' | 'imgs'> & { cur: import('../app/photos.js').Photo | null, imgs: import('../app/photos.js').Photo[] } & SLater} the view and UI state (cur: null until the first photo opens) */
@@ -113,6 +117,12 @@ export function curPhoto() {
   if (!S.cur) throw new Error('no photo is open');
   return S.cur;
 }
+/** @returns {HTMLElement} the box of the dialog openDialog() (ui/actions.js) just opened (an Error when none is open) */
+export function dlgBox() {
+  const b = state.dlgEl && state.dlgEl.querySelector('.box');
+  if (!b) throw new Error('no dialog is open');
+  return /** @type {HTMLElement} */ (b);
+}
 /** @type {State} */
 export const state = /** @type {any} */ ({});
 // the photo library (IndexedDB), camera RAW decoder and format worker, and the last export and Claude request
@@ -131,16 +141,21 @@ const lib0 = {
   /** @type {import('../app/photos.js').Photo[]} */
   jobs: [],
   pumping: false,
+  /** @type {any[]} the selection bar's buttons, for its More menu (ui/library-bar.js) */
+  footItems: [],
 };
-// the library window's elements, which ui/library.js and ui/library-bar.js build and keep here
+// the library window's elements, which ui/library.js and ui/library-bar.js build and keep here. The window is made on
+// first open (buildLibrary() in ui/library.js), so el is undefined until then and code checks it first; the elements
+// made with it (grid to selB) are typed as present, since they are read only once el is there
 /**
  * @typedef {object} LibLater
- * @property {HTMLElement} [el] the window @property {HTMLElement} [grid] @property {HTMLElement} [side] @property {HTMLElement} [foot] @property {HTMLElement} [emptyEl]
- * @property {HTMLElement} [noteEl] @property {HTMLInputElement} [zoomEl] the size slider @property {HTMLElement} [filEl] @property {HTMLElement} [countEl] @property {HTMLElement} [selB]
- * @property {HTMLElement} [moreB] @property {any[]} [footItems] @property {ResizeObserver} [footRO]
+ * @property {HTMLElement} [el] the window @property {HTMLElement} grid @property {HTMLElement} [side] @property {HTMLElement} foot @property {HTMLElement} emptyEl
+ * @property {HTMLElement} noteEl @property {HTMLInputElement} zoomEl the size slider @property {HTMLElement} filEl @property {HTMLElement} countEl @property {HTMLElement} selB
+ * @property {HTMLElement} [moreB] @property {ResizeObserver} [footRO]
  */
 /** @type {import('./util.js').Closed<typeof lib0> & LibLater} */
-export const LIB = lib0;
+export const LIB = /** @type {any} the elements come later */ (lib0);
 export const RAW = { lib: /** @type {Promise<any> | null} the decoder, loading or loaded */ (null), how: '', err: '' };
 export const FMT = { worker: /** @type {Worker | null} */ (null), broken: false, seq: 0, wait: new Map(), how: '', last: /** @type {any} */ (null) };
+/** @type {Record<string, any>} the last export, Claude request and so on, for the tests and agents */
 export const __last = { export: null, ask: null };

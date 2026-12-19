@@ -1,5 +1,5 @@
 import { clamp, $ } from '../core/util.js';
-import { store, S, state } from '../core/state.js';
+import { store, S, state, curPhoto } from '../core/state.js';
 import { appEl, isPhone, viewRect, syncAll, invalidate, schedule } from '../app/render.js';
 import { libSave } from '../app/library.js';
 import { dropReward, undo, redo } from '../app/history.js';
@@ -206,7 +206,7 @@ window.addEventListener('keydown', e => {
       syncAll();
       invalidate(1);
     },
-    z: () => (S.zoom == null ? zoom100(hoverAt() ? hoverAt()[0] : null, hoverAt() ? hoverAt()[1] : null) : zoomFit()),
+    z: () => (S.zoom == null ? zoom100(hoverAt()?.[0] ?? null, hoverAt()?.[1] ?? null) : zoomFit()),
     a: runAuto,
     e: () => openExport(),
     '[': () => {
@@ -328,12 +328,12 @@ window.addEventListener('blur', () => {
 });
 export function stepPhoto(d) {
   const L = stripList(),
-    i = L.indexOf(S.cur),
+    i = S.cur ? L.indexOf(S.cur) : -1,
     j = i + d;
   if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]);
 }
 export function rateCur(fn, k) {
-  const img = S.cur;
+  const img = curPhoto();
   fn(img.lib);
   libSave(img);
   if (libVisible()) libTile(img);

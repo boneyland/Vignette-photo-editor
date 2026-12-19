@@ -2,7 +2,7 @@
 
 import { APP_SLUG, LOOK_AMT0 } from '../core/constants.js';
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
-import { S, state, __last } from '../core/state.js';
+import { S, state, __last, dlgBox } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { syncAll, syncers, invalidate } from '../app/render.js';
 import { commit, afterChange, setP, fmtVal } from '../app/history.js';
@@ -368,7 +368,7 @@ export async function batchPreview(plan, list) {
   return [...per.values()];
 }
 export async function batchApply(rows, label) {
-  const undo = { label, items: [] };
+  const undo = { label, items: /** @type {any[]} */ ([]) };
   for (const e of rows) {
     const img = e.img,
       t = curP(img);
@@ -513,10 +513,11 @@ export async function openBatch(text) {
   go.disabled = true;
   ft.append(msg, go);
   openDialog('“' + text.slice(0, 60) + (text.length > 60 ? '…' : '') + '”', b, ft);
-  state.dlgEl.querySelector('.box').classList.add('wide2');
+  dlgBox().classList.add('wide2');
   say.textContent = S.sample
     ? 'Sending one contact sheet of ' + list.length + ' small thumbnails and their details to Claude. The originals stay on this device…'
     : 'Reading the request…';
+  /** @type {{ summary?: string, ops: any[] } | null} */
   let plan = null,
     by = 'page';
   if (S.sample) {

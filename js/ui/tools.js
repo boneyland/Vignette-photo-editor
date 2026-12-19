@@ -2,7 +2,7 @@
 
 import { MAXM } from '../core/constants.js';
 import { clamp } from '../core/util.js';
-import { S, state } from '../core/state.js';
+import { S, state, curPhoto } from '../core/state.js';
 import {
   ASPECTS,
   DEF,
@@ -62,7 +62,7 @@ export function vecState(L) {
 }
 // agent input -> a vector layer's own fields (as js/layers.js validates them); L: the layer being changed, if any
 function vecFromTool(i, kind, L) {
-  const A = S.cur.w / S.cur.h,
+  const A = curPhoto().w / curPhoto().h,
     o = { kind },
     col = v => (v === 'none' || v === '' || v === null ? '' : v),
     sc = L ? L.scale : 1;
@@ -104,7 +104,7 @@ function lineFrom(a, b) {
       v = Number(v);
       return Number.isFinite(v) ? clamp(v, lo, hi) : d;
     },
-    A = S.cur.w / S.cur.h,
+    A = curPhoto().w / curPhoto().h,
     P0 = [num(a[0], -1, 2, 0.3), num(a[1], -1, 2, 0.5)],
     P1 = [num(b[0], -1, 2, 0.7), num(b[1], -1, 2, 0.5)];
   return {
@@ -252,7 +252,7 @@ export function makeTools(log) {
         }
         await done(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
         if (!(s > 0)) return { applied: { strength: 0 } };
-        const st = S.cur.stp;
+        const st = curPhoto().stp;
         if (!st || !st.out.stats)
           return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
         return Object.assign({ applied: { strength: s, direction: dname }, size: [st.out.w, st.out.h], ms: st.ms }, st.out.stats);
@@ -286,7 +286,7 @@ export function makeTools(log) {
         const out = GL && E.float && S.cur && hdrOpts(state.P) ? sourceFor(S.cur, state.P) : null;
         await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
         const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
-        if (!out || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats)
+        if (!out || !S.cur || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats)
           return { applied, note: v.hdr > 0 ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
         return { applied, size: [out.w, out.h], pyramid_levels: out.stats.levels, ms: out.stats.ms, note: 'check with get_preview' };
       }),
@@ -462,6 +462,7 @@ export function makeTools(log) {
           spec.lab = oklab(toLin((n >> 16) / 255), toLin(((n >> 8) & 255) / 255), toLin((n & 255) / 255));
         }
         const m = sanitizeMask(spec);
+        /** @type {number | null} */
         let cover = null;
         if (type === 'sky' || type === 'subject') {
           const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
@@ -758,7 +759,7 @@ export function makeTools(log) {
         if (typeof i.name === 'string' && i.name.trim()) L.name = i.name.trim().slice(0, 60);
         {
           const r = VL.scaleRange(L);
-          if (i.scale === 'fit') L.scale = VL.fitScale(L, S.cur.w / S.cur.h);
+          if (i.scale === 'fit') L.scale = VL.fitScale(L, curPhoto().w / curPhoto().h);
           else if (i.scale != null) L.scale = num(i.scale, r[0], r[1], L.scale);
         }
         if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);

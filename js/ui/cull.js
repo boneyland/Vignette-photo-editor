@@ -27,6 +27,7 @@ import { hooks } from '../core/hooks.js';
 // eighth of the frame, so a soft background behind a sharp subject does not count against it
 export async function focusSharp(img) {
   if (img._sharp) return img._sharp;
+  /** @type {any} a canvas or a bitmap */
   let src = null;
   try {
     const blob = img.lib ? await libOriginal(img) : null;
@@ -198,7 +199,15 @@ export async function openCompare(list) {
     return;
   }
   const sh = cmpShell('Compare'),
-    st = { list, sel: list[0], cand: list[1], z: 1, c: [0.5, 0.5], badges: null, claude: null };
+    st = {
+      list,
+      sel: list[0],
+      cand: list[1],
+      z: 1,
+      c: [0.5, 0.5],
+      badges: /** @type {Map<any, any> | null} */ (null),
+      claude: /** @type {Map<any, any> | null} */ (null),
+    };
   state.CV = Object.assign(sh, { kind: 'compare', st, back: document.activeElement });
   sh.v.classList.add('compare');
   sh.hint.textContent = '← →  next candidate  ·  ↑  make it the select  ·  P / X  pick or reject the select  ·  Z  zoom';
@@ -312,6 +321,7 @@ export async function openCompare(list) {
   zb.onclick = () => zoomTo(st.z === 1 ? 3 : 1, st.z === 1 ? (st.badges && st.badges.get(st.sel) && st.sel._sharp.box) || [0.5, 0.5] : null);
   // drag in either pane pans both; the wheel zooms both about the pointer
   for (const P_ of [A, B]) {
+    /** @type {{ x: number, y: number, c: number[] } | null} */
     let dr = null;
     P_.p.addEventListener('pointerdown', e => {
       if (st.z === 1) return;
@@ -407,7 +417,7 @@ export async function openSurvey(list) {
     return;
   }
   const sh = cmpShell('Survey'),
-    st = { list: list.slice(), badges: null, claude: null };
+    st = { list: list.slice(), badges: /** @type {Map<any, any> | null} */ (null), claude: /** @type {Map<any, any> | null} */ (null) };
   state.CV = Object.assign(sh, { kind: 'survey', st, back: document.activeElement });
   sh.v.classList.add('survey');
   sh.hint.textContent = 'Drop the ones that lose: × or Delete on a focused photo  ·  P pick  ·  Enter compare the last two';
@@ -590,7 +600,7 @@ export function syncCullBadge() {
     st.setAttribute('aria-label', k + ' stars');
     st.appendChild(icon('star'));
     st.onclick = () => {
-      if (S.cur.lib)
+      if (S.cur && S.cur.lib)
         hooks.rateCur(mm => {
           mm.rating = mm.rating === k ? 0 : k;
         }, String(k));

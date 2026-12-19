@@ -2,7 +2,7 @@
 // settings (EXP), and copy and paste of settings by group.
 // Moved out of vignette.js without changes.
 import { clamp, $, el, icon, ctx2d } from '../core/util.js';
-import { store, S, state, LIB, __last } from '../core/state.js';
+import { store, S, state, LIB, __last, dlgBox, curPhoto } from '../core/state.js';
 import { MAXM, APP_NAME, APP_SLUG } from '../core/constants.js';
 import { DEMO_ORDER } from '../core/demo.js';
 import {
@@ -99,6 +99,7 @@ export function autoTilt(I, g) {
 
 // ---- dialogs --------------------------------------------------------------------------------
 state.dlgEl = null;
+/** @type {any} where the focus was before the dialog opened */
 let dlgReturn = null;
 export function openDialog(title, body, foot) {
   closeDialog();
@@ -346,8 +347,13 @@ window.addEventListener('vignette-relay', (/** @type {CustomEvent} */ e) => {
 
 // ---- share link ----------------------------------------------------------------------------------
 export function recipeCode() {
-  const I = S.cur;
-  const idx = I.kind === 'demo' ? DEMO_ORDER.indexOf(I.key) : I.kind === 'sample' ? 5 + SAMPLE_ORDER.indexOf(I.key) : 'u';
+  const I = curPhoto();
+  const idx =
+    I.kind === 'demo'
+      ? DEMO_ORDER.indexOf(/** @type {string} a built-in photo's */ (I.key))
+      : I.kind === 'sample'
+        ? 5 + SAMPLE_ORDER.indexOf(/** @type {string} */ (I.key))
+        : 'u';
   return 'r' + idx + '-' + encodeRecipe(state.P);
 }
 export function applyCode(code, quiet) {
@@ -414,7 +420,7 @@ export function openShare() {
     ' characters. It holds the sliders, curves, look, crop and computed masks' +
     (hasBrush ? '; painted brush masks are too large for a link and are left out' : '') +
     '. The photo itself is never in the link' +
-    (S.cur.kind === 'user' ? ', so on another device the recipe opens on a built-in photo and can be pasted onto any picture.' : '.');
+    (curPhoto().kind === 'user' ? ', so on another device the recipe opens on a built-in photo and can be pasted onto any picture.' : '.');
   b.appendChild(n);
   const f2 = el('div', 'field'),
     in2 = el('input');
@@ -699,7 +705,7 @@ export function openExport() {
   const note = el('p', 'note');
   note.textContent =
     'Rendered here, on this device, from the original file' +
-    (img.origW > img.w ? ' (' + img.origW + ' px; you edit a ' + Math.max(img.w, img.h) + ' px working copy)' : '') +
+    ((img.origW ?? 0) > img.w ? ' (' + img.origW + ' px; you edit a ' + Math.max(img.w, img.h) + ' px working copy)' : '') +
     '. Nothing is uploaded.';
   more.appendChild(note);
   const prev = el('img');
@@ -834,7 +840,7 @@ export function openExport() {
     go.disabled = false;
   };
   openDialog('Export', b, ft);
-  state.dlgEl.querySelector('.box').classList.add('expbox');
+  dlgBox().classList.add('expbox');
   upd();
 }
 // the reward: the print flies out of the photo into a card, the photo shimmers, and the next step is offered

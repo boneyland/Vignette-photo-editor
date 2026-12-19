@@ -234,7 +234,7 @@ export function renderLibFoot() {
     LIB.footRO = new ResizeObserver(() => {
       if (!LIB.foot.hidden) libFootFit();
     });
-    LIB.footRO.observe(LIB.el);
+    LIB.footRO.observe(/** @type {HTMLElement} the library is open */ (LIB.el));
   }
 }
 // the bar never scrolls or clips: the actions that do not fit go, last first, into More

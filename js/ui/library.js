@@ -163,12 +163,13 @@ const lv0 = {
 export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
+  const L = /** @type {HTMLElement} buildLibrary() made it */ (LIB.el);
   hideInvite(true);
-  LIB.el.hidden = false;
+  L.hidden = false;
   appEl.classList.add('lib-on');
-  LIB.el.classList.remove('in');
-  void LIB.el.offsetWidth;
-  LIB.el.classList.add('in');
+  L.classList.remove('in');
+  void L.offsetWidth;
+  L.classList.add('in');
   renderLibrary();
   for (const img of S.lib) {
     if (img.lib.pending || img.lib.missing) continue;
@@ -185,7 +186,7 @@ export function closeLibrary() {
 }
 export const libVisible = () => !!(LIB.el && !LIB.el.hidden);
 // the Library button is a toggle: pressed while the Library is showing, it goes back to the photo being edited
-document.getElementById('b-lib').addEventListener(
+/** @type {HTMLElement} */ (document.getElementById('b-lib')).addEventListener(
   'click',
   e => {
     if (libVisible() && S.cur) {
@@ -618,7 +619,7 @@ export function setLibSelecting(on) {
   if (LIB.el) {
     LIB.el.classList.toggle('selecting', on);
     LIB.selB.classList.toggle('on', on);
-    LIB.selB.querySelector('span').textContent = on ? 'Done' : 'Select';
+    /** @type {HTMLElement} its label */ (LIB.selB.querySelector('span')).textContent = on ? 'Done' : 'Select';
     for (const img of LV.tiles.keys()) libTile(img);
     hooks.renderLibFoot();
   }
@@ -774,6 +775,7 @@ function libSelMenu(anchor) {
 // Alt takes away. A drag can start on a tile (tiles are not draggable: dropping files from the desktop goes through the
 // window's drop handler, which this never touches). Touch keeps scrolling and long-press.
 function libMarquee(grid) {
+  /** @type {any} the box being dragged over the grid */
   let D = null;
   const box = el('div', 'lmarq');
   box.hidden = true;

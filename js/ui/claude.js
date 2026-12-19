@@ -2,7 +2,7 @@
 // rendition it is shown, and a test double for the `sample` capability. makeTools() is in js/ui/tools.js.
 import { APP_NAME } from '../core/constants.js';
 import { $, el, icon, ctx2d } from '../core/util.js';
-import { S, store, __last, state } from '../core/state.js';
+import { S, store, __last, state, curPhoto } from '../core/state.js';
 import { outSize, recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, coarse, isPhone, invalidate, impulseReady, renderWith, syncMasks } from '../app/render.js';
@@ -210,8 +210,7 @@ export function askDetails() {
     b.appendChild(ul);
   }
   if (tail) b.appendChild(el('p', 'meta', tail[1]));
-  hooks.openDialog('Claude', b);
-  state.dlgEl.classList.add('ask-d');
+  hooks.openDialog('Claude', b).classList.add('ask-d');
 }
 // Fix it and Ideas always sit above the ask bar, whatever its height, so the bar never swallows their taps
 export function placeFix() {
@@ -339,7 +338,7 @@ export function stateForClaude() {
 export const ADJ_DOC =
   'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, fade (0..100, lifts the blacks and softens the whites like faded film), temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
 function buildPrompt(text, withImage, withTools) {
-  const I = S.cur,
+  const I = curPhoto(),
     st = I.stats;
   const facts = {
     photo: I.name,
@@ -411,8 +410,8 @@ export async function askClaude(text) {
     sample = S.sample;
   const steps = [],
     t0 = Date.now(),
-    hi0 = S.cur.hi,
-    img0 = S.cur;
+    img0 = curPhoto(),
+    hi0 = img0.hi;
   const log = s => {
     steps.push(s);
     askUI({ busy: true, text: stream || 'Working…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
@@ -424,6 +423,7 @@ export async function askClaude(text) {
   /** @type {{ text: string, steps: any[], outcome: string, mode: any, reply: any, code: any, checked?: boolean, checkError?: string }} what the last request did (__last.ask, read by the tests) */
   const rec = (__last.ask = { text, steps, outcome: 'running', mode: null, reply: null, code: null });
   try {
+    /** @type {any} */
     let lim = null;
     try {
       lim = await sample.limits();
@@ -587,7 +587,7 @@ export async function askClaude(text) {
 const MOCK_LONG =
   'Warmer sunlight on the street. I raised the colour temperature and added a touch of magenta so the brick and the glass tower pick up a late-afternoon glow, lifted the shadows under the overpass, and pulled the highlights back so the pale clouds keep their detail. A sky mask cools and deepens the sky slightly so the warmth reads on the buildings rather than everywhere, and a linear gradient darkens the road a little to hold the eye on the tower. If it feels too orange, lowering Temp is the quickest fix.';
 export function mockSample(spec) {
-  const rec = { calls: [], results: [] };
+  const rec = { calls: /** @type {any[]} */ ([]), results: /** @type {any[]} */ ([]) };
   const run = (json, input, opts) =>
     new Promise((res, rej) => {
       opts = opts || {};

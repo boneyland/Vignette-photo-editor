@@ -41,9 +41,10 @@ export function slider(o) {
   root.append(lab, tr, inp);
   // while dragging a tonal slider, the histogram above the track lights the tones it moves
   const zw = o.zone && ZONE_W[o.zone];
+  /** @type {HTMLCanvasElement | null} */
   let hc = null;
   if (zw) {
-    hc = el('canvas', 'shist');
+    hc = /** @type {HTMLCanvasElement} */ (el('canvas', 'shist'));
     hc.width = 220;
     hc.height = 30;
     tr.appendChild(hc);
@@ -106,6 +107,7 @@ export function slider(o) {
     requestAnimationFrame(f);
   }
   const lbl = v => (o.name || o.label) + ' ' + fmt(v);
+  /** @type {{ x: number, v0: number, orig: number, w: number, l: number, cy: number, rel: boolean, moved: boolean, k: number, hn: number } | null} */
   let drag = null;
   tr.addEventListener('pointerdown', e => {
     if (e.button) return;

@@ -59,6 +59,6 @@ export const agentHooks = {
     if (!GL || !mainPipe.fin || !cmpSnapP()) return null;
     state.snapKey = '';
     renderMain(0);
-    return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap.snap.name };
+    return { w: mainPipe.w, h: mainPipe.h, snap: E.readFinal(snapPipe), after: E.readFinal(mainPipe), name: S.cmpSnap?.snap?.name }; // no name for the base photo
   },
 };
