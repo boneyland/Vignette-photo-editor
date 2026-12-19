@@ -43,6 +43,7 @@
     "test:relay-e2e": "node tests/relay-e2e.mjs",
     "test:render-build": "node tests/render-build.mjs",
     "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
+    "test:apikey": "node tests/apikey-e2e.mjs",
     "relay:hosted": "node relay/server.mjs",
     "prepare": "node .githooks/install.mjs"
   },
