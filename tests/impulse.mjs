@@ -1,28 +1,15 @@
 // Impulse noise removal (the editor's own impulseDenoise, taken from js/app/cleanup.js) on a synthetic photo-like image with
 // salt-and-pepper and random-valued impulse noise: quality (PSNR against the clean image) and speed, single thread.
 // usage: npm run test:impulse   (node only, no browser)
-import fs from 'node:fs';
-const html = fs.readFileSync(new URL('../js/app/cleanup.js', import.meta.url), 'utf8');
-const a = html.indexOf('function impulseDenoise('),
-  b = html.indexOf('\n}\n', a) + 2;
-if (a < 0) {
-  console.error('impulseDenoise not found in js/app/cleanup.js');
-  process.exit(1);
-}
-const impulseDenoise = new Function(html.slice(a, b) + '\nreturn impulseDenoise;')();
+import { sourceDecls } from './source-decl.mjs';
+const decl = sourceDecls(new URL('../js/app/cleanup.js', import.meta.url));
+const impulseDenoise = new Function(decl('impulseDenoise') + '\nreturn impulseDenoise;')();
 // impulseRun as the editor runs it, with a stand-in for the worker pool (setPool)
-const c = html.indexOf('async function impulseRun('),
-  d = html.indexOf('\n}\n', c) + 2,
-  e = html.indexOf('const IMP_HALO');
-if (c < 0 || e < 0) {
-  console.error('impulseRun not found in js/app/cleanup.js');
-  process.exit(1);
-}
 const { impulseRun, setPool } = new Function(
-  html.slice(a, b) +
-    html.slice(e, html.indexOf('\n', e) + 1) +
+  decl('impulseDenoise') +
+    decl('IMP_HALO') +
     'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\n' +
-    html.slice(c, d) +
+    decl('impulseRun') +
     '\nreturn { impulseRun, setPool: p => { IMP.pool = p; IMP.failed = false; } };',
 )();
 // workers that run impulseDenoise on the message they are sent, a turn later, as real ones do; the one numbered bad fails

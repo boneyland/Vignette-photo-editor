@@ -4,7 +4,8 @@
 //  - no leftover merge-conflict markers, and every staged .json / .webmanifest parses,
 //  - Markdown that renders wrongly: tables (delimiter row, cell counts, a blank line before), lists, unclosed fences,
 //    relative links to missing files or headings (tests/markdown.mjs; `npm run lint:md` checks every .md file),
-//  - ESLint (eslint.config.mjs) passes on the staged .js / .mjs files,
+//  - ESLint (eslint.config.mjs) passes on the staged .js / .mjs files, and they are formatted as Prettier formats them
+//    (.prettierrc.json; `npm run format` fixes them),
 //  - sw.js's PRECACHE lists every shipped file the commit would leave, and nothing it would not (what test:pwa checks),
 //  - test:imports passes when a module under js/, agent/ or tests/in-page/ changes,
 //  - no secrets (.env, private keys), shell or editor config from a home folder, or file over 10 MB is added.
@@ -93,6 +94,25 @@ if (lintable.length) {
     for (const f of lintable) results.push(...(await eslint.lintText(texts.get(f), { filePath: path.join(root, f), warnIgnored: false })));
     const bad = results.filter(r => r.errorCount);
     if (bad.length) fail('ESLint:\n' + (await (await eslint.loadFormatter('stylish')).format(bad)).trim());
+  }
+}
+
+// ---- Prettier on the staged copies ----
+if (lintable.length) {
+  let prettier;
+  try {
+    prettier = await import('prettier');
+  } catch {
+    notes.push('Prettier is not installed: run `npm install` to check the formatting of staged files');
+  }
+  if (prettier) {
+    const unformatted = [];
+    for (const f of lintable) {
+      const file = path.join(root, f);
+      if ((await prettier.getFileInfo(file, { ignorePath: path.join(root, '.prettierignore') })).ignored) continue;
+      if (!(await prettier.check(texts.get(f), { ...(await prettier.resolveConfig(file)), filepath: file }))) unformatted.push(f);
+    }
+    if (unformatted.length) fail(`not formatted by Prettier: ${unformatted.join(', ')}; run \`npm run format\` and stage again`);
   }
 }
 

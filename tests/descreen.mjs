@@ -3,40 +3,23 @@
 // of type) and measure its pitch, find none on photo prints, type, tables or textures, remove the screen, leave the
 // type beside it as it was, and give the same result in strips (as the workers run it) as in one piece. Speed is shown.
 // usage: npm run test:descreen   (node only, no browser)
-import fs from 'node:fs';
-const js = fs.readFileSync(new URL('../js/app/cleanup.js', import.meta.url), 'utf8');
-const grab = name => {
-  const a = js.indexOf('function ' + name + '('),
-    b = js.indexOf('\n}\n', a) + 2;
-  if (a < 0) {
-    console.error(name + ' not found in js/app/cleanup.js');
-    process.exit(1);
-  }
-  return js.slice(a, b);
-};
-const one = name => {
-  const a = js.indexOf('function ' + name + '(');
-  if (a < 0) {
-    console.error(name + ' not found');
-    process.exit(1);
-  }
-  return js.slice(a, js.indexOf('\n', a) + 1);
-};
+import { sourceDecls } from './source-decl.mjs';
+const grab = sourceDecls(new URL('../js/app/cleanup.js', import.meta.url));
 // descreenRun as the editor runs it, with a stand-in for the worker pool (setPool)
 const { screenEst, descreenRows, dsSpan, descreenRun, setPool } = new Function(
   grab('dsFFT') +
     grab('dsLoad') +
-    one('dsWin') +
+    grab('dsWin') +
     grab('dsSpan') +
-    one('dsPow') +
+    grab('dsPow') +
     grab('screenEst') +
     grab('dsBox') +
     grab('dsMask') +
-    one('dsLinF') +
-    one('dsEncF') +
-    one('dsTab') +
+    grab('dsLinF') +
+    grab('dsEncF') +
+    grab('dsTab') +
     grab('descreenRows') +
-    'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\nasync ' +
+    'const IMP = { seq: 0, failed: false, pool: null }; const impulsePool = () => IMP.pool;\n' +
     grab('descreenRun') +
     '\nreturn { screenEst, descreenRows, dsSpan, descreenRun, setPool: p => { IMP.pool = p; IMP.failed = false; } };',
 )();
