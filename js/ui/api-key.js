@@ -97,6 +97,17 @@ export function forgetKey() {
   syncClaudeUI();
 }
 
+// a CORS refusal looks like any network failure to the page, so name the likely causes
+const tipFor = (id, code) =>
+  code !== 'offline' && code !== 'timeout'
+    ? ''
+    : id === 'ollama'
+      ? ' Is Ollama running, with OLLAMA_ORIGINS set to ' + location.origin + '?'
+      : id === 'other'
+        ? ' If the address is right, the API may not let web pages call it: its settings must allow ' +
+          location.origin +
+          ' (CORS). From an https page, an http address other than this computer is blocked too.'
+        : '';
 const CHECK_S = 15; // how long the check may take before the dialog gives up
 const WHY = {
   key_rejected: 'The provider did not accept that key. Check it was copied whole.',
@@ -106,9 +117,68 @@ const WHY = {
   upstream_error: 'The provider did not answer as expected. Check the address, or try again in a moment.',
 };
 
-export function openApiKey() {
+/** @typedef {{ base?: string, model?: string, quick?: string }} ProviderSettings */
+// what each provider was last used with (its address, model and quick model), and which provider was last used; the
+// key never. Earlier versions kept one provider only, as aiProvider: { id, base, model, quick }.
+function loadSettings() {
   /** @type {{ id?: string, base?: string, model?: string, quick?: string }} */
-  const saved = store.get('aiProvider', {}) || {};
+  const last = store.get('aiProvider', {}) || {};
+  /** @type {Record<string, ProviderSettings>} */
+  const each = store.get('aiProviders', {}) || {};
+  if (last.id && !each[last.id] && (last.base || last.model)) each[last.id] = { base: last.base, model: last.model, quick: last.quick };
+  return { id: last.id, each };
+}
+
+// a model field: a drop-down of the provider's models once it has listed them, with "Other model…" for a name to type;
+// a plain text field before that, or when the list is empty. With blankLabel, the drop-down starts with an empty entry.
+function modelPicker(input, blankLabel) {
+  const OTHER = '\u0000other';
+  const pick = /** @type {HTMLSelectElement} */ (el('select', 'tin'));
+  pick.id = input.id + '-pick';
+  pick.hidden = true;
+  const opt = (value, label) => {
+    const o = /** @type {HTMLOptionElement} */ (el('option', null, label));
+    o.value = value;
+    pick.appendChild(o);
+    return o;
+  };
+  const sync = () => {
+    const other = pick.value === OTHER;
+    input.hidden = !other;
+    if (!other) input.value = pick.value;
+  };
+  pick.addEventListener('change', () => {
+    sync();
+    if (!input.hidden) input.focus();
+  });
+  const reset = () => {
+    pick.textContent = '';
+    pick.hidden = true;
+    input.hidden = false;
+  };
+  return {
+    pick,
+    reset,
+    /** @param {string[]} ids */
+    fill(ids) {
+      pick.textContent = '';
+      if (!ids.length) return reset();
+      const v = input.value.trim();
+      if (blankLabel) opt('', blankLabel);
+      else if (!v) opt('', 'Pick a model').disabled = true;
+      for (const m of ids) opt(m, m);
+      opt(OTHER, 'Other model…');
+      pick.value = !v ? '' : ids.includes(v) ? v : OTHER;
+      pick.hidden = false;
+      sync();
+    },
+  };
+}
+
+export function openApiKey() {
+  const settings = loadSettings();
+  /** @type {(id: string) => ProviderSettings} */
+  const saved = id => settings.each[id] || {};
   const inUse = keyInUse();
   const b = el('div');
   b.appendChild(
@@ -138,7 +208,7 @@ export function openApiKey() {
     o.value = id;
     sel.appendChild(o);
   }
-  sel.value = saved.id && PROVIDERS[saved.id] ? saved.id : 'anthropic';
+  sel.value = settings.id && PROVIDERS[settings.id] ? settings.id : 'anthropic';
   // the user name a password manager files the key under: one entry per provider
   const user = /** @type {HTMLInputElement} */ (el('input'));
   user.type = 'text';
@@ -172,14 +242,16 @@ export function openApiKey() {
   quick.setAttribute('autocomplete', 'off');
   quick.spellcheck = false;
   quick.placeholder = 'Optional: the model above if empty';
-  const list = el('datalist');
-  list.id = 'ai-models';
-  model.setAttribute('list', list.id);
-  quick.setAttribute('list', list.id);
+  const mp = modelPicker(model),
+    qp = modelPicker(quick, 'Same as the model');
   const fBase = field('Address', base),
     fKey = field('API key', k),
     fModel = field('Model', model),
     fQuick = field('Model for quick tasks', quick);
+  fModel.insertBefore(mp.pick, model);
+  fQuick.insertBefore(qp.pick, quick);
+  // the label names the drop-down while it is shown
+  const labelFor = (f, p, i) => /** @type {HTMLLabelElement} */ (f.querySelector('label')).setAttribute('for', p.hidden ? i.id : p.id);
   const row = el('div', 'field'),
     go = el('button', 'btn ln', inUse ? 'Use this instead' : 'Use'),
     forget = el('button', 'btn ln', 'Forget key');
@@ -193,30 +265,85 @@ export function openApiKey() {
   st.id = 'apikey-status';
   st.setAttribute('aria-live', 'polite');
   st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
-  f.append(field('Provider', sel), user, fBase, fKey, fModel, fQuick, list, row);
+  f.append(field('Provider', sel), user, fBase, fKey, fModel, fQuick, row);
   b.append(hint, f, st);
   for (const i of [base, k, model, quick]) i.addEventListener('keydown', e => e.stopPropagation());
 
+  const relabel = () => {
+    labelFor(fModel, mp.pick, model);
+    labelFor(fQuick, qp.pick, quick);
+  };
+  /** @param {string[]} ids */
+  const offer = ids => {
+    mp.fill(ids);
+    qp.fill(ids);
+    relabel();
+  };
+  // the list of models, as soon as there is a key to ask with (or none is needed): the drop-downs fill in by themselves
+  let listSeq = 0,
+    listFor = '';
+  const loadList = async () => {
+    const id = sel.value,
+      p = PROVIDERS[id],
+      key = k.value.trim(),
+      addr = (p.editBase ? normalizeBase(base.value) : p.base) || '';
+    if (id === 'anthropic' || !addr || (p.key === 'yes' && !key) || busy || listFor === id + '\n' + addr + '\n' + key) return;
+    listFor = id + '\n' + addr + '\n' + key;
+    const seq = ++listSeq,
+      ctl = new AbortController(),
+      timer = setTimeout(() => ctl.abort(), CHECK_S * 1000);
+    st.textContent = 'Loading the models…';
+    const r = await listModels(addr, key, ctl.signal);
+    clearTimeout(timer);
+    if (seq !== listSeq || !d.isConnected || busy) return;
+    if (!r.ok) {
+      listFor = '';
+      const code = ctl.signal.aborted ? 'timeout' : r.code;
+      st.textContent = (WHY[code] || WHY.upstream_error) + tipFor(id, code);
+      return;
+    }
+    const ids = /** @type {any} */ (r).models || [];
+    offer(ids);
+    st.textContent = ids.length ? ids.length + ' models available.' : 'Connected. Type the model name.';
+  };
   const show = () => {
-    const p = PROVIDERS[sel.value];
+    listSeq++;
+    listFor = '';
+    const p = PROVIDERS[sel.value],
+      sv = saved(sel.value);
+    // a password manager reads the user name through these events; set quietly, it would file the key under the first one
     user.value = p.label + ' API key';
+    user.setAttribute('value', user.value);
+    user.dispatchEvent(new Event('input', { bubbles: true }));
+    user.dispatchEvent(new Event('change', { bubbles: true }));
     hint.textContent = p.hint;
     fBase.hidden = !p.editBase;
-    if (p.editBase) base.value = saved.id === sel.value && saved.base ? saved.base : p.base || '';
+    if (p.editBase) base.value = sv.base || p.base || '';
     base.placeholder = p.base || 'https://…/v1';
     fKey.hidden = p.key === 'no';
     k.required = p.key === 'yes';
     k.placeholder =
       sel.value === 'anthropic' ? 'sk-ant-…' : sel.value === 'gemini' ? 'AIza…' : p.key === 'optional' ? 'Leave empty if it needs none' : 'API key';
     fModel.hidden = fQuick.hidden = sel.value === 'anthropic';
-    model.value = saved.id === sel.value && saved.model ? saved.model : '';
-    quick.value = saved.id === sel.value && saved.quick ? saved.quick : '';
-    list.textContent = '';
+    model.value = sv.model || '';
+    quick.value = sv.quick || '';
+    mp.reset();
+    qp.reset();
+    relabel();
+    st.textContent = inUse ? ai.name + ' is in use in this tab.' : 'No provider in use.';
+    if (p.key === 'no') loadList();
   };
-  sel.addEventListener('change', show);
+  let busy = false;
+  // a key belongs to one provider: another one starts empty, for the password manager to fill with that one's
+  sel.addEventListener('change', () => {
+    k.value = '';
+    show();
+  });
+  // when the field is left ('blur'; Firefox may not send 'change' for a value set by a script) or a password manager
+  // fills it ('change'), not on every key typed
+  for (const i of [k, base]) for (const ev of ['change', 'blur']) i.addEventListener(ev, loadList);
   show();
 
-  let busy = false;
   f.addEventListener('submit', async e => {
     e.preventDefault();
     if (busy) return;
@@ -231,6 +358,7 @@ export function openApiKey() {
     }
     if (p.editBase) base.value = addr;
     busy = true;
+    listSeq++;
     go.disabled = true;
     st.textContent = 'Checking…';
     // an address that swallows connections would otherwise leave the dialog checking for minutes
@@ -243,40 +371,26 @@ export function openApiKey() {
     go.disabled = false;
     if (!d.isConnected) return;
     if (!r.ok) {
-      // a CORS refusal looks like any network failure to the page, so name the likely causes
-      const tip =
-        r.code !== 'offline' && r.code !== 'timeout'
-          ? ''
-          : id === 'ollama'
-            ? ' Is Ollama running, with OLLAMA_ORIGINS set to ' + location.origin + '?'
-            : id === 'other'
-              ? ' If the address is right, the API may not let web pages call it: its settings must allow ' +
-                location.origin +
-                ' (CORS). From an https page, an http address other than this computer is blocked too.'
-              : '';
-      st.textContent = (WHY[r.code] || WHY.upstream_error) + tip;
+      st.textContent = (WHY[r.code] || WHY.upstream_error) + tipFor(id, r.code);
       (p.key === 'no' ? base : k).focus();
       return;
     }
     if (id !== 'anthropic') {
       const ids = /** @type {any} */ (r).models || [];
-      list.textContent = '';
-      for (const m of ids.slice(0, 500)) {
-        const o = /** @type {HTMLOptionElement} */ (el('option'));
-        o.value = m;
-        list.appendChild(o);
-      }
+      if (mp.pick.hidden) offer(ids);
       if (!model.value.trim()) {
         st.textContent = ids.length
           ? 'Connected. Pick a model (' + ids.length + ' available), then press Use.'
           : 'Connected. Type the model name, then press Use.';
-        return model.focus();
+        return (mp.pick.hidden ? model : mp.pick).focus();
       }
     }
     const m = model.value.trim(),
       qm = quick.value.trim();
     const other = id !== 'anthropic';
-    store.set('aiProvider', { id, base: p.editBase ? addr : undefined, model: other ? m : undefined, quick: other && qm ? qm : undefined });
+    settings.each[id] = { base: p.editBase ? addr : undefined, model: other ? m : undefined, quick: other && qm ? qm : undefined };
+    store.set('aiProviders', settings.each);
+    store.set('aiProvider', { id });
     if (!other) useKey(key);
     else useProvider(id, addr, key, m, qm);
     k.value = '';

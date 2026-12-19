@@ -95,8 +95,9 @@ async function run(name) {
     const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
     const errs = [];
     page.on('pageerror', e => {
-      // Firefox reports the request this test blocks on purpose (unreachable.test) as a page error
-      if (/Cross-Origin Request Blocked.*unreachable\.test/.test(String(e))) return;
+      // Firefox reports the requests that fail on purpose (unreachable.test, and Ollama, not running here, whose models
+      // the dialog loads when it is chosen) as page errors
+      if (/Cross-Origin Request Blocked.*(unreachable\.test|localhost:11434)/.test(String(e))) return;
       errs.push(String(e));
     });
     await exposeHooks(page);
@@ -318,13 +319,15 @@ async function run(name) {
       'with no model given, the models it lists are offered',
       await page.evaluate(
         () =>
-          Array.from(document.querySelectorAll('#ai-models option'))
+          Array.from(document.querySelectorAll('#ai-model-pick option'))
+            .filter(o => o.value && !o.value.startsWith('\u0000'))
             .map(o => o.value)
             .join(',') === 'tiny-text,vision-tools-1',
       ),
     );
     check('nothing is turned on before a model is picked', await page.evaluate(() => !window.__app.S.sample));
-    await page.fill('#ai-model', 'vision-tools-1');
+    check('the model field became a drop-down', (await page.isVisible('#ai-model-pick')) && !(await page.isVisible('#ai-model')));
+    await page.selectOption('#ai-model-pick', 'vision-tools-1');
     await page.click('#apikey-use');
     await until(() => page.evaluate(() => !!(window.__app.S.sample && window.__app.S.sample.viaKey)), 8000);
     check('the provider turns the AI features on', await page.evaluate(() => !!window.__app.S.sample));
@@ -494,7 +497,20 @@ async function run(name) {
     });
     await page.click('#b-more');
     await page.click('#m-apikey');
+    // the user name a password manager files the key under follows the provider, with the events managers listen to
+    await page.evaluate(() => {
+      const u = document.querySelector('#apikey-form input[autocomplete="username"]');
+      window.__userSeen = [];
+      u.addEventListener('input', () => window.__userSeen.push(u.value));
+    });
+    await page.fill('#apikey-input', 'typed-for-another-provider');
     await page.selectOption('#ai-provider', 'gemini');
+    check(
+      'choosing Gemini files the key under Google Gemini, with an input event, and empties the key field',
+      (await page.evaluate(() => window.__userSeen.at(-1))) === 'Google Gemini API key' &&
+        (await page.evaluate(() => document.querySelector('#apikey-form input[autocomplete="username"]').getAttribute('value'))) === 'Google Gemini API key' &&
+        (await page.inputValue('#apikey-input')) === '',
+    );
     check(
       'Gemini asks for a key and a model, not an address',
       !(await page.isVisible('#ai-base')) &&
@@ -508,19 +524,28 @@ async function run(name) {
     const gBad = await until(() => page.evaluate(() => /did not accept that key/.test(document.querySelector('#apikey-status').textContent)), 8000);
     check('a key Gemini refuses (400, error in an array) is named as a refused key', !!gBad, await page.textContent('#apikey-status'));
     await page.fill('#apikey-input', GKEY);
-    await page.click('#apikey-use');
-    await until(() => page.evaluate(() => /Pick a model/.test(document.querySelector('#apikey-status').textContent)), 8000);
+    await page.press('#apikey-input', 'Tab'); // leaving the field (or a password manager filling it) loads the models
+    await until(() => page.isVisible('#ai-model-pick'), 8000);
+    check(
+      'a key entered loads the models into a drop-down, before Use',
+      /^2 models available/.test(await page.textContent('#apikey-status')),
+      await page.textContent('#apikey-status'),
+    );
     check(
       'Gemini’s models are offered without models/, and without embedding or image-generation models',
       await page.evaluate(
         () =>
-          Array.from(document.querySelectorAll('#ai-models option'))
+          Array.from(document.querySelectorAll('#ai-model-pick option'))
+            .filter(o => o.value && !o.value.startsWith('\u0000'))
             .map(o => o.value)
             .join(',') === 'gemini-x-flash-lite,gemini-x-pro',
       ),
     );
-    await page.fill('#ai-model', 'gemini-x-pro');
-    await page.fill('#ai-quick-model', 'gemini-x-flash-lite');
+    await page.selectOption('#ai-quick-model-pick', { label: 'Other model…' });
+    check('Other model… opens a field to type a name', await page.isVisible('#ai-quick-model'));
+    await page.selectOption('#ai-model-pick', 'gemini-x-pro');
+    await page.selectOption('#ai-quick-model-pick', 'gemini-x-flash-lite');
+    check('picking a listed model closes it again', !(await page.isVisible('#ai-quick-model')));
     await page.click('#apikey-use');
     await until(() => page.evaluate(() => !!(window.__app.S.sample && window.__app.S.sample.viaKey)), 8000);
     check('the AI button says Gemini', (await page.textContent('#b-claude span')).trim() === 'Gemini');
@@ -595,6 +620,11 @@ async function run(name) {
         (await page.inputValue('#ai-model')) === 'gemini-x-pro' &&
         (await page.inputValue('#ai-quick-model')) === 'gemini-x-flash-lite' &&
         (await page.evaluate(k => !JSON.stringify(localStorage).includes(k), GKEY)),
+    );
+    await page.selectOption('#ai-provider', 'other');
+    check(
+      'each provider keeps its own address and model',
+      (await page.inputValue('#ai-base')) === 'https://llm.test/v1' && (await page.inputValue('#ai-model')) === 'vision-tools-1',
     );
     await page.keyboard.press('Escape');
 
