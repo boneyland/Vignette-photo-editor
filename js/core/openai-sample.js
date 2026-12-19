@@ -7,18 +7,22 @@ import { parseJSON } from './api-sample.js';
 const MAX_ROUNDS = 16;
 const JSON_SYSTEM = 'Reply with only the JSON value the request asks for: no prose before or after it, no code fences.';
 // the path goes before any query (an address such as …/v1?api-version=… keeps its query)
+/** @type {(base: string, p: string) => string} */
 const join = (base, p) => {
   const b = String(base),
     q = b.indexOf('?');
   return q < 0 ? b.replace(/\/+$/, '') + p : b.slice(0, q).replace(/\/+$/, '') + p + b.slice(q);
 };
 // an error body's message: { error: { message } }, { error: '…' }, { message }, or Gemini's [{ error: { … } }]
+/** @type {(j: any) => string} */
 const errorMessage = j => {
   const o = Array.isArray(j) ? j[0] : j,
     e = o && (o.error || o);
-  return (e && (typeof e === 'string' ? e : e.message)) || '';
+  const m = e && (typeof e === 'string' ? e : e.message);
+  return m == null ? '' : typeof m === 'string' ? m : JSON.stringify(m);
 };
 // a refused key is not always a 401: Gemini answers 400 'API key not valid' or 'Please pass a valid API key'
+/** @type {(status: number, msg: string) => boolean} */
 const keyRefused = (status, msg) => status === 401 || (status === 400 && /api.?key.*(not valid|invalid|expired)|(valid|invalid|expired).*api.?key/i.test(msg));
 // ids in a model list that cannot hold a conversation (embeddings, speech, image and video generation, moderation)
 const NOT_CHAT =

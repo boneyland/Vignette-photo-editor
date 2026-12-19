@@ -425,7 +425,7 @@ export async function askClaude(text) {
   $('#ask-sug').hidden = true;
   hooks.syncCta();
   askUI({ busy: true, text: 'Thinking…', steps: '', btn: ['Stop', () => ctl.abort()], priv: '' });
-  /** @type {{ text: string, steps: any[], outcome: string, mode: any, reply: any, code: any, checked?: boolean, checkError?: string }} what the last request did (__last.ask, read by the tests) */
+  /** @type {{ text: string, steps: any[], outcome: string, mode: any, reply: any, code: any, checked?: boolean, checkError?: string, said?: string }} what the last request did (__last.ask, read by the tests) */
   const rec = (__last.ask = { text, steps, outcome: 'running', mode: null, reply: null, code: null });
   try {
     /** @type {any} */
@@ -452,7 +452,7 @@ export async function askClaude(text) {
     let reply;
     if (canTools) {
       rec.mode = 'tools';
-      let tools = hooks.showTools(hooks.makeTools(log));
+      let tools = hooks.showTools(hooks.makeTools(log, AI()));
       const mx = lim.tools.maxCount;
       if (mx && tools.length > mx) tools = tools.slice(0, mx);
       opts.tools = tools;
@@ -493,7 +493,7 @@ export async function askClaude(text) {
       opts.onText = () => askUI({ busy: true, text: 'Writing the recipe…', btn: ['Stop', () => ctl.abort()] });
       const data = await sample.json(prompt, opts);
       if (!data || typeof data !== 'object' || !Array.isArray(data.steps)) throw { code: 'invalid_json', text: JSON.stringify(data).slice(0, 200) };
-      const tools = hooks.showTools(hooks.makeTools(log));
+      const tools = hooks.showTools(hooks.makeTools(log, AI()));
       let ok = 0,
         bad = 0;
       for (const st of data.steps.slice(0, 8)) {
@@ -540,6 +540,12 @@ export async function askClaude(text) {
     const code = (e && e.code) || 'upstream_error';
     rec.outcome = 'error';
     rec.code = code;
+    // a provider from More > AI provider and key: its own words, so a failure can be told apart from a dropped line
+    const said =
+      sample && /** @type {any} */ (sample).viaKey && e && typeof e.message === 'string' && e.message !== code
+        ? ' ' + AI() + ' said: “' + e.message.slice(0, 240) + '”'
+        : '';
+    rec.said = said;
     const kept = steps.length ? steps.join('  ·  ') : '';
     const retry = ['Try again', () => askClaude(askLastText)];
     if (code === 'cancelled')
@@ -554,7 +560,7 @@ export async function askClaude(text) {
     } else if (code === 'tools_unavailable') {
       askNoTools = true;
       askUI({
-        text: 'This view cannot let ' + AI() + ' drive the sliders directly. Ask again and it will send a recipe instead.',
+        text: 'This view cannot let ' + AI() + ' drive the sliders directly. Ask again and it will send a recipe instead.' + said,
         steps: kept,
         btn: retry,
         priv: '',
@@ -569,11 +575,11 @@ export async function askClaude(text) {
       });
     } else if (code === 'rate_limited') {
       askCool = Date.now() + 20000;
-      askUI({ text: askErr().rate_limited, steps: kept, priv: '' });
-    } else if (code === 'refused') askUI({ text: askErr().refused, steps: kept, priv: '' });
+      askUI({ text: askErr().rate_limited + said, steps: kept, priv: '' });
+    } else if (code === 'refused') askUI({ text: askErr().refused + said, steps: kept, priv: '' });
     else
       askUI({
-        text: (askErr()[code] || askErr().upstream_error) + (steps.length ? ' The steps listed were applied and are in History.' : ''),
+        text: (askErr()[code] || askErr().upstream_error) + said + (steps.length ? ' The steps listed were applied and are in History.' : ''),
         steps: kept,
         btn: code === 'upstream_error' || !askErr()[code] ? retry : null,
         priv: '',

@@ -462,6 +462,12 @@ async function run(name) {
       if (raw) await page.evaluate(() => window.__apiBodies.shift());
       gem.push({ path: url.pathname, body });
       const last = body.messages[body.messages.length - 1];
+      if (JSON.stringify(body.messages[body.messages.length - 1]).includes('PLEASE-FAIL'))
+        return route.fulfill({
+          status: 400,
+          headers: json,
+          body: JSON.stringify([{ error: { code: 400, message: 'Something specific went wrong', status: 'INVALID_ARGUMENT' } }]),
+        });
       let out;
       if (body.messages[0].role === 'system') out = oaiSse('{"note":"ok"}');
       else if (last.role === 'tool') out = oaiSse('Cooler now.');
@@ -533,6 +539,8 @@ async function run(name) {
       JSON.stringify(a3 && { outcome: a3.outcome, code: a3.code }),
     );
     check('the tool call set Temp', (await page.evaluate(() => window.__app.P.temp)) === -15);
+    const gLabel = await page.evaluate(() => window.__app.S.cur.hist.at(-1).label);
+    check('History names Gemini for its edit', /^Gemini: /.test(gLabel), gLabel);
     const g2 = gem.find(c => c.body.messages.some(m => m.role === 'tool'));
     check(
       'requests go to the chat endpoint with the model, and the thought signature goes back with the call',
@@ -542,6 +550,19 @@ async function run(name) {
         g2.body.messages.some(
           m => m.role === 'assistant' && m.tool_calls && m.tool_calls[0].extra_content && m.tool_calls[0].extra_content.google.thought_signature === 'sig-abc',
         ),
+    );
+    await page.evaluate(() => window.__app.ask('PLEASE-FAIL make it cooler'));
+    const a4 = await until(
+      () =>
+        page.evaluate(
+          () => window.__app.last.ask && /PLEASE-FAIL/.test(window.__app.last.ask.text) && window.__app.last.ask.outcome !== 'running' && window.__app.last.ask,
+        ),
+      20000,
+    );
+    check(
+      'a failed ask shows what Gemini said',
+      !!a4 && a4.outcome === 'error' && /Gemini said: “Something specific went wrong”/.test(a4.said || ''),
+      JSON.stringify(a4),
     );
     await page.evaluate(() => window.__app.S.sample.json('name it', { modelTier: 'quick' }));
     check('the quick tier uses the model for quick tasks', gem[gem.length - 1].body.model === 'gemini-x-flash-lite');
