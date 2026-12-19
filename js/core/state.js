@@ -42,7 +42,7 @@ export const store = {
   },
 };
 
-export const S = {
+const s0 = {
   imgs: [],
   cur: null,
   tool: 'view',
@@ -69,7 +69,26 @@ export const S = {
   curveCh: 'rgb',
   closed: new Set(), // photos you closed with the filmstrip's ×: left out of the strip until you open them again
 };
-export const state = {
+// S's properties that modules set later, not above: listed for the type checker (npm run typecheck), which reports a
+// property S does not have. Add a new one here, or give it a starting value above.
+/**
+ * @typedef {object} SLater
+ * @property {any[]} [lib] the library's photos (ui/library.js)
+ * @property {boolean} [cull] cull mode (ui/cull.js) @property {boolean} [cullAdvance] cull moves on after a rating
+ * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
+ * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
+ * @property {number} [textSel] @property {string|null} [layerSel] the selected text box and image layer
+ * @property {boolean} [cropManual] @property {any} [baseCmp] @property {any} [clipP] @property {any[]} [clipGroups] @property {string} [clipFrom] copy and paste (ui/actions.js)
+ * @property {any} [paint] @property {boolean} [paintOn] @property {boolean} [paintOv] @property {any} [paintDial] @property {string} [targetMode] @property {string} [colorTouch]
+ * @property {string} [stool] @property {any} [sctl] @property {string} [fsub] simple mode (ui/simple.js)
+ * @property {boolean} [claudeOpen] @property {any} [pointMask] @property {boolean} [pointArm] the Claude panel (ui/claude.js, ui/assist.js)
+ * @property {any} [glow] @property {number|null} [glowSel] @property {any} [shim] @property {any} [devIn] @property {boolean} [flash] @property {boolean} [show] @property {boolean} [ctaOff] animations and onboarding
+ * @property {(...a: any[]) => void} [syncFrameSub] @property {number} [healSize] @property {string} [healMode] @property {boolean} [proof] @property {boolean} [adjusting] @property {boolean} [maskPanel]
+ * @property {any} [fstat] @property {number} [fview] @property {number} [frameMs] @property {any} [fxu] the view loop's timings (ui/view.js) @property {any} [lastStack] the last stack's report
+ */
+/** @type {import('./util.js').Closed<typeof s0> & SLater} the view and UI state */
+export const S = s0;
+const st0 = {
   P: undefined,
   lutKey: undefined,
   maskSeq: undefined,
@@ -93,7 +112,10 @@ export const state = {
   raf: undefined,
   snapKey: undefined,
   stampGen: undefined,
+  expSeq: undefined,
 };
+/** @type {Omit<import('./util.js').Closed<typeof st0>, 'P'> & { P: import('./model.js').Recipe }} the values that get replaced: read state.P every time */
+export const state = st0;
 // the photo library (IndexedDB), camera RAW decoder and format worker, and the last export and Claude request
 export const LIB = {
   db: null,

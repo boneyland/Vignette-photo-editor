@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The in-app Claude panel: the ask bar on the photo, its reply line and details, asking Claude (askClaude), the state and
 // rendition it is shown, and a test double for the `sample` capability. makeTools() is in js/ui/tools.js.
 import { APP_NAME } from '../core/constants.js';

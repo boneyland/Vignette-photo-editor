@@ -120,7 +120,9 @@ import { svgSizeDialog } from './ui/svg-size.js';
 import './ui/heal.js';
 import { fillHooks } from './core/hooks.js';
 
-fillHooks({
+// the hooks' type (core/hooks.js casts its object to it), so a hook is checked as the function it is
+/** @typedef {typeof filled} Hooks */
+const filled = {
   E,
   GL,
   screenFor,
@@ -255,4 +257,5 @@ fillHooks({
   scopeFresh,
   setScope,
   svgSizeDialog,
-});
+};
+fillHooks(filled);

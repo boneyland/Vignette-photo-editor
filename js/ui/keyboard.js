@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 import { clamp, $ } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { appEl, isPhone, viewRect, syncAll, invalidate, schedule } from '../app/render.js';

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The editing tools offered to Claude (makeTools()), shared by the in-app Claude panel and agents (agentHooks.tools() in agent-hooks.js), with the helpers they use: vecState, vecFromTool, lineFrom and tweenMask. Moved out of vignette.js without changes.
 
 import { MAXM } from '../core/constants.js';

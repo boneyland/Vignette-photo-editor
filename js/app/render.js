@@ -195,7 +195,7 @@ function ensureTrans(img) {
   if (E.transFor !== key) E.setTrans(img.trans.data, img.trans.w, img.trans.h, key);
 }
 let transSeq = 0;
-const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || (lookById(p.look).adj || {}).dehaze;
+const needsTrans = p => p.dehaze !== 0 || p.masks.some(m => m.adj && m.adj.dehaze) || /** @type {Record<string, number>} */ (lookById(p.look).adj || {}).dehaze; // a look's adj may hold any slider
 // the CPU clean-ups of the source, as one job: descreen, then impulse noise
 const cpuOpts = p => {
   const im = impulseOpts(p),
@@ -520,6 +520,7 @@ export function renderMain(stage) {
 export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
 state.tweens = [];
+/** @returns {Promise<void>} */
 export function tweenTo(target, ms) {
   // target: partial recipe of numeric leaves; resolves when done
   cancelTweens(true);

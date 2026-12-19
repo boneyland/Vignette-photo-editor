@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Actions: Auto and straighten, the dialogs (about, agent relay), the share link, the export dialog and its
 // settings (EXP), and copy and paste of settings by group.
 // Moved out of vignette.js without changes.

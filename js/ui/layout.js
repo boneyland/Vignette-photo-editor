@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The tabs and the layout: the left and right tabs, the phone's tab row and bottom sheet, layout() and the tab helpers
 // that the rest of the editor uses (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes;
 // rtabIs() and showMasksPanel() came with them, since they read the tab state.

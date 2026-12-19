@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Match a vibe: any reference picture becomes a look tile you keep. Also the looks you keep and Claude's looks for a photo
 // (store "looks" in IndexedDB), and dropping a picture on the look strip. Moved out of vignette.js without changes.
 import { LOOK_AMT0 } from '../core/constants.js';

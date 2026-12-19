@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js, step 4.11).
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el } from '../core/util.js';

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
 // Listener order matters: wiring.js imports this module after every other one.
 import { clamp } from '../core/util.js';

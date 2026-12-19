@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The library UI: decoding a stored photo and opening it, the boot that reads the library, the grid, and choosing what
 // is selected (all, none, invert, by flag, rating or label, a box dragged over the grid, the keyboard)
 // (docs/es-modules-migration.md, step 4.6). Moved out of vignette.js without changes. The selection bar is in

@@ -38,7 +38,7 @@ const SLOTS = [
   .join(' ')
   .split(' ');
 
-export const hooks = {};
+export const hooks = /** @type {import('../wiring.js').Hooks} */ ({});
 for (const name of SLOTS)
   Object.defineProperty(hooks, name, {
     enumerable: true,

@@ -271,6 +271,8 @@ export const NAMES = {
   motionAngle: 'Motion angle',
   fxSeed: 'Variation',
 };
+/** @typedef {import('./util.js').Closed<typeof DEF>} Recipe the editing recipe: state.P, a photo's P, history entries */
+/** @param {Recipe} p @returns {Recipe} */
 export function cloneP(p) {
   const rs = p.masks.map(m => m.raster),
     bs = p.masks.map(m => m.base);
@@ -281,6 +283,7 @@ export function cloneP(p) {
   });
   return c;
 }
+/** @returns {Recipe} */
 export const newP = () => cloneP(DEF);
 
 // ---- colour maths (mirrors the GLSL) -----------------------------------------

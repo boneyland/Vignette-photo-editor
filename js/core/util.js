@@ -1,4 +1,9 @@
 // Small helpers shared by every part of the editor (docs/es-modules-migration.md, step 1.2).
+
+// For the type checker only (npm run typecheck): an object literal's type in a .js file is open, so reading a
+// property it does not have is not an error. Closed<typeof x> is the same shape, closed: an unknown property or a
+// value of the wrong type is an error. Shared shapes are declared with it (S in core/state.js, Recipe in core/model.js).
+/** @template T @typedef {{ [K in keyof T]: T[K] }} Closed */
 export const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const $ = s => document.querySelector(s);
