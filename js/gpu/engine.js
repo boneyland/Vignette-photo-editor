@@ -42,9 +42,10 @@ import {
 export function Engine(canvas, force) {
   const E = { ok: false, mode: '2d', float: false, lost: false };
   if (force === '2d') return E;
-  let gl = null;
+  /** @type {WebGL2RenderingContext | null} */
+  let gl0 = null;
   try {
-    gl = canvas.getContext('webgl2', {
+    gl0 = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
       depth: false,
@@ -53,7 +54,8 @@ export function Engine(canvas, force) {
       powerPreference: 'high-performance',
     });
   } catch (e) {}
-  if (!gl) return E;
+  if (!gl0) return E;
+  const gl = gl0; // a const, so the closures below know it is not null
   E.gl = gl;
   const progs = {};
   let vao,
@@ -62,7 +64,7 @@ export function Engine(canvas, force) {
   E.maxTex = MAXTEX;
 
   function sh(type, src) {
-    const s = gl.createShader(type);
+    const s = /** @type {WebGLShader} */ (gl.createShader(type)); // null only when the context is lost
     gl.shaderSource(s, src);
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
@@ -73,7 +75,7 @@ export function Engine(canvas, force) {
     return s;
   }
   function prog(fs, vs, raw) {
-    const p = gl.createProgram();
+    const p = /** @type {WebGLProgram} */ (gl.createProgram()); // null only when the context is lost
     const src = raw
       ? fs
       : '#version 300 es\nprecision highp float;precision highp sampler2DArray;\n' + hdrDefs + 'in vec2 vUv; out vec4 o;\n' + GLSL_COMMON + fs;
@@ -87,6 +89,7 @@ export function Engine(canvas, force) {
     return P;
   }
   E.prog = prog;
+  /** @type {any} the program in use: use() sets it before a uniform is set */
   let cur = null;
   function use(P) {
     if (cur !== P) {
@@ -587,6 +590,7 @@ export function Engine(canvas, force) {
         const buf = new Float32Array(ow * oh * 4);
         gl.readPixels(0, 0, ow, oh, gl.RGBA, gl.FLOAT, buf);
         let offTex = off.tex,
+          /** @type {Float32Array | null} */
           hp = null;
         if (!gl.getError()) {
           // the high-pass across lines, then the offsets go back up for the apply pass
@@ -714,8 +718,8 @@ export function Engine(canvas, force) {
       const [pw, ph] = sz[l - 1];
       sz.push([Math.ceil(pw / 2), Math.ceil(ph / 2)]);
     }
-    const G = [null],
-      R = [null]; // per level 1..nl: the input's Gaussian, and the three textures of remapped levels
+    const G = /** @type {any[]} */ ([null]),
+      R = /** @type {any[]} */ ([null]); // per level 1..nl: the input's Gaussian, and the three textures of remapped levels
     try {
       for (let l = 1; l <= nl; l++) {
         const [lw, lh] = sz[l],

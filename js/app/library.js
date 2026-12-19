@@ -133,6 +133,7 @@ export function libTx(store, mode, fn) {
   return new Promise((res, rej) => {
     let out;
     try {
+      if (!LIB.db) throw new Error('the library is not open');
       const tx = LIB.db.transaction(store, mode),
         rq = fn(tx.objectStore(store));
       if (rq)
@@ -372,7 +373,9 @@ export async function libCanvas(img, p, long) {
     s = long / Math.max(ow, oh),
     w = Math.max(8, Math.round(ow * s)),
     h = Math.max(8, Math.round(oh * s));
+  /** @type {HTMLCanvasElement | null} */
   let cv = null,
+    /** @type {any} */
     tmp = null;
   if (GL) {
     let src = img.src;

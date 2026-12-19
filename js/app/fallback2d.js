@@ -95,7 +95,7 @@ export function cpuRender(img, p, w, h, full) {
     return { before: geo2D(img, p.geo, w, h, full), after };
   } // nothing to develop: the same pixels as Before
   state.lutKey = '';
-  const lut = buildLut(p, e);
+  const lut = /** @type {Float32Array} */ (buildLut(p, e)); // not null: buildLut returns null only for an unchanged key, and lutKey was just cleared
   const wb = wbGain(e.temp / 100, e.tint / 100),
     ev = Math.pow(2, e.exposure),
     ce = Math.pow(2, (e.contrast / 100) * 0.72),
@@ -177,6 +177,7 @@ export function cpuRender(img, p, w, h, full) {
   return { before: geo2D(img, p.geo, w, h, full), after };
 }
 state.r2d = null;
+/** @type {CanvasRenderingContext2D | null} */
 let x2d = null;
 export function render2D() {
   const [ow, oh] = fullOut(),

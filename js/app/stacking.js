@@ -15,7 +15,17 @@ import { ctx2d } from '../core/util.js';
 // ============================================================================
 // MEM: what the worker may hold at once (every frame, the alignment planes, the merged picture and its TIFF); IDLE: how
 // long a call may go without a reply or progress before the worker is taken for dead (killed for memory, say) and replaced
-export const STACK = { worker: null, broken: false, seq: 0, wait: new Map(), MAX: 16, MEM: 480e6, ALIGN_MEM: 12e6, IDLE: 180000, busy: false };
+export const STACK = {
+  worker: /** @type {Worker | null} */ (null),
+  broken: false,
+  seq: 0,
+  wait: new Map(),
+  MAX: 16,
+  MEM: 480e6,
+  ALIGN_MEM: 12e6,
+  IDLE: 180000,
+  busy: false,
+};
 function stackKill(w, why) {
   try {
     w.terminate();
@@ -142,6 +152,7 @@ export async function stackPhotos(srcs, o) {
     skipped = [],
     used = [],
     SR = STACK_SCALES.some(z => z[0] === +o.scale && z[0] > 1) ? +o.scale : 0;
+  /** @type {Awaited<ReturnType<typeof stackJob>> | null} */
   let job = null,
     W = 0,
     H = 0,
@@ -152,7 +163,9 @@ export async function stackPhotos(srcs, o) {
     for (let i = 0; i < N; i++) {
       const s = srcs[i];
       hooks.busy(true, 'Reading ' + (i + 1) + ' of ' + N, (0.4 * i) / N);
+      /** @type {any} */
       let dec = null,
+        /** @type {Blob | null} */
         blob = null;
       try {
         blob = s.blob || (await s.get());
@@ -160,7 +173,8 @@ export async function stackPhotos(srcs, o) {
       } catch (e) {
         console.warn(e);
       }
-      if (!dec) {
+      if (!dec || !blob) {
+        // (dec is there only when blob is)
         if (i === o.ref) throw new Error('the reference photo, ' + s.name + ', could not be read');
         skipped.push(s.name + ' (could not be read)');
         continue;
@@ -362,7 +376,7 @@ export function baseFor(img) {
   if (B && B.for === img) return B.b;
   if (B) freeBase();
   if (!GL || !img || !img.lib || !img.lib.base) return null;
-  const me = (S.baseCmp = { for: img, b: null });
+  const me = (S.baseCmp = { for: img, b: /** @type {import('./photos.js').Photo | null} */ (null) });
   (async () => {
     const blob = await dbGet('blobs', img.dbid + '.base');
     if (!blob) throw new Error('the base photo is missing');

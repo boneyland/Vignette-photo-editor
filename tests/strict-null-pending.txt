@@ -1,24 +1,7 @@
 # Files whose strictNullChecks errors are not cleared yet (step 5.3 in docs/es-modules-migration.md; docs/testing.md, npm run typecheck).
 # The list only shrinks: clear a file's errors and take its line off. A new file is checked from the start.
 # npm run typecheck -- --list-errors-by-file shows how many errors each file has.
-agent/vignette-webmcp.js
-js/app/cleanup.js
-js/app/export.js
-js/app/fallback2d.js
-js/app/folders.js
-js/app/formats.js
-js/app/layer-tex.js
-js/app/library.js
-js/app/photos.js
-js/app/raw.js
-js/app/render.js
-js/app/stacking.js
-js/core/analysis.js
-js/core/model.js
-js/core/region.js
-js/core/state.js
 js/formats.js
-js/gpu/engine.js
 js/layers.js
 js/main.js
 js/pwa.js
@@ -45,7 +28,6 @@ js/ui/masks.js
 js/ui/onboarding.js
 js/ui/palette.js
 js/ui/panels.js
-js/ui/photo-menu.js
 js/ui/refine.js
 js/ui/set.js
 js/ui/simple.js

@@ -16,7 +16,8 @@ export const OLD_SLUG = 'safelight'; // the round 1-5 name: settings, the librar
     }
     for (const k of ks) {
       const n = STORE_SLUG + k.slice(OLD_SLUG.length);
-      if (localStorage.getItem(n) == null) localStorage.setItem(n, localStorage.getItem(k));
+      const v = localStorage.getItem(k);
+      if (v != null && localStorage.getItem(n) == null) localStorage.setItem(n, v);
       localStorage.removeItem(k);
     }
   } catch (e) {}
@@ -48,33 +49,40 @@ const s0 = {
   tool: 'view',
   splitOn: false,
   split: 0.5,
+  /** @type {{ snap?: any, seq: number, base?: boolean } | null} the before picture: a snapshot, or the original (base) */
   cmpSnap: null,
   before: false,
   /** @type {false | number} off (false or 0), or which warnings show: 1 shadows, 2 highlights, 3 both (setClip turns true into 3) */
   clip: false,
   overlay: true,
+  /** @type {any} */
   zoom: null,
   pan: [0, 0],
   sel: -1,
   scope: 'hist',
   draft: false,
+  /** @type {any} */
   clipboard: null,
   presets: store.get('presets', []),
+  /** @type {any} */
   sample: null,
+  /** @type {any} */
   downloads: null,
   brush: { size: 12, feather: 60, flow: 70, erase: false, snap: store.get('brushSnap', false) },
   ovMode: store.get('ovMode', 'red'),
+  /** @type {{ t0: number } | null} */
   intro: null,
   busy: 0,
   hsl: 0,
   curveCh: 'rgb',
+  /** @type {import('../app/photos.js').Photo[]} */
+  lib: [], // the library's photos (ui/library.js)
   closed: new Set(), // photos you closed with the filmstrip's ×: left out of the strip until you open them again
 };
 // S's properties that modules set later, not above: listed for the type checker (npm run typecheck), which reports a
 // property S does not have. Add a new one here, or give it a starting value above.
 /**
  * @typedef {object} SLater
- * @property {import('../app/photos.js').Photo[]} [lib] the library's photos (ui/library.js)
  * @property {boolean} [cull] cull mode (ui/cull.js) @property {boolean} [cullAdvance] cull moves on after a rating
  * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
  * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
@@ -87,38 +95,29 @@ const s0 = {
  * @property {(...a: any[]) => void} [syncFrameSub] @property {number} [healSize] @property {string} [healMode] @property {boolean} [proof] @property {boolean} [adjusting] @property {boolean} [maskPanel]
  * @property {any} [fstat] @property {number} [fview] @property {number} [frameMs] @property {any} [fxu] the view loop's timings (ui/view.js) @property {any} [lastStack] the last stack's report
  */
-/** @type {Omit<import('./util.js').Closed<typeof s0>, 'cur' | 'imgs'> & { cur: import('../app/photos.js').Photo, imgs: import('../app/photos.js').Photo[] } & SLater} the view and UI state */
+/** @type {Omit<import('./util.js').Closed<typeof s0>, 'cur' | 'imgs'> & { cur: import('../app/photos.js').Photo | null, imgs: import('../app/photos.js').Photo[] } & SLater} the view and UI state (cur: null until the first photo opens) */
 export const S = s0;
-const st0 = {
-  P: undefined,
-  lutKey: undefined,
-  maskSeq: undefined,
-  instantMode: undefined,
-  reduceMotion: undefined,
-  uploaded: undefined,
-  dirtyStage: undefined,
-  lastPipeKey: undefined,
-  tweens: undefined,
-  thumbJobs: undefined,
-  SL: undefined,
-  textHits: undefined,
-  ghostT: undefined,
-  dlgEl: undefined,
-  expUrl: undefined,
-  askCtl: undefined,
-  EXPORT_TILE: undefined,
-  showBusy: undefined,
-  CV: undefined,
-  r2d: undefined,
-  raf: undefined,
-  snapKey: undefined,
-  stampGen: undefined,
-  expSeq: undefined,
-};
-/** @type {Omit<import('./util.js').Closed<typeof st0>, 'P'> & { P: import('./model.js').Recipe }} the values that get replaced: read state.P every time */
-export const state = st0;
+// the values that get replaced: read state.P every time. Each is set where it was declared before the migration.
+/**
+ * @typedef {object} State
+ * @property {import('./model.js').Recipe} P the recipe being edited
+ * @property {string} lutKey @property {number} maskSeq @property {boolean} instantMode @property {boolean} reduceMotion
+ * @property {any[]} uploaded @property {number} dirtyStage @property {string} lastPipeKey @property {any[]} tweens @property {any[]} thumbJobs
+ * @property {any} SL simple mode's look strip @property {any[]} textHits @property {number} ghostT @property {HTMLElement | null} dlgEl
+ * @property {string | null} expUrl @property {AbortController | null} askCtl @property {number} EXPORT_TILE @property {boolean} showBusy
+ * @property {any} CV compare and survey @property {any} r2d the 2D fallback's render @property {number} raf @property {string} snapKey
+ * @property {number} stampGen @property {number} expSeq
+ */
+/** @returns {import('../app/photos.js').Photo} the open photo, for code that runs only while one is open (an Error otherwise) */
+export function curPhoto() {
+  if (!S.cur) throw new Error('no photo is open');
+  return S.cur;
+}
+/** @type {State} */
+export const state = /** @type {any} */ ({});
 // the photo library (IndexedDB), camera RAW decoder and format worker, and the last export and Claude request
 const lib0 = {
+  /** @type {IDBDatabase | null} */
   db: null,
   full: false,
   memRecs: new Map(),
@@ -126,8 +125,10 @@ const lib0 = {
   memLooks: new Map(),
   memFolders: new Map(),
   note: '',
+  /** @type {Promise<any> | null} */
   ready: null,
   saveT: new Map(),
+  /** @type {import('../app/photos.js').Photo[]} */
   jobs: [],
   pumping: false,
 };
@@ -140,6 +141,6 @@ const lib0 = {
  */
 /** @type {import('./util.js').Closed<typeof lib0> & LibLater} */
 export const LIB = lib0;
-export const RAW = { lib: null, how: '', err: '' };
-export const FMT = { worker: null, broken: false, seq: 0, wait: new Map(), how: '', last: null };
+export const RAW = { lib: /** @type {Promise<any> | null} the decoder, loading or loaded */ (null), how: '', err: '' };
+export const FMT = { worker: /** @type {Worker | null} */ (null), broken: false, seq: 0, wait: new Map(), how: '', last: /** @type {any} */ (null) };
 export const __last = { export: null, ask: null };

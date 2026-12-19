@@ -80,6 +80,7 @@ export function layerTex(L, img) {
 function loadLayer(key) {
   const had = layerTexes.get(key);
   if (had) return had.loading || Promise.resolve();
+  /** @type {{ loading?: Promise<void> | null, src?: any, missing?: boolean, t?: number }} */
   const ent = {};
   layerTexes.set(key, ent);
   ent.loading = (async () => {

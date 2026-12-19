@@ -60,7 +60,7 @@ npm run browsers   # once: Playwright's Chromium and Firefox
 npm test           # e2e in headless Chromium then Firefox; or test:chromium / test:firefox
 npm run lint       # ESLint, correctness rules only (no style rules)
 npm run format     # Prettier, the only layout rules; CI and the pre-commit hook check it
-npm run typecheck  # TypeScript over the JSDoc, no build step; files marked // @ts-nocheck are in tests/ts-nocheck.txt
+npm run typecheck  # TypeScript over the JSDoc, no build step; files marked // @ts-nocheck are in tests/ts-nocheck.txt, files not yet clear of strictNullChecks in tests/strict-null-pending.txt
 ```
 
 `npm install` also turns on a git pre-commit hook (`.githooks/pre-commit`, checks in `tests/pre-commit.mjs`; `npm run check:staged` runs it by hand, `git commit --no-verify` skips it once). It checks the staged files: conflict markers, JSON, Markdown (tables, lists, code fences, links; `npm run lint:md` checks every `.md` file), ESLint, Prettier, `sw.js`'s `PRECACHE`, `test:imports`, the type check, and no secrets, home-folder dotfiles or files over 10 MB.

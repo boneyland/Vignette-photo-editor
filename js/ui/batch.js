@@ -594,6 +594,7 @@ export async function openBatch(text) {
   for (const e of rows) {
     if (!state.dlgEl) return;
     const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null;
+    /** @type {any} the canvas, or a thumbnail's bitmap */
     let src = cv;
     if (!src) {
       const tb = e.img.lib.thumb || e.img.lib.thumb0;

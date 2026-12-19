@@ -1,6 +1,6 @@
 // Export: tiled rendering of the original, the encoders, EXIF and file names (docs/es-modules-migration.md, step 2.6).
 import { E, GL } from './gl.js';
-import { store, S, state } from '../core/state.js';
+import { store, S, state, curPhoto } from '../core/state.js';
 import { newP, outSize } from '../core/model.js';
 import { syncMasks, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
 import { cpuRender } from './fallback2d.js';
@@ -76,8 +76,8 @@ export function composePair(after, before, layout, mark) {
   return cv;
 }
 export const fileBase = () =>
-  S.cur.name
-    .replace(/[^\w\- ]+/g, '')
+  curPhoto()
+    .name.replace(/[^\w\- ]+/g, '')
     .trim()
     .replace(/\s+/g, '-')
     .toLowerCase() || 'photo';

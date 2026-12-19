@@ -25,7 +25,7 @@ let imgSeq = 1;
  * @property {any[]} hist @property {number} hi @property {any[]} snaps @property {any} thumb @property {boolean} full
  * Set later:
  * @property {any} [lib] its library record (app/library.js) @property {string} [dbid] its library id (uid()) @property {string} [key] a built-in photo's DEMO key
- * @property {ImageBitmap | (HTMLCanvasElement & { close?: () => void })} [bitmap] the decoded original (2D fallback; a canvas for a built-in photo) @property {number} [origW] @property {number} [origH] the original's size, when src is smaller
+ * @property {ImageBitmap | (HTMLCanvasElement & { close?: () => void }) | null} [bitmap] the decoded original (2D fallback; a canvas for a built-in photo) @property {number} [origW] @property {number} [origH] the original's size, when src is smaller
  * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha
  * @property {any} [imp] @property {any} [dbk] @property {any} [stp] @property {any} [tmo] cached clean-up and tone passes (app/render.js)
  * @property {boolean} [fresh] just opened (app/photos.js) @property {boolean} [upgrading] the full-size source is loading @property {boolean} [ghosted] the idle suggestion ran (ui/assist.js)
@@ -279,6 +279,7 @@ export function upgradeDemo(img) {
 // resolves the first photo opened (undefined if none could be: errors are toasted, not thrown)
 // o.ask: a single SVG asks the size to open it at (the file picker, drop and paste); otherwise it opens at its default size
 export async function openFiles(files, o) {
+  /** @type {Photo | null} */
   let first = null,
     n = 0;
   files = [...files];
@@ -372,7 +373,7 @@ export async function openFiles(files, o) {
           3200,
         );
       else if (svg && !many)
-        hooks.toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + (img.origW > w ? ', working at ' + w + ' × ' + h : ''), 3200);
+        hooks.toast('Opened the SVG at ' + img.origW + ' × ' + img.origH + ' px' + ((img.origW ?? 0) > w ? ', working at ' + w + ' × ' + h : ''), 3200);
       else if (dec.profile && !many)
         hooks.toast('Converted from its colour profile (' + dec.profile.slice(0, 40) + ') to sRGB' + (scaled ? ', working at ' + w + ' × ' + h : ''), 3200);
       else if (scaled && !many) hooks.toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);

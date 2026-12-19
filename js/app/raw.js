@@ -234,8 +234,8 @@ export function fitRawCurve(ref, lin, o) {
   const block = Math.max(LW, LH) > Math.max(RW, RH) * 1.5 ? 2 : 1;
   const [a, b] = RAW_CR,
     bw = (b - a) / RAW_BINS,
-    bins = Array.from({ length: RAW_BINS }, () => []),
-    clipX = [],
+    bins = Array.from({ length: RAW_BINS }, () => /** @type {number[]} */ ([])),
+    clipX = /** @type {number[]} */ ([]),
     check = [];
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -298,6 +298,7 @@ export function fitRawCurve(ref, lin, o) {
   let slope = m >= 2 ? (m * sxy - sx * sy) / Math.max(1e-6, m * sxx - sx * sx) : 1;
   slope = Math.min(1, Math.max(0.35, slope));
   // where the reference blew out, the curve must already be at display white, so an untouched edit clips the same
+  /** @type {number | null} */
   let xc = null;
   if (clipX.length >= 20) {
     clipX.sort((p, q) => p - q);
@@ -372,11 +373,13 @@ export const rawFloatOK = () => typeof GL !== 'undefined' && GL && E.float && !!
 export async function decodeRaw(file, long, o) {
   o = o || {};
   const t0 = performance.now();
+  /** @type {any} */
   let lib = null;
   try {
     lib = await rawLib();
   } catch (e) {}
   if (lib) {
+    /** @type {any} the open RAW file */
     let r = null;
     try {
       r = await lib.open(file);
@@ -393,6 +396,7 @@ export async function decodeRaw(file, long, o) {
         }
       }
       const half = (!!long && big / 2 >= long * 0.7) || big > (E.maxTex || 4096);
+      /** @type {any} */
       let hdr = null,
         f;
       if (rawFloatOK() && !o.eightBit && !RAW.force8) {

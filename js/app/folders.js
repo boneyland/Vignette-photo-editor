@@ -18,7 +18,24 @@ import { hooks } from '../core/hooks.js';
 // optional sidecar files next to the photos. Snapshot: a folder chosen with <input webkitdirectory> or dropped; this view
 // cannot keep a live link to it, so it says so and offers Re-link. Either way: list first, thumbnails in a queue,
 // originals decoded only when a photo is opened; thousands of files without freezing; RAW listed as unsupported.
-export const FOLD = { roots: [], files: new Map(), handles: new Map(), q: [], pumping: false, sideT: new Map() };
+/**
+ * @typedef {object} FolderRoot a linked folder
+ * @property {string} id @property {string} name @property {string} mode 'live', 'snapshot' or 'server' @property {any} handle the live link's handle
+ * @property {number} created @property {number} count @property {number} rawN @property {number} skipped @property {number} missing @property {any} tree
+ * @property {boolean} sidecars @property {string} [perm] the live link's permission, or 'offline' for the server's
+ * @property {boolean} [kept] the live link's handle is stored @property {number} [twins] JPEGs hidden beside their RAW @property {any[]} [raw] @property {number} [scanned]
+ * @property {string | null} [busy] what a scan is doing, shown in the sidebar
+ */
+export const FOLD = {
+  roots: /** @type {FolderRoot[]} */ ([]),
+  files: new Map(),
+  handles: new Map(),
+  q: /** @type {import('./photos.js').Photo[]} */ ([]),
+  pumping: false,
+  sideT: new Map(),
+  /** @type {Promise<any> | null | undefined} one scan of the server's folder at a time */
+  serverScan: undefined,
+};
 export const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif|svg)$/i,
   RAW_EXT = RAW_RX,
   SIDE_EXT = '.' + APP_SLUG + '.json',
@@ -117,7 +134,7 @@ export async function syncRoot(root, list, o) {
   for (const e of list) {
     if (e.name.endsWith(SIDE_EXT)) side.set(e.path.slice(0, -SIDE_EXT.length), e);
     else if (OLD_SIDES.some(x => e.name.endsWith(x))) {
-      const x = OLD_SIDES.find(x => e.name.endsWith(x)),
+      const x = /** @type {string} found by some() above */ (OLD_SIDES.find(x => e.name.endsWith(x))),
         k = e.path.slice(0, -x.length);
       if (!side.has(k)) side.set(k, e);
     } else if (IMG_EXT.test(e.name)) imgs.push(e);
@@ -247,7 +264,7 @@ export function newRoot(name, mode, handle) {
 // ---- the three ways in -------------------------------------------------------------------------------------------
 export async function addFolder() {
   const sup = folderSupport();
-  if (sup.live) {
+  if (sup.live && window.showDirectoryPicker) {
     try {
       const h = await window.showDirectoryPicker({ id: STORE_SLUG, mode: 'read' });
       return linkHandle(h);
@@ -414,6 +431,7 @@ export async function folderThumb(img) {
   if (!f) return;
   const isRaw = RAW_EXT.test(f.name);
   let b,
+    /** @type {any} */
     dec = null;
   try {
     if (isRaw || TIFF_RX.test(f.name) || HEIF_RX.test(f.name) || SVG_RX.test(f.name)) {
@@ -598,6 +616,7 @@ export async function linkServer() {
   if (!onLocalServer() || store.get('serverFolderOff', false)) return null;
   if (FOLD.serverScan) return FOLD.serverScan; // one scan at a time, so a photo is never added twice
   const run = (async () => {
+    /** @type {any} */
     let j = null;
     try {
       const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' });

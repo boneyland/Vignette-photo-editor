@@ -966,7 +966,7 @@ export function descreenRows(px, w, H, oy, r0, r1, N, peaks, fund, s, f0) {
 // strength 1..100 sets the detector threshold (7 robust sigmas down to 2); window 3 or 5 is the detection window.
 export const impulseOpts = p => (!(p.impulse > 0) ? null : { k: +(7 - (5 * Math.min(100, p.impulse)) / 100).toFixed(2), R: p.impulseWin === 5 ? 2 : 1 });
 const IMP_HALO = 8; // rows a strip needs around it: restoration looks up to 6 rows away, at flags that look 2 further
-const IMP = { pool: null, failed: false };
+const IMP = { pool: /** @type {Worker[] | null} */ (null), failed: false };
 function impulsePool() {
   if (IMP.pool || IMP.failed) return IMP.pool;
   try {
@@ -1123,6 +1123,7 @@ export async function descreenRun(px, w, h, o) {
 export function screenFor(img, src, px, w, h) {
   const c = img.scr;
   if (c && c.src === src) return c.r;
+  /** @type {ReturnType<typeof screenEst>} */
   let r = null;
   try {
     r = screenEst(px, w, h, !src.hdr && Math.abs((img.origW || img.w) - w) <= 1);

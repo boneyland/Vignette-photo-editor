@@ -96,6 +96,7 @@ export function growRegion(img, fg, bg, boxes) {
       cost[i] = 0.004 + g * 1.2 + g * g * 60;
     }
   const idx = ([u, v]) => clamp(Math.round(v * (h - 1)), 0, h - 1) * w + clamp(Math.round(u * (w - 1)), 0, w - 1);
+  /** @type {Uint8Array | null} */
   let block = null;
   const fgS = fg.map(idx),
     bgS = bg.map(idx);
