@@ -66,6 +66,13 @@ Found while running steps locally (Claude Code's sandboxed Bash tool):
 - **Works inside the sandbox:** `npm install` in `.worktrees/`, the quick checks (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`), and editing.
 - **A crashed browser suite leaves its `node serve.mjs` running on port 8080.** The next suite then talks to that stale server (symptoms: `list_photos` reports another suite's folder, "no such photo", the library tests fail). Before a run, `ps -eo pid,args | grep "[s]erve.mjs"` and kill only the ones you started.
 - **`test:render-build` takes more than 120 s**: use a longer timeout or let it run in the background.
+- **Found in step 5.1 (2026-12-19):**
+  - Relay port 9333 is often held by your own relay (the `vignette` MCP server), and the suites refuse to start: run them with `RELAY_PORT=9334`.
+  - `xvfb-run` is not installed on this machine, but it has a GPU, so headless Firefox works: run `npm run test:firefox` without `HEADED=1 xvfb-run -a`.
+  - Adding a package (`npm install --save-dev …`) needs the sandbox off: the npm cache is read-only inside it. `npm install` from the lock file works inside.
+  - `git add` and `git commit` in a worktree need the sandbox off too (the worktree's index is read-only inside it).
+  - `$TMPDIR` is a different folder inside and outside the sandbox. Keep a file that both need (a backup made in the sandbox and restored outside it, say) inside the worktree, for example under `node_modules/.cache/`.
+  - The pre-commit hook runs `test:imports` and `npm run typecheck` on the working tree, not on the staged files. To split a change into several commits, make the working tree match each commit before you make it.
 
 ## Layering
 
