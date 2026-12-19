@@ -24,7 +24,14 @@ vec3 sensor(vec3 c,vec2 uv,float iso,float vig){   // c is scene-linear radiance
 `;
 export const DEMO = {};
 // --- 1. Ridge at first light ------------------------------------------------
-DEMO.ridge = { name: 'Lake, first light', w: 2400, h: 1600, cost: 30, fs: DEMO_COMMON + `
+DEMO.ridge = {
+  name: 'Lake, first light',
+  w: 2400,
+  h: 1600,
+  cost: 30,
+  fs:
+    DEMO_COMMON +
+    `
 const mat2 M2=mat2(.8,.6,-.6,.8);
 const vec3 SD=normalize(vec3(.42,.135,1.));          // the sun, low, ahead and to the right
 vec3 nd(vec2 x){ vec2 i=floor(x),f=fract(x); vec2 u=f*f*f*(f*(f*6.-15.)+10.), du=30.*f*f*(f*(f-2.)+1.);
@@ -98,10 +105,18 @@ void main(){
     } }
   col*=.62;                                            // metered for the sky, so the land sits two stops down
   o=vec4(sensor(col,vUv,.30,.5),1.);
-}` };
+}`,
+};
 
 // --- 2. Shop mannequin by a window --------------------------------------------
-DEMO.bust = { name: 'Mannequin, against the window', w: 1600, h: 2000, cost: 14, fs: DEMO_COMMON + `
+DEMO.bust = {
+  name: 'Mannequin, against the window',
+  w: 1600,
+  h: 2000,
+  cost: 14,
+  fs:
+    DEMO_COMMON +
+    `
 mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 float smax(float a,float b,float k){return -smin(-a,-b,k);}
@@ -205,10 +220,18 @@ void main(){
   col+=vec3(.95,.97,1.)*glare*.035;                                    // veiling flare from the window
   // metered off the window: the room and the figure are left three stops under
   o=vec4(sensor(col*.60,vUv,.55,.45),1.);
-}` };
+}`,
+};
 
 // --- 4. Citrus, north light ----------------------------------------------------
-DEMO.still = { name: 'Citrus, north light', w: 2100, h: 1500, cost: 18, fs: DEMO_COMMON + `
+DEMO.still = {
+  name: 'Citrus, north light',
+  w: 2100,
+  h: 1500,
+  cost: 18,
+  fs:
+    DEMO_COMMON +
+    `
 float smin(float a,float b,float k){float h=clamp(.5+.5*(b-a)/k,0.,1.);return mix(b,a,h)-k*h*(1.-h);}
 mat2 rot(float a){float c=cos(a),s=sin(a);return mat2(c,-s,s,c);}
 const vec3 BC=vec3(-.32,.62,.12);
@@ -312,5 +335,6 @@ void main(){
   { vec2 q=vec2((vUv.x-.5)*uRes.x/uRes.y,vUv.y-.5);   // two specks of sensor dust, for the heal tool
     col*=1.-.20*smoothstep(.013,.004,length(q-vec2(-.34,-.36)))-.15*smoothstep(.009,.003,length(q-vec2(.47,-.29))); }
   o=vec4(sensor(col,vUv,.5,.55),1.);
-}` };
+}`,
+};
 export const DEMO_ORDER = ['ridge', 'bust', 'still'];

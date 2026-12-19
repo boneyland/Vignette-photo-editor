@@ -269,7 +269,9 @@ vec3 encU(vec3 c){c=max(c,0.);return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-0.055
 vec3 decU(vec3 c){return mix(c/12.92,pow((max(c,0.)+0.055)/1.055,vec3(2.4)),step(0.04045,c));}
 `;
 export const STRIPE_TILE = 512;
-export const FS_STRIPE_EST = GLSL_ENCU + `
+export const FS_STRIPE_EST =
+  GLSL_ENCU +
+  `
 uniform sampler2D uSrc; uniform vec2 uSize; uniform int uAxis; uniform float uT,uSpan;
 vec3 S(vec2 p){ return encU(texelFetch(uSrc,ivec2(clamp(p,vec2(0.),uSize-1.)),0).rgb); }
 const float KS[9]=float[9](1.,2.,3.,4.,6.,8.,11.,15.,20.);
@@ -294,7 +296,9 @@ void main(){
   vec3 k=max(1.-2.*v/max(m*m,1e-12),0.)*step(vec3(8.),sw);
   o=vec4(m*k,1.);
 }`;
-export const FS_STRIPE_APPLY = GLSL_ENCU + `
+export const FS_STRIPE_APPLY =
+  GLSL_ENCU +
+  `
 uniform sampler2D uSrc,uOff; uniform int uAxis; uniform float uNT;
 void main(){
   ivec2 p=ivec2(gl_FragCoord.xy); bool row=uAxis==0; vec4 c=texelFetch(uSrc,p,0);
@@ -327,31 +331,41 @@ vec4 upc(sampler2D t,ivec2 s,vec2 p){ vec2 c=p*.5-.25, f=floor(c), r=c-f; ivec2 
 float wd(int k){ return k==-1||k==2?1.:3.; }   // the 4-tap binomial [1 3 3 1]/8 of the 2:1 reduction
 `;
 // level 1: the input's Gaussian (uMode 0, into .r) or four remapped levels from uJ0 (uMode 1), less the input's own
-export const FS_LLF_DOWN0 = GLSL_LLF + `
+export const FS_LLF_DOWN0 =
+  GLSL_LLF +
+  `
 uniform sampler2D uSrc; uniform ivec2 uS; uniform int uMode,uJ0;
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*2; float g=0.; vec4 r=vec4(0.);
   for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++){ float w=wd(x)*wd(y)/64., n=nrm(tf(uSrc,c+ivec2(x,y),uS).rgb); g+=w*n;
     if(uMode==1) r+=w*vec4(rmp(n,lev(uJ0)),rmp(n,lev(uJ0+1)),rmp(n,lev(uJ0+2)),rmp(n,lev(uJ0+3))); }
   o=uMode==1?r-g:vec4(g,0.,0.,1.); }`;
 // the next level down of any pyramid (the R pyramids reduce like the input's: G[I] is linear in I)
-export const FS_LLF_DOWN = GLSL_LLF + `
+export const FS_LLF_DOWN =
+  GLSL_LLF +
+  `
 uniform sampler2D uT; uniform ivec2 uS;
 void main(){ ivec2 c=ivec2(gl_FragCoord.xy)*2; vec4 s=vec4(0.);
   for(int y=-1;y<=2;y++) for(int x=-1;x<=2;x++) s+=wd(x)*wd(y)*tf(uT,c+ivec2(x,y),uS);
   o=s/64.; }`;
 // the coarsest level: the residual, its spread around the mean compressed by uBres
-export const FS_LLF_TOP = GLSL_LLF + `
+export const FS_LLF_TOP =
+  GLSL_LLF +
+  `
 uniform sampler2D uG; uniform float uBres,uMean;
 void main(){ o=vec4((uBres-1.)*(texelFetch(uG,ivec2(gl_FragCoord.xy),0).r-uMean),0.,0.,1.); }`;
 // one level of the collapse: D = up(D coarser) + the interpolated Laplacian coefficient of the remapped levels
-export const FS_LLF_COLLAPSE = GLSL_LLF + `
+export const FS_LLF_COLLAPSE =
+  GLSL_LLF +
+  `
 uniform sampler2D uR0,uR1,uR2,uQ0,uQ1,uQ2,uG,uD; uniform ivec2 uS,uSc;
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); float t=texelFetch(uG,p,0).r*float(K-1);
   vec4 j=vec4(0.,1.,2.,3.), w0=max(1.-abs(t-j),0.), w1=max(1.-abs(t-j-4.),0.), w2=max(1.-abs(t-j-8.),0.);
   float c=dot(w0,texelFetch(uR0,p,0)-upc(uQ0,uSc,pf))+dot(w1,texelFetch(uR1,p,0)-upc(uQ1,uSc,pf))+dot(w2,texelFetch(uR2,p,0)-upc(uQ2,uSc,pf));
   o=vec4(upc(uD,uSc,pf).r+c,0.,0.,1.); }`;
 // full size: the finest coefficients from the pixel itself, then the S-curves and colour
-export const FS_LLF_OUT = GLSL_LLF + `
+export const FS_LLF_OUT =
+  GLSL_LLF +
+  `
 uniform sampler2D uSrc,uQ0,uQ1,uQ2,uD; uniform ivec2 uSc; uniform float uA,uBr,uCt,uSat,uTop;
 void main(){ ivec2 p=ivec2(gl_FragCoord.xy); vec2 pf=vec2(p); vec4 c=texelFetch(uSrc,p,0); float Y=max(dot(c.rgb,LW),0.), n=nrm(c.rgb);
   float q[K]; vec4 a=upc(uQ0,uSc,pf), b=upc(uQ1,uSc,pf), e=upc(uQ2,uSc,pf);

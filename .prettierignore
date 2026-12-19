@@ -1,0 +1,6 @@
+lib/
+node_modules/
+relay/node_modules/
+.worktrees/
+.claude/
+public/

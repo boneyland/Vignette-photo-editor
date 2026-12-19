@@ -25,7 +25,18 @@ import { loadSavedLooks, makeVibe, openVibe } from '../../js/ui/vibe.js';
 import { edited, resetEdits, deletePhoto, pasteMany, resetMany, photoMenu } from '../../js/ui/photo-menu.js';
 import { runAuto, recipeCode, applyCode, openExport, copySettings, pasteGroups, pasteSettings } from '../../js/ui/actions.js';
 import { commit, undo, redo } from '../../js/app/history.js';
-import { developShow, fixRecipe, ruleVersions, threeVersions, canReplay, exportReplay, blurBackground, autoLevel, fileFacts, openInfo } from '../../js/ui/onboarding.js';
+import {
+  developShow,
+  fixRecipe,
+  ruleVersions,
+  threeVersions,
+  canReplay,
+  exportReplay,
+  blurBackground,
+  autoLevel,
+  fileFacts,
+  openInfo,
+} from '../../js/ui/onboarding.js';
 import { focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey } from '../../js/ui/cull.js';
 import { libOpen, LV, openLibrary, closeLibrary, libVisible, renderLibrary, setLibSelecting, libSetMeta } from '../../js/ui/library.js';
 import { renderLibFoot, applySync, matchLook } from '../../js/ui/library-bar.js';
@@ -36,7 +47,20 @@ import { setDrawer } from '../../js/ui/layout.js';
 import { syncClaudeUI, selectByDescription, claudeLooks, critique, sourcePixels, applyReference, zoneStats } from '../../js/ui/assist.js';
 import { growRegion } from '../../js/core/region.js';
 import { lookTransfer } from '../../js/core/look-transfer.js';
-import { FOLD, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, loadFolders, writeSidecar, listEntries, libOriginal } from '../../js/app/folders.js';
+import {
+  FOLD,
+  folderSupport,
+  addFolder,
+  linkHandle,
+  linkFiles,
+  linkDropped,
+  rescanRoot,
+  syncRoot,
+  loadFolders,
+  writeSidecar,
+  listEntries,
+  libOriginal,
+} from '../../js/app/folders.js';
 import { syncFolders, sidecarDialog, removeRoot } from '../../js/ui/folders.js';
 import { setPlanRule, setPlanClaude, setAccept, setExport, openSet } from '../../js/ui/set.js';
 import { commands, fuzzy, focusSlider, openPalette, openKeys } from '../../js/ui/palette.js';
@@ -45,23 +69,279 @@ import { compareBase } from '../../js/ui/view.js';
 
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 export const app = {
-  openInfo, fileFacts, exifSegment, printRange, printPeaks, printLevels, printTone, fixRecipe, screenEst, screenFor, descreenRows, autoParams, developShow, threeVersions, findHorizon, healSource, readExif, autoLevel, blurBackground, exportReplay, canReplay, composePair, ruleVersions,
-  S, get P() { return state.P; }, E, last: __last, DEF, subjectMask, skinMask, refineRaster, MASK_RES,
-  lib: () => S.lib, libReady: () => LIB.ready, openLibrary, closeLibrary, libOpen, libSetMeta, applySync, matchLook, makeZip, crc32, libVisible, LV, LIB, renderLibFoot, setLibSelecting, presetCode, importPresetCode, openCarousel, openStory, syncClaudeUI, selectByDescription, growRegion, lookTransfer, critique, applyReference, zoneStats,
-  LOOKS, DEVELOP_KEYS, MOODS, openVibe, makeVibe, loadSavedLooks, claudeLooks, skyMaskRaw: () => skyMask(S.cur), skyMaskOf: o => skyMask(o), sourcePixels, addDetected, applyEdge, refineSel, snapStroke, setOvMode, maskCover, placeRefined, rasterToGrid, selMask: () => selMask(), renderLibrary, libSave, folderSupport, addFolder, linkHandle, linkFiles, linkDropped, rescanRoot, syncRoot, FOLD, loadFolders, sidecarDialog, writeSidecar, listEntries, libOriginal, removeRoot, syncFolders, openBatch, batchRules, batchValidate, batchPreview, batchApply, batchUndo, batchScope, LIBU, openCompare, openSurvey, focusSharp, sharpBadges, claudeCull, closeCmp, CVs: () => state.CV, openPalette, commands, fuzzy, copySettings, pasteSettings, pasteGroups, photoMenu, swapSample: async (key, b64) => { SAMPLE_SWAP[key] = b64; const i = S.imgs.findIndex(x => x.key === key), img = await addSample(key); if (i >= 0) { const was = S.imgs[i]; S.imgs[i] = img; if (S.cur === was) selectImage(img); } renderStrip(); return img.name; }, resetEdits, deletePhoto, pasteMany, resetMany, edited, focusSlider, openKeys, openSet, setPlanRule, setPlanClaude, setAccept, setExport, libCanvas, hideInvite, showInvite, setMode, setSTool, glideTo: i => glideTo(i, true), stripLooks, LOOK_AMT0, subjProbe: () => { const r = subjectMask(S.cur); const { w, h } = S.cur.proxy; return { cover: r.cover, ym: r.ym, w, h }; }, wipeStart, wipeEnd, targetStart, shimmer, lightUp, developIn: lightUp, frameLayout, composeFrame, addText, dial,
-  mock(spec) { S.sample = mockSample(spec || {}); showAsk(true); if (!(spec && spec.closed)) { S.claudeOpen = true; syncAskPanel(); } askReset(); return S.sample.rec; },
-  mockDownloads(spec) { const saved = []; S.downloads = { save: async req => { if (spec && spec.fail) throw { code: spec.fail, message: 'mock' }; saved.push({ filename: req.filename, size: req.data.size, type: req.data.type }); return { status: 'saved' }; } }; return saved; },
-  setDrawerState: setDrawer, ask: t => askClaude(t), toggleClaude, syncAskPanel, stop: () => state.askCtl && state.askCtl.abort(), askBusy: askIsBusy,
-  set(k, v) { state.P[k] = v; syncAll(); invalidate(0); commit(k + ' ' + v); }, commit, setTool, addMask, undo, redo, runAuto, applyCode, recipeCode, selectImage: i => selectImage(S.imgs[i]),
-  renderExport, openFiles, raw: () => RAW, formats: () => FMT, decodeOriginal, decodeRaw, embeddedJpegs, readSource: (img, w, h) => E.readSource(img.src, w, h), fitRawCurve, rawSrcRead: (H, w, h) => { const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient); const px = E.readSource(s, w, h); E.freeTex(s.tex); return px; }, skyMask, viewRect, previewSize: () => previewSize(), setZoom, zoom100, zoomFit,
-  pixel(u, v) { if (!GL) { if (!state.r2d) return null; const c = state.r2d.after; return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data]; } const p = mainPipe, gl = E.gl, px = new Uint8Array(4); E.bind(p.fin); gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [...px]; },
-  idle() { return new Promise(res => { const t = () => { if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !state.raf) res(true); else setTimeout(t, 60); }; t(); }); },
-  intro() { startIntro(); },
-  force(m) { if (m) store.set('force', m); else store.del('force'); },
-  exportTile(n) { state.EXPORT_TILE = n; },
-  compareBase, splitFrames: () => snapPipe && snapPipe.fin && mainPipe.fin ? { w: mainPipe.w, h: mainPipe.h, left: E.readFinal(snapPipe), right: E.readFinal(mainPipe), lw: snapPipe.w, lh: snapPipe.h } : null,
-  openExport, applyTemplate, TPL, 
-  addDemos() { if (!GL) return; for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true); renderStrip(); }
+  openInfo,
+  fileFacts,
+  exifSegment,
+  printRange,
+  printPeaks,
+  printLevels,
+  printTone,
+  fixRecipe,
+  screenEst,
+  screenFor,
+  descreenRows,
+  autoParams,
+  developShow,
+  threeVersions,
+  findHorizon,
+  healSource,
+  readExif,
+  autoLevel,
+  blurBackground,
+  exportReplay,
+  canReplay,
+  composePair,
+  ruleVersions,
+  S,
+  get P() {
+    return state.P;
+  },
+  E,
+  last: __last,
+  DEF,
+  subjectMask,
+  skinMask,
+  refineRaster,
+  MASK_RES,
+  lib: () => S.lib,
+  libReady: () => LIB.ready,
+  openLibrary,
+  closeLibrary,
+  libOpen,
+  libSetMeta,
+  applySync,
+  matchLook,
+  makeZip,
+  crc32,
+  libVisible,
+  LV,
+  LIB,
+  renderLibFoot,
+  setLibSelecting,
+  presetCode,
+  importPresetCode,
+  openCarousel,
+  openStory,
+  syncClaudeUI,
+  selectByDescription,
+  growRegion,
+  lookTransfer,
+  critique,
+  applyReference,
+  zoneStats,
+  LOOKS,
+  DEVELOP_KEYS,
+  MOODS,
+  openVibe,
+  makeVibe,
+  loadSavedLooks,
+  claudeLooks,
+  skyMaskRaw: () => skyMask(S.cur),
+  skyMaskOf: o => skyMask(o),
+  sourcePixels,
+  addDetected,
+  applyEdge,
+  refineSel,
+  snapStroke,
+  setOvMode,
+  maskCover,
+  placeRefined,
+  rasterToGrid,
+  selMask: () => selMask(),
+  renderLibrary,
+  libSave,
+  folderSupport,
+  addFolder,
+  linkHandle,
+  linkFiles,
+  linkDropped,
+  rescanRoot,
+  syncRoot,
+  FOLD,
+  loadFolders,
+  sidecarDialog,
+  writeSidecar,
+  listEntries,
+  libOriginal,
+  removeRoot,
+  syncFolders,
+  openBatch,
+  batchRules,
+  batchValidate,
+  batchPreview,
+  batchApply,
+  batchUndo,
+  batchScope,
+  LIBU,
+  openCompare,
+  openSurvey,
+  focusSharp,
+  sharpBadges,
+  claudeCull,
+  closeCmp,
+  CVs: () => state.CV,
+  openPalette,
+  commands,
+  fuzzy,
+  copySettings,
+  pasteSettings,
+  pasteGroups,
+  photoMenu,
+  swapSample: async (key, b64) => {
+    SAMPLE_SWAP[key] = b64;
+    const i = S.imgs.findIndex(x => x.key === key),
+      img = await addSample(key);
+    if (i >= 0) {
+      const was = S.imgs[i];
+      S.imgs[i] = img;
+      if (S.cur === was) selectImage(img);
+    }
+    renderStrip();
+    return img.name;
+  },
+  resetEdits,
+  deletePhoto,
+  pasteMany,
+  resetMany,
+  edited,
+  focusSlider,
+  openKeys,
+  openSet,
+  setPlanRule,
+  setPlanClaude,
+  setAccept,
+  setExport,
+  libCanvas,
+  hideInvite,
+  showInvite,
+  setMode,
+  setSTool,
+  glideTo: i => glideTo(i, true),
+  stripLooks,
+  LOOK_AMT0,
+  subjProbe: () => {
+    const r = subjectMask(S.cur);
+    const { w, h } = S.cur.proxy;
+    return { cover: r.cover, ym: r.ym, w, h };
+  },
+  wipeStart,
+  wipeEnd,
+  targetStart,
+  shimmer,
+  lightUp,
+  developIn: lightUp,
+  frameLayout,
+  composeFrame,
+  addText,
+  dial,
+  mock(spec) {
+    S.sample = mockSample(spec || {});
+    showAsk(true);
+    if (!(spec && spec.closed)) {
+      S.claudeOpen = true;
+      syncAskPanel();
+    }
+    askReset();
+    return S.sample.rec;
+  },
+  mockDownloads(spec) {
+    const saved = [];
+    S.downloads = {
+      save: async req => {
+        if (spec && spec.fail) throw { code: spec.fail, message: 'mock' };
+        saved.push({ filename: req.filename, size: req.data.size, type: req.data.type });
+        return { status: 'saved' };
+      },
+    };
+    return saved;
+  },
+  setDrawerState: setDrawer,
+  ask: t => askClaude(t),
+  toggleClaude,
+  syncAskPanel,
+  stop: () => state.askCtl && state.askCtl.abort(),
+  askBusy: askIsBusy,
+  set(k, v) {
+    state.P[k] = v;
+    syncAll();
+    invalidate(0);
+    commit(k + ' ' + v);
+  },
+  commit,
+  setTool,
+  addMask,
+  undo,
+  redo,
+  runAuto,
+  applyCode,
+  recipeCode,
+  selectImage: i => selectImage(S.imgs[i]),
+  renderExport,
+  openFiles,
+  raw: () => RAW,
+  formats: () => FMT,
+  decodeOriginal,
+  decodeRaw,
+  embeddedJpegs,
+  readSource: (img, w, h) => E.readSource(img.src, w, h),
+  fitRawCurve,
+  rawSrcRead: (H, w, h) => {
+    const s = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient);
+    const px = E.readSource(s, w, h);
+    E.freeTex(s.tex);
+    return px;
+  },
+  skyMask,
+  viewRect,
+  previewSize: () => previewSize(),
+  setZoom,
+  zoom100,
+  zoomFit,
+  pixel(u, v) {
+    if (!GL) {
+      if (!state.r2d) return null;
+      const c = state.r2d.after;
+      return [...c.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(u * (c.width - 1)), Math.floor(v * (c.height - 1)), 1, 1).data];
+    }
+    const p = mainPipe,
+      gl = E.gl,
+      px = new Uint8Array(4);
+    E.bind(p.fin);
+    gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return [...px];
+  },
+  idle() {
+    return new Promise(res => {
+      const t = () => {
+        if (state.dirtyStage >= 3 && !state.tweens.length && !state.thumbJobs.length && !S.cur.upgrading && !state.raf) res(true);
+        else setTimeout(t, 60);
+      };
+      t();
+    });
+  },
+  intro() {
+    startIntro();
+  },
+  force(m) {
+    if (m) store.set('force', m);
+    else store.del('force');
+  },
+  exportTile(n) {
+    state.EXPORT_TILE = n;
+  },
+  compareBase,
+  splitFrames: () =>
+    snapPipe && snapPipe.fin && mainPipe.fin
+      ? { w: mainPipe.w, h: mainPipe.h, left: E.readFinal(snapPipe), right: E.readFinal(mainPipe), lw: snapPipe.w, lh: snapPipe.h }
+      : null,
+  openExport,
+  applyTemplate,
+  TPL,
+  addDemos() {
+    if (!GL) return;
+    for (const k of DEMO_ORDER) if (!S.imgs.some(i => i.key === k)) addDemo(k, true);
+    renderStrip();
+  },
 };
 // the agent hooks (js/ui/agent-hooks.js), which agent/vignette-webmcp.js uses, are the other object the tests read
 export { agentHooks };

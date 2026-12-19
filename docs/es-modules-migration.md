@@ -1,6 +1,6 @@
 # Migrating `js/vignette.js` to native ES modules
 
-Status: **Phase 4 done (4.1 to 4.15; replanned after 4.3)** · Last updated: 2026-12-18 · Data: [es-modules-inventory.md](es-modules-inventory.md)
+Status: **Phase 4 done (4.1 to 4.15; replanned after 4.3)** · Last updated: 2026-12-19 · Data: [es-modules-inventory.md](es-modules-inventory.md)
 
 Track progress in the tables below: tick the box and fill in the PR when a step merges. Update "Status" and "Last updated" above in the same PR, and add a dated entry to the [Log](es-modules-log.md).
 
@@ -206,7 +206,7 @@ Not part of "Done when"; start once Phase 4 is finished, since rule 1 allows mov
 | [ ] | 5.1 Type checking with JSDoc, no build step: `// @ts-check` and `tsc --noEmit --checkJs` as a devDependency, run in the quick checks only (the browser still loads the plain `.js`). First `@typedef`s for the shared shapes: `S`, `state`, the image record (`makeImage()`), `LIB`, `LV`, and the `core/hooks.js` slots from 4.13. Turn it on for `core/` and `app/` first, then `ui/` module by module where it finds real problems. Do not annotate every function: the value is in the shared shapes and the handovers (the kind of bug it catches: a name neither imported nor handed over, as `pointNote` in #60; a call with arguments missing, as `pasteGroups` → `syncMasks()` in 4.14a). | Opus | After 4.13. | |
 | [ ] | 5.2 Generate `sw.js` `PRECACHE` (moved from 4.14, from Gemini's review of #67): it is a hand-kept list that `test:pwa` checks, so a new file that is not added fails CI. Generate it from the `css/`, `js/`, `agent/`, `lib/`, `samples/` and `icons/` folders in a script that `test:pwa` runs or checks, instead of editing it by hand. A tooling change, not a fix: decide first, since the project has no build step. | Sonnet | Decision first. After 4.14d (which changes what is precached). | |
 
-Deferred: Prettier, to decide after Phase 4. For agents that edit the code its layout is mostly easier: shorter unique anchors for exact-text edits (today the median line is 80 characters, but 5% are over 234 and the longest is 1,598), diffs and line references that point at one statement, fewer merge conflicts between parallel branches, and a layout an agent gets by running the formatter instead of imitating the dense style. The cost is small in what agents pay for: at a print width of 160 the JS grows from 1.24 MB to 1.37 MB (about 10%, all indentation; 1.21 MB without it), though from 13,101 to 37,496 lines, so the 1,500-line goal would be counted in bytes or dropped. What rules it out until then is churn: a reformat breaks the move-and-diff check of every migration step and every open branch, and rewrites `git blame`. If adopted: one commit with no branches open, listed in `.git-blame-ignore-revs`, then a format check (`prettier --check`) in the quick checks beside ESLint.
+Prettier: adopted on 2026-12-19, before 5.1, with no branches open. One commit reformatted every `.js` and `.mjs` file (print width 160, single quotes, no parentheses around a single arrow parameter); it is listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs` to use it). `npm run format:check` is in the quick checks and the pre-commit hook checks staged files. The three node tests that cut functions out of the source by searching its text (`test:impulse`, `test:descreen`, `test:auto`) now take them by name from a parse (`tests/source-decl.mjs`), so layout no longer matters to them. Measured over every `.js` and `.mjs` file outside `lib/`: 18,841 lines became 49,689, and 1.76 MB became 1.92 MB (9% more, nearly all indentation).
 
 ## Risks and mitigations
 
@@ -223,7 +223,7 @@ Deferred: Prettier, to decide after Phase 4. For agents that edit the code its l
 ## Done when
 
 - `js/vignette.js` no longer exists (or is under about 300 lines of boot).
-- No file under `js/` is over about 1,500 lines.
+- No file under `js/` is over about 100 KB (the goal was about 1,500 lines before the Prettier reformat; the largest, `core/model.js`, is 99 KB).
 - No `window.*` globals are used between our own files.
 - `npm test` is green in Chromium and Firefox, and CI is green.
 - `AGENTS.md` and `docs/architecture.md` describe the module layout.

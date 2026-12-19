@@ -4,16 +4,25 @@
 // (the main checkout, CI, a worktree that has run `npm install`) it does nothing.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import * as nodeModule from 'node:module';   // read off the namespace so a Node without register() skips the fallback
+import * as nodeModule from 'node:module'; // read off the namespace so a Node without register() skips the fallback
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-let main = null;   // the main checkout: the folder that holds the shared .git
-try { main = path.dirname(path.resolve(root, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root }).toString().trim())); } catch { /* not in git */ }
+let main = null; // the main checkout: the folder that holds the shared .git
+try {
+  main = path.dirname(path.resolve(root, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root }).toString().trim()));
+} catch {
+  /* not in git */
+}
 
-export const usingMainDeps = !!(nodeModule.register && main && main !== root
-  && !fs.existsSync(path.join(root, 'node_modules')) && fs.existsSync(path.join(main, 'node_modules')));
+export const usingMainDeps = !!(
+  nodeModule.register &&
+  main &&
+  main !== root &&
+  !fs.existsSync(path.join(root, 'node_modules')) &&
+  fs.existsSync(path.join(main, 'node_modules'))
+);
 
 if (usingMainDeps) {
   // A bare package name that does not resolve from where it was imported is resolved again as if from the main checkout.

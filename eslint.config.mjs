@@ -1,6 +1,6 @@
 // ESLint for correctness only: names that are not defined, assignments to imports or constants, duplicate keys and
-// the like. No style rules and no formatter: the code's dense layout is deliberate (docs/es-modules-migration.md,
-// "After the migration"). Run with `npm run lint`; CI runs it with the quick checks.
+// the like. No style rules: layout is Prettier's job (.prettierrc.json, `npm run format`). Run with `npm run lint`; CI
+// runs it with the quick checks.
 import globals from 'globals';
 
 const rules = {

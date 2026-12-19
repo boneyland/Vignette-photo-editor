@@ -15,77 +15,344 @@ import { setCull, cullFlash, syncCullBadge } from './cull.js';
 import { endIntro } from './intro.js';
 import { hooks } from '../core/hooks.js';
 
-
 // ---- keyboard ----------------------------------------------------------------------------------------------------
 // ---- side panels: hide either one, or both with Tab (Shift Tab also hides the filmstrip) ----
 export function setPanels(l, r, strip) {
-  const c = appEl.classList; c.toggle('hide-l', !!l); c.toggle('hide-r', !!r); if (strip !== undefined) c.toggle('hide-strip', !!strip);
-  try { store.set('panels', [!!l, !!r, c.contains('hide-strip')]); } catch (e) {}
-  const bl = $('#b-pl'), br = $('#b-pr'); if (bl) bl.dataset.tip = (l ? 'Show' : 'Hide') + ' left panel'; if (br) br.dataset.tip = (r ? 'Show' : 'Hide') + ' right panel';
-  requestAnimationFrame(() => { try { window.dispatchEvent(new Event('resize')); invalidate(1); schedule(); } catch (e) {} });
+  const c = appEl.classList;
+  c.toggle('hide-l', !!l);
+  c.toggle('hide-r', !!r);
+  if (strip !== undefined) c.toggle('hide-strip', !!strip);
+  try {
+    store.set('panels', [!!l, !!r, c.contains('hide-strip')]);
+  } catch (e) {}
+  const bl = $('#b-pl'),
+    br = $('#b-pr');
+  if (bl) bl.dataset.tip = (l ? 'Show' : 'Hide') + ' left panel';
+  if (br) br.dataset.tip = (r ? 'Show' : 'Hide') + ' right panel';
+  requestAnimationFrame(() => {
+    try {
+      window.dispatchEvent(new Event('resize'));
+      invalidate(1);
+      schedule();
+    } catch (e) {}
+  });
 }
-function togglePanels(withStrip) { const c = appEl.classList, any = !c.contains('hide-l') || !c.contains('hide-r') || (withStrip && !c.contains('hide-strip')); setPanels(any, any, withStrip ? any : undefined); }
+function togglePanels(withStrip) {
+  const c = appEl.classList,
+    any = !c.contains('hide-l') || !c.contains('hide-r') || (withStrip && !c.contains('hide-strip'));
+  setPanels(any, any, withStrip ? any : undefined);
+}
 $('#b-pl').onclick = () => setPanels(!appEl.classList.contains('hide-l'), appEl.classList.contains('hide-r'));
 $('#b-pr').onclick = () => setPanels(appEl.classList.contains('hide-l'), !appEl.classList.contains('hide-r'));
-{ let p = null; try { p = store.get('panels', null); } catch (e) {} if (Array.isArray(p)) setPanels(p[0], p[1], p[2]); }
-let spaceAt = 0, spacePrev = false, hDown = 0, hPanned = false;
-export function hPanNote() { if (hDown) hPanned = true; }
-export function hHeld() { return !!hDown; }
-export function setSplit(on) { endIntro(); S.splitOn = on; if (on) S.split = 0.5; $('#b-split').classList.toggle('on', on); if (!on && S.cmpSnap) { S.cmpSnap = null; state.snapKey = ''; renderSnaps(); } schedule(); }
-export function setBefore(on) { if (S.before === on) return; endIntro(); S.before = on; $('#b-before').classList.toggle('on', on);
-  if (!state.reduceMotion && S.cur) { const r = viewRect(); if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5); else wipeEnd(); } schedule(); }
-export function setClip(on) { S.clip = on === true ? 3 : on || 0; $('#b-clip').classList.toggle('on', !!S.clip); schedule(); if (S.scopeDirty !== undefined) S.scopeDirty = true; }
+{
+  let p = null;
+  try {
+    p = store.get('panels', null);
+  } catch (e) {}
+  if (Array.isArray(p)) setPanels(p[0], p[1], p[2]);
+}
+let spaceAt = 0,
+  spacePrev = false,
+  hDown = 0,
+  hPanned = false;
+export function hPanNote() {
+  if (hDown) hPanned = true;
+}
+export function hHeld() {
+  return !!hDown;
+}
+export function setSplit(on) {
+  endIntro();
+  S.splitOn = on;
+  if (on) S.split = 0.5;
+  $('#b-split').classList.toggle('on', on);
+  if (!on && S.cmpSnap) {
+    S.cmpSnap = null;
+    state.snapKey = '';
+    renderSnaps();
+  }
+  schedule();
+}
+export function setBefore(on) {
+  if (S.before === on) return;
+  endIntro();
+  S.before = on;
+  $('#b-before').classList.toggle('on', on);
+  if (!state.reduceMotion && S.cur) {
+    const r = viewRect();
+    if (on) wipeStart(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+    else wipeEnd();
+  }
+  schedule();
+}
+export function setClip(on) {
+  S.clip = on === true ? 3 : on || 0;
+  $('#b-clip').classList.toggle('on', !!S.clip);
+  schedule();
+  if (S.scopeDirty !== undefined) S.scopeDirty = true;
+}
 window.addEventListener('keydown', e => {
-  const t = e.target, typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
-  const mod = e.metaKey || e.ctrlKey, k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-  if (document.querySelector('.dlg')) { if (e.key === 'Escape') closeDialog(); return; }
+  const t = e.target,
+    typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  const mod = e.metaKey || e.ctrlKey,
+    k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+  if (document.querySelector('.dlg')) {
+    if (e.key === 'Escape') closeDialog();
+    return;
+  }
   if (document.querySelector('#cmpv,#pal')) return;
-  if (libVisible()) { if (!typing && !mod && !e.altKey && k === 'g' && S.cur) { e.preventDefault(); closeLibrary(); return; } if (!typing) libKey(e); return; }
-  if (e.key === 'Escape' && $('#reward')) { dropReward(); return; }
-  if (!typing && !mod && e.key === '/') { e.preventDefault(); toggleClaude(); return; }
-  if (!typing && !mod && (e.key === 'k' || e.key === 'K') && appEl.dataset.mode === 'simple') { e.preventDefault(); toggleClaude(); return; }   // in Pro, K stays the brush (the Lightroom key)
-  if (e.key === 'Escape' && (askShown() || !$('#cap').hidden)) { askDismiss(); cap(null); if (S.claudeOpen) toggleClaude(false); return; }   // Escape puts every Claude surface away
-  if (e.key === 'Escape' && S.claudeOpen && S.sample && !typing) { toggleClaude(false); return; }
-  if (mod && k === 'z') { if (typing) return; e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
-  if (mod && k === 'y') { if (typing) return; e.preventDefault(); redo(); return; }
-  if (mod && (k === '0' || k === '1') && !typing) { e.preventDefault(); k === '0' ? zoomFit() : zoom100(); return; }
-  if (mod && e.shiftKey && k === 'c') { e.preventDefault(); copySettings(); return; }
-  if (mod && e.shiftKey && k === 'v') { e.preventDefault(); pasteSettings(); return; }
+  if (libVisible()) {
+    if (!typing && !mod && !e.altKey && k === 'g' && S.cur) {
+      e.preventDefault();
+      closeLibrary();
+      return;
+    }
+    if (!typing) libKey(e);
+    return;
+  }
+  if (e.key === 'Escape' && $('#reward')) {
+    dropReward();
+    return;
+  }
+  if (!typing && !mod && e.key === '/') {
+    e.preventDefault();
+    toggleClaude();
+    return;
+  }
+  if (!typing && !mod && (e.key === 'k' || e.key === 'K') && appEl.dataset.mode === 'simple') {
+    e.preventDefault();
+    toggleClaude();
+    return;
+  } // in Pro, K stays the brush (the Lightroom key)
+  if (e.key === 'Escape' && (askShown() || !$('#cap').hidden)) {
+    askDismiss();
+    cap(null);
+    if (S.claudeOpen) toggleClaude(false);
+    return;
+  } // Escape puts every Claude surface away
+  if (e.key === 'Escape' && S.claudeOpen && S.sample && !typing) {
+    toggleClaude(false);
+    return;
+  }
+  if (mod && k === 'z') {
+    if (typing) return;
+    e.preventDefault();
+    e.shiftKey ? redo() : undo();
+    return;
+  }
+  if (mod && k === 'y') {
+    if (typing) return;
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (mod && (k === '0' || k === '1') && !typing) {
+    e.preventDefault();
+    k === '0' ? zoomFit() : zoom100();
+    return;
+  }
+  if (mod && e.shiftKey && k === 'c') {
+    e.preventDefault();
+    copySettings();
+    return;
+  }
+  if (mod && e.shiftKey && k === 'v') {
+    e.preventDefault();
+    pasteSettings();
+    return;
+  }
   if (typing || mod || e.altKey) return;
-  if (e.key === 'Tab') { if (appEl.dataset.mode === 'pro' && !isPhone()) { e.preventDefault(); togglePanels(e.shiftKey); } return; }
+  if (e.key === 'Tab') {
+    if (appEl.dataset.mode === 'pro' && !isPhone()) {
+      e.preventDefault();
+      togglePanels(e.shiftKey);
+    }
+    return;
+  }
   // Space: a tap toggles before/after, a hold shows the original only while held
-  if (k === ' ') { e.preventDefault(); if (!e.repeat && !spaceAt) { spaceAt = performance.now(); spacePrev = S.before; setBefore(!S.before); } return; }
+  if (k === ' ') {
+    e.preventDefault();
+    if (!e.repeat && !spaceAt) {
+      spaceAt = performance.now();
+      spacePrev = S.before;
+      setBefore(!S.before);
+    }
+    return;
+  }
   // H: hold and drag to pan (as the middle button does); a quick tap still flips histogram and waveform
-  if (k === 'h' && !e.shiftKey) { e.preventDefault(); if (!e.repeat && !hDown) { hDown = performance.now(); hPanned = false; } return; }
-  if (k === '\\') { e.preventDefault(); setBefore(true); return; }
+  if (k === 'h' && !e.shiftKey) {
+    e.preventDefault();
+    if (!e.repeat && !hDown) {
+      hDown = performance.now();
+      hPanned = false;
+    }
+    return;
+  }
+  if (k === '\\') {
+    e.preventDefault();
+    setBefore(true);
+    return;
+  }
   if (e.repeat) return;
-  const map = { v: () => setTool('view'), r: () => setTool(S.tool === 'crop' ? 'view' : 'crop'), w: () => setTool(S.tool === 'wb' ? 'view' : 'wb'), k: () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
-    m: () => setTool(e.shiftKey ? 'radial' : 'linear'), y: () => setSplit(!S.splitOn), j: () => setClip(S.clip ? 0 : 3), o: () => { S.overlay = !S.overlay; syncAll(); invalidate(1); },
-    z: () => S.zoom == null ? zoom100(hoverAt() ? hoverAt()[0] : null, hoverAt() ? hoverAt()[1] : null) : zoomFit(), a: runAuto, e: () => openExport(),
-    '[': () => { S.brush.size = clamp(S.brush.size - 2, 1, 60); buildToolbar2(); syncAll(); schedule(); }, ']': () => { S.brush.size = clamp(S.brush.size + 2, 1, 60); buildToolbar2(); syncAll(); schedule(); },
-    x: () => { S.brush.erase = !S.brush.erase; buildToolbar2(); syncAll(); schedule(); }, '?': openKeys, '/': openKeys,
-    c: () => setCull(!S.cull), n: () => { if (S.cull) { S.cullAdvance = !S.cullAdvance; store.set('cullAdvance', S.cullAdvance); syncCullBadge(); } }, t: () => setTool(S.tool === 'target' ? 'view' : 'target'), b: () => setTool(S.tool === 'paint' ? 'view' : 'paint'), g: () => openLibrary(),
-    Escape: () => { if (S.cull) setCull(false); else if (S.tool !== 'view') setTool('view'); else if (S.splitOn) setSplit(false); },
-    Enter: () => { if (S.tool === 'crop') setTool('view'); },
-    ArrowLeft: () => stepPhoto(-1), ArrowRight: () => stepPhoto(1)
+  const map = {
+    v: () => setTool('view'),
+    r: () => setTool(S.tool === 'crop' ? 'view' : 'crop'),
+    w: () => setTool(S.tool === 'wb' ? 'view' : 'wb'),
+    k: () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
+    m: () => setTool(e.shiftKey ? 'radial' : 'linear'),
+    y: () => setSplit(!S.splitOn),
+    j: () => setClip(S.clip ? 0 : 3),
+    o: () => {
+      S.overlay = !S.overlay;
+      syncAll();
+      invalidate(1);
+    },
+    z: () => (S.zoom == null ? zoom100(hoverAt() ? hoverAt()[0] : null, hoverAt() ? hoverAt()[1] : null) : zoomFit()),
+    a: runAuto,
+    e: () => openExport(),
+    '[': () => {
+      S.brush.size = clamp(S.brush.size - 2, 1, 60);
+      buildToolbar2();
+      syncAll();
+      schedule();
+    },
+    ']': () => {
+      S.brush.size = clamp(S.brush.size + 2, 1, 60);
+      buildToolbar2();
+      syncAll();
+      schedule();
+    },
+    x: () => {
+      S.brush.erase = !S.brush.erase;
+      buildToolbar2();
+      syncAll();
+      schedule();
+    },
+    '?': openKeys,
+    '/': openKeys,
+    c: () => setCull(!S.cull),
+    n: () => {
+      if (S.cull) {
+        S.cullAdvance = !S.cullAdvance;
+        store.set('cullAdvance', S.cullAdvance);
+        syncCullBadge();
+      }
+    },
+    t: () => setTool(S.tool === 'target' ? 'view' : 'target'),
+    b: () => setTool(S.tool === 'paint' ? 'view' : 'paint'),
+    g: () => openLibrary(),
+    Escape: () => {
+      if (S.cull) setCull(false);
+      else if (S.tool !== 'view') setTool('view');
+      else if (S.splitOn) setSplit(false);
+    },
+    Enter: () => {
+      if (S.tool === 'crop') setTool('view');
+    },
+    ArrowLeft: () => stepPhoto(-1),
+    ArrowRight: () => stepPhoto(1),
   };
   // culling in Develop, as in the library: 0-5 stars, P pick, X reject (brush erase while painting), U unflag, 6-9 colour labels
   if (S.cur && S.cur.lib && !(k === 'x' && S.tool === 'brush')) {
-    const meta = { '0': m => { m.rating = 0; }, '1': m => { m.rating = 1; }, '2': m => { m.rating = 2; }, '3': m => { m.rating = 3; }, '4': m => { m.rating = 4; }, '5': m => { m.rating = 5; },
-      p: m => { m.flag = 1; }, x: m => { m.flag = -1; }, u: m => { m.flag = 0; }, '6': m => { m.label = m.label === 'red' ? '' : 'red'; }, '7': m => { m.label = m.label === 'amber' ? '' : 'amber'; }, '8': m => { m.label = m.label === 'green' ? '' : 'green'; }, '9': m => { m.label = m.label === 'blue' ? '' : 'blue'; } };
-    if (meta[k]) { e.preventDefault(); rateCur(meta[k], k); return; }
+    const meta = {
+      0: m => {
+        m.rating = 0;
+      },
+      1: m => {
+        m.rating = 1;
+      },
+      2: m => {
+        m.rating = 2;
+      },
+      3: m => {
+        m.rating = 3;
+      },
+      4: m => {
+        m.rating = 4;
+      },
+      5: m => {
+        m.rating = 5;
+      },
+      p: m => {
+        m.flag = 1;
+      },
+      x: m => {
+        m.flag = -1;
+      },
+      u: m => {
+        m.flag = 0;
+      },
+      6: m => {
+        m.label = m.label === 'red' ? '' : 'red';
+      },
+      7: m => {
+        m.label = m.label === 'amber' ? '' : 'amber';
+      },
+      8: m => {
+        m.label = m.label === 'green' ? '' : 'green';
+      },
+      9: m => {
+        m.label = m.label === 'blue' ? '' : 'blue';
+      },
+    };
+    if (meta[k]) {
+      e.preventDefault();
+      rateCur(meta[k], k);
+      return;
+    }
   }
-  if (map[k]) { e.preventDefault(); map[k](); }
+  if (map[k]) {
+    e.preventDefault();
+    map[k]();
+  }
 });
 window.addEventListener('keyup', e => {
-  if (e.key === ' ' && spaceAt) { const held = performance.now() - spaceAt; spaceAt = 0; if (held >= 300) setBefore(spacePrev); }
-  if ((e.key === 'h' || e.key === 'H') && hDown) { const t = performance.now() - hDown; hDown = 0; if (!hPanned && t < 300) hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist'); }
-  if (e.key === '\\') setBefore(false); });
-window.addEventListener('blur', () => { hDown = 0; if (spaceAt) { spaceAt = 0; setBefore(spacePrev); } setBefore(false); });
-export function stepPhoto(d) { const L = stripList(), i = L.indexOf(S.cur), j = i + d; if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]); }
+  if (e.key === ' ' && spaceAt) {
+    const held = performance.now() - spaceAt;
+    spaceAt = 0;
+    if (held >= 300) setBefore(spacePrev);
+  }
+  if ((e.key === 'h' || e.key === 'H') && hDown) {
+    const t = performance.now() - hDown;
+    hDown = 0;
+    if (!hPanned && t < 300) hooks.setScope(S.scope === 'hist' ? 'wave' : 'hist');
+  }
+  if (e.key === '\\') setBefore(false);
+});
+window.addEventListener('blur', () => {
+  hDown = 0;
+  if (spaceAt) {
+    spaceAt = 0;
+    setBefore(spacePrev);
+  }
+  setBefore(false);
+});
+export function stepPhoto(d) {
+  const L = stripList(),
+    i = L.indexOf(S.cur),
+    j = i + d;
+  if (i >= 0 && j >= 0 && j < L.length) openImg(L[j]);
+}
 export function rateCur(fn, k) {
-  const img = S.cur; fn(img.lib); libSave(img); if (libVisible()) libTile(img);
-  const m = img.lib, txt = /[0-5]/.test(k) ? (m.rating ? '\u2605'.repeat(m.rating) : 'No stars') : k === 'p' ? 'Pick' : k === 'x' ? 'Rejected' : k === 'u' ? 'Unflagged' : (m.label ? m.label[0].toUpperCase() + m.label.slice(1) + ' label' : 'No label');
-  cullFlash(txt); syncCullBadge();
+  const img = S.cur;
+  fn(img.lib);
+  libSave(img);
+  if (libVisible()) libTile(img);
+  const m = img.lib,
+    txt = /[0-5]/.test(k)
+      ? m.rating
+        ? '\u2605'.repeat(m.rating)
+        : 'No stars'
+      : k === 'p'
+        ? 'Pick'
+        : k === 'x'
+          ? 'Rejected'
+          : k === 'u'
+            ? 'Unflagged'
+            : m.label
+              ? m.label[0].toUpperCase() + m.label.slice(1) + ' label'
+              : 'No label';
+  cullFlash(txt);
+  syncCullBadge();
   if (S.cullAdvance && (/[1-5]/.test(k) || k === 'p' || k === 'x')) setTimeout(() => stepPhoto(1), 260);
 }
