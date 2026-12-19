@@ -63,7 +63,7 @@ export function openApiKey() {
   const user = /** @type {HTMLInputElement} */ (el('input'));
   user.type = 'text';
   user.name = 'username';
-  user.autocomplete = 'username';
+  user.setAttribute('autocomplete', 'username');
   user.value = 'Anthropic API key';
   user.readOnly = true;
   user.hidden = true;
@@ -73,7 +73,7 @@ export function openApiKey() {
   k.type = 'password';
   k.id = 'apikey-input';
   k.name = 'password';
-  k.autocomplete = 'current-password';
+  k.setAttribute('autocomplete', 'current-password');
   k.placeholder = 'sk-ant-…';
   k.spellcheck = false;
   k.required = true;

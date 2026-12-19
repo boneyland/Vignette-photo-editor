@@ -140,7 +140,7 @@ async function run(name) {
       await page.evaluate(() => {
         const k = /** @type {HTMLInputElement} */ (document.querySelector('#apikey-input')),
           u = /** @type {HTMLInputElement | null} */ (document.querySelector('#apikey-form input[autocomplete="username"]'));
-        return k.type === 'password' && k.autocomplete === 'current-password' && !!k.closest('form') && !!u && !!u.value;
+        return k.type === 'password' && k.getAttribute('autocomplete') === 'current-password' && !!k.closest('form') && !!u && !!u.value;
       }),
     );
     await page.fill('#apikey-input', 'sk-ant-wrong');
