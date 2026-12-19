@@ -188,7 +188,8 @@ export function objectAt(u, v) {
     toast('Could not find a clear object there. Try the middle of it.');
     return;
   }
-  placeGrown(r, 'Object').then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
+  const placed = placeGrown(r, 'Object'); // null when the photo has no room for another mask (placeGrown said so)
+  if (placed) placed.then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
   setTool('view');
 }
 // select by description: Claude looks at a 512 px rendition and returns boxes and points on it
