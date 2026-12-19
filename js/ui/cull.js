@@ -419,6 +419,14 @@ export async function openCompare(list) {
   if (state.CV) labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
+/**
+ * whether Enter on this target is the control's own (a button, a link, a field), not "compare the last two";
+ * a tile's own button is the exception: it has no click, and Enter there is the survey's
+ * @param {EventTarget | null} t
+ */
+function ownsEnter(t) {
+  return t instanceof Element && !t.closest('.srv-open') && !!t.closest('button,a,input,select,textarea,summary,[role="button"]');
+}
 export async function openSurvey(list) {
   list = list.filter(i => i.lib).slice(0, 12);
   if (list.length < 2) {
@@ -500,7 +508,7 @@ export async function openSurvey(list) {
     t.setAttribute('aria-label', img.name);
     const hold = el('button', 'srv-open');
     hold.type = 'button';
-    hold.setAttribute('aria-label', 'Photo'); // the group carries the name; Delete, P and Enter act on this button (see state.CV.key)
+    hold.setAttribute('aria-label', img.name); // Delete, P and Enter act on this button (see state.CV.key)
     hold.setAttribute('aria-keyshortcuts', 'Delete P Enter'); // it has no click of its own: say what its keys do
     im.alt = img.name;
     im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
@@ -518,7 +526,7 @@ export async function openSurvey(list) {
         const i = st.list.indexOf(img);
         drop(img);
         const n = st.list[Math.min(i, st.list.length - 1)];
-        n && tiles.get(n) && tiles.get(n).querySelector('.srv-open').focus();
+        if (n) /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-open'))?.focus();
       } else if (e.key === 'p' || e.key === 'P') {
         e.stopPropagation();
         flagOf(img, 1);
@@ -564,11 +572,7 @@ export async function openSurvey(list) {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeCmp();
-    } else if (
-      e.key === 'Enter' &&
-      st.list.length >= 2 &&
-      !(e.target instanceof Element && !e.target.closest('.srv-open') && e.target.closest('button,a,input,select,textarea,summary,[role="button"]'))
-    ) {
+    } else if (e.key === 'Enter' && st.list.length >= 2 && !ownsEnter(e.target)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const l = st.list.slice(-2);

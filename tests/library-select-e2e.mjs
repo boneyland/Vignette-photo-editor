@@ -374,6 +374,26 @@ async function run(name) {
         ).length,
     );
     check('filmstrip: no thumb is a control containing another button', nested === 0, String(nested));
+    // the open buttons carry the photo's name themselves: a list of buttons, or voice control, does not see the group
+    const names = await page.evaluate(() => {
+      const bad = sel =>
+        [...document.querySelectorAll(sel)].filter(t => {
+          const n = t.getAttribute('aria-label'),
+            b = t.querySelector('.th-open,.lopen');
+          return !n || !b || b.getAttribute('aria-label') !== 'Open ' + n;
+        }).length;
+      return {
+        strip: document.querySelectorAll('#strip .th-i').length,
+        badStrip: bad('#strip .th-i'),
+        lib: document.querySelectorAll('.ltile').length,
+        badLib: bad('.ltile'),
+      };
+    });
+    check(
+      'filmstrip and library: each open button is named "Open <photo>"',
+      names.strip > 0 && names.lib > 0 && !names.badStrip && !names.badLib,
+      JSON.stringify(names),
+    );
     // Tab reaches a thumb's open button, and Enter opens that photo
     const other = await page.evaluate(() => {
       const t = [...document.querySelectorAll('#strip .th-i:not(.on)')][0];

@@ -1329,7 +1329,7 @@ export function renderStrip() {
     t.setAttribute('aria-label', img.name);
     const open = el('button', 'th-open');
     open.type = 'button';
-    open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
+    open.setAttribute('aria-label', 'Open ' + img.name); // the name too: lists of buttons and voice control see only the button
     if (img === S.cur) open.setAttribute('aria-current', 'true');
     open.onclick = () => {
       if (S.cur !== img) openImg(img);

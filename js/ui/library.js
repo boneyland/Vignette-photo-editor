@@ -511,7 +511,7 @@ function libTileEl(img) {
     chk = el('span', 'lchk');
   const open = el('button', 'lopen');
   open.type = 'button';
-  open.setAttribute('aria-label', 'Open'); // the group carries the photo's name, so the button is not announced twice
+  open.setAttribute('aria-label', 'Open ' + img.name); // the name too: lists of buttons and voice control see only the button
   const sr = el('span', 'lsr'); // "Selected" for the Open button's description (Space toggles the selection)
   sr.id = 'lsel' + ++selSrN;
   t.append(fr, open, chk, badges, name, moreBtn(img, 'lmore'), sr);

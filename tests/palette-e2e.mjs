@@ -445,6 +445,10 @@ async function run(name) {
             ).length,
         );
         check('Survey: no tile is a control containing another button', nest === 0, String(nest));
+        const srvNames = await page.evaluate(() =>
+          [...document.querySelectorAll('.srv-t')].map(t => [t.getAttribute('aria-label'), t.querySelector('.srv-open')?.getAttribute('aria-label')]),
+        );
+        check('Survey: each tile button is named after its photo', srvNames.length > 0 && srvNames.every(([g, b]) => g && b === g), JSON.stringify(srvNames));
         await page.focus('.srv-t .srv-open');
         await page.keyboard.press('Enter');
         await until(() => page.evaluate(() => !!document.querySelector('#cmpv.compare')), 3000);
