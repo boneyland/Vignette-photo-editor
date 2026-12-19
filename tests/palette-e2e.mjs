@@ -156,6 +156,20 @@ async function run(name) {
     await page.mouse.click(1300, 800);
     check('a click outside closes it', await page.evaluate(() => !document.querySelector('#pal')));
 
+    // sliders announce the shown value (units and all) and answer the arrow keys
+    const slv = () =>
+      page.evaluate(() => {
+        const tr = document.querySelector('.sl:has(#sl-exposure) .tr');
+        return tr && { now: tr.getAttribute('aria-valuenow'), text: tr.getAttribute('aria-valuetext'), shown: document.querySelector('#sl-exposure').value };
+      });
+    const s0 = await slv();
+    check('a slider has aria-valuetext matching its readout', !!s0 && !!s0.text && s0.text === s0.shown, JSON.stringify(s0));
+    await page.focus('.sl:has(#sl-exposure) .tr');
+    await page.keyboard.press('ArrowRight');
+    const s1 = await slv();
+    check('ArrowRight moves the slider and its valuetext follows', !!s1 && s1.now !== s0.now && s1.text === s1.shown, JSON.stringify(s1));
+    await page.keyboard.press('Home');
+
     // Tab belongs to the browser: it moves focus and leaves the panels alone; Ctrl+. hides them
     const panels = () => page.evaluate(() => document.querySelector('#app').classList.contains('hide-l'));
     await page.focus('#b-lib');

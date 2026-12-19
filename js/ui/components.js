@@ -62,6 +62,7 @@ export function slider(o) {
     if (document.activeElement !== inp) inp.value = fmt(v);
     root.classList.toggle('zero', Math.abs(v - def) < step / 2);
     tr.setAttribute('aria-valuenow', v);
+    tr.setAttribute('aria-valuetext', fmt(v));
     bub.style.left = p * 100 + '%';
     bub.textContent = fmt(v) + (drag && drag.k < 1 ? '  ×' + drag.k : '');
   }
