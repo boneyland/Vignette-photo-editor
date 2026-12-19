@@ -150,6 +150,12 @@ window.addEventListener('keydown', e => {
     k === '0' ? zoomFit() : zoom100();
     return;
   }
+  // Hide or show the panels (with Shift, the filmstrip too). This was Tab, which keyboard users need for moving focus.
+  if (mod && (k === '.' || k === '>') && appEl.dataset.mode === 'pro' && !isPhone()) {
+    e.preventDefault();
+    togglePanels(e.shiftKey);
+    return;
+  }
   if (mod && e.shiftKey && k === 'c') {
     e.preventDefault();
     copySettings();
@@ -161,13 +167,6 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (typing || mod || e.altKey) return;
-  if (e.key === 'Tab') {
-    if (appEl.dataset.mode === 'pro' && !isPhone()) {
-      e.preventDefault();
-      togglePanels(e.shiftKey);
-    }
-    return;
-  }
   // Space: a tap toggles before/after, a hold shows the original only while held
   if (k === ' ') {
     e.preventDefault();
