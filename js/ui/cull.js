@@ -419,6 +419,10 @@ export async function openCompare(list) {
   if (state.CV) labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
+/** whether Enter on this target is the control's own (a button, a link, a field), not "compare the last two" @param {EventTarget | null} t */
+function ownsEnter(t) {
+  return t instanceof Element && !!t.closest('button,a,input,select,textarea,summary,[role="button"]');
+}
 export async function openSurvey(list) {
   list = list.filter(i => i.lib).slice(0, 12);
   if (list.length < 2) {
@@ -465,6 +469,11 @@ export async function openSurvey(list) {
     st.list.splice(i, 1);
     const t = tiles.get(img);
     tiles.delete(img);
+    // focus in the dropped tile (its button, or its × pressed with the keyboard) moves on to the next photo, not to the page
+    if (t.contains(document.activeElement)) {
+      const n = st.list[Math.min(i, st.list.length - 1)];
+      /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-stop'))?.focus();
+    }
     t.classList.add('gone');
     setTimeout(
       () => {
@@ -495,25 +504,29 @@ export async function openSurvey(list) {
       im = el('img'),
       bad = el('div', 'cmp-badges'),
       x = ibtn('x', 'Drop ' + img.name, () => drop(img));
-    t.tabIndex = 0;
+    // a group, not a button, so the × button is not nested in another control. The keyboard stop is the photo itself, an
+    // image rather than a button: it has no click, and Delete, P and Enter are the survey's keys for the focused photo
+    t.setAttribute('role', 'group');
     t.setAttribute('aria-label', img.name);
-    im.alt = img.name;
+    const stop = el('div', 'srv-stop');
+    stop.tabIndex = 0;
+    stop.setAttribute('role', 'img');
+    stop.setAttribute('aria-label', img.name);
+    stop.setAttribute('aria-keyshortcuts', 'Delete P Enter');
+    im.alt = ''; // the stop carries the name
     im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
     x.classList.add('srv-x');
     const cap = el('div', 'srv-cap');
     cap.append(el('span', 'srv-nm', img.name), bad);
     fr.append(im);
-    t.append(fr, cap, x);
+    t.append(fr, cap, stop, x);
     sh.body.appendChild(t);
     tiles.set(img, t);
     t.onkeydown = e => {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         e.stopPropagation();
-        const i = st.list.indexOf(img);
         drop(img);
-        const n = st.list[Math.min(i, st.list.length - 1)];
-        n && tiles.get(n) && tiles.get(n).focus();
       } else if (e.key === 'p' || e.key === 'P') {
         e.stopPropagation();
         flagOf(img, 1);
@@ -559,11 +572,7 @@ export async function openSurvey(list) {
       e.preventDefault();
       e.stopImmediatePropagation();
       closeCmp();
-    } else if (
-      e.key === 'Enter' &&
-      st.list.length >= 2 &&
-      !(e.target instanceof Element && e.target.closest('button,a,input,select,textarea,summary,[role="button"]'))
-    ) {
+    } else if (e.key === 'Enter' && st.list.length >= 2 && !ownsEnter(e.target)) {
       e.preventDefault();
       e.stopImmediatePropagation();
       const l = st.list.slice(-2);

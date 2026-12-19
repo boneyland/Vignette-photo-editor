@@ -438,21 +438,58 @@ async function run(name) {
       if (kind !== 'Survey buttons') check(kind + ' moves focus to its close button', f.inV && f.x, JSON.stringify(f));
       if (kind === 'Survey buttons') {
         // Enter on a tile's × and on a footer button is that button's, not "compare the last two"
+        const nest = await page.evaluate(
+          () =>
+            [...document.querySelectorAll('.srv-t')].filter(
+              t => t.matches('button,[tabindex],[role="button"]') || t.querySelector('button button,[role="button"],[tabindex] button'),
+            ).length,
+        );
+        check('Survey: no tile is a control containing another button', nest === 0, String(nest));
+        const srvNames = await page.evaluate(() =>
+          [...document.querySelectorAll('.srv-t')].map(t => [
+            t.getAttribute('aria-label'),
+            t.querySelector('.srv-stop')?.getAttribute('aria-label'),
+            t.querySelector('.srv-stop')?.getAttribute('role'),
+            t.querySelector('.srv-stop')?.tabIndex,
+          ]),
+        );
+        check(
+          'Survey: each tile’s keyboard stop is a focusable image named after its photo',
+          srvNames.length > 0 && srvNames.every(([g, b, r, ti]) => g && b === g && r === 'img' && ti === 0),
+          JSON.stringify(srvNames),
+        );
+        await page.focus('.srv-t .srv-stop');
+        await page.keyboard.press('Enter');
+        await until(() => page.evaluate(() => !!document.querySelector('#cmpv.compare')), 3000);
+        check('Survey: Enter on a focused tile compares the last two', await page.evaluate(() => !!document.querySelector('#cmpv.compare')));
+        await page.evaluate(() => window.__app.closeCmp());
+        await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
+        await page.evaluate(() => window.__app.openSurvey(window.__app.lib().slice(0, 3)));
+        await until(() => page.evaluate(() => document.querySelectorAll('#cmpv.survey .srv-t').length === 3), 3000);
         const n0 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
         await page.focus('.srv-t .srv-x');
-        await page.keyboard.press('Enter');
-        await sleep(600);
+        await page.keyboard.press('Enter'); // Compare would open within this keydown, before the drop lands
+        await until(() => page.evaluate(n => document.querySelectorAll('.srv-t').length < n, n0), 3000);
         const st = await page.evaluate(() => ({
           survey: !!document.querySelector('#cmpv.survey'),
           cmp: !!document.querySelector('#cmpv.compare'),
           n: document.querySelectorAll('.srv-t').length,
+          focus: !!document.activeElement?.matches('.srv-t:not(.gone) .srv-stop'),
         }));
         check('Survey: Enter on a tile × drops it and does not open Compare', st.survey && !st.cmp && st.n === n0 - 1, JSON.stringify({ n0, st }));
+        check('Survey: focus moves to the next photo, not the page', st.focus, JSON.stringify(st));
+        const n1 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
+        await page.focus('.srv-t .srv-stop');
+        const inTile = await page.evaluate(() => !!document.activeElement.closest('.srv-t'));
+        await page.keyboard.press('Delete');
+        await until(() => page.evaluate(n => document.querySelectorAll('.srv-t').length < n, n1), 3000);
+        const n2 = await page.evaluate(() => document.querySelectorAll('.srv-t').length);
+        check('Survey: Delete on a focused tile drops it', inTile && n2 === n1 - 1, JSON.stringify({ n1, n2 }));
         await page.focus('#srv-pick');
-        await page.keyboard.press('Enter');
-        await sleep(600);
-        const afterPick = await page.evaluate(() => ({ cmp: !!document.querySelector('#cmpv.compare') }));
-        check('Survey: Enter on a footer button activates it and does not open Compare', !afterPick.cmp, JSON.stringify(afterPick));
+        await page.keyboard.press('Enter'); // "Pick the remaining" picks them and closes the survey
+        await until(() => page.evaluate(() => !document.querySelector('#cmpv.survey')), 3000);
+        const afterPick = await page.evaluate(() => ({ closed: !document.querySelector('#cmpv.survey'), cmp: !!document.querySelector('#cmpv.compare') }));
+        check('Survey: Enter on a footer button activates it and does not open Compare', afterPick.closed && !afterPick.cmp, JSON.stringify(afterPick));
         await page.evaluate(() => window.__app.closeCmp());
         await until(() => page.evaluate(() => !document.querySelector('#cmpv')), 3000);
         await page.focus('#b-lib');
