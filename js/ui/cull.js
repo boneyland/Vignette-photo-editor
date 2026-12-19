@@ -419,13 +419,9 @@ export async function openCompare(list) {
   if (state.CV) labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
-/**
- * whether Enter on this target is the control's own (a button, a link, a field), not "compare the last two";
- * a tile's own button is the exception: it has no click, and Enter there is the survey's
- * @param {EventTarget | null} t
- */
+/** whether Enter on this target is the control's own (a button, a link, a field), not "compare the last two" @param {EventTarget | null} t */
 function ownsEnter(t) {
-  return t instanceof Element && !t.closest('.srv-open') && !!t.closest('button,a,input,select,textarea,summary,[role="button"]');
+  return t instanceof Element && !!t.closest('button,a,input,select,textarea,summary,[role="button"]');
 }
 export async function openSurvey(list) {
   list = list.filter(i => i.lib).slice(0, 12);
@@ -476,7 +472,7 @@ export async function openSurvey(list) {
     // focus in the dropped tile (its button, or its × pressed with the keyboard) moves on to the next photo, not to the page
     if (t.contains(document.activeElement)) {
       const n = st.list[Math.min(i, st.list.length - 1)];
-      /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-open'))?.focus();
+      /** @type {HTMLElement | null | undefined} */ (tiles.get(n)?.querySelector('.srv-stop'))?.focus();
     }
     t.classList.add('gone');
     setTimeout(
@@ -508,20 +504,22 @@ export async function openSurvey(list) {
       im = el('img'),
       bad = el('div', 'cmp-badges'),
       x = ibtn('x', 'Drop ' + img.name, () => drop(img));
-    // a group, not a button: the focusable tile control is the inner button, so the × button is not nested in another control
+    // a group, not a button, so the × button is not nested in another control. The keyboard stop is the photo itself, an
+    // image rather than a button: it has no click, and Delete, P and Enter are the survey's keys for the focused photo
     t.setAttribute('role', 'group');
     t.setAttribute('aria-label', img.name);
-    const hold = el('button', 'srv-open');
-    hold.type = 'button';
-    hold.setAttribute('aria-label', img.name); // Delete, P and Enter act on this button (see state.CV.key)
-    hold.setAttribute('aria-keyshortcuts', 'Delete P Enter'); // it has no click of its own: say what its keys do
-    im.alt = img.name;
+    const stop = el('div', 'srv-stop');
+    stop.tabIndex = 0;
+    stop.setAttribute('role', 'img');
+    stop.setAttribute('aria-label', img.name);
+    stop.setAttribute('aria-keyshortcuts', 'Delete P Enter');
+    im.alt = ''; // the stop carries the name
     im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
     x.classList.add('srv-x');
     const cap = el('div', 'srv-cap');
     cap.append(el('span', 'srv-nm', img.name), bad);
     fr.append(im);
-    t.append(fr, cap, hold, x);
+    t.append(fr, cap, stop, x);
     sh.body.appendChild(t);
     tiles.set(img, t);
     t.onkeydown = e => {

@@ -774,8 +774,8 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .srv-cap .cmp-badges{position:static;margin-left:auto;flex-wrap:nowrap}
 .srv-fr img{max-width:100%;max-height:100%;object-fit:contain;display:block}
 .srv-x{position:absolute;right:6px;top:6px;background:rgba(0,0,0,.6)!important;opacity:.0;transition:opacity .15s}
-.srv-t .srv-open{position:absolute;inset:0;width:100%;padding:0;border:0;border-radius:4px;background:none;cursor:default;outline:none}
-.srv-t:has(.srv-open:focus-visible){outline:2px solid var(--t2)}
+.srv-t .srv-stop{position:absolute;inset:0;border-radius:4px;outline:none}
+.srv-t:has(.srv-stop:focus-visible){outline:2px solid var(--t2)}
 .srv-t:hover .srv-x,.srv-t:focus-within .srv-x{opacity:1}
 @media (hover:none){.srv-x{opacity:1}}
 @media (max-width:760px){.cmpv.compare .cmp-body{grid-template-columns:1fr;grid-template-rows:1fr 1fr}.cmp-hint{display:none}.cmp-foot{flex-wrap:wrap}.cmp-foot .msg{flex-basis:100%}}
