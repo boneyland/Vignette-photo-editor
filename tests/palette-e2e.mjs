@@ -67,6 +67,34 @@ async function run(name) {
     });
     await sleep(300);
 
+    // names for assistive tech: the page language, every visible button, the curve inputs
+    const names = await page.evaluate(() => {
+      const named = b =>
+        !!(
+          (b.getAttribute('aria-label') || '').trim() ||
+          b.getAttribute('aria-labelledby') ||
+          (b.getAttribute('title') || '').trim() ||
+          (b.textContent || '').trim()
+        );
+      return {
+        lang: document.documentElement.lang,
+        unnamed: [...document.querySelectorAll('button')]
+          .filter(b => b.getClientRects().length && !named(b))
+          .map(b => b.id || b.className || b.outerHTML.slice(0, 60)),
+        curve: ['#curve-in', '#curve-out'].map(q => {
+          const e = document.querySelector(q);
+          return e ? e.getAttribute('aria-label') : 'absent';
+        }),
+      };
+    });
+    check('the page declares its language', names.lang === 'en', names.lang);
+    check('every visible button has an accessible name', names.unnamed.length === 0, JSON.stringify(names.unnamed));
+    check(
+      'the curve inputs are labelled',
+      names.curve.every(l => l === 'absent' || !!l),
+      JSON.stringify(names.curve),
+    );
+
     const btn = await page.evaluate(() => {
       const b = document.querySelector('#b-search');
       return b && b.getClientRects().length ? b.dataset.tip : null;
