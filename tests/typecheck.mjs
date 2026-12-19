@@ -1,0 +1,76 @@
+// npm run typecheck: TypeScript checks the page's JavaScript from its JSDoc, with no build step (jsconfig.json; the
+// browser still loads the plain .js). Every file under js/ and agent/ is checked, except a file with a `// @ts-nocheck`
+// line (the first line, by convention), which must be listed in tests/ts-nocheck.txt. The list only shrinks: this fails when a file has the
+// marker and is not listed (a new file is checked from the start), and when a listed file no longer has it (take it
+// off the list). Options: --list-errors-by-file prints the error count of every file, the marked ones included.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const rel = f => path.relative(root, f).split(path.sep).join('/');
+const failures = [];
+// on any line, not just the first: TypeScript honours the marker anywhere in a file's opening comments, and a file it
+// skips must be on the list
+const MARK = /^[ \t]*\/\/\/?[ \t]*@ts-nocheck\b/gm;
+
+// the marked files against the list
+const listFile = path.join(root, 'tests/ts-nocheck.txt');
+const listed = new Set(
+  fs
+    .readFileSync(listFile, 'utf8')
+    .split('\n')
+    .map(l => l.replace(/#.*/, '').trim())
+    .filter(Boolean),
+);
+const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+// the module workers are left out (jsconfig.json's exclude): they need the worker's types, not the page's
+const files = ['js', 'agent'].flatMap(d => walk(path.join(root, d))).filter(f => f.endsWith('.js') && !/^js\/[^/]+-worker\.js$/.test(rel(f)));
+const marked = new Set(files.filter(f => fs.readFileSync(f, 'utf8').search(MARK) >= 0).map(rel));
+for (const f of marked)
+  if (!listed.has(f)) failures.push(`${f}: has // @ts-nocheck but is not in tests/ts-nocheck.txt; a new file is type-checked: fix its errors instead`);
+for (const f of listed)
+  if (!marked.has(f))
+    failures.push(
+      fs.existsSync(path.join(root, f))
+        ? `${f}: no longer has // @ts-nocheck: take it off tests/ts-nocheck.txt`
+        : `${f}: listed in tests/ts-nocheck.txt but does not exist`,
+    );
+
+// tsc itself
+const tsc = path.join(root, 'node_modules/.bin/tsc');
+if (!fs.existsSync(tsc)) {
+  console.error('typecheck: TypeScript is not installed: run `npm install`');
+  process.exit(1);
+}
+const byFile = process.argv.includes('--list-errors-by-file');
+const r = spawnSync(tsc, ['-p', path.join(root, 'jsconfig.json'), '--pretty', 'false'], { cwd: root, encoding: 'utf8' });
+const out = (r.stdout + r.stderr).trim();
+if (byFile) {
+  // a marked file's errors are hidden by its marker, so count them in a copy with the markers taken out
+  fs.mkdirSync(path.join(root, 'node_modules/.cache'), { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(root, 'node_modules/.cache/typecheck-'));
+  try {
+    for (const d of ['js', 'agent', 'types']) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true });
+    for (const f of marked) {
+      const p = path.join(tmp, f);
+      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(MARK, '//'));
+    }
+    fs.copyFileSync(path.join(root, 'jsconfig.json'), path.join(tmp, 'jsconfig.json'));
+    fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'junction'); // a junction needs no admin rights on Windows
+    const all = spawnSync(tsc, ['-p', path.join(tmp, 'jsconfig.json'), '--pretty', 'false'], { cwd: tmp, encoding: 'utf8' });
+    const counts = new Map();
+    for (const m of (all.stdout + all.stderr).matchAll(/^([^\s(]+\.js)\(\d+,\d+\): error/gm)) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+    for (const [f, n] of [...counts].sort((a, b) => b[1] - a[1])) console.log(`${String(n).padStart(4)}  ${f}${marked.has(f) ? '  (marked)' : ''}`);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+if (r.status !== 0) failures.push('tsc:\n' + out);
+
+if (failures.length) {
+  console.error(failures.map(f => '✗ ' + f).join('\n'));
+  process.exit(1);
+}
+console.log(`${files.length - marked.size} of ${files.length} files type-checked (${marked.size} marked // @ts-nocheck): no errors`);

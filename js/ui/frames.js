@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Frames, borders, date stamp and text (docs/es-modules-migration.md, step 3.2).
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 import { clamp, $ } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { appEl, isPhone, viewRect, syncAll, invalidate, schedule } from '../app/render.js';
@@ -89,7 +90,6 @@ export function setClip(on) {
   S.clip = on === true ? 3 : on || 0;
   $('#b-clip').classList.toggle('on', !!S.clip);
   schedule();
-  if (S.scopeDirty !== undefined) S.scopeDirty = true;
 }
 window.addEventListener('keydown', e => {
   const t = e.target,

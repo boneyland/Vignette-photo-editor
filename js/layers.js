@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Layers: pictures, text and shapes stacked over the photo, Photoshop style. Each has a blend mode, an opacity, its own placement
 // (centre, scale, rotation, flip), a little tone of its own (exposure, contrast, saturation) and an optional mask. The
 // mask is one of the photo's own masks, marked as belonging to the layer, so every mask tool (brush, gradients, sky,

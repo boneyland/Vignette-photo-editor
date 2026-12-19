@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 import { S, state, __last, store } from '../core/state.js';
 import { $, clamp, el, icon } from '../core/util.js';
 import { showAsk, renditionBlob, stateForClaude, ADJ_DOC, askIsBusy, placeFix } from './claude.js';

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The toast and the busy bar (moved out of js/vignette.js, docs/es-modules-migration.md step 4.11).
 import { $ } from '../core/util.js';
 

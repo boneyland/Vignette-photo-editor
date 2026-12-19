@@ -173,8 +173,8 @@ export async function decodeSvg(file, long, o) {
   const k = Math.min(1, long / Math.max(size[0], size[1])),
     w = Math.max(1, Math.round(size[0] * k)),
     h = Math.max(1, Math.round(size[1] * k));
-  d.root.setAttribute('width', w);
-  d.root.setAttribute('height', h);
+  d.root.setAttribute('width', String(w));
+  d.root.setAttribute('height', String(h));
   const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(d.doc)], { type: 'image/svg+xml' }));
   try {
     const im = new Image();

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
 import './wiring.js'; // every other module, in their old evaluation order, then the bind*() calls
 import { toast, busy } from './ui/toast.js';

@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // TIFF and HEIF/HEIC decoding for Vignette. A module: js/formats-worker.js runs it off the page, and the page
 // imports it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
 // lib/utif (UTIF.js with pako) for TIFF, lib/libheif (libheif compiled to WebAssembly) for HEIF/HEIC.

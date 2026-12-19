@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // Multi-shot stacking for Vignette: several frames of the same scene, lined up on one of them and merged pixel by pixel.
 // Random noise is independent from frame to frame, so averaging N frames divides it by about √N (4 frames: half).
 // A module: js/stack-worker.js runs it off the page, and the page imports it itself when workers are unavailable.

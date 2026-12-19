@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The first thirty seconds, and the parts people share: captions on the photo, "Develop it for me", three versions,
 // the edit replay, auto level, the heal tool's brush size and bar, soft proof, and photo info.
 // Moved out of vignette.js without changes. The heal tool's pointer handling and the Q and P keys stay in vignette.js

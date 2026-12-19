@@ -214,3 +214,5 @@ export function small2D() {
   x.drawImage(state.r2d.after, 0, 0, 320, 214);
   return { px: x.getImageData(0, 0, 320, 214).data, w: 320, h: 214 };
 }
+/** @type {HTMLCanvasElement | undefined} small2D's canvas, made on first use */
+small2D.c = undefined;

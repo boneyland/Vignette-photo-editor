@@ -1,3 +1,4 @@
+// @ts-nocheck: its type-check errors are not cleared yet (tests/ts-nocheck.txt)
 // The command palette (Ctrl or ⌘ K) and the keyboard shortcuts sheet. Moved out of vignette.js without changes.
 
 import { clamp, $, el, icon } from '../core/util.js';
