@@ -386,6 +386,8 @@ function buildCurve() {
   }
   inI.id = 'curve-in';
   inO.id = 'curve-out';
+  inI.setAttribute('aria-label', 'Input');
+  inO.setAttribute('aria-label', 'Output');
   const tg = el('button', 'chip');
   tg.type = 'button';
   tg.id = 'curve-target';
