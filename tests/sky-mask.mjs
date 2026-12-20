@@ -13,10 +13,14 @@ const check = (name, ok, info) => {
   if (!ok) fails++;
 };
 function load(name) {
-  const b = zlib.gunzipSync(fs.readFileSync(FIX + name + '.rgb.gz')),
-    w = b.readUInt16BE(0),
+  const f = FIX + name + '.rgb.gz';
+  if (!fs.existsSync(f)) throw new Error('missing fixture ' + f + ' (see docs/testing.md, test:sky)');
+  const b = zlib.gunzipSync(fs.readFileSync(f));
+  if (b.length < 4) throw new Error('fixture ' + f + ' is truncated');
+  const w = b.readUInt16BE(0),
     h = b.readUInt16BE(2),
     px = new Uint8Array(w * h * 4);
+  if (b.length !== 4 + w * h * 3) throw new Error(`fixture ${f} holds ${b.length - 4} bytes of RGB, not ${w}x${h}x3`);
   for (let i = 0; i < w * h; i++) {
     px[i * 4] = b[4 + i * 3];
     px[i * 4 + 1] = b[5 + i * 3];
