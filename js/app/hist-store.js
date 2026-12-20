@@ -7,7 +7,7 @@
 import { clamp } from '../core/util.js';
 import { MASK_RES } from '../core/constants.js';
 import { S, LIB } from '../core/state.js';
-import { DEF } from '../core/model.js';
+import { DEF, cloneP } from '../core/model.js';
 import { dbGet, dbDel, libTx, restoreP } from './library.js';
 import { hooks } from '../core/hooks.js';
 
@@ -25,7 +25,12 @@ const inflate = async blob => new Uint8Array(await new Response(blob.stream().pi
 const packed = new WeakMap();
 const pack = r => {
   let p = packed.get(r);
-  if (!p) packed.set(r, (p = deflate(r)));
+  if (!p) {
+    packed.set(r, (p = deflate(r)));
+    // a failed deflate is not kept: the next save tries again
+    const q = p;
+    q.catch(() => packed.get(r) === q && packed.delete(r));
+  }
   return p;
 };
 
@@ -62,7 +67,7 @@ function sameP(a, b) {
   return true;
 }
 
-/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, t?: any }} HistState */
+/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, t?: any }} HistState */
 /** @type {WeakMap<object, HistState>} */
 const states = new WeakMap();
 const stOf = img => {
@@ -150,8 +155,9 @@ export function histSave(img, now) {
       do {
         s.again = false;
         await histReady(img);
+        if (s.dropped) break;
         await histWrite(img);
-      } while (s.again);
+      } while (s.again && !s.dropped);
     } catch (e) {
       console.warn('history save', e);
     } finally {
@@ -185,12 +191,29 @@ async function histWrite(img) {
     console.warn('history not saved', e);
   }
 }
+// A photo that is not open lets go of its loaded steps (a history can hold tens of MB of mask pixels): what is waiting is written first,
+// then the photo is left with the one step it starts with, and the next histReady reads and merges the stored ones again.
+// Nothing is freed where the history is not stored (no CompressionStream, no database, full storage), or if the photo changed or was opened meanwhile.
+export async function histFree(img) {
+  const s = img && img.dbid ? states.get(img) : null;
+  if (!s || !s.ready || !Z || !LIB.db || LIB.full) return;
+  await histSave(img, true);
+  if (states.get(img) !== s || s.t || s.busy || S.cur === img || S.imgs.includes(img)) return;
+  s.ready = undefined;
+  img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
+  img.hi = 0;
+}
 // a deleted photo's history goes with it
 export async function histDrop(img) {
   if (!img || !img.dbid) return;
   const s = states.get(img);
-  if (s) clearTimeout(s.t);
-  states.delete(img);
+  if (s) {
+    clearTimeout(s.t);
+    s.t = null;
+    s.dropped = true; // a write in flight is the last one; wait for it, or it would put the history back after the delete
+    states.delete(img);
+    if (s.busy) await s.busy;
+  }
   await dbDel('blobs', keyOf(img));
 }
 // a hidden page may be closed: write what is waiting now

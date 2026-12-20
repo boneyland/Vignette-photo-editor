@@ -50,6 +50,8 @@ Each fixture is the editor's `img.proxy` for that sample (width and height as tw
 `test:colour` pins the colour maths in `js/core/model.js` (no browser): `splineEval`, `paramCurve`, `effective`, white balance, OKLab, `computeStats` on degenerate images and `buildLut` (its black-protection and look inputs and its cache).
 It also reads `js/gpu/shaders.js` as text and fails, naming the constant, when the shader's OKLab matrices, luma weights, hue centres, white-balance exponents, whites/blacks factor, sRGB transfer or filmic shoulder drift from `model.js`.
 
+`test:hist-steps` checks the rule for adding a history step (`addStep()` in `js/core/steps.js`, behind `pushStep()`): the undone steps are cut, the length stays within the cap, and `hi` points at the new step.
+
 `test:sync-groups` checks that every develop key is in exactly one of the copy/paste and Library Sync groups (`SYNC_GROUPS` in `js/ui/library-bar.js`), so a new slider is not silently left out of both, and that every key the panels list is in a group.
 `test:serve-paths` starts `serve.mjs` on a free port and sends raw HTTP: `..` in every spelling, hidden files, a symlink out of the photos folder, hostile `export` names, nothing written outside the exports folder or overwritten.
 `test:relay` checks the hosted relay without a browser (tokens, origins, forwarding, one tab at a time, timeouts, private sessions and codes, the OAuth flow with the MCP SDK's own client).

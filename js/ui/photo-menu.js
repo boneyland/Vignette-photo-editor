@@ -2,11 +2,11 @@
 
 import { $, el, icon } from '../core/util.js';
 import { S, state } from '../core/state.js';
-import { cloneP, newP, recipeDiff } from '../core/model.js';
+import { newP, recipeDiff } from '../core/model.js';
 import { appEl, cancelTweens } from '../app/render.js';
-import { commit, setP } from '../app/history.js';
+import { commit, pushStep, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
-import { histReady, histSave } from '../app/hist-store.js';
+import { histReady, histFree } from '../app/hist-store.js';
 import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
 import { toast } from './toast.js';
@@ -108,8 +108,8 @@ export function resetMany(list) {
   ft.appendChild(go);
   go.onclick = async () => {
     go.disabled = true;
-    await Promise.all(todo.map(histReady)); // each photo's steps from earlier visits, so Undo can bring its edits back
     for (const img of todo) {
+      await histReady(img); // the photo's steps from earlier visits, so Undo can bring its edits back; one photo at a time, as a history can be tens of MB
       if (img === S.cur) {
         cancelTweens();
         setP(newP());
@@ -117,12 +117,11 @@ export function resetMany(list) {
         commit('Reset edits');
       } else {
         img.P = newP();
-        img.hist.push({ label: 'Reset edits', P: cloneP(img.P), t: Date.now() });
-        img.hi = img.hist.length - 1;
-        histSave(img);
+        pushStep(img, 'Reset edits');
       }
       libSave(img);
       libDirty(img);
+      await histFree(img); // a photo that is not open does not keep its history in memory
     }
     closeDialog();
     hooks.renderLibrary();

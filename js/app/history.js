@@ -7,6 +7,7 @@ import { syncers, syncAll, invalidate, cancelTweens, queueThumb } from './render
 import { sampleStore } from './photos.js';
 import { histSave, HIST_MAX } from './hist-store.js';
 import { hooks } from '../core/hooks.js';
+import { addStep } from '../core/steps.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur;
@@ -18,12 +19,15 @@ export function commit(label, key) {
     top.label = label;
     top.t = now;
   } else {
-    I.hist.length = I.hi + 1;
-    I.hist.push({ label, P: cloneP(state.P), t: now, key });
-    if (I.hist.length > HIST_MAX) I.hist.shift();
-    I.hi = I.hist.length - 1;
+    pushStep(I, label, state.P, key);
   }
   afterChange();
+}
+// The one way to add a step to a photo's history, open or not: it cuts the steps that were undone, keeps at most HIST_MAX and saves.
+// `P` is the recipe to keep: the photo's own, unless the photo is open and its live recipe is `state.P`.
+export function pushStep(img, label, P = img.P, key = undefined) {
+  addStep(img, { label, P: cloneP(P), t: Date.now(), key }, HIST_MAX);
+  histSave(img);
 }
 // Undo and Redo say which history step they would take back or put back
 function syncUndoTips() {

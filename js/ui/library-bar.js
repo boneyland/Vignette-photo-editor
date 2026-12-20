@@ -14,7 +14,7 @@ import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../ap
 import { renderExport } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { makeImage, selectImage } from '../app/photos.js';
-import { commit } from '../app/history.js';
+import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
 import { openDialog, closeDialog, fmtBytes, copySettings } from './actions.js';
 import { pasteMany, resetMany } from './photo-menu.js';
@@ -453,8 +453,7 @@ export function applySync(src, targets, groups, label) {
       invalidate(0);
       commit(label);
     } else {
-      img.hist.push({ label, P: cloneP(img.P), t: Date.now() });
-      img.hi = img.hist.length - 1;
+      pushStep(img, label);
     }
     libSave(img);
     libDirty(img);
@@ -571,8 +570,7 @@ export async function matchLook(src, targets) {
       invalidate(0);
       commit('Matched to ' + src.name);
     } else {
-      img.hist.push({ label: 'Matched to ' + src.name, P: cloneP(img.P), t: Date.now() });
-      img.hi = img.hist.length - 1;
+      pushStep(img, 'Matched to ' + src.name);
     }
     libSave(img);
     libDirty(img);
@@ -622,8 +620,7 @@ export function libQuick(list, fn, label) {
       invalidate(0);
       commit(label);
     } else {
-      img.hist.push({ label, P: cloneP(img.P), t: Date.now() });
-      img.hi = img.hist.length - 1;
+      pushStep(img, label);
     }
     libSave(img);
     libDirty(img);
