@@ -571,6 +571,7 @@ export const fmtBytes = n => (n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : M
 export const EXP = Object.assign(
   {
     fmt: 'jpg',
+    depth: 8,
     q: 90,
     sharp: 1,
     layout: 'edit',
@@ -651,6 +652,7 @@ export function openExport() {
         ['jpg', 'JPEG'],
         ['png', 'PNG'],
         ['webp', 'WebP'],
+        ['tif', 'TIFF'],
       ],
       () => EXP.fmt,
       v => {
@@ -659,6 +661,19 @@ export function openExport() {
       },
     ),
   );
+  const dseg = seg(
+    [
+      [8, '8-bit'],
+      [16, '16-bit'],
+    ],
+    () => EXP.depth,
+    v => {
+      EXP.depth = v;
+      upd();
+    },
+  );
+  dseg.id = 'exp-depth';
+  const drow = row('Bit depth', dseg);
   const qs = slider({
     id: 'exp-q',
     label: 'Quality',
@@ -837,6 +852,7 @@ export function openExport() {
   ft.appendChild(go);
   const opts = () => ({
     fmt: EXP.fmt,
+    depth: EXP.fmt === 'tif' ? 16 : EXP.depth,
     q: EXP.q,
     sharp: EXP.sharp,
     layout: EXP.target === 'file' ? EXP.layout : 'edit',
@@ -867,7 +883,11 @@ export function openExport() {
       h +
       ' px' +
       (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') +
-      (EXP.target === 'file' && state.P.frame.style !== 'none' ? ', frame included' : '');
+      (EXP.target === 'file' && state.P.frame.style !== 'none'
+        ? opts().fmt === 'tif' || opts().depth === 16
+          ? ', frame left out of a 16-bit file'
+          : ', frame included'
+        : '');
     __last.exportDims = [w, h];
   }
   function upd() {
@@ -878,7 +898,8 @@ export function openExport() {
     more.querySelectorAll('.frow').forEach(r => {
       if (r.firstChild && r.firstChild.textContent === 'Layout') r.style.display = file ? '' : 'none';
     });
-    qrow.style.display = EXP.fmt === 'png' ? 'none' : '';
+    qrow.style.display = EXP.fmt === 'png' || EXP.fmt === 'tif' ? 'none' : '';
+    drow.style.display = EXP.fmt === 'png' ? '' : 'none';
     const m = EXP.size.mode;
     szIn.style.display = m === 'full' ? 'none' : '';
     szIn.value = m === 'long' ? EXP.size.long : m === 'mp' ? EXP.size.mp : EXP.size.mb;
@@ -913,7 +934,14 @@ export function openExport() {
         EXP.target === 'post' ? '-post' : EXP.target === 'story' ? '-story' : o.layout === 'pair' || o.layout === 'split' ? '-before-after' : '',
       );
       const info =
-        r.w + ' × ' + r.h + ', ' + fmtBytes(r.blob.size) + (r.fmt !== EXP.fmt ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')' : '');
+        r.w +
+        ' × ' +
+        r.h +
+        ', ' +
+        fmtBytes(r.blob.size) +
+        (r.depth === 16 ? ', 16-bit' : '') +
+        (r.frameSkipped ? ', frame left out (16-bit files have none)' : '') +
+        (r.fmt !== EXP.fmt ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')' : '');
       __last.export = { name, w: r.w, h: r.h, size: r.blob.size, type: r.blob.type, target: EXP.target };
       const showInline = why => {
         if (state.expUrl) URL.revokeObjectURL(state.expUrl);

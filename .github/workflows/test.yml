@@ -35,6 +35,7 @@ jobs:
       - run: npm run test:impulse
       - run: npm run test:auto
       - run: npm run test:stack
+      - run: npm run test:png16
       - run: npm run test:descreen
       - run: npm run test:superres
       - run: npm run test:share-codes
@@ -107,6 +108,9 @@ jobs:
       - name: Stacking
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/stack-e2e.mjs ${{ matrix.browser }}
+      - name: 16-bit export
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/export16-e2e.mjs ${{ matrix.browser }}
       - name: Super-resolution
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/superres-e2e.mjs ${{ matrix.browser }}

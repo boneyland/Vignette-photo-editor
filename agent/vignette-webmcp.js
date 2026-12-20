@@ -318,22 +318,23 @@ import { agentLinks } from '../js/core/agent-links.js';
     tools.push({
       name: 'export_photo',
       description: folders
-        ? 'Renders the current edit at full quality and saves it in the exports folder. format: jpg (default), png or webp. quality 1..100 (default 92, not used by png). long_edge limits the longer side in pixels; omit for full size. name is the file name without folder; the extension follows the format. An existing file is never overwritten.'
-        : 'Renders the current edit at full quality and downloads it in the browser of the user who has the editor open (to their Downloads folder; the browser may ask them to allow it). format: jpg (default), png or webp. quality 1..100 (default 92, not used by png). long_edge limits the longer side in pixels; omit for full size. name is the file name; the extension follows the format.',
+        ? 'Renders the current edit at full quality and saves it in the exports folder. format: jpg (default), png, webp or tif. quality 1..100 (default 92, not used by png or tif). bit_depth 16 makes a 16-bit png (tif is always 16-bit): no frame, date or text is drawn on it, and tif carries no camera metadata. long_edge limits the longer side in pixels; omit for full size. name is the file name without folder; the extension follows the format. An existing file is never overwritten.'
+        : 'Renders the current edit at full quality and downloads it in the browser of the user who has the editor open (to their Downloads folder; the browser may ask them to allow it). format: jpg (default), png, webp or tif. quality 1..100 (default 92, not used by png or tif). bit_depth 16 makes a 16-bit png (tif is always 16-bit): no frame, date or text is drawn on it, and tif carries no camera metadata. long_edge limits the longer side in pixels; omit for full size. name is the file name; the extension follows the format.',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string' },
-          format: { type: 'string', enum: ['jpg', 'png', 'webp'] },
+          format: { type: 'string', enum: ['jpg', 'png', 'webp', 'tif'] },
+          bit_depth: { type: 'number', enum: [8, 16] },
           quality: { type: 'number' },
           long_edge: { type: 'number' },
         },
       },
-      execute: serial(async ({ name, format, quality, long_edge }) => {
+      execute: serial(async ({ name, format, quality, long_edge, bit_depth }) => {
         try {
           needPhoto();
-          const fmt = ['jpg', 'png', 'webp'].includes(format) ? format : 'jpg';
-          const o = { fmt, q: clampInt(quality, 1, 100, 92) };
+          const fmt = ['jpg', 'png', 'webp'].includes(format) ? format : format === 'tif' || format === 'tiff' ? 'tif' : 'jpg';
+          const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: bit_depth === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
           const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');

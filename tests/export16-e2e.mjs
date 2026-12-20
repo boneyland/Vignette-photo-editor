@@ -1,0 +1,198 @@
+// 16-bit export in the browser: a PNG with depth 16 and a TIFF come out at 16 bits from the float render (not an 8-bit render
+// widened), agree with the 8-bit export of the same edit to within its rounding, and the dialog offers them.
+// usage: node tests/export16-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
+import zlib from 'node:zlib';
+import fs from 'node:fs';
+import { startServer, tmpDir } from './serve-helper.mjs';
+import { chromium, firefox } from 'playwright';
+import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
+
+const PORT = +process.env.PORT || 8080,
+  ORIGIN = `http://localhost:${PORT}`,
+  HEADED = !!process.env.HEADED;
+const APP = new URL('..', import.meta.url).pathname;
+globalThis.self = globalThis;
+for (const f of ['lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(APP + f, 'utf8'));
+const UTIF = globalThis.UTIF;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = [];
+let current = '';
+const check = (name, ok, info) => {
+  results.push(ok);
+  console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : ''));
+};
+const launch = name =>
+  name === 'chromium'
+    ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
+    : firefox.launch({
+        headless: !HEADED,
+        firefoxUserPrefs: { 'webgl.force-enabled': true },
+        ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}),
+      });
+async function until(fn, ms = 15000) {
+  const t = Date.now();
+  let v;
+  while (Date.now() - t < ms) {
+    v = await fn();
+    if (v) return v;
+    await sleep(250);
+  }
+  return v;
+}
+// a PNG written by js/app/png16.js (filter 1, RGB or RGBA, 16 bits)
+function pngSamples(buf) {
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.length);
+  let at = 8,
+    w = 0,
+    h = 0,
+    color = 0;
+  const idat = [];
+  while (at < buf.length) {
+    const n = v.getUint32(at),
+      type = String.fromCharCode(...buf.subarray(at + 4, at + 8));
+    if (type === 'IHDR') {
+      w = v.getUint32(at + 8);
+      h = v.getUint32(at + 12);
+      color = buf[at + 8 + 9];
+      if (buf[at + 8 + 8] !== 16) throw new Error('not 16-bit');
+    }
+    if (type === 'IDAT') idat.push(buf.subarray(at + 8, at + 8 + n));
+    at += 12 + n;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(idat)),
+    ch = color === 6 ? 4 : 3,
+    bpp = ch * 2,
+    rl = w * bpp,
+    out = new Uint16Array(w * h * ch);
+  for (let y = 0; y < h; y++) {
+    const row = raw.subarray(y * (rl + 1) + 1, (y + 1) * (rl + 1));
+    for (let i = bpp; i < rl; i++) row[i] = (row[i] + row[i - bpp]) & 255;
+    for (let i = 0; i < w * ch; i++) out[y * w * ch + i] = (row[i * 2] << 8) | row[i * 2 + 1];
+  }
+  return { w, h, ch, px: out };
+}
+async function run(name) {
+  current = name;
+  const PHOTOS = tmpDir('vignette-e16-'),
+    EXPORTS = tmpDir('vignette-e16-exports-');
+  let srv, browser;
+  try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    const errs = [];
+    page.on('pageerror', e => errs.push(String(e)));
+    await exposeHooks(page);
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await until(() =>
+      page.evaluate(() => {
+        const c = window.__vignetteAgent && window.__vignetteAgent.current();
+        return !!(c && c.name);
+      }),
+    );
+    const mode = await page.evaluate(() => window.__app.E.mode);
+    const exp = opts =>
+      page.evaluate(async o => {
+        const r = await window.__app.renderExport(Object.assign({ size: { mode: 'long', long: 256 }, layout: 'edit', q: 90, exif: false }, o));
+        const u = new Uint8Array(await r.blob.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768));
+        return { b64: btoa(bin), type: r.blob.type, w: r.w, h: r.h, fmt: r.fmt, depth: r.depth || 8 };
+      }, opts);
+    const r8 = await exp({ fmt: 'png' });
+    const p8 = await page.evaluate(async b64 => {
+      const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0)),
+        bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' })),
+        c = new OffscreenCanvas(bmp.width, bmp.height),
+        x = c.getContext('2d');
+      x.drawImage(bmp, 0, 0);
+      return Array.from(x.getImageData(0, 0, bmp.width, bmp.height).data);
+    }, r8.b64);
+    const rp = await exp({ fmt: 'png', depth: 16 }),
+      rt = await exp({ fmt: 'tif' });
+    check(
+      'PNG at depth 16 comes out as a 16-bit PNG',
+      rp.type === 'image/png' && rp.fmt === 'png' && rp.depth === 16 && rp.w === r8.w && rp.h === r8.h,
+      JSON.stringify({ w: rp.w, h: rp.h, d: rp.depth }),
+    );
+    check('TIFF comes out as .tif', rt.fmt === 'tif' && rt.type === 'image/tiff' && rt.w === r8.w, rt.type);
+    const png = pngSamples(new Uint8Array(Buffer.from(rp.b64, 'base64')));
+    const tb = Buffer.from(rt.b64, 'base64'),
+      ifds = UTIF.decode(tb.buffer.slice(tb.byteOffset, tb.byteOffset + tb.length));
+    const tbuf = tb.buffer.slice(tb.byteOffset, tb.byteOffset + tb.length);
+    UTIF.decodeImage(tbuf, ifds[0]);
+    const tif = new Uint16Array(ifds[0].data.buffer, ifds[0].data.byteOffset, r8.w * r8.h * 3);
+    check('the PNG reads back at the export size, RGB', png.w === r8.w && png.h === r8.h && png.ch === 3);
+    check('the TIFF reads back at the export size, 16 bits', ifds[0].width === r8.w && ifds[0].height === r8.h && ifds[0].t258[0] === 16);
+    for (const [tag, px, ch] of [
+      ['PNG', png.px, 3],
+      ['TIFF', tif, 3],
+    ]) {
+      let fine = 0,
+        sum = 0,
+        max = 0;
+      const n = r8.w * r8.h;
+      for (let i = 0; i < n; i++)
+        for (let c = 0; c < 3; c++) {
+          const v = px[i * ch + c];
+          if (v % 257) fine++;
+          const d = Math.abs(v / 257 - p8[i * 4 + c]);
+          sum += d;
+          if (d > max) max = d;
+        }
+      const real = mode === 'gl16' || mode === 'gl8';
+      check(
+        tag + ': more than 8 bits of tone (not an 8-bit render widened)' + (mode === 'gl8' ? ' [8-bit GL: skipped]' : ''),
+        mode === 'gl8' || fine > n * 3 * 0.5,
+        fine + ' of ' + n * 3 + ' samples between 8-bit levels',
+      );
+      check(
+        tag + ': agrees with the 8-bit export (mean ≤ 0.6, max ≤ 3 levels of 255)',
+        sum / (n * 3) <= 0.6 && max <= 3,
+        'mean ' + (sum / (n * 3)).toFixed(3) + ', max ' + max.toFixed(2) + (real ? '' : ''),
+      );
+    }
+    // the dialog: TIFF in the format list, Bit depth row for PNG only
+    const dlg = await page.evaluate(async () => {
+      window.__app.openExport();
+      await new Promise(r => setTimeout(r, 200));
+      const more = document.getElementById('exp-more');
+      more.open = true;
+      const btn = t => [...more.querySelectorAll('.seg button')].find(b => b.textContent === t);
+      const out = { tiff: !!btn('TIFF') };
+      btn('PNG').click();
+      out.depthPng = getComputedStyle(document.getElementById('exp-depth').parentElement).display !== 'none';
+      btn('16-bit').click();
+      out.dims = document.getElementById('exp-dims').textContent;
+      btn('TIFF').click();
+      out.depthTif = getComputedStyle(document.getElementById('exp-depth').parentElement).display !== 'none';
+      btn('JPEG').click();
+      document.querySelector('.dlg .btn')?.click();
+      return out;
+    });
+    check('the dialog offers TIFF, and Bit depth for PNG only', dlg.tiff && dlg.depthPng && !dlg.depthTif, JSON.stringify(dlg));
+    check('no page errors', !errs.length, errs.join(' | '));
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
+    fs.rmSync(PHOTOS, { recursive: true, force: true });
+    fs.rmSync(EXPORTS, { recursive: true, force: true });
+  }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) {
+  try {
+    await run(b);
+  } catch (e) {
+    check('suite ran', false, String((e && e.stack) || e));
+  }
+}
+const bad = results.filter(r => !r).length;
+console.log(bad ? bad + ' FAILED' : 'all passed');
+process.exit(bad ? 1 : 0);
