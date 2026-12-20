@@ -23,6 +23,7 @@ Details for every file and module: [docs/architecture.md](docs/architecture.md).
 - `sw.js` precaches every shipped file: add a file to its `PRECACHE` list when you add one to `css/`, `js/`, `agent/`, `lib/`, `samples/` or `icons/` (`test:pwa` fails when one is missing).
 - `lib/` vendored, unmodified (each has a `VERSIONS.txt`; keep the relay CLI in `package.json` on the same version as `lib/webmcp/`). `samples/` sample photos, loaded by URL, so the page must be served.
 - When you add or move a module, update `docs/architecture.md`.
+- Planning: [docs/roadmap.md](docs/roadmap.md), [docs/missing-features.md](docs/missing-features.md), [docs/limits.md](docs/limits.md) (browser and hosting limits) and [docs/backlog.md](docs/backlog.md). Update them when a change ships or finds a gap.
 
 ## Run
 

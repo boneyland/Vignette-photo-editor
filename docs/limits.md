@@ -1,0 +1,37 @@
+# Browser limits and things not practical to build
+
+These are set by browsers, hosting or the agent ecosystem, not by the code. Most have a workaround already; the rest wait on browsers. Gaps we could build today are in [missing-features.md](missing-features.md).
+
+Kinds: **Browser** (a browser feature most browsers lack), **Design** (a consequence of how Vignette works), **Ecosystem** (agent clients), **Memory** (tab memory), **Hosting**, **Workflow**, and **Not practical** (possible in principle, not worth it now).
+
+First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026.
+
+## Agents and WebMCP
+
+| Limit | Kind | Details |
+| --- | --- | --- |
+| Built-in WebMCP is rare | Browser | Only browsers with native WebMCP, such as Opera with its flag, show the tools to their own assistant (Opera AI, Gemini in Chrome). Firefox and Safari have none. Everyone else reaches the tools through the relay. |
+| The editor tab must stay open | Design | The tools live in the page, so the MCP server only works while a Vignette tab is open. It can sit in the background. There is no headless mode. |
+| In-app AI buttons need an AI | Ecosystem | Three versions, critique, ideas and select by description need the page to run as a claude.ai artifact or a provider from More > AI provider and key (Anthropic, OpenAI, OpenRouter, Gemini, Ollama or any OpenAI-compatible API; #102 to #106). Claude Code and Cursor do not support MCP sampling, so a connected agent cannot answer them. |
+| The relay sees previews | Design | Previews and photo state pass through the hosted relay, so whoever runs it could see them. Photos themselves stay in the tab. |
+
+## Rendering and performance
+
+| Limit | Kind | Details |
+| --- | --- | --- |
+| WebGL2 is required | Browser | Without it the GPU-only panels (HDR look, Detail, Lens corrections, Colour mixer, Colour grading, Masks and Layers) are hidden. Machines without a GPU fall back to software rendering, which is slow. |
+| Software GL test failures | Browser | Checks that fail on SwiftShader or llvmpipe but pass on a real GPU are listed in `tests/software-gl-known-failures.txt`, so CI marks them known. Four remain: the HDR ramp and banding checks, in both browsers. |
+| Working size is capped | Memory | The editor works on a copy at most 4096 px long (3072 on touch devices; `SRC_MAX` in `js/app/photos.js`); export renders full size. Super-resolution stops at 48 MP and stacks take up to 16 shots at 8 bits, to stay within tab memory. |
+| Panorama stitching is heavy | Not practical | Feature matching, warping and seam blending would most likely mean bundling OpenCV.js, several MB of WebAssembly, and a stitched panorama strains tab memory. Possible, but the hardest item on the roadmap. |
+| AI denoise | Not practical | Model downloads are large and WebGPU is not in every browser, so learned RAW denoise would be slow or unavailable for many users. |
+
+## Files and hosting
+
+| Limit | Kind | Details |
+| --- | --- | --- |
+| Linking a local folder is Chromium only | Browser | It uses the File System Access API, which Firefox and Safari do not offer (`<input webkitdirectory>` and drop give a one-off copy). The photos folder through `serve.mjs` works everywhere. |
+| Paint.NET PDN and GIMP XCF | Not practical | PDN 4 files use Paint.NET's own binary format with no public spec. XCF is documented but changes between GIMP versions and needs every GIMP blend mode to composite; flattened open only, at best. |
+| HEIC decodes natively only in Safari | Browser | Elsewhere a 1.5 MB WebAssembly decoder loads on first use. |
+| RAW threads need isolation | Browser | The RAW decoder needs COOP and COEP headers for threads. With `--no-isolation` it runs single-threaded. |
+| The free relay sleeps | Hosting | Render's free web service sleeps after 15 minutes and takes about a minute to wake. An open tab keeps it awake; always-on needs a paid instance. |
+| Cloud sessions cannot use the maintainer's browsers | Workflow | The Flatpak Chromium and Firefox Developer Edition run only through Remote Control on the maintainer's machine. |
