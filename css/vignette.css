@@ -345,6 +345,9 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 #ask input:focus-visible{outline:none}
 #ask:focus-within{border-color:var(--t3)}
 #ask .sug{display:flex;flex-wrap:wrap;gap:6px;padding:0 10px 9px} /* every chip shows: a hidden scroller cut the last one off with no sign there were more */
+#ask{container-type:inline-size}
+/* a narrow bar (a small window with both panels open) would stack the chips over the photo: one swipeable row, fading where it continues */
+@container (max-width:560px){#ask .sug{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)}}
 #ask .sug::-webkit-scrollbar{display:none}
 #ask .st{padding:8px 11px 9px;border-top:1px solid var(--ln);display:flex;gap:9px;align-items:flex-start;color:var(--t2);line-height:1.45}
 #ask .st .tx{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:96px;overflow-y:auto}
@@ -573,7 +576,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #lab-a{right:auto;left:50%;transform:translateX(8px)}
   #ask{bottom:8px}
   #ask input{font-size:16px}
-  #ask .sug{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)} /* phone: one swipeable row, fading out where it continues */
+  #ask .sug{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)} /* phone, whatever the bar's width: one swipeable row, fading out where it continues */
   #hint{bottom:8px;font-size:11px}
   .wheel canvas{max-width:104px}
   .madd button{height:54px;font-size:11px}
