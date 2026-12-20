@@ -1,6 +1,7 @@
 // The panels: Light, Colour, Detail, Effects, the tone curve, the colour mixer, the grading wheels, looks, presets,
 // history and snapshots, and the filmstrip (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes.
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
+import { insertPoint, movePoint, parseLevel } from '../core/curve-edit.js';
 import { APP_NAME, LOOK_AMT0 } from '../core/constants.js';
 import { store, S, state, __last, curPhoto } from '../core/state.js';
 import {
@@ -408,11 +409,14 @@ function buildCurve() {
     const p = state.P.curve[S.curveCh],
       i = curveSel;
     if (i < 0 || !p[i]) return;
-    const lo = i === 0 ? 0 : p[i - 1][0] + 0.012,
-      hi = i === p.length - 1 ? 1 : p[i + 1][0] - 0.012;
-    const x = clamp((+inI.value || 0) / 255, lo, hi),
-      y = clamp((+inO.value || 0) / 255, 0, 1);
-    p[i] = [x, y];
+    const [ox, oy] = p[i];
+    // an emptied or invalid box keeps the point's value; nothing commits when the value did not change
+    // and a box still showing its rounded value keeps the exact one, so typing in Out does not nudge In
+    const keep = (/** @type {number|null} */ v, /** @type {number} */ o) => (v === null || Math.round(v * 255) === Math.round(o * 255) ? o : v);
+    const [x, y] = movePoint(p, i, keep(parseLevel(inI.value), ox), keep(parseLevel(inO.value), oy));
+    inI.value = Math.round(x * 255);
+    inO.value = Math.round(y * 255);
+    if (x === ox && y === oy) return;
     invalidate(1);
     drawCurve();
     commit('Curve point ' + Math.round(x * 255) + ' / ' + Math.round(y * 255));
@@ -508,12 +512,8 @@ function buildCurve() {
     }
     lastTap = now;
     if (i < 0) {
-      if (pts().length >= 12) return;
-      const p = pts();
-      let k = p.findIndex(q => q[0] > x);
-      if (k < 0) k = p.length;
-      if (k === 0) k = 1;
-      p.splice(k, 0, [x, y]);
+      const k = insertPoint(pts(), x, y);
+      if (k < 0) return;
       i = k;
       invalidate(1);
       drag = { moved: true };
@@ -526,11 +526,7 @@ function buildCurve() {
     const [x, y] = pos(e),
       p = pts(),
       i = curveSel;
-    const lo = i === 0 ? 0 : p[i - 1][0] + 0.012,
-      hi = i === p.length - 1 ? 1 : p[i + 1][0] - 0.012;
-    p[i] = [i === 0 || i === p.length - 1 ? clamp(x, i === 0 ? 0 : 0.5, i === 0 ? 0.5 : 1) : clamp(x, lo, hi), y];
-    if (i === 0) p[i][0] = Math.min(p[i][0], hi);
-    if (i === p.length - 1) p[i][0] = Math.max(p[i][0], lo);
+    movePoint(p, i, x, y);
     drag.moved = true;
     invalidate(1);
     drawCurve();
@@ -542,6 +538,8 @@ function buildCurve() {
   curveCv.addEventListener('pointerup', up);
   curveCv.addEventListener('pointercancel', up);
   syncers.push(drawCurve);
+  // a canvas in a collapsed section has no size and is not drawn; nothing else redraws it when the section opens
+  if (window.ResizeObserver) new ResizeObserver(drawCurve).observe(curveCv);
 }
 export function drawCurve() {
   if (!curveCv || !curveCv.offsetParent) return;
