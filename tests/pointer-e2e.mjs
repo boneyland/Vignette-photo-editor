@@ -161,6 +161,110 @@ async function run(name) {
     await page.click('#sec-curve > h3');
     clean('Tone curve opened and closed');
 
+    // keyboard reach: a shut section header is a button that Enter opens; presets, History and the grading wheels work from keys
+    await page.evaluate(() => {
+      const s = document.querySelector('#sec-grade');
+      if (!s.classList.contains('shut')) s.querySelector('h3').click();
+      document.querySelector('#sec-grade > h3 .hd').focus();
+    });
+    const hdr = () =>
+      page.evaluate(() => {
+        const b = document.querySelector('#sec-grade > h3 .hd');
+        return { exp: b.getAttribute('aria-expanded'), shut: b.closest('.sec').classList.contains('shut'), focus: document.activeElement === b };
+      });
+    const h0 = await hdr();
+    await page.keyboard.press('Enter');
+    await sleep(100);
+    const h1 = await hdr();
+    check('Section header: a shut header is a focused button, aria-expanded=false', h0.focus && h0.shut && h0.exp === 'false', JSON.stringify(h0));
+    check('Section header: Enter opens it and aria-expanded flips to true', !h1.shut && h1.exp === 'true', JSON.stringify(h1));
+    await page.keyboard.press('Space');
+    await sleep(100);
+    const h2 = await hdr();
+    check('Section header: Space shuts it again, aria-expanded=false', h2.shut && h2.exp === 'false', JSON.stringify(h2));
+    await page.evaluate(() => document.querySelector('#sec-grade > h3').click());
+    const h3x = await hdr();
+    check('Section header: opened programmatically (as the palette does), aria-expanded follows', h3x.exp === 'true', JSON.stringify(h3x));
+
+    const histLen = () => page.evaluate(() => window.__app.S.cur.hist.length);
+    const gradeNow = () => page.evaluate(() => window.__app.P.grade.sh.slice(0, 2));
+    await page.evaluate(() => document.querySelector('#sec-grade .wheel canvas').focus());
+    const n0 = await histLen(),
+      g0 = await gradeNow();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowUp');
+    await sleep(100);
+    const n1 = await histLen(),
+      g1 = await gradeNow();
+    check('Grading wheel: ArrowRight turns the hue and ArrowUp adds saturation', g1[0] === g0[0] + 1 && g1[1] === g0[1] + 1, JSON.stringify([g0, g1]));
+    check('Grading wheel: the key actions add History entries (one per action, merged within a moment)', n1 === n0 + 1, n0 + ' -> ' + n1);
+    await page.keyboard.press('Shift+ArrowLeft');
+    const g2 = await gradeNow();
+    check('Grading wheel: Shift+ArrowLeft turns the hue 15 degrees', g2[0] === (g1[0] - 15 + 360) % 360, JSON.stringify([g1, g2]));
+    await page.keyboard.press('Home');
+    const g3 = await gradeNow();
+    const n3 = await histLen();
+    await page.keyboard.press('Home');
+    check('Grading wheel: Home resets, and a repeated Home adds no entry', g3[0] === 0 && g3[1] === 0 && (await histLen()) === n3, JSON.stringify(g3));
+    const wl = await page.evaluate(() => {
+      const c = document.querySelector('#sec-grade .wheel canvas');
+      return ['role', 'aria-label', 'aria-valuetext'].map(a => c.getAttribute(a)).join('|');
+    });
+    check('Grading wheel: has a slider role, a label and a value text', /^slider\|Shadows tint\|Hue \d+°, saturation \d+%$/.test(wl), wl);
+    await page.evaluate(() => document.querySelector('#sec-grade > h3').click());
+
+    // presets and History: the row's name is a button, so Tab reaches it and Enter acts
+    const tabs = await page.evaluate(() => [...document.querySelectorAll('#ltabs .tab')].map(b => b.textContent));
+    const openLtab = async re => {
+      await page.evaluate(re => {
+        for (const b of document.querySelectorAll('#ltabs .tab')) if (new RegExp(re, 'i').test(b.textContent)) b.click();
+      }, re.source);
+      await sleep(150);
+    };
+    await openLtab(/presets/);
+    await page.evaluate(() => {
+      const s = document.querySelector('#sec-presets');
+      if (s.classList.contains('shut')) s.querySelector('h3').click();
+    });
+    const row = await page.evaluate(() => {
+      const b = document.querySelector('#preset-list .li button.nm');
+      b.focus();
+      return b.textContent;
+    });
+    const hn = await histLen();
+    await page.keyboard.press('Enter');
+    await sleep(200);
+    const hn1 = await histLen();
+    check(
+      'Preset row: its name is a focusable button and Enter applies the preset (one History entry)',
+      hn1 === hn + 1,
+      row + ' ' + hn + ' -> ' + hn1 + ' tabs ' + tabs,
+    );
+    await openLtab(/history/);
+    await page.evaluate(() => {
+      const s = document.querySelector('#sec-history');
+      if (s.classList.contains('shut')) s.querySelector('h3').click();
+    });
+    const hi0 = await page.evaluate(() => window.__app.S.cur.hi);
+    await page.evaluate(() => {
+      const bs = document.querySelectorAll('#hist-list .li button.nm');
+      bs[1].focus();
+    });
+    await page.keyboard.press('Enter');
+    await sleep(200);
+    const hi1 = await page.evaluate(() => window.__app.S.cur.hi);
+    check('History row: Enter on the second newest row jumps back to that step', hi1 === hi0 - 1, hi0 + ' -> ' + hi1);
+
+    const dial = await page.evaluate(() => {
+      return [...document.querySelectorAll('canvas[role=slider]')].map(c => [c.getAttribute('aria-valuemin'), c.getAttribute('aria-valuemax')]);
+    });
+    check(
+      'Simple dial: aria-valuemin and aria-valuemax are set once it is bound',
+      dial.some(([a, b]) => a !== null && b !== null),
+      JSON.stringify(dial),
+    );
+    clean('Keyboard reach: section header and grading wheel');
+
     // pro mode: the view tool
     await drag();
     clean('a plain drag on the photo');

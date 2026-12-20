@@ -770,8 +770,10 @@ function buildGrade() {
       x.beginPath();
       x.arc(c, c, (R - 6 * d) / 2, 0, 7);
       x.stroke();
-      const [h, s] = state.P.grade[z],
-        rr = (s / 100) * (R - 9 * d),
+      const [h, s] = state.P.grade[z];
+      cv.setAttribute('aria-valuenow', String(h));
+      cv.setAttribute('aria-valuetext', 'Hue ' + h + '°, saturation ' + s + '%');
+      const rr = (s / 100) * (R - 9 * d),
         px = c + Math.cos((h * Math.PI) / 180) * rr,
         py = c - Math.sin((h * Math.PI) / 180) * rr;
       if (s > 0) {
@@ -839,6 +841,31 @@ function buildGrade() {
     };
     cv.addEventListener('pointerup', up);
     cv.addEventListener('pointercancel', up);
+    // the keyboard: Left and Right turn the hue, Up and Down change the saturation (Shift: bigger steps), Home or Delete reset
+    cv.tabIndex = 0;
+    cv.setAttribute('role', 'slider');
+    cv.setAttribute('aria-roledescription', 'colour wheel');
+    cv.setAttribute('aria-label', name + ' tint');
+    cv.setAttribute('aria-valuemin', '0');
+    cv.setAttribute('aria-valuemax', '360');
+    cv.addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const g = state.P.grade[z],
+        dh = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0,
+        ds = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0,
+        rs = e.key === 'Home' || e.key === 'Delete';
+      if (!dh && !ds && !rs) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const h = rs ? 0 : (((g[0] + dh * (e.shiftKey ? 15 : 1)) % 360) + 360) % 360,
+        sa = rs ? 0 : clamp(g[1] + ds * (e.shiftKey ? 10 : 1), 0, 100);
+      if (h === g[0] && sa === g[1]) return;
+      g[0] = h;
+      g[1] = sa;
+      invalidate(1);
+      draw();
+      commit(name + (rs ? ' tint reset' : ' tint'), 'k:grade-' + z);
+    });
   });
   const g2 = el('div');
   g2.style.marginTop = '8px';
@@ -1184,13 +1211,19 @@ function sharePreset(p) {
   openDialog('Share preset', b, ft);
   __last.presetLink = url;
 }
+/** The row's label as a real button, so Tab reaches the row and Enter or Space does what a click on the row does (the click bubbles to the row). */
+function nmBtn(text) {
+  const b = el('button', 'nm', text);
+  b.type = 'button';
+  return b;
+}
 export function renderPresets() {
   const pl = $('#preset-list');
   if (!pl) return;
   pl.textContent = '';
   const row = (p, user, i) => {
     const li = el('div', 'li');
-    li.append(el('span', 'nm', p.name));
+    li.append(nmBtn(p.name));
     if (user) {
       li.appendChild(ibtn('link', 'Share as a link', () => sharePreset(p)));
       li.appendChild(
@@ -1226,7 +1259,7 @@ export function renderHistory() {
   for (let i = I.hist.length - 1; i >= 0; i--) {
     const h = I.hist[i],
       li = el('div', 'li' + (i === I.hi ? ' on' : i > I.hi ? ' fut' : ''));
-    li.append(el('span', 'nm', h.label), el('span', 'tm num', String(i)));
+    li.append(nmBtn(h.label), el('span', 'tm num', String(i)));
     li.onclick = () => goHist(i);
     hl.appendChild(li);
   }
@@ -1242,7 +1275,7 @@ export function renderSnaps() {
   if (bs) {
     const on = !!(S.cmpSnap && S.cmpSnap.base && S.splitOn),
       li = el('div', 'li snap-base' + (on ? ' cmp' : ''));
-    li.append(el('span', 'nm', 'Base photo, bicubic ' + bs.scale + '×'));
+    li.append(nmBtn('Base photo, bicubic ' + bs.scale + '×'));
     const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the base photo, enlarged by bicubic, in a split view', () => hooks.compareBase());
     cb.classList.add('snap-cmp');
     cb.classList.toggle('on', on);
@@ -1257,7 +1290,7 @@ export function renderSnaps() {
   I.snaps.forEach((s, i) => {
     const on = !!(S.cmpSnap && S.cmpSnap.snap === s && S.splitOn),
       li = el('div', 'li' + (on ? ' cmp' : ''));
-    li.append(el('span', 'nm', s.name));
+    li.append(nmBtn(s.name));
     if (GL) {
       const cb = ibtn('split', on ? 'Stop comparing' : 'Compare with the current edit in a split view', () => hooks.compareSnap(s));
       cb.classList.add('snap-cmp');
@@ -1306,18 +1339,29 @@ function stripLibThumb(img) {
     () => {},
   );
 }
+/** @type {Map<any, Promise<boolean>>} photos being decoded from the library right now: a second open waits for the first */
+const opening = new Map();
+let openSeq = 0; // the latest open request: an earlier one that finishes later loads its photo but leaves the view alone
 export async function openImg(img) {
-  if (!img || S.cur === img) return;
+  if (!img) return;
+  const mine = ++openSeq;
+  if (S.cur === img) return;
   if (img.dbid && (GL ? !img.src : !img.bitmap)) {
-    busy(true, 'Opening ' + img.name, 0.4);
-    const ok = await libLoad(img);
-    busy(false);
-    if (!ok) return;
+    let p = opening.get(img);
+    if (!p) {
+      busy(true, 'Opening ' + img.name, 0.4);
+      p = libLoad(img).finally(() => {
+        opening.delete(img);
+        if (!opening.size) busy(false);
+      });
+      opening.set(img, p);
+    }
+    if (!(await p)) return;
     img.thumb = null;
   }
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   if (img.dbid) libTrimOpen(img);
-  selectImage(img);
+  if (mine === openSeq) selectImage(img);
   renderStrip();
 }
 export function renderStrip() {
