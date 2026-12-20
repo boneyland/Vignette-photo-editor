@@ -314,6 +314,15 @@ export const app = {
     gl.readPixels(Math.floor(u * (p.w - 1)), Math.floor(v * (p.h - 1)), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
     return [...px];
   },
+  // the Before frame's mean level (0-255 over R, G and B) and size, and whether it went through its own pass (LB)
+  beforeMean() {
+    const p = mainPipe,
+      px = GL && E.readBefore(p);
+    if (!px) return null;
+    let s = 0;
+    for (let i = 0; i < px.length; i += 4) s += px[i] + px[i + 1] + px[i + 2];
+    return { mean: s / (px.length * 0.75), w: p.w, h: p.h, own: p.before === p.LB };
+  },
   idle() {
     return new Promise(res => {
       const t = () => {
