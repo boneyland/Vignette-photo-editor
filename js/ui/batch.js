@@ -5,7 +5,7 @@ import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { syncAll, syncers, invalidate } from '../app/render.js';
-import { commit, afterChange, setP, fmtVal } from '../app/history.js';
+import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { histReady, histSave } from '../app/hist-store.js';
 import { renderExport } from '../app/export.js';
@@ -390,9 +390,7 @@ export async function batchApply(rows, label) {
         invalidate(0);
         commit(label);
       } else {
-        img.hist.push({ label, P: cloneP(img.P), t: Date.now() });
-        img.hi = img.hist.length - 1;
-        histSave(img);
+        pushStep(img, label);
       }
       libDirty(img);
     }

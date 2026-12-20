@@ -27,6 +27,7 @@ import { E, GL } from '../app/gl.js';
 import { coarse, DPR, syncers, syncAll, invalidate, HDR_KEYS, HDR_ONE_CLICK, tweenTo, cancelTweens, queueThumb } from '../app/render.js';
 import { closeImage, selectImage } from '../app/photos.js';
 import { commit, setP, goHist, persist } from '../app/history.js';
+import { histReady } from '../app/hist-store.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, SEC, lumHist } from './components.js';
 import { setTool, zoom100 } from './masks.js';
 import { LEAK_NAMES } from './simple.js';
@@ -1361,6 +1362,7 @@ export async function openImg(img) {
     if (!(await p)) return;
     img.thumb = null;
   }
+  await histReady(img); // the steps from earlier visits, as libOpen does
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   if (img.dbid) libTrimOpen(img);
   if (mine === openSeq) selectImage(img);

@@ -8,7 +8,7 @@ import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
-import { histReady } from '../app/hist-store.js';
+import { histReady, histFree } from '../app/hist-store.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts } from '../app/formats.js';
 import { SRC_MAX, setProxy, selectImage } from '../app/photos.js';
@@ -88,6 +88,7 @@ export function libUnload(img) {
   img.src = null;
   img.bitmap = null;
   img.proxy = null;
+  histFree(img); // saves what is waiting, then lets go of the loaded steps; the next open reads them again
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
 export function libTrimOpen(keep) {

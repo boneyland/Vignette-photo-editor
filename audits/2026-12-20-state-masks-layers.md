@@ -54,7 +54,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - Use `Object.hasOwn(MASK_TYPES, …)` in all four checks, and add a share-codes case for a prototype name as a mask `type`.
   - Give `recipeDiff` the vector layers and make `edited()` count layers.
   - A crafted `#r3`/`#r4` code must not switch photos.
-- [ ] 2. **History steps** (covers H3, M1, M4, L-S1, L-S5) · branch `fix/state-history-steps` · PR: (none yet)
+- [x] 2. **History steps** (covers H3, M1, M4, L-S1, L-S5) · branch `fix/state-history-steps` · PR: #126
   - Add one `pushStep(img, label)` in `js/app/history.js` that cuts the redo tail, caps at `HIST_MAX` and saves, and use it at the seven push sites.
   - Add `histReady` to `openImg`.
   - Load histories one at a time in `resetMany` and free them in `libUnload`.
