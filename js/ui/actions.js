@@ -466,7 +466,9 @@ export function applyCode(code, quiet) {
   if (!d || typeof d !== 'object') return false;
   let img = S.cur;
   if (m[1] !== 'u') {
-    img = S.imgs.find(i => i.key === (+m[1] >= 5 ? SAMPLE_ORDER[+m[1] - 5] : DEMO_ORDER[+m[1]])) || S.cur;
+    const key = +m[1] >= 5 ? SAMPLE_ORDER[+m[1] - 5] : DEMO_ORDER[+m[1]];
+    if (key === undefined) return false; // an index past the built-in photos names none (a user photo has no key)
+    img = S.imgs.find(i => i.key === key) || S.cur;
   }
   if (!img) return false;
   if (img !== S.cur) selectImage(img);

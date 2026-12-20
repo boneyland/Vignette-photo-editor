@@ -402,5 +402,29 @@ check(
     return r.curve.rgb !== d.curve.rgb && r.hsl[0] !== d.hsl[0] && r !== d;
   })(),
 );
+// a mask `type` that names an Object.prototype member is dropped, not kept as an unknown type
+{
+  const names = ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'];
+  const r = applyLike('#r1-' + enc({ masks: names.map(type => ({ type })) }));
+  check('prototype names as a mask type are dropped', r && r.masks.length === 0, r && JSON.stringify(r.masks.map(m => m.type)));
+}
+// text and shape layers go through a link; picture layers do not
+{
+  const P = newP();
+  P.layers = [
+    { id: 1, kind: 'text', text: 'Hello', color: '#ff0000', x: 0.3, y: 0.7 },
+    { id: 2, kind: 'shape', shape: 'ellipse', fill: '#00ff00', w: 0.2, h: 0.1 },
+    { id: 3, src: 'layer:abc', w: 10, h: 10 },
+  ];
+  const r = applyLike('#r1-' + encodeRecipe(sanitizeRecipe({ layers: P.layers.slice(0, 2) })));
+  check('text and shape layers survive a share-code round trip', r && r.layers.length === 2 && r.layers[0].text === 'Hello' && r.layers[1].kind === 'shape');
+  const d = recipeDiff(Object.assign(newP(), { layers: P.layers }));
+  check('recipeDiff keeps vector layers and leaves picture layers out', d.layers && d.layers.length === 2 && d.layers.every(L => L.kind));
+}
+// an index past DEMO_ORDER must not name a photo (applyCode returns false before it can match a user photo)
+check(
+  'applyCode rejects a recipe index past the built-in photos',
+  /DEMO_ORDER\[\+m\[1\]\][^]*?key === undefined\) return false/.test(fs.readFileSync(APP + 'js/ui/actions.js', 'utf8')),
+);
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nall checks passed');
 process.exit(fails ? 1 : 0);

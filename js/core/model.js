@@ -2927,7 +2927,7 @@ export function b62dec(str) {
 }
 const rnd = v => Math.round(v * 1000) / 1000;
 export function recipeDiff(P) {
-  // only what differs from the defaults; painted masks, image layers and their masks are left out (a link cannot carry the pictures)
+  // only what differs from the defaults; painted masks, image layers and their masks are left out (a link cannot carry the pictures); text and shape layers stay
   const d = {},
     lm = VL.maskIndices(P.masks);
   for (const k in DEF) {
@@ -2942,6 +2942,8 @@ export function recipeDiff(P) {
       return c;
     });
   if (ms.length) d.masks = ms;
+  const vl = (P.layers || []).filter(L => L.kind === 'text' || L.kind === 'shape');
+  if (vl.length) d.layers = vl;
   return JSON.parse(JSON.stringify(d, (k, v) => (typeof v === 'number' ? rnd(v) : v)));
 }
 export function encodeRecipe(P) {
@@ -3051,7 +3053,7 @@ export function sanitizeRecipe(d, base) {
 }
 export function sanitizeMask(s, brush) {
   // brush: keep brush masks (their pixels are restored by the caller)
-  if (!s || typeof s !== 'object' || !MASK_TYPES[s.type] || (s.type === 'brush' && !brush)) return null;
+  if (!s || typeof s !== 'object' || !Object.hasOwn(MASK_TYPES, s.type) || (s.type === 'brush' && !brush)) return null;
   const num = (v, lo, hi, def) => {
     v = Number(v);
     return Number.isFinite(v) ? clamp(v, lo, hi) : def;

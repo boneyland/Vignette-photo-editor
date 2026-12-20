@@ -441,7 +441,7 @@ export function makeTools(log, who = 'Claude') {
         if (!GL) throw new Error('masks are unavailable in this browser');
         if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks; update or remove one');
         const type = { luminance: 'lum', colour: 'color' }[i.type] || i.type;
-        if (!MASK_TYPES[type] || type === 'brush') throw new Error('unknown mask type');
+        if (!Object.hasOwn(MASK_TYPES, type) || type === 'brush') throw new Error('unknown mask type');
         const spec = {
           type,
           name: typeof i.name === 'string' ? i.name : undefined,
