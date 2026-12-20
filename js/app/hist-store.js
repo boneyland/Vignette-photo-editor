@@ -6,9 +6,9 @@
 // its masks would be stored whole, up to HIST_MAX of them.
 import { clamp } from '../core/util.js';
 import { MASK_RES } from '../core/constants.js';
-import { S } from '../core/state.js';
+import { S, LIB } from '../core/state.js';
 import { DEF } from '../core/model.js';
-import { dbGet, dbPut, dbDel, restoreP } from './library.js';
+import { dbGet, dbDel, libTx, restoreP } from './library.js';
 import { hooks } from '../core/hooks.js';
 
 export const HIST_MAX = 80;
@@ -161,7 +161,9 @@ export function histSave(img, now) {
   return s.busy;
 }
 async function histWrite(img) {
-  if (!Z || !img.hist.length) return;
+  // only to disk: in memory it would not outlive the page. Not through dbPut either, whose full storage keeps the
+  // library's photos in memory only: a history that does not fit is left out, and the photos are saved as before.
+  if (!Z || !LIB.db || LIB.full || !img.hist.length) return;
   /** @type {Uint8Array[]} */
   const ras = [],
     idx = new Map();
@@ -176,7 +178,12 @@ async function histWrite(img) {
   const steps = img.hist.map(h => ({ label: h.label, t: h.t, key: h.key, P: slim(h.P) }));
   const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array ? ref(v) : v));
   const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
-  if (img.dbid) await dbPut('blobs', val, keyOf(img));
+  if (!img.dbid) return;
+  try {
+    await libTx('blobs', 'readwrite', st => st.put(val, keyOf(img)));
+  } catch (e) {
+    console.warn('history not saved', e);
+  }
 }
 // a deleted photo's history goes with it
 export async function histDrop(img) {
