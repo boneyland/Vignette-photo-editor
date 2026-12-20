@@ -944,7 +944,11 @@ export function openExport() {
           ? ' (this graphics card renders in ' + (r.precision === 8 ? '8 bits, so no finer than a normal export' : 'half precision, about 11 bits') + ')'
           : '') +
         (r.frameSkipped ? ', frame left out (16-bit files have none)' : '') +
-        (r.fmt !== EXP.fmt ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')' : '');
+        (r.depth8
+          ? ' (a Post, Story or before/after is 8-bit: saved as ' + (EXP.fmt === 'tif' ? 'an 8-bit PNG instead of a TIFF' : 'an 8-bit PNG') + ')'
+          : r.fmt !== EXP.fmt
+            ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')'
+            : '');
       __last.export = { name, w: r.w, h: r.h, size: r.blob.size, type: r.blob.type, target: EXP.target };
       const showInline = why => {
         if (state.expUrl) URL.revokeObjectURL(state.expUrl);

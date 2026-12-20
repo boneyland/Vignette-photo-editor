@@ -655,7 +655,8 @@ export async function renderExport(o) {
       canvas: o.keepCanvas ? preview16(D, 640) : null,
     };
   }
-  if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' }); // a Post, Story or before/after is an 8-bit picture
+  const wanted16 = deep16(o); // here only for a Post, Story or before/after, which are 8-bit pictures: a TIFF becomes a PNG, and the result says so
+  if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
   let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
@@ -679,7 +680,7 @@ export async function renderExport(o) {
     fmt = 'png';
   }
   blob = await withExif(blob, img, { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
-  return { blob, w: cv.width, h: cv.height, fmt, canvas: o.keepCanvas ? cv : null };
+  return { blob, w: cv.width, h: cv.height, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
 state.expSeq = store.get('expSeq', 0);
