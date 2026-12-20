@@ -156,6 +156,7 @@ svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.3;stro
 .lgrp i{margin-left:auto;font-style:normal;font-size:10px;color:var(--t4)}
 .lgrp.used i{color:var(--t2)}
 .lrefs{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.lrefs+.lchips{margin-top:12px} /* clear of the chosen photo's ring (2px outline, 2px offset) */
 .lref{width:84px;height:60px;border-radius:5px;overflow:hidden;outline:2px solid transparent;outline-offset:2px;opacity:.7}
 .lref.on{outline-color:#fff;opacity:1}
 .lref img{width:100%;height:100%;object-fit:cover;display:block}

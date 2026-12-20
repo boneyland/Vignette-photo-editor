@@ -416,6 +416,43 @@ async function run(name) {
       opened && !!geo && !overlap && geo.x.w >= 24 && geo.x.h >= 24 && geo.m.w >= 24 && geo.m.h >= 24,
       JSON.stringify(geo),
     );
+    // Sync settings: picking another source photo rebuilds the dialog and keeps the groups ticked so far; the chosen
+    // photo's ring (2 px outline, 2 px offset) stays clear of the All / None / Develop only chips below the picker
+    await page.evaluate(() => window.__app.openLibrary());
+    await until(libOn);
+    await page.evaluate(() => {
+      const A = window.__app;
+      A.setLibSelecting(true);
+      A.LV.sel.clear();
+      A.lib()
+        .slice(0, 3)
+        .forEach(i => A.LV.sel.add(i));
+      A.renderLibFoot();
+    });
+    await page.click('#lib-sync');
+    await until(() => page.evaluate(() => !!document.querySelector('.lgroups input')));
+    const ticks = () => page.evaluate(() => [...document.querySelectorAll('.lgroups input')].map(c => c.dataset.g + ':' + c.checked).join(','));
+    const t00 = await ticks();
+    await page.evaluate(() => {
+      const c = [...document.querySelectorAll('.lgroups input')],
+        on = c.find(x => x.checked),
+        off = c.find(x => !x.checked);
+      if (on) on.click();
+      if (off) off.click();
+    });
+    const t0 = await ticks(),
+      src0 = await page.evaluate(() => document.querySelector('.lrefs .lref.on')?.title);
+    await page.click('.lrefs .lref:not(.on)');
+    await until(() => page.evaluate(s => document.querySelector('.lrefs .lref.on')?.title !== s, src0));
+    const t1 = await ticks();
+    check('Sync: picking another source photo keeps the ticked groups', t0 !== t00 && t1 === t0, JSON.stringify({ t00, t0, t1 }));
+    const gap = await page.evaluate(() => {
+      const r = document.querySelector('.lrefs .lref.on')?.getBoundingClientRect(),
+        c = document.querySelector('.lrefs + .lchips')?.getBoundingClientRect();
+      return r && c ? Math.round(c.top - r.bottom) : null;
+    });
+    check('Sync: the chips sit clear of the chosen photo’s ring', gap !== null && gap > 4, String(gap));
+    await page.keyboard.press('Escape');
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

@@ -461,12 +461,14 @@ export function applySync(src, targets, groups, label) {
   }
   return n;
 }
-export function libSyncDialog(list, srcIn) {
+// onIn: the groups ticked so far, kept when picking another source rebuilds the dialog
+/** @param {any[]} list @param {any} [srcIn] @param {Set<string>} [onIn] */
+export function libSyncDialog(list, srcIn, onIn) {
   const src = srcIn || syncSource(list),
     targets = list.length === 1 && src !== list[0] ? list : list.filter(i => i !== src);
   if (!src) return;
   const b = el('div'),
-    on = new Set(store.get('syncGroups', SYNC_DEFAULT));
+    on = onIn || new Set(store.get('syncGroups', SYNC_DEFAULT));
   const head = el('div', 'lsrc');
   const im = el('img');
   im.alt = '';
@@ -482,7 +484,7 @@ export function libSyncDialog(list, srcIn) {
       refPicker(
         list,
         () => src,
-        img => libSyncDialog(list, img),
+        img => libSyncDialog(list, img, on),
       ),
     );
   }
