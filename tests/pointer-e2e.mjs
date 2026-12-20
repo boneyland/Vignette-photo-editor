@@ -193,6 +193,35 @@ async function run(name) {
     await page.evaluate(() => document.querySelector('#view').dispatchEvent(new PointerEvent('pointerleave', { bubbles: false })));
     clean('the pointer leaves the photo');
 
+    // an edit whose Before has its own pass (Auto), the split on, then the wheel zooms past the proxy size: the Before
+    // target made at the new size used to land on the texture unit its own pass samples, and that draw was refused (black)
+    await page.evaluate(() => {
+      const A = window.__app;
+      A.zoomFit();
+      document.querySelector('#b-auto').click();
+      if (!A.S.splitOn) document.querySelector('#b-split').click();
+    });
+    await sleep(1200);
+    const b0 = await page.evaluate(() => window.__app.beforeMean());
+    await m.move(cx, cy);
+    for (let i = 0; i < 4; i++) {
+      await m.wheel(0, -300);
+      await sleep(250);
+    }
+    await sleep(800);
+    const b1 = await page.evaluate(() => window.__app.beforeMean());
+    check(
+      'Before is not black after the wheel zooms the split in',
+      !!(b0 && b1 && b1.w > b0.w && b1.mean > 20 && Math.abs(b1.mean - b0.mean) < 15),
+      JSON.stringify({ b0, b1 }),
+    );
+    clean('the split while zooming');
+    await page.evaluate(() => {
+      const A = window.__app;
+      if (A.S.splitOn) document.querySelector('#b-split').click();
+      A.zoomFit();
+    });
+
     // Simple mode: a look is on, and a drag steers it; a still hold compares; a double tap resets
     await page.evaluate(() => {
       document.querySelector('#mode-seg [data-m="simple"]').click();

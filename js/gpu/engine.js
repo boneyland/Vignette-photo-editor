@@ -131,11 +131,16 @@ export function Engine(canvas, force) {
     h = Math.max(1, h | 0);
     const fl = kind === 'f' && E.float;
     const ifmt = kind === 's' ? gl.SRGB8_ALPHA8 : fl ? gl.RGBA16F : gl.RGBA8;
+    // made mid-pass (Before's LB on the first render at a new size): tex2d binds the new texture to the active unit, which
+    // may hold a sampler of the pass about to draw into it (uAlpha on unit 5). That draw would read its own target, which
+    // WebGL refuses as a feedback loop and Before stayed black; so the unit gets back what it held
+    const was = gl.getParameter(gl.TEXTURE_BINDING_2D);
     const tex = tex2d(w, h, ifmt, gl.RGBA, fl ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
     const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindTexture(gl.TEXTURE_2D, was);
     return { tex, fbo, w, h, ok };
   }
   function freeTarget(t) {
