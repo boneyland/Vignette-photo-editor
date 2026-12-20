@@ -644,7 +644,16 @@ export async function renderExport(o) {
         h: D.h,
       });
     }
-    return { blob, w: D.w, h: D.h, fmt: tif ? 'tif' : 'png', depth: 16, frameSkipped: framed, canvas: o.keepCanvas ? preview16(D, 640) : null };
+    return {
+      blob,
+      w: D.w,
+      h: D.h,
+      fmt: tif ? 'tif' : 'png',
+      depth: 16,
+      precision: !GL || !E.float ? 8 : E.float32 ? 16 : 11,
+      frameSkipped: framed,
+      canvas: o.keepCanvas ? preview16(D, 640) : null,
+    };
   }
   if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' }); // a Post, Story or before/after is an 8-bit picture
   let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);

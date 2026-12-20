@@ -940,6 +940,9 @@ export function openExport() {
         ', ' +
         fmtBytes(r.blob.size) +
         (r.depth === 16 ? ', 16-bit' : '') +
+        (r.precision && r.precision < 16
+          ? ' (this graphics card renders in ' + (r.precision === 8 ? '8 bits, so no finer than a normal export' : 'half precision, about 11 bits') + ')'
+          : '') +
         (r.frameSkipped ? ', frame left out (16-bit files have none)' : '') +
         (r.fmt !== EXP.fmt ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')' : '');
       __last.export = { name, w: r.w, h: r.h, size: r.blob.size, type: r.blob.type, target: EXP.target };
