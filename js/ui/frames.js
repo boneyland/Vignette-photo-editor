@@ -1,5 +1,5 @@
 // Frames, borders, date stamp and text (docs/es-modules-migration.md, step 3.2).
-import { clamp, $, el, icon, sub, ctx2d } from '../core/util.js';
+import { clamp, $, el, icon, sub, ctx2d, frameNo } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
 import { S, state } from '../core/state.js';
 import { DEF, FRAME_ASPECTS, FRAME_STYLES, TEXT_FONTS, fitCrop } from '../core/model.js';
@@ -184,7 +184,7 @@ function paintTape(x, o, ph) {
     x.rotate(a);
     x.fillStyle = 'rgba(236,226,196,.82)';
     x.shadowColor = 'rgba(0,0,0,.18)';
-    x.shadowBlur = h * 0.3;
+    x.shadowBlur = h * 0.3 * ink(x);
     x.beginPath();
     x.moveTo(-w / 2, -h / 2);
     for (let i = 0; i <= 6; i++) x.lineTo(-w / 2 + (w * i) / 6, -h / 2 + (i % 2 ? h * 0.06 : 0));
@@ -259,7 +259,7 @@ function paintDate(x, ph, F, img) {
     py = ph[1] + ph[3] - sh * 0.05;
   x.globalCompositeOperation = 'lighter';
   x.shadowColor = 'rgba(255,110,20,.85)';
-  x.shadowBlur = fs * 0.55;
+  x.shadowBlur = fs * 0.55 * ink(x);
   x.fillStyle = 'rgba(255,140,40,.92)';
   x.fillText(s, px, py);
   x.shadowBlur = 0;
@@ -267,6 +267,8 @@ function paintDate(x, ph, F, img) {
   x.fillText(s, px, py);
   x.restore();
 }
+// shadowBlur is in device pixels and ignores the transform, so under the screen's dpr scale it needs the scale itself
+const ink = x => (x.getTransform ? x.getTransform().a : 1);
 const fontFor = (t, px) => (TEXT_FONTS.find(f => f[0] === t.font) || TEXT_FONTS[0])[2].replace('{s}', String(Math.round(px)));
 // text boxes, in outer-frame coordinates (0..1), for hit testing on screen
 function paintText(x, o, P, hitOut) {
@@ -292,7 +294,7 @@ function paintText(x, o, P, hitOut) {
     }
     const dark = lumHex(t.color) < 0.5;
     x.shadowColor = dark ? 'rgba(255,255,255,.25)' : 'rgba(0,0,0,.45)';
-    x.shadowBlur = px * 0.25;
+    x.shadowBlur = px * 0.25 * ink(x);
     x.fillStyle = t.color;
     lines.forEach((l, j) => x.fillText(l, X, Y + (j - (lines.length - 1) / 2) * px * 1.15));
     x.restore();
@@ -321,7 +323,7 @@ export function drawFrameOverlay(x) {
   if (!S.cur || cropMode()) return;
   const f = frameOnScreen();
   if (f) {
-    paintFrame(x, f.o, f.ph, state.P.frame, f.L, f.k, { frameNo: S.imgs.indexOf(S.cur) + 11 }, true);
+    paintFrame(x, f.o, f.ph, state.P.frame, f.L, f.k, { frameNo: frameNo(S.imgs, S.cur) }, true);
   }
   const o = f ? f.o : viewRect();
   if (state.P.frame.date) paintDate(x, viewRect(), state.P.frame, S.cur);
@@ -376,7 +378,7 @@ export async function composeFrame(photo, P, img) {
       x.fill();
       x.globalCompositeOperation = 'source-over';
     }
-    paintFrame(x, [0, 0, W, H], ph, F, L, 1, { frameNo: 12 }, false);
+    paintFrame(x, [0, 0, W, H], ph, F, L, 1, { frameNo: frameNo(S.imgs, img) }, false);
     x.restore();
   }
   if (F.date) paintDate(x, ph, F, img);
