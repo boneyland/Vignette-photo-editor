@@ -16,7 +16,7 @@ import { hooks } from '../core/hooks.js';
 // has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)
 export function edited(img) {
   const p = img === S.cur ? state.P : img.P;
-  return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.spots || []).length > 0);
+  return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.layers || []).length > 0 || (p.spots || []).length > 0);
 }
 // back to the photo as it came in: one undo step, so Undo brings everything back
 export function resetEdits() {

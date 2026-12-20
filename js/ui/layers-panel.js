@@ -135,7 +135,7 @@ export function setLayerMask(L, type) {
     dropLayerMask(L);
     return true;
   }
-  if (!MASK_TYPES[type]) return null;
+  if (!Object.hasOwn(MASK_TYPES, type)) return null;
   const h = layerMaskHead(L),
     room = MAXM - state.P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
   if (room < 1) {

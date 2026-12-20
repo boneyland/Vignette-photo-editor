@@ -537,6 +537,7 @@ export function openReference() {
       delete d.spots;
       delete d.frame;
       delete d.text;
+      delete d.layers;
       S.presets.push({ name: nm.value.trim() || n.name, P: d, group: 'From references', note: n.description || '' });
       store.set('presets', S.presets);
       renderPresets();
