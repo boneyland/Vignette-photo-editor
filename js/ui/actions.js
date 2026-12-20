@@ -57,7 +57,7 @@ export function runAuto() {
     state.P.geo.angle = lev;
     refitCrop();
   }
-  tweenTo(t, 650).then(() => {
+  tweenTo(t, 650, () => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift
     if (GL && sc.backlit && S.cur === I && !state.P.masks.some(m => m.type === 'subject') && state.P.masks.length < MAXM) {
       const r = subjectMask(I);
@@ -1133,7 +1133,7 @@ export function pasteGroups(groups, label) {
         else state.P[k] = JSON.parse(JSON.stringify(sp[k]));
       }
   if (groups.includes('geo')) state.P.geo.crop = fitCrop(S.cur, state.P.geo, state.P.geo.crop);
-  return tweenTo(tgt, 380).then(() => {
+  return tweenTo(tgt, 380, () => {
     syncAll();
     invalidate(0);
     commit(label || 'Paste settings');

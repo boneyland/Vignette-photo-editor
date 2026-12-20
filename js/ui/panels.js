@@ -94,7 +94,7 @@ export function buildDevelop() {
   wbA.type = 'button';
   wbA.onclick = () => {
     if (state.P.temp || state.P.tint) {
-      tweenTo({ temp: 0, tint: 0 }, 250).then(() => commit('White balance as shot'));
+      tweenTo({ temp: 0, tint: 0 }, 250, () => commit('White balance as shot'));
     }
   };
   wbRow.append(wbB, wbA);
@@ -1125,7 +1125,7 @@ export function applyDevelop(d, label) {
   t.masks = base.masks;
   const tgt = {};
   for (const k of DEVELOP_KEYS) tgt[k] = t[k];
-  return tweenTo(tgt, 420).then(() => {
+  return tweenTo(tgt, 420, () => {
     syncAll();
     commit(label);
   });

@@ -7,7 +7,7 @@ import { store, S, state } from '../core/state.js';
 import { newP, computeStats, statsImg, sanitizeRecipe, cloneP } from '../core/model.js';
 import { readExif } from '../core/analysis.js';
 import { E, GL } from './gl.js';
-import { appEl, isPhone, coarse, syncAll, invalidate, queueThumb, queueLooks, freeImpulse, freeStripes, freeDeblock, freeTone } from './render.js';
+import { appEl, isPhone, coarse, syncAll, invalidate, settleAnims, queueThumb, queueLooks, freeImpulse, freeStripes, freeDeblock, freeTone } from './render.js';
 import { smallCanvas, libAdd, libQueue } from './library.js';
 import { isRawName, sourceOfDecoded } from './raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, isSvgFile } from './formats.js';
@@ -440,6 +440,7 @@ export function closeImage(img, quiet) {
 export function selectImage(img) {
   if (!img) return;
   hooks.endIntro();
+  if (S.cur && S.cur !== img) settleAnims(); // tweens, coasts and glides land (and commit) on the photo they began on
   demoPlaceholder(img);
   if (S.tool !== 'view') hooks.setTool('view');
   hooks.attachPhotoLooks(img);

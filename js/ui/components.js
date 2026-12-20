@@ -2,7 +2,7 @@
 import { clamp, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { DEF, NAMES, rangeOf } from '../core/model.js';
-import { syncers, syncAll, stageFor, invalidate, schedule } from '../app/render.js';
+import { syncers, syncAll, stageFor, invalidate, schedule, settlers } from '../app/render.js';
 import { commit } from '../app/history.js';
 // the luminance histogram of the photo on screen: filled by the scopes (vignette.js), read by the slider's drag histogram
 export const lumHist = new Float32Array(256);
@@ -84,7 +84,15 @@ export function slider(o) {
       x.fillRect(i, H - hh, 1, hh);
     }
   }
+  /** @type {(() => void) | null} lands the running reset spring, at the default, where it began */
+  let springEnd = null;
+  // a new drag on this control, or a photo switch, lands the spring first so its reset is committed and not lost
+  const endSpring = () => {
+    const f = springEnd;
+    if (f) f();
+  };
   function springReset() {
+    endSpring();
     const v0 = o.get();
     if (v0 == null || Math.abs(v0 - def) < step / 2) return;
     o.start && o.start();
@@ -92,20 +100,29 @@ export function slider(o) {
       D = state.reduceMotion ? 0 : 340,
       c1 = 1.4,
       c3 = c1 + 1;
+    let raf = 0;
+    const land = () => {
+      cancelAnimationFrame(raf);
+      springEnd = null;
+      settlers.delete(endSpring);
+      o.set(def);
+      sync();
+      o.end && o.end();
+      commit((o.name || o.label) + ' reset');
+      root.classList.add('sprung');
+      setTimeout(() => root.classList.remove('sprung'), 300);
+    };
     const f = now => {
       const t = D ? Math.min(1, (now - t0) / D) : 1,
         e = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
       o.set(t >= 1 ? def : clamp(v0 + (def - v0) * e, min, max));
       sync();
-      if (t < 1) requestAnimationFrame(f);
-      else {
-        o.end && o.end();
-        commit((o.name || o.label) + ' reset');
-        root.classList.add('sprung');
-        setTimeout(() => root.classList.remove('sprung'), 300);
-      }
+      if (t < 1) raf = requestAnimationFrame(f);
+      else land();
     };
-    requestAnimationFrame(f);
+    springEnd = land;
+    settlers.add(endSpring);
+    raf = requestAnimationFrame(f);
   }
   const lbl = v => (o.name || o.label) + ' ' + fmt(v);
   /** @type {{ x: number, v0: number, orig: number, w: number, l: number, cy: number, rel: boolean, moved: boolean, k: number, hn: number } | null} */
@@ -113,6 +130,7 @@ export function slider(o) {
   tr.addEventListener('pointerdown', e => {
     if (e.button) return;
     e.preventDefault();
+    endSpring();
     tr.setPointerCapture(e.pointerId);
     tr.focus({ preventScroll: true });
     const r = tr.getBoundingClientRect(),

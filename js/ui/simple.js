@@ -6,7 +6,7 @@ import { store, S, state } from '../core/state.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
 import { rangeOf, NAMES, DEF, LOOKS, fitCrop, ASPECTS, cloneP, newP, outSize, lookById } from '../core/model.js';
 import { GL } from '../app/gl.js';
-import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse } from '../app/render.js';
+import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse, settlers } from '../app/render.js';
 import { commit, fmtVal } from '../app/history.js';
 import { renderTiledSync } from '../app/export.js';
 import { selectImage } from '../app/photos.js';
@@ -140,6 +140,7 @@ export function dial(o) {
   cv.tabIndex = 0;
   cv.setAttribute('role', 'slider');
   function bind(c) {
+    endAnim(); // a coast still running belongs to the old control: land it there before cfg changes
     cfg = Object.assign({ step: 1, def: 0, detents: [c.def || 0] }, c);
     if (!cfg.span) cfg.span = (cfg.max - cfg.min) * 0.6;
     if (!cfg.tick) cfg.tick = cfg.span / 50;
@@ -233,6 +234,21 @@ export function dial(o) {
     if (anim) cancelAnimationFrame(anim);
     anim = 0;
   };
+  /** @type {(() => void) | null} how the running coast or spring lands */
+  let settle = null;
+  // stop a coast or spring and land it, committing on the control it ran on (a rebind, a new touch or a photo switch)
+  const endAnim = () => {
+    const f = settle;
+    if (!f) return;
+    settle = null;
+    stopAnim();
+    settlers.delete(endAnim);
+    f();
+  };
+  const arm = f => {
+    settle = f;
+    settlers.add(endAnim);
+  };
   const finish = label => {
     S.dragging = false;
     if (S.draft) {
@@ -246,7 +262,7 @@ export function dial(o) {
   cv.addEventListener('pointerdown', e => {
     if (!cfg || e.button > 0) return;
     e.preventDefault();
-    stopAnim();
+    endAnim(); // catching a coast keeps its history entry
     cv.setPointerCapture(e.pointerId);
     cv.focus({ preventScroll: true });
     const now = performance.now();
@@ -293,6 +309,7 @@ export function dial(o) {
       finish(false);
       return;
     }
+    dial.lastTap = null; // a drag is not the first tap of a double tap: catching its coast must not reset the dial
     if (Math.abs(vel) * 16 > cfg.tick * 0.6 && !state.reduceMotion) {
       // momentum
       let last = performance.now();
@@ -306,10 +323,10 @@ export function dial(o) {
         if (Math.abs(vel) * 16 > cfg.tick * 0.08) anim = requestAnimationFrame(step);
         else {
           anim = 0;
-          if (cfg.get() !== v0) finish();
-          else finish(false);
+          endAnim();
         }
       };
+      arm(() => (cfg.get() !== v0 ? finish() : finish(false)));
       anim = requestAnimationFrame(step);
     } else if (cfg.get() !== v0) finish();
     else finish(false);
@@ -318,7 +335,7 @@ export function dial(o) {
   cv.addEventListener('pointercancel', up);
   function springTo(target, reset) {
     // a short ease-out with a little overshoot
-    stopAnim();
+    endAnim();
     const a = cfg.get(),
       t0 = performance.now(),
       ms = state.reduceMotion ? 1 : 260;
@@ -339,9 +356,15 @@ export function dial(o) {
       else {
         anim = 0;
         sfx('detent');
-        finish(reset ? (cfg.name || cfg.label) + ' reset' : undefined);
+        endAnim();
       }
     };
+    arm(() => {
+      cfg.set(clamp(q(target), cfg.min, cfg.max));
+      syncAll();
+      draw();
+      finish(reset ? (cfg.name || cfg.label) + ' reset' : undefined);
+    });
     anim = requestAnimationFrame(step);
   }
   cv.addEventListener('keydown', e => {
@@ -663,11 +686,22 @@ function setPos(p) {
   schedule();
 }
 function stopGlide() {
+  glideLand = null;
   if (state.SL && state.SL.anim) {
     cancelAnimationFrame(state.SL.anim);
     state.SL.anim = 0;
   }
+  settlers.delete(glideEnd);
 }
+// a photo switch lands a glide that applies a look on the photo it began on, not on the next one
+function glideEnd() {
+  if (!glideLand) return;
+  const f = glideLand;
+  stopGlide();
+  f();
+}
+/** @type {(() => void) | null} */
+let glideLand = null;
 // a critically damped spring (zeta 0.85, settles in about 300 ms), carrying the finger's speed in
 export function glideTo(i, apply, v0) {
   stopGlide();
@@ -682,6 +716,18 @@ export function glideTo(i, apply, v0) {
     if (apply) landLook(state.SL.looks[i]);
     return;
   }
+  const land = () => {
+    glideLand = null;
+    setPos(i);
+    state.SL.anim = 0;
+    sfx('snap', 0.8);
+    if (apply) landLook(state.SL.looks[i]);
+    else {
+      S.scrub = null;
+      invalidate(1);
+      setTimeout(() => lookName(null), 700);
+    }
+  };
   const step = ts => {
     let dt = Math.min(0.034, Math.max(0, (ts - last) / 1000));
     last = ts;
@@ -695,17 +741,12 @@ export function glideTo(i, apply, v0) {
     setPos(x);
     if (Math.abs(x - i) > 0.003 || Math.abs(v) > 0.03) state.SL.anim = requestAnimationFrame(step);
     else {
-      setPos(i);
-      state.SL.anim = 0;
-      sfx('snap', 0.8);
-      if (apply) landLook(state.SL.looks[i]);
-      else {
-        S.scrub = null;
-        invalidate(1);
-        setTimeout(() => lookName(null), 700);
-      }
+      settlers.delete(glideEnd);
+      land();
     }
   };
+  glideLand = land;
+  settlers.add(glideEnd);
   state.SL.anim = requestAnimationFrame(step);
 }
 function landLook(L) {

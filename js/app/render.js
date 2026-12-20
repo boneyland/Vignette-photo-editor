@@ -523,8 +523,21 @@ export function renderMain(stage) {
 export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
 state.tweens = [];
-/** @returns {Promise<void>} */
-export function tweenTo(target, ms) {
+// Animations that would write or commit on the open photo (dial coasts, springs, the look glide) list a function
+// here while they run; a photo switch calls them first, so each lands on the photo it began on.
+/** @type {Set<() => void>} */
+export const settlers = new Set();
+export function settleAnims() {
+  cancelTweens(true);
+  for (const f of [...settlers]) f();
+}
+/**
+ * @param {number} ms
+ * @param {() => void} [done] runs once the tween has landed, synchronously: also when a photo switch finishes it early,
+ *   so its commit goes to the photo it began on (a `.then` would run after S.cur changed). Not run when it is cancelled.
+ * @returns {Promise<void>}
+ */
+export function tweenTo(target, ms, done) {
   // target: partial recipe of numeric leaves; resolves when done
   cancelTweens(true);
   if (state.reduceMotion) ms = 0;
@@ -550,10 +563,11 @@ export function tweenTo(target, ms) {
       for (const it of items) it.o[it.k] = it.b;
       syncAll();
       invalidate(0);
+      done && done();
       res();
       return;
     }
-    state.tweens.push({ items, t0: 0, ms, res });
+    state.tweens.push({ items, t0: 0, ms, res, done });
     schedule();
   });
 }
@@ -565,21 +579,26 @@ export function stepTweens(ts) {
       e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
     for (const it of tw.items) it.o[it.k] = t >= 1 ? it.b : it.a + (it.b - it.a) * e;
     if (t >= 1) {
-      tw.done = true;
+      tw.over = true;
+      tw.done && tw.done();
       tw.res();
     }
   }
-  state.tweens = state.tweens.filter(t => !t.done);
+  state.tweens = state.tweens.filter(t => !t.over);
   syncAll();
   state.dirtyStage = 0;
   return state.tweens.length > 0;
 }
 export function cancelTweens(finish) {
-  for (const tw of state.tweens) {
-    if (finish) for (const it of tw.items) it.o[it.k] = it.b;
+  const all = state.tweens;
+  state.tweens = [];
+  for (const tw of all) {
+    if (finish) {
+      for (const it of tw.items) it.o[it.k] = it.b;
+      tw.done && tw.done();
+    }
     tw.res();
   }
-  state.tweens = [];
 }
 
 // ---- thumbnails (filmstrip and looks) through the same pipeline ---------------------------
