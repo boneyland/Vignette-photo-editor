@@ -794,6 +794,8 @@ function buildGrade() {
     };
     wheelDraws.push(draw);
     syncers.push(draw);
+    // a wheel in a collapsed section has no size and is not drawn; nothing else redraws it when the section opens
+    if (window.ResizeObserver) new ResizeObserver(draw).observe(cv);
     let drag = false,
       moved = false,
       last = 0;

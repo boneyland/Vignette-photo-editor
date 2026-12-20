@@ -113,6 +113,29 @@ async function run(name) {
       errs.length = 0;
     };
 
+    // Colour grading starts collapsed, so its wheels could not be drawn at load: opening it must draw them
+    const inked = () =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('#sec-grade .wheel canvas')].map(c => {
+          const r = c.getBoundingClientRect();
+          if (!r.width || !c.width) return 0;
+          const a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let n = 0;
+          for (let i = 3; i < a.length; i += 4) if (a[i]) n++;
+          return n;
+        }),
+      );
+    await page.evaluate(() => {
+      const s = document.querySelector('#sec-grade');
+      if (!s.classList.contains('shut')) s.querySelector('h3').click();
+    });
+    await page.click('#sec-grade > h3');
+    await sleep(300);
+    const ink = await inked();
+    check('Colour grading opened: its three wheels are drawn', ink.length === 3 && ink.every(n => n > 100), JSON.stringify(ink));
+    await page.click('#sec-grade > h3');
+    clean('Colour grading opened and closed');
+
     // pro mode: the view tool
     await drag();
     clean('a plain drag on the photo');
