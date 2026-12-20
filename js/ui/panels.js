@@ -1306,18 +1306,29 @@ function stripLibThumb(img) {
     () => {},
   );
 }
+/** @type {Map<any, Promise<boolean>>} photos being decoded from the library right now: a second open waits for the first */
+const opening = new Map();
+let openSeq = 0; // the latest open request: an earlier one that finishes later loads its photo but leaves the view alone
 export async function openImg(img) {
-  if (!img || S.cur === img) return;
+  if (!img) return;
+  const mine = ++openSeq;
+  if (S.cur === img) return;
   if (img.dbid && (GL ? !img.src : !img.bitmap)) {
-    busy(true, 'Opening ' + img.name, 0.4);
-    const ok = await libLoad(img);
-    busy(false);
-    if (!ok) return;
+    let p = opening.get(img);
+    if (!p) {
+      busy(true, 'Opening ' + img.name, 0.4);
+      p = libLoad(img).finally(() => {
+        opening.delete(img);
+        if (!opening.size) busy(false);
+      });
+      opening.set(img, p);
+    }
+    if (!(await p)) return;
     img.thumb = null;
   }
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   if (img.dbid) libTrimOpen(img);
-  selectImage(img);
+  if (mine === openSeq) selectImage(img);
   renderStrip();
 }
 export function renderStrip() {

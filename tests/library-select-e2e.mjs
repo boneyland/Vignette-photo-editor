@@ -453,6 +453,46 @@ async function run(name) {
     });
     check('Sync: the chips sit clear of the chosen photo’s ring', gap !== null && gap > 4, String(gap));
     await page.keyboard.press('Escape');
+    // Opening from the filmstrip: the same photo twice decodes once, and the photo opened last is the one shown even when
+    // an earlier, bigger photo finishes later
+    await page.evaluate(() => window.__app.closeLibrary());
+    const opened2 = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib(),
+        big = L.find(i => /zz-portrait/.test(i.name)),
+        small = L.find(i => i !== big && !i.src && !i.bitmap && i.dbid);
+      if (!big || !small) return null;
+      const cur = A.S.cur;
+      let sets = 0;
+      for (const i of [big, small]) {
+        let v = null;
+        Object.defineProperty(i, 'src', {
+          configurable: true,
+          get: () => v,
+          set: x => {
+            if (x) sets++;
+            v = x;
+          },
+        });
+      }
+      await Promise.all([A.openImg(small), A.openImg(small)]);
+      const twice = { sets, cur: A.S.cur === small };
+      sets = 0;
+      await A.openImg(cur);
+      A.libUnload(small);
+      A.libUnload(big);
+      sets = 0;
+      await Promise.all([A.openImg(big), A.openImg(big), A.openImg(small)]);
+      const last = A.S.cur === small && !!big.src; // big still finished loading, but did not take the view
+      const bigOnce = sets;
+      return { twice, bigOnce, last, busyHidden: document.querySelector('#busy').hidden };
+    });
+    check(
+      'Opening a photo twice decodes it once',
+      !!opened2 && opened2.twice.sets === 1 && opened2.twice.cur && opened2.bigOnce === 2,
+      JSON.stringify(opened2),
+    );
+    check('Opening photo A then B quickly ends on B, and the busy bar clears', !!opened2 && opened2.last && opened2.busyHidden, JSON.stringify(opened2));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
