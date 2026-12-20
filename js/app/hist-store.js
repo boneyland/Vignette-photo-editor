@@ -2,7 +2,8 @@
 // It is stored apart from the photo's record, in the 'blobs' store under `<dbid>.hist`, and written a moment after each change.
 // Small: each step keeps only the settings that differ from the defaults, the steps are deflated together, and a mask's pixels
 // (MASK_RES², 590 KB) are kept once however many steps share them (painting copies the pixels first, so a step's never change),
-// each deflated on its own and only once.
+// each deflated on its own and only once. A browser without CompressionStream keeps no history between visits:
+// its masks would be stored whole, up to HIST_MAX of them.
 import { clamp } from '../core/util.js';
 import { MASK_RES } from '../core/constants.js';
 import { S } from '../core/state.js';
@@ -82,11 +83,10 @@ export function histReady(img) {
 }
 async function histLoad(img) {
   const v = await dbGet('blobs', keyOf(img));
-  if (!v || v.v !== VERSION || !v.steps) return;
-  if (v.z && !Z) return;
-  const ras = await Promise.all((Array.isArray(v.ras) ? v.ras : []).map(r => (v.z ? inflate(r) : r)));
-  if (v.z) ras.forEach((r, i) => packed.set(r, Promise.resolve(v.ras[i])));
-  const json = v.z ? new TextDecoder().decode(await inflate(v.steps)) : v.steps;
+  if (!Z || !v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;
+  const ras = await Promise.all((Array.isArray(v.ras) ? v.ras : []).map(inflate));
+  ras.forEach((r, i) => packed.set(r, Promise.resolve(v.ras[i])));
+  const json = new TextDecoder().decode(await inflate(v.steps));
   const raw = JSON.parse(json, (k, x) =>
     x && typeof x === 'object' && typeof x.$r === 'number' && Object.keys(x).length === 1
       ? ras[x.$r] instanceof Uint8Array && ras[x.$r].length === MASK_RES * MASK_RES
@@ -161,7 +161,7 @@ export function histSave(img, now) {
   return s.busy;
 }
 async function histWrite(img) {
-  if (!img.hist.length) return;
+  if (!Z || !img.hist.length) return;
   /** @type {Uint8Array[]} */
   const ras = [],
     idx = new Map();
@@ -175,9 +175,7 @@ async function histWrite(img) {
   };
   const steps = img.hist.map(h => ({ label: h.label, t: h.t, key: h.key, P: slim(h.P) }));
   const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array ? ref(v) : v));
-  const val = Z
-    ? { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) }
-    : { v: VERSION, z: 0, hi: img.hi, steps: json, ras };
+  const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
   if (img.dbid) await dbPut('blobs', val, keyOf(img));
 }
 // a deleted photo's history goes with it
