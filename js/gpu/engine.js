@@ -1200,7 +1200,9 @@ export function Engine(canvas, force) {
   E.readFinalF = function (p) {
     bind(p.fin);
     const px = new Float32Array(p.w * p.h * 4);
+    while (gl.getError()) {}
     gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.FLOAT, px);
+    if (gl.getError()) throw new Error('this graphics driver cannot read the frame back as floats'); // the export says so instead of writing zeros
     return px;
   };
   // downsampled copy of the finished frame for the scopes
