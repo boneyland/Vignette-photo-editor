@@ -333,7 +333,8 @@ import { agentLinks } from '../js/core/agent-links.js';
       execute: serial(async ({ name, format, quality, long_edge, bit_depth }) => {
         try {
           needPhoto();
-          const fmt = ['jpg', 'png', 'webp'].includes(format) ? format : format === 'tif' || format === 'tiff' ? 'tif' : 'jpg';
+          const norm = String(format || 'jpg').toLowerCase(),
+            fmt = ['jpg', 'png', 'webp', 'tif'].includes(norm) ? norm : norm === 'tiff' ? 'tif' : 'jpg';
           const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: bit_depth === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
