@@ -184,6 +184,17 @@ async function run(name) {
     const on = await until(() => page.evaluate(() => !!(window.__app.S.sample && window.__app.S.sample.viaKey)), 8000);
     check('a good key turns Claude on', !!on);
     check('the dialog closed', !(await page.isVisible('#apikey-input')));
+    // the ask bar shows every suggestion chip whole: they wrap onto a second row rather than run off its right edge
+    if (!(await page.isVisible('#ask-in'))) await page.click('#b-claude');
+    const chips = await until(() =>
+      page.evaluate(() => {
+        const a = document.querySelector('#ask')?.getBoundingClientRect(),
+          cs = [...document.querySelectorAll('#ask-sug .chip')].map(c => c.getBoundingClientRect());
+        if (!a || cs.length < 4) return null;
+        return { n: cs.length, cut: cs.filter(r => r.left < a.left || r.right > a.right || r.bottom > a.bottom).length };
+      }),
+    );
+    check('the ask bar shows every suggestion chip whole', !!chips && chips.cut === 0, JSON.stringify(chips));
     check(
       'the key is not in localStorage or sessionStorage',
       await page.evaluate(k => {
