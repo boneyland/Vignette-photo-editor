@@ -115,11 +115,15 @@ const PAGE_HELPERS = () => {
       if (!r.width || !r.height || s.visibility === 'hidden' || s.display === 'none') continue;
       if (r.right <= vw + 1 && r.left >= -1 && r.bottom <= vh + 1) {
         if (r.width <= 2 || r.height <= 2) continue;   // visually hidden on purpose
+        let scrolledOut = false;
         // partly clipped by an ancestor that hides its overflow; wholly hidden is a collapsed section, on purpose
         for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
           const o = getComputedStyle(a), hx = /hidden|clip/.test(o.overflowX), hy = /hidden|clip/.test(o.overflowY);
-          if (!hx && !hy) continue;
           const q = a.getBoundingClientRect();
+          // scrolled out of a scroller (a chip strip that scrolls sideways): reachable, not clipped
+          const sx = /auto|scroll/.test(o.overflowX) && (r.left < q.left - 1 || r.right > q.right + 1), sy = /auto|scroll/.test(o.overflowY) && (r.top < q.top - 1 || r.bottom > q.bottom + 1);
+          if (sx || sy) { scrolledOut = true; break; }
+          if (!hx && !hy) continue;
           const outX = hx && (r.left < q.left - 1 || r.right > q.right + 1), outY = hy && (r.top < q.top - 1 || r.bottom > q.bottom + 1);
           const meets = r.right > q.left && r.left < q.right && r.bottom > q.top && r.top < q.bottom;
           if ((outX || outY) && meets) {
@@ -130,7 +134,7 @@ const PAGE_HELPERS = () => {
           if (!meets) break;
         }
         // covered: another element on top at two or more of five points (centre and four inset), inside the modal if one is open
-        if ((modal && !modal.contains(e)) || s.pointerEvents === 'none') continue;
+        if (scrolledOut || (modal && !modal.contains(e)) || s.pointerEvents === 'none') continue;
         const pts = [[.5, .5], [.25, .25], [.75, .25], [.25, .75], [.75, .75]], over = new Map();
         for (const [fx, fy] of pts) {
           const h = document.elementFromPoint(r.left + fx * r.width, r.top + fy * r.height);
