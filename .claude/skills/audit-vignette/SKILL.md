@@ -1,7 +1,7 @@
 ---
 name: audit-vignette
 description: Audit the Vignette photo editor repo area by area for bugs, security, performance, test gaps, structure, docs drift, accessibility and UI design, with low-resource parallel agents and a dated report whose fix plan becomes one pull request per item.
-argument-hint: "[all | render|develop|detail|masks-layers|io|library|state|ui-code|assist-share|agent|server-pwa|relay-deploy|security-privacy|tests|docs|a11y|ui, comma-separated] [fix] [structure]"
+argument-hint: "[all | render|develop|detail|masks-layers|io|library|state|ui-code|assist-share|agent|server-pwa|relay-deploy|security-privacy|tests|docs|a11y|ui, comma-separated] [fix] [structure] [model=auto (default)|session|fable|opus|sonnet|haiku]"
 ---
 
 # Audit Vignette
@@ -39,6 +39,13 @@ Arguments, in any order. Areas: `render`, `develop`, `detail`, `masks-layers` (w
 - `/audit-vignette all`: audit every area in batches (see Resource limits). Use this only when the user asks for it explicitly.
 - Add `fix` to fix the Fix plan's items after the report, one PR each (see Fixing).
 - Add `structure` to look for structure candidates too (see Kinds); it is on by default with `all`.
+- Add `model=<name>` (`fable`, `opus`, `sonnet` or `haiku`) to run the subagents on that model: pass it as the Agent tool's `model` on every subagent the run starts.
+  Add `model=session` to leave `model` out so they all inherit the session's model. Reject any other name rather than guess, and note that a costlier model than the session's raises the run's cost.
+- Without a `model=` argument, or with `model=auto`, the session picks a model per area, never one costlier than its own.
+  - **Session's model** for areas where a miss is subtle or costly: `render`, `develop`, `detail`, `masks-layers`, `io`, `state`, `assist-share`, `agent`, `relay-deploy`, `security-privacy`. These hold copied maths that drifts, bugs deep in long functions, untrusted input and security reasoning.
+  - **`sonnet`** (or the session's model, if that is cheaper) for areas that are mostly checklists and comparing text against code: `docs`, `tests`, `server-pwa`, `library`, `ui-code`.
+  - Move an area up to the session's model when its leads include a high-severity point, its recent diffs are large, or its last report found a high-severity bug; never move one down from that list.
+  - Before starting the agents, print one line per area with its model and the reason, and record the choice in the report header.
 - Read the newest report for the same areas in `audits/` first, if there is one: its open findings and Fix plan feed "Since the last audit". Also list PRs merged since its commit (`gh api 'repos/boneyland/vignette-photo-editor/pulls?state=closed&per_page=50'`, keep those with `merged_at`) and open PRs that touch the area, so a finding already fixed or in review is not reported as new.
 
 ## Areas
@@ -179,6 +186,7 @@ Structure findings are candidates, not defects.
    - **Recent diffs.** For the five largest of those PRs, the diff of the area's files (`git show <squash sha> -- <files>`), so the agent reads what changed with the question Gemini asks and an area read misses: what did this change break around it? A selector or markup change that an event handler's `closest()` or a test still expects (PR #98 made the library tile's opener a `<button>`, and the tile's click guard on `closest('button')` then swallowed every click); a function whose callers, return shape or arguments changed; a new resource with no teardown; a copied rule changed in one copy only.
 4. **Review:** for `a11y` and `ui`, follow [Accessibility and UI](#accessibility-and-ui-a11y-ui) instead of this step.
    Otherwise start `general-purpose` subagents with the Agent tool, not `Explore` (Explore reads excerpts, and bugs hide in the middle of long functions).
+   Pass each the model Usage gives it: the area's chosen model by default (`auto`), the named one with `model=<name>`, none with `model=session`.
    Brief each one from [agent-brief.md](agent-brief.md): fill in the area, its ranges and files, the kinds in scope, the hot-spot counts, the leads and the last report, and paste the area's checklist above plus its key questions from the brief.
    The brief carries the read-only rule, the low-resource rules for agents, the context to read first (`AGENTS.md`, so documented choices aren't reported as faults), the cross-cutting checks, the edge-case pass over the hottest functions, the finding format and what to report back (coverage, the leads settled and anything not checked).
    Bugs outside the area or kind are still reported.
@@ -214,7 +222,7 @@ Structure findings are candidates, not defects.
 
 ```
 # Audit YYYY-MM-DD: <areas> (<kinds>)
-Commit: <short sha> · Agents: <n> · Time: <minutes> · Findings: <high>/<medium>/<low> · Dropped on checking: <n> (<n> moved; <n> duplicates merged)
+Commit: <short sha> · Agents: <n> (<model, "session", or with auto each area's: render opus, docs sonnet>) · Time: <minutes> · Findings: <high>/<medium>/<low> · Dropped on checking: <n> (<n> moved; <n> duplicates merged)
 
 ## Summary
 Three to five sentences: the state of the code, what matters most, any bugs found.
