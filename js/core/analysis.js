@@ -161,7 +161,7 @@ export function skyMask(img, o) {
   // a sea or plain horizon: a row below which most sky columns turn darker by a clear step; calm water just under it
   // is as smooth as the sky and can be grown into, so cut the sky there
   const grown = m.slice(); // before the cut, for the wall test below
-  for (let y = Math.floor(h * 0.3); y < h - 3; y++) {
+  for (let y = Math.max(3, Math.floor(h * 0.3)); y < h - 3; y++) {
     let cols = 0,
       dark = 0;
     for (let x = 0; x < w; x++) {
