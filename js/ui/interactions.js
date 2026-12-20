@@ -1475,7 +1475,7 @@ function steerBegin(g) {
   g.x0 = g.x;
   g.y0 = g.y; // no jump: start from where the drag was recognised
   S.steer = { x: g.x, y: g.y, show: 1 };
-  cancelTweens && cancelTweens();
+  cancelTweens && cancelTweens(true); // a preset or paste still gliding lands and commits before the steer
 }
 function steerMove(g, x, y) {
   if (S.cur !== g.img) return; // the photo changed under the finger

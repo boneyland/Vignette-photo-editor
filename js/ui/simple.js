@@ -309,6 +309,7 @@ export function dial(o) {
       finish(false);
       return;
     }
+    dial.lastTap = null; // a drag is not the first tap of a double tap: catching its coast must not reset the dial
     if (Math.abs(vel) * 16 > cfg.tick * 0.6 && !state.reduceMotion) {
       // momentum
       let last = performance.now();

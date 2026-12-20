@@ -92,9 +92,9 @@ export function slider(o) {
     if (f) f();
   };
   function springReset() {
+    endSpring();
     const v0 = o.get();
     if (v0 == null || Math.abs(v0 - def) < step / 2) return;
-    endSpring();
     o.start && o.start();
     const t0 = performance.now(),
       D = state.reduceMotion ? 0 : 340,

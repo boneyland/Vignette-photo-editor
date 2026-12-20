@@ -371,6 +371,7 @@ async function run(name) {
       sw.cur && sw.newHist === 0 && sw.newSame && sw.oldLabels.join() === 'Preset: test' && sw.oldSat === 37,
       JSON.stringify(sw),
     );
+    await pg.context().close();
     clean('animations across a rebind and a photo switch');
   } finally {
     if (browser) await browser.close();
