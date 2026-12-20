@@ -3,7 +3,8 @@
 // exception and reads the working tree. Each check is quick and needs no browser:
 //  - no leftover merge-conflict markers, and every staged .json / .webmanifest parses,
 //  - Markdown that renders wrongly: tables (delimiter row, cell counts, a blank line before), lists, unclosed fences,
-//    relative links to missing files or headings (tests/markdown.mjs; `npm run lint:md` checks every .md file),
+//    relative links to missing files or headings, and more than two sentences on a line the commit adds or changes
+//    (tests/markdown.mjs; `npm run lint:md` checks every .md file),
 //  - ESLint (eslint.config.mjs) passes on the staged .js / .mjs files, and they are formatted as Prettier formats them
 //    (.prettierrc.json; `npm run format` fixes them),
 //  - sw.js's PRECACHE lists every shipped file the commit would leave, and nothing it would not (what test:pwa checks),
@@ -78,7 +79,16 @@ const dirs = new Set(
   ),
 );
 const readStaged = f => (dirs.has(f) ? '' : !indexed.has(f) ? null : texts.has(f) ? texts.get(f) : /\.md$/.test(f) ? blob(f).toString('utf8') : '');
-for (const [f, t] of texts) if (/\.md$/.test(f) && !f.startsWith('lib/')) failures.push(...checkMarkdown(f, t, readStaged));
+// the lines of a staged file that the commit adds or changes, from the hunks of `git diff --cached -U0`
+const changedLines = f => {
+  const out = new Set();
+  for (const m of git('diff', '--cached', '-U0', '--no-color', '--', f)
+    .toString()
+    .matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm))
+    for (let k = 0; k < (m[2] === undefined ? 1 : +m[2]); k++) out.add(+m[1] + k);
+  return out;
+};
+for (const [f, t] of texts) if (/\.md$/.test(f) && !f.startsWith('lib/')) failures.push(...checkMarkdown(f, t, readStaged, changedLines(f)));
 
 // ---- ESLint on the staged copies ----
 const lintable = [...texts.keys()].filter(f => /\.m?js$/.test(f));

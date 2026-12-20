@@ -4,9 +4,11 @@
 //  - a list straight under a line of text (some renderers run it into the paragraph),
 //  - a code fence that is never closed (the rest of the file renders as code),
 //  - a relative link to a file that does not exist, or to a #heading that a Markdown file does not have
-//    (#L12 line anchors are left alone).
-// checkMarkdown() is used by the pre-commit hook (tests/pre-commit.mjs) on staged files; `npm run lint:md` checks
-// every tracked .md file.
+//    (#L12 line anchors are left alone),
+//  - more than MAX_SENTENCES sentences on one line of prose: a long paragraph on one line is hard to read and to diff,
+//    so each sentence or two goes on its own line (Markdown joins the lines of a paragraph back into one; no hard wrap).
+// checkMarkdown() is used by the pre-commit hook (tests/pre-commit.mjs) on staged files, the sentence rule only on the
+// lines a commit adds or changes; `npm run lint:md` checks every tracked .md file, every line.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +27,37 @@ const cells = line => {
   if (parts.length && parts.at(-1).trim() === '') parts.pop();
   return parts;
 };
+
+// sentences on one line of prose: where each one after the first starts, as offsets into the line. A sentence ends at
+// . ! or ? (then any closing ) " ' * _ or `), a space and a capital letter, a backtick, [ ( " or emphasis; not after
+// an abbreviation (e.g., i.e., vs., etc.) or an initial, nor inside a code span or a link's address, nor after a bold
+// label that starts the line (**Scan.** Run…). It undercounts
+// rather than over: "etc. Then" is taken as one sentence.
+export const MAX_SENTENCES = 2;
+const ABBREV = /(?:^|[^\p{L}])(?:e\.g|i\.e|etc|vs|cf|approx|incl|resp|no|fig|al|mr|mrs|ms|dr|st|[a-z]\.[a-z]|\p{Lu})$/iu;
+export function sentenceStarts(line) {
+  // same length as the line, with code spans, link addresses and autolinks blanked so their dots do not count
+  const masked = line
+    .replace(/(`+)[\s\S]*?\1/g, m => m[0] + 'x'.repeat(m.length - 2) + m[0])
+    .replace(/\]\([^)]*\)/g, m => '](' + 'x'.repeat(m.length - 3) + ')')
+    .replace(/<[a-z][a-z0-9+.-]*:[^>]*>/gi, m => 'x'.repeat(m.length));
+  const out = [];
+  for (const m of masked.matchAll(/(?<=[\p{L}\p{N})`'"\]*_%])[.!?]+[)"'*_`\u2019\u201d]*( +)(?=\p{Lu}|`|\[|\(|"|\u201c|[*_]\S)/gu)) {
+    const before = masked.slice(0, m.index);
+    if (m[0][0] === '.' && ABBREV.test(before)) continue;
+    if (/^\s*(\*\*|__)[^*_]+\1\s*$/.test(line.slice(0, m.index + m[0].length))) continue; // a bold label: **Scan.** Run…
+    out.push(m.index + m[0].length);
+  }
+  return out;
+}
+// a line of prose for the sentence rule: its text after any quote marker and list marker, or null for a heading,
+// a link definition, HTML or a table row
+const PROSE_SKIP = /^ {0,3}(#{1,6}(\s|$)|\[[^\]]+\]:|<|\|)/;
+export function proseOf(line) {
+  if (PROSE_SKIP.test(line)) return null;
+  const m = /^(\s*(?:>\s?)*\s*(?:(?:[-*+]|\d{1,9}[.)]) +)?)/.exec(line);
+  return { prefix: m ? m[1] : '', text: line.slice(m ? m[1].length : 0) };
+}
 
 // GitHub's heading anchors: lower case, markup and punctuation dropped, spaces to -, repeats numbered -1, -2...
 export function anchors(text) {
@@ -55,8 +88,9 @@ export function anchors(text) {
   return out;
 }
 
-// file: repo-relative path; text: its content; readFile(f): another repo file's text, or null when it does not exist
-export function checkMarkdown(file, text, readFile) {
+// file: repo-relative path; text: its content; readFile(f): another repo file's text, or null when it does not exist;
+// sentenceLines: the line numbers (from 1) the sentence rule looks at, or null for every line
+export function checkMarkdown(file, text, readFile, sentenceLines = null) {
   const problems = [];
   const bad = (n, msg) => problems.push(`${file}:${n}: ${msg}`);
   const lines = text.split(/\r?\n/);
@@ -109,6 +143,9 @@ export function checkMarkdown(file, text, readFile) {
       i = end;
       continue;
     }
+    const prose = (!sentenceLines || sentenceLines.has(n)) && proseOf(line);
+    if (prose && sentenceStarts(prose.text).length >= MAX_SENTENCES)
+      bad(n, `${sentenceStarts(prose.text).length + 1} sentences on one line: put each on its own line (Markdown joins them back into one paragraph)`);
     // relative links: [text](target) and [label]: target, code spans left out
     const plain = line.replace(/(`+)[\s\S]*?\1/g, '');
     for (const m of plain.matchAll(/\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)|^ {0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)/g)) {
