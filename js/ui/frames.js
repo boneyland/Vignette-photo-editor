@@ -268,7 +268,11 @@ function paintDate(x, ph, F, img) {
   x.restore();
 }
 // shadowBlur is in device pixels and ignores the transform, so under the screen's dpr scale it needs the scale itself
-const ink = x => (x.getTransform ? x.getTransform().a : 1);
+// (the length of the x axis, so a rotation, as on the tape, does not shrink it)
+const ink = x => {
+  const t = x.getTransform();
+  return Math.hypot(t.a, t.b);
+};
 const fontFor = (t, px) => (TEXT_FONTS.find(f => f[0] === t.font) || TEXT_FONTS[0])[2].replace('{s}', String(Math.round(px)));
 // text boxes, in outer-frame coordinates (0..1), for hit testing on screen
 function paintText(x, o, P, hitOut) {
