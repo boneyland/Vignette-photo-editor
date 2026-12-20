@@ -7,8 +7,10 @@ import { boxBlur, finishMask, guided, proxyPlanes, toLin, upsampleMask } from '.
 // ============================================================================
 // Picture analysis that runs on the 320 px proxy: masks, horizon, heal sources, EXIF.
 // ============================================================================
-// Sky: grow from the top edge through smooth, similar pixels; thresholds follow the photo's own noise; clouds
-// (holes that do not reach the ground) are filled; the result must look like sky (bright or blue) to count.
+// Sky: grow from the top edge through smooth, similar pixels; thresholds follow the photo's own noise (the quietest
+// part of the top band); sky boxed in by leaves is added where it matches; the sky stops at a sea horizon; clouds
+// (holes that do not reach the ground) are filled; the result must look like sky (bright or blue) and must not run
+// down to the bottom of the frame like a wall behind a person to count (tests/sky-mask.mjs).
 export function skyMask(img, o) {
   o = o || {};
   const { Y, L, A, B, w, h } = proxyPlanes(img),
@@ -26,7 +28,8 @@ export function skyMask(img, o) {
   const top = [];
   for (let y = 1; y < Math.max(3, h * 0.1); y++) for (let x = 1; x < w - 1; x += 2) top.push(grad[y * w + x]);
   top.sort((a, b) => a - b);
-  const nf = top[top.length >> 1] || 0,
+  // the quietest quarter: leaves or a roofline along the top edge would otherwise set the noise floor
+  const nf = top[(top.length * 0.25) | 0] || 0,
     eT = o.e || Math.max(0.02, nf * 3.4),
     tT = Math.max(0.055, nf * 4.5),
     dT = o.d || Math.max(0.017, nf * 2.6);
@@ -58,6 +61,65 @@ export function skyMask(img, o) {
       }
     }
   }
+  // sky boxed in by trees or a frame of leaves (patches the top edge cannot reach through): smooth patches of the same
+  // colour as the sky found so far, above the lowest of it, grown with the same tests
+  {
+    let c = 0,
+      ml = 0,
+      ma = 0,
+      mb = 0,
+      lo = 0;
+    for (let i = 0; i < n; i++)
+      if (m[i]) {
+        c++;
+        ml += Ls[i];
+        ma += As[i];
+        mb += Bs[i];
+        lo = Math.max(lo, (i / w) | 0);
+      }
+    if (c > n * 0.01) {
+      ml /= c;
+      ma /= c;
+      mb /= c;
+      const seen = new Uint8Array(n),
+        lab = new Int32Array(n);
+      for (let s0 = 0; s0 < n; s0++) {
+        if (m[s0] || seen[s0] || tex[s0] >= tT * 0.4 || Ls[s0] <= 0.22 * sc || ((s0 / w) | 0) > lo) continue;
+        // grow one patch
+        qh = qt = 0;
+        q[qt++] = s0;
+        seen[s0] = 1;
+        let pl = 0,
+          pa = 0,
+          pb = 0,
+          py = 0;
+        while (qh < qt) {
+          const i = q[qh++],
+            x = i % w,
+            y = (i / w) | 0;
+          pl += Ls[i];
+          pa += As[i];
+          pb += Bs[i];
+          py += y;
+          for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) {
+            if (j < 0 || m[j] || seen[j]) continue;
+            const d = Math.abs(Ls[j] - Ls[i]) * 1.2 + Math.hypot(As[j] - As[i], Bs[j] - Bs[i]) * 2;
+            // stricter on texture than the pass from the top: glittering water is smooth enough for that one
+            if (d < dT && grad[j] < eT && tex[j] < tT * 0.4 && Ls[j] > 0.22 * sc) {
+              seen[j] = 1;
+              q[qt++] = j;
+            }
+          }
+        }
+        const k = qt;
+        if (k < n * 0.004) continue;
+        const dc = Math.abs(pl / k - ml) * 1.2 + Math.hypot(pa / k - ma, pb / k - mb) * 2;
+        // a sky patch sits high in the frame; water below the horizon matches its colour but not its place
+        if (dc < 0.12 && py / k < h * 0.55) for (let t = 0; t < k; t++) lab[q[t]] = 1;
+      }
+      for (let i = 0; i < n; i++) if (lab[i]) m[i] = 1;
+    }
+  }
   // second, looser pass for soft-edged clouds that touch the skyline: only above the horizon the strict pass found,
   // only across soft edges (a roofline or a ridge is a hard step and still stops it)
   {
@@ -69,6 +131,15 @@ export function skyMask(img, o) {
     }
     bot.sort((a, b) => a - b);
     const hz = bot.length > w * 0.3 ? bot[(bot.length * 0.9) | 0] : -1;
+    // and no darker than most of the sky: a hazy far ridge is as soft and as blue, but darker
+    let sl0 = 0,
+      c0 = 0;
+    for (let i = 0; i < n; i++)
+      if (m[i]) {
+        sl0 += Ls[i];
+        c0++;
+      }
+    const lf = c0 ? (sl0 / c0) * 0.8 : 0;
     qh = qt = 0;
     if (hz > 0) {
       for (let i = 0; i < n; i++) if (m[i]) q[qt++] = i;
@@ -79,12 +150,28 @@ export function skyMask(img, o) {
         for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < hz ? i + w : -1]) {
           if (j < 0 || m[j]) continue;
           const d = Math.abs(Ls[j] - Ls[i]) * 1.2 + Math.hypot(As[j] - As[i], Bs[j] - Bs[i]) * 2;
-          if (d < dT * 3.2 && grad[j] < eT * 2.6 && tex[j] < tT * 1.8 && Ls[j] > 0.22 * sc) {
+          if (d < dT * 3.2 && grad[j] < eT * 2.6 && tex[j] < tT * 1.8 && Ls[j] > Math.max(0.22 * sc, lf)) {
             m[j] = 1;
             q[qt++] = j;
           }
         }
       }
+    }
+  }
+  // a sea or plain horizon: a row below which most sky columns turn darker by a clear step; calm water just under it
+  // is as smooth as the sky and can be grown into, so cut the sky there
+  const grown = m.slice(); // before the cut, for the wall test below
+  for (let y = Math.floor(h * 0.3); y < h - 3; y++) {
+    let cols = 0,
+      dark = 0;
+    for (let x = 0; x < w; x++) {
+      if (!m[(y - 3) * w + x]) continue;
+      cols++;
+      if (Ls[(y + 2) * w + x] - Ls[(y - 2) * w + x] < -0.025) dark++;
+    }
+    if (cols > w * 0.3 && dark > cols * 0.5) {
+      for (let i = y * w; i < n; i++) m[i] = 0;
+      break;
     }
   }
   // anything that is not sky and cannot reach the bottom edge is a cloud: fill it
@@ -146,8 +233,18 @@ export function skyMask(img, o) {
     warmFlat = Math.sqrt(vl / c) + Math.sqrt(vc / c) * 2 < 0.06 * sc;
     __last.skyVar = Math.sqrt(vl / c) + Math.sqrt(vc / c) * 2;
   }
-  __last.sky = { cover: cover / n, L: cover ? sl / cover : 0, b: cover ? sb / cover : 0, warmFlat, sc };
-  if (!cover || cover > n * 0.97 || (sl / cover < 0.42 * sc && sb / cover > -0.02) || warmFlat)
+  // a wall around a subject runs down to the bottom of the frame; a sky stops at the horizon (unless it is blue: a
+  // photo taken looking up)
+  let low = 0;
+  for (let x = 0; x < w; x++)
+    for (let y = Math.floor(h * 0.92); y < h; y++)
+      if (grown[y * w + x]) {
+        low++;
+        break;
+      }
+  const wall = low > w * 0.15 && cover > 0 && sb / cover > -0.03;
+  __last.sky = { cover: cover / n, L: cover ? sl / cover : 0, b: cover ? sb / cover : 0, warmFlat, wall, sc };
+  if (!cover || cover > n * 0.97 || (sl / cover < 0.42 * sc && sb / cover > -0.02) || warmFlat || wall)
     return { raster: new Uint8Array(MASK_RES * MASK_RES), cover: 0 };
   let g = guided(Y, boxBlur(m, w, h, 1), w, h, Math.max(3, Math.round(w / 48)), 0.0008);
   for (let i = 0; i < n; i++) g[i] = clamp((g[i] - 0.25) / 0.5, 0, 1);

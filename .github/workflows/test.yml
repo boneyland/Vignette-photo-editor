@@ -40,6 +40,7 @@ jobs:
       - run: npm run test:superres
       - run: npm run test:share-codes
       - run: npm run test:sync-groups
+      - run: npm run test:sky
       - run: npm run test:serve-paths
       - run: npm run test:relay
       - run: npm run test:render-build
