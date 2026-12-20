@@ -42,6 +42,7 @@ jobs:
       - run: npm run test:sync-groups
       - run: npm run test:sky
       - run: npm run test:curve-edit
+      - run: npm run test:colour
       - run: npm run test:serve-paths
       - run: npm run test:relay
       - run: npm run test:render-build
