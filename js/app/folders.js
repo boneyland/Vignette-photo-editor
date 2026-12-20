@@ -6,6 +6,7 @@ import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP, selectImage } from './photos.js';
 import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, blobOf, libSave, libDirty, LABELS } from './library.js';
+import { histSave } from './hist-store.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
@@ -477,6 +478,7 @@ export async function readSidecar(img) {
       img.P = sanitizeRecipe(j.recipe);
       img.hist.push({ label: 'From sidecar', P: cloneP(img.P), t: Date.now() });
       img.hi = img.hist.length - 1;
+      histSave(img);
       img.lib.stale = true;
       libDirty(img);
     }

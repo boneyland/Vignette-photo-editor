@@ -6,6 +6,7 @@ import { cloneP, newP, recipeDiff } from '../core/model.js';
 import { appEl, cancelTweens } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
+import { histReady, histSave } from '../app/hist-store.js';
 import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
 import { toast } from './toast.js';
@@ -105,7 +106,9 @@ export function resetMany(list) {
   go.type = 'button';
   go.id = 'lib-reset-go';
   ft.appendChild(go);
-  go.onclick = () => {
+  go.onclick = async () => {
+    go.disabled = true;
+    await Promise.all(todo.map(histReady)); // each photo's steps from earlier visits, so Undo can bring its edits back
     for (const img of todo) {
       if (img === S.cur) {
         cancelTweens();
@@ -116,6 +119,7 @@ export function resetMany(list) {
         img.P = newP();
         img.hist.push({ label: 'Reset edits', P: cloneP(img.P), t: Date.now() });
         img.hi = img.hist.length - 1;
+        histSave(img);
       }
       libSave(img);
       libDirty(img);

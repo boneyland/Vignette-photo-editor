@@ -7,6 +7,7 @@ import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, reci
 import { syncAll, syncers, invalidate } from '../app/render.js';
 import { commit, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
+import { histReady, histSave } from '../app/hist-store.js';
 import { renderExport } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
@@ -371,8 +372,9 @@ export async function batchPreview(plan, list) {
 export async function batchApply(rows, label) {
   const undo = { label, items: /** @type {any[]} */ ([]) };
   for (const e of rows) {
-    const img = e.img,
-      t = curP(img);
+    const img = e.img;
+    if (e.dev) await histReady(img); // the steps from earlier visits first, so the undo below counts from them
+    const t = curP(img);
     undo.items.push({
       img,
       P: cloneP(t),
@@ -390,6 +392,7 @@ export async function batchApply(rows, label) {
       } else {
         img.hist.push({ label, P: cloneP(img.P), t: Date.now() });
         img.hi = img.hist.length - 1;
+        histSave(img);
       }
       libDirty(img);
     }
@@ -442,7 +445,10 @@ export function batchUndo() {
       if (img === S.cur) {
         setP(cloneP(it.P));
         afterChange && afterChange();
-      } else img.P = cloneP(it.P);
+      } else {
+        img.P = cloneP(it.P);
+        histSave(img);
+      }
       libDirty(img);
     }
     libSave(img);

@@ -8,7 +8,8 @@ import { skyMask, findHorizon, healSource, readExif } from '../../js/core/analys
 import { E, GL } from '../../js/app/gl.js';
 import { screenEst, descreenRows, screenFor } from '../../js/app/cleanup.js';
 import { mainPipe, snapPipe, syncAll, invalidate, viewRect, previewSize } from '../../js/app/render.js';
-import { libSave, libCanvas } from '../../js/app/library.js';
+import { libSave, libCanvas, dbGet } from '../../js/app/library.js';
+import { histSave } from '../../js/app/hist-store.js';
 import { decodeRaw, embeddedJpegs, fitRawCurve } from '../../js/app/raw.js';
 import { decodeOriginal } from '../../js/app/formats.js';
 import { composePair, exifSegment, renderExport } from '../../js/app/export.js';
@@ -104,6 +105,16 @@ export const app = {
   refineRaster,
   MASK_RES,
   lib: () => S.lib,
+  // the open photo's history as stored: the steps' and the masks' sizes in bytes, after any pending write
+  async histStored() {
+    const I = S.cur;
+    if (!I || !I.dbid) return null;
+    await histSave(I, true);
+    const v = await dbGet('blobs', I.dbid + '.hist');
+    if (!v) return null;
+    const n = b => (b instanceof Blob ? b.size : b.byteLength != null ? b.byteLength : b.length);
+    return { z: v.z, hi: v.hi, steps: n(v.steps), ras: v.ras.map(n) };
+  },
   libReady: () => LIB.ready,
   openLibrary,
   closeLibrary,

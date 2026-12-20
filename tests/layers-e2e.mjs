@@ -379,6 +379,15 @@ async function run(name) {
     const sum0 = await painted();
     check('a brush layer mask can be painted from the Layers tab', sum0 > 0, 'raster sum ' + sum0);
     const before = await exported();
+    const histOf = () => page.evaluate(() => ({ labels: window.__app.S.cur.hist.map(h => h.label), hi: window.__app.S.cur.hi }));
+    const h0 = await histOf();
+    const kept = await page.evaluate(() => window.__app.histStored());
+    const R = await page.evaluate(() => window.__app.MASK_RES * window.__app.MASK_RES);
+    check(
+      'the history is stored small: each mask once, deflated',
+      kept && kept.ras.length >= 1 && kept.ras.length < h0.labels.length && kept.ras.every(b => b < R / 4) && kept.steps < 64 * 1024,
+      JSON.stringify(kept) + ' for ' + h0.labels.length + ' steps',
+    );
 
     // ---- kept: the library reopens the photo with its layers ----
     await page.waitForTimeout(1500);
@@ -400,6 +409,28 @@ async function run(name) {
     out = await exported();
     const dd = Math.max(...POINTS.map(([px, py]) => off(at(out, px, py), at(before, px, py))));
     check('and renders as before', dd <= 3, 'worst ' + dd);
+    // ---- kept: the history comes back, and undo takes the brush stroke back ----
+    const h1 = await histOf();
+    check('after a reload the history has every step', JSON.stringify(h1) === JSON.stringify(h0), JSON.stringify({ h0, h1 }));
+    const bi = h1.labels.findLastIndex(l => /^Brush/.test(l));
+    check('the brush stroke is a step', bi > 0, JSON.stringify(h1.labels));
+    if (bi > 0) {
+      await page.evaluate(
+        n => {
+          for (let i = 0; i < n; i++) window.__app.undo();
+        },
+        h1.hi - bi + 1,
+      );
+      const sumU = await painted();
+      check('undo after a reload takes the stroke back', sumU !== sum0, sum0 + ' -> ' + sumU);
+      await page.evaluate(
+        n => {
+          for (let i = 0; i < n; i++) window.__app.redo();
+        },
+        h1.hi - bi + 1,
+      );
+      check('and redo puts it back', (await painted()) === sum0);
+    }
     x = await call('update_layer', { index: 0, remove: true });
     x = await call('update_layer', { index: 0, remove: true });
     x = await call('get_photo_state');

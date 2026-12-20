@@ -9,6 +9,7 @@ import { exifLine } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { appEl, syncAll, invalidate } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
+import { histDrop } from '../app/hist-store.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
@@ -898,6 +899,7 @@ async function libDelete(list) {
     if (i >= 0) S.lib.splice(i, 1);
     clearTimeout(LIB.saveT.get(img.dbid));
     await dbDel('photos', img.dbid);
+    await histDrop(img);
     if (img.lib.blob && !S.lib.some(o => o.lib.blob === img.lib.blob)) await dbDel('blobs', img.lib.blob);
     if (img.lib.base) {
       if (S.baseCmp && S.baseCmp.for === img) freeBase();

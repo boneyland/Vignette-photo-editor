@@ -39,7 +39,7 @@ It can be installed as an app and works offline.
 - **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools). Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
 - **Before and after**: Space shows the original (a tap toggles it, a hold shows it while held); Y splits the view, with a line to drag between before and after. A snapshot can take Before's place in the split.
-- **History and snapshots**: every edit is a named history step; snapshots save named states to return to.
+- **History and snapshots**: every edit is a named history step, and a library photo's history is still there after a reload; snapshots save named states to return to.
 - **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos.
   When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files.
   In Chromium you can also link a local folder.

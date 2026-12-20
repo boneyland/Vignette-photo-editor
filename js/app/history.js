@@ -5,6 +5,7 @@ import { cloneP, rangeOf, recipeDiff } from '../core/model.js';
 import { libSave, libDirty } from './library.js';
 import { syncers, syncAll, invalidate, cancelTweens, queueThumb } from './render.js';
 import { sampleStore } from './photos.js';
+import { histSave, HIST_MAX } from './hist-store.js';
 import { hooks } from '../core/hooks.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
@@ -19,7 +20,7 @@ export function commit(label, key) {
   } else {
     I.hist.length = I.hi + 1;
     I.hist.push({ label, P: cloneP(state.P), t: now, key });
-    if (I.hist.length > 80) I.hist.shift();
+    if (I.hist.length > HIST_MAX) I.hist.shift();
     I.hi = I.hist.length - 1;
   }
   afterChange();
@@ -95,6 +96,7 @@ export function persist() {
   if (I && I.dbid) {
     libSave(I);
     libDirty(I);
+    histSave(I);
     return;
   }
   if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
