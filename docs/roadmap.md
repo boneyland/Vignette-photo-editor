@@ -2,12 +2,10 @@
 
 A suggested order, not a commitment; reorder freely. The details of each item are in [missing-features.md](missing-features.md) and [backlog.md](backlog.md). What browsers, hosting or the agent ecosystem stop us building is in [limits.md](limits.md).
 
-First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` and reordered on 20 December 2026: anything that may be broken first, then the items that finish shipped features or are cheap for what they give.
+First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` and reordered on 20 December 2026: anything that may be broken first, then the items that finish shipped features or are cheap for what they give. Later that day the two possible bugs were ruled out: the banding and HDR ramp checks pass on a real GPU with Chromium 160 (they fail only on software GL), and the Firefox `test:relay-e2e` check passes locally and in CI.
 
 ## Now
 
-- **Rule out a real banding bug on Chromium 160**: the HDR ramp and banding checks fail on Chromium 160's SwiftShader and are listed as software-GL failures, but that is assumed, not proven. Run them once on a real GPU with Chromium 160; if they fail there, `remove_banding` and the HDR look are producing steps for users.
-- **The Firefox check in `test:relay-e2e` that fails on main**: not looked at since PR 11. If it is real, agents reaching a Firefox tab through the relay are broken.
 - **16-bit TIFF export**: stacks, super-resolution and 16-bit TIFFs are edited in float but can only leave as 8-bit JPEG, PNG or WebP, which throws away what stacking is for. A TIFF writer already exists in `js/stack.js`.
 
 ## Next

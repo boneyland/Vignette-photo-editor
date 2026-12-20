@@ -2,14 +2,14 @@
 
 Smaller fixes, test debt, chores and ideas, not yet scheduled. Larger gaps are in [missing-features.md](missing-features.md) and the suggested order in [roadmap.md](roadmap.md). Audit findings and their fix plans are in [`audits/`](../audits/STATUS.md).
 
-Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026.
+Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026. The banding and Firefox relay items were checked and closed on 20 December 2026 at `b826a5b`.
 
 ## Bugs and tests
 
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
-| HDR ramp and banding checks fail on Chromium 160 SwiftShader | Test | S | Pass on Chromium 158 and on a real GPU; listed in `tests/software-gl-known-failures.txt` for both browsers. Worth a look if Chromium 160 users see banding steps. |
-| One Firefox check in `test:relay-e2e` fails on main | Bug | S | Seen while testing PR 11; not caused by it. Not checked again since. |
+| HDR look at full strength and detail steps back on a GPU | Bug | S | `apply_hdr_look at full strength and detail keeps the ramp smooth` fails on a real GPU (Radeon 610M, Chromium 159 and 160): one step back of 2 levels (`230:75>73`). Passes on llvmpipe in CI. Cause not found. |
+| Fade check tests the single brightest pixel | Test | S | `set_adjustments accepts fade and lifts the blacks` needs the brightest pixel below 255 after Fade 60; on a GPU 5 of 137,728 pixels stay at 255 and it fails, though the 99.9th percentile drops 252 to 247 (in CI the max is 254.86, a near miss). Test a high percentile instead. Fade itself works. |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
 
 ## Features
