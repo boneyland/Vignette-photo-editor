@@ -61,10 +61,11 @@ export async function splitAlpha(dec, long, o, may) {
   x.globalCompositeOperation = 'destination-over';
   x.fillStyle = '#000';
   x.fillRect(0, 0, w, h);
-  const bmp = await createImageBitmap(c);
+  const bmp = await createImageBitmap(c),
+    size = dec.size || [b.width, b.height]; // the original's size, read before close() makes it 0 × 0
   c.width = c.height = 0;
   if (b.close) b.close();
-  return Object.assign({}, dec, { bmp, alpha: { data: a, w, h } });
+  return Object.assign({}, dec, { bmp, alpha: { data: a, w, h }, size });
 }
 // give img the alpha of what decodeOriginal returned (or none)
 export function setAlpha(img, dec) {

@@ -159,6 +159,60 @@ async function run(name) {
         'mean ' + (sum / (n * 3)).toFixed(3) + ', max ' + max.toFixed(2) + (real ? '' : ''),
       );
     }
+    // a transparent picture (alpha 0 to 1 across, one colour) as a 16-bit TIFF is put on white like the 8-bit JPEG: the colours
+    // are already matted on black, so a half-transparent pixel is c·v + 1 − v, not c·v² + 1 − v
+    const soft = await page.evaluate(async () => {
+      const c = new OffscreenCanvas(256, 64),
+        x = c.getContext('2d'),
+        im = x.createImageData(256, 64);
+      for (let i = 0; i < 256 * 64; i++) im.data.set([200, 100, 50, Math.round(((i % 256) / 255) * 255)], i * 4);
+      x.putImageData(im, 0, 0);
+      await window.__app.openFiles([new File([await c.convertToBlob({ type: 'image/png' })], 'soft.png', { type: 'image/png' })]);
+      for (let i = 0; i < 100; i++) {
+        const s = window.__app.S.cur;
+        if (s && s.name === 'soft' && s.src) {
+          await window.__app.idle();
+          return true;
+        }
+        await new Promise(r => setTimeout(r, 200));
+      }
+      return false;
+    });
+    check('a transparent PNG opens', soft, '');
+    if (soft) {
+      const rj = await exp({ fmt: 'jpg', q: 100 }),
+        rs = await exp({ fmt: 'tif' });
+      const jp = await page.evaluate(async b64 => {
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'image/jpeg' })),
+          c = new OffscreenCanvas(bmp.width, bmp.height),
+          x = c.getContext('2d');
+        x.drawImage(bmp, 0, 0);
+        return { w: bmp.width, d: Array.from(x.getImageData(0, bmp.height >> 1, bmp.width, 1).data) };
+      }, rj.b64);
+      const sb = Buffer.from(rs.b64, 'base64'),
+        sbuf = sb.buffer.slice(sb.byteOffset, sb.byteOffset + sb.length),
+        sifd = UTIF.decode(sbuf);
+      UTIF.decodeImage(sbuf, sifd[0]);
+      const sw = sifd[0].width,
+        sch = sifd[0].data.length / (sw * sifd[0].height * 2),
+        st = new Uint16Array(sifd[0].data.buffer, sifd[0].data.byteOffset, sw * sifd[0].height * sch),
+        row = (sifd[0].height >> 1) * sw;
+      let worst = 0;
+      const seen = [];
+      for (const xx of [64, 128, 192]) {
+        if (xx >= sw || jp.w !== sw) continue;
+        for (let c = 0; c < 3; c++) {
+          const d = Math.abs(st[(row + xx) * sch + c] / 257 - jp.d[xx * 4 + c]);
+          if (d > worst) worst = d;
+        }
+        seen.push([st[(row + xx) * sch] >> 8, jp.d[xx * 4]]);
+      }
+      check(
+        'a transparent picture: the 16-bit TIFF on white matches the 8-bit JPEG within 4 levels',
+        seen.length === 3 && worst <= 4,
+        'worst ' + worst.toFixed(1) + ' red (tif, jpeg) ' + JSON.stringify(seen),
+      );
+    }
     // the dialog: TIFF in the format list, Bit depth row for PNG only
     const dlg = await page.evaluate(async () => {
       window.__app.openExport();
