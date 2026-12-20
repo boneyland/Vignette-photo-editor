@@ -22,6 +22,7 @@ Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `ma
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |
 | Auto: detect mottling and purple fringing | Feature | M | Moiré and lens corrections stay manual; detection is unreliable. |
 | Stacking from 16-bit sources | Feature | M | Shots are decoded at 8 bits per channel today. |
+| Stream 16-bit export tiles into the encoder | Feature | M | A 16-bit export assembles the whole picture in memory first, so it is capped at 100 MP (see [limits.md](limits.md)). Writing tiles into the PNG or TIFF encoder as they finish would lower the peak and lift the cap; tiles are blocks, not row bands, so the encoder needs rows in order or a re-tiled TIFF. |
 | Super-resolution above 48 MP | Feature | L | Needs tiled processing to fit tab memory (`SR_OUT` in `js/app/stacking.js`). |
 | Hue and saturation curves | Feature | M | Hue vs saturation, hue vs hue, hue vs luma, luma vs saturation and saturation vs saturation. Today the colour mixer covers the first three in 8 fixed bands. |
 | HSL secondary keying with a matte view | Feature | M | Colour range masks pick one colour with a tolerance and show a tinted overlay; add separate hue, saturation and luma ranges and a black and white matte view. |
