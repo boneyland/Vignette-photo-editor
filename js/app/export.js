@@ -8,6 +8,7 @@ import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
 import { crc32 } from './zip.js';
+import { encodePng16 } from './png16.js';
 import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
 import { libOriginal } from './folders.js';
@@ -130,8 +131,24 @@ export async function originalSource(img) {
 }
 // render p at w x h through the full pipeline, in overlapping tiles; returns a 2-D canvas
 // keepAlpha: a transparent picture keeps its alpha (PNG, WebP); otherwise it is put on white
-export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
-  if (!GL) return cpuRender(img, p, w, h, false).after;
+/** @returns {Promise<any>} a canvas, or with deep a {w, h, ch, px} */
+// deep: read the finished frame back as floats and return {w, h, ch, px} (px: Uint16Array, ch 3 or 4 with alpha) instead of a canvas
+export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, deep) {
+  if (!GL) {
+    const c = cpuRender(img, p, w, h, false).after;
+    if (!deep) return c;
+    const d = ctx2d(c).getImageData(0, 0, c.width, c.height).data,
+      px = new Uint16Array(c.width * c.height * 3);
+    for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {
+      px[j] = d[i] * 257;
+      px[j + 1] = d[i + 1] * 257;
+      px[j + 2] = d[i + 2] * 257;
+    }
+    return { w: c.width, h: c.height, ch: 3, px };
+  }
+  if (deep && w * h > 100e6) throw new Error('a 16-bit export of more than 100 megapixels does not fit in memory');
+  const dch = keepAlpha && img.alphaTex ? 4 : 3,
+    D = deep ? { w, h, ch: dch, px: new Uint16Array(w * h * dch) } : null;
   const [ow] = outSize(img, p.geo),
     long = Math.max(w, h);
   const s = w / ow; // output px per working-copy px, what the pipeline calls scale
@@ -144,17 +161,20 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
   await layersReady(p);
   const sharpL = await sharpLayersAt(img, p, s),
     lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;
-  const cv = document.createElement('canvas');
-  cv.width = w;
-  cv.height = h;
-  const x = ctx2d(cv);
-  if (!x) throw new Error('canvas');
+  const cv = D ? null : document.createElement('canvas');
+  if (cv) {
+    cv.width = w;
+    cv.height = h;
+  }
+  const x = cv ? ctx2d(cv) : null;
+  if (!D && !x) throw new Error('canvas');
   syncMasks(img, p);
   // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
   const db = (p.deband || 0) / 100,
     T = state.EXPORT_TILE,
     M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0),
     pipe = E.pipe();
+  pipe.deep = !!D;
   const one = w <= T + 2 * M && h <= T + 2 * M;
   const nx = one ? 1 : Math.ceil(w / T),
     ny = one ? 1 : Math.ceil(h / T);
@@ -180,8 +200,16 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
           layerTex: lt,
         });
         if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
-        const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
-        x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
+        if (D) {
+          const t = tile16(pipe, srcImg, D.ch === 4, rw, rh);
+          for (let y = 0; y < th; y++) {
+            const so = ((y0 - ry + y) * rw + (x0 - rx)) * D.ch;
+            D.px.set(t.subarray(so, so + tw * D.ch), ((y0 + y) * w + x0) * D.ch);
+          }
+        } else {
+          const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
+          x?.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
+        }
         done++;
         if (onProgress) onProgress(done / (nx * ny));
         if (nx * ny > 1) await new Promise(r => setTimeout(r, 0)); // keep the page responsive between tiles
@@ -200,6 +228,71 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha) {
     state.lastPipeKey = '';
     state.lutKey = '';
   }
+  return D || cv;
+}
+// the finished frame of a deep pipe as 16-bit samples, RGB or RGBA (alpha: a transparent original keeps its coverage,
+// else it is put on white, as the 8-bit export does). Without float targets it is the 8-bit frame widened.
+function tile16(pipe, img, alpha, rw, rh) {
+  const n = rw * rh,
+    ch = alpha ? 4 : 3,
+    out = new Uint16Array(n * ch);
+  if (!E.float) {
+    const b = applyCov(E.readFinal(pipe), pipe, img, alpha);
+    for (let i = 0, j = 0; i < n; i++, j += ch) {
+      out[j] = b[i * 4] * 257;
+      out[j + 1] = b[i * 4 + 1] * 257;
+      out[j + 2] = b[i * 4 + 2] * 257;
+      if (alpha) out[j + 3] = b[i * 4 + 3] * 257;
+    }
+    return out;
+  }
+  const f = E.readFinalF(pipe),
+    cov = img.alphaTex ? E.readCov(pipe) : null,
+    q = v => (v <= 0 ? 0 : v >= 1 ? 65535 : Math.round(v * 65535));
+  for (let i = 0, j = 0; i < n; i++, j += ch) {
+    let r = f[i * 4],
+      g = f[i * 4 + 1],
+      b = f[i * 4 + 2];
+    if (cov && cov[i] !== 255) {
+      const v = cov[i] / 255;
+      if (alpha) {
+        const k = v ? 1 / v : 0;
+        r *= k;
+        g *= k;
+        b *= k;
+      } else {
+        r = r * v + 1 - v;
+        g = g * v + 1 - v;
+        b = b * v + 1 - v;
+      }
+    }
+    out[j] = q(r);
+    out[j + 1] = q(g);
+    out[j + 2] = q(b);
+    if (alpha) out[j + 3] = cov ? cov[i] * 257 : 65535;
+  }
+  return out;
+}
+// a small canvas of a deep render, for the dialog's thumbnail
+function preview16(D, long) {
+  const k = Math.min(1, long / Math.max(D.w, D.h)),
+    w = Math.max(1, Math.round(D.w * k)),
+    h = Math.max(1, Math.round(D.h * k)),
+    cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const x = ctx2d(cv),
+    im = x.createImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let xx = 0; xx < w; xx++) {
+      const s = (Math.min(D.h - 1, Math.floor(y / k)) * D.w + Math.min(D.w - 1, Math.floor(xx / k))) * D.ch,
+        d = (y * w + xx) * 4;
+      im.data[d] = D.px[s] >> 8;
+      im.data[d + 1] = D.px[s + 1] >> 8;
+      im.data[d + 2] = D.px[s + 2] >> 8;
+      im.data[d + 3] = D.ch === 4 ? D.px[s + 3] >> 8 : 255;
+    }
+  x.putImageData(im, 0, 0);
   return cv;
 }
 
@@ -509,7 +602,9 @@ export function coverInto(src, W, H, fill) {
   x.drawImage(src, (W - src.width * s) / 2, (H - src.height * s) * 0.42, src.width * s, src.height * s);
   return cv;
 }
-// o: {size | long, fmt, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
+// 16 bits a channel: a PNG with o.depth 16, or a TIFF (always 16)
+export const deep16 = o => o.fmt === 'tif' || o.fmt === 'tiff' || (o.fmt === 'png' && o.depth === 16);
+// o: {size | long, fmt, depth, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
 export async function renderExport(o) {
   o = o || {};
   const img = S.cur,
@@ -531,6 +626,37 @@ export async function renderExport(o) {
       h = Math.round(h * lim);
     }
   }
+  if (deep16(o) && !o.target && !pair) {
+    // 16-bit PNG or TIFF: no canvas on the way (a canvas holds 8 bits), so no frame, date or text either
+    const tif = o.fmt === 'tif' || o.fmt === 'tiff',
+      framed = o.frame !== false && (state.P.frame.style !== 'none' || state.P.frame.date || state.P.text.length > 0),
+      D = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, !tif, true);
+    let blob;
+    if (tif) {
+      const { VignetteStack } = await import('../stack.js');
+      blob = new Blob([await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME })], { type: 'image/tiff' });
+    } else {
+      blob = await withExif(await encodePng16(D.px, D.w, D.h, D.ch), img, {
+        camera: o.exif !== false,
+        artist: o.artist,
+        copyright: o.copyright,
+        w: D.w,
+        h: D.h,
+      });
+    }
+    return {
+      blob,
+      w: D.w,
+      h: D.h,
+      fmt: tif ? 'tif' : 'png',
+      depth: 16,
+      precision: !GL || !E.float ? 8 : E.float32 ? 16 : 11,
+      frameSkipped: framed,
+      canvas: o.keepCanvas ? preview16(D, 640) : null,
+    };
+  }
+  const wanted16 = deep16(o); // here only for a Post, Story or before/after, which are 8-bit pictures: a TIFF becomes a PNG, and the result says so
+  if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
   let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
@@ -554,7 +680,7 @@ export async function renderExport(o) {
     fmt = 'png';
   }
   blob = await withExif(blob, img, { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
-  return { blob, w: cv.width, h: cv.height, fmt, canvas: o.keepCanvas ? cv : null };
+  return { blob, w: cv.width, h: cv.height, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
 state.expSeq = store.get('expSeq', 0);

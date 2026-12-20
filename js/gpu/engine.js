@@ -129,13 +129,15 @@ export function Engine(canvas, force) {
   function target(w, h, kind) {
     w = Math.max(1, w | 0);
     h = Math.max(1, h | 0);
-    const fl = kind === 'f' && E.float;
-    const ifmt = kind === 's' ? gl.SRGB8_ALPHA8 : fl ? gl.RGBA16F : gl.RGBA8;
+    // 'F': full-float (RGBA32F where it renders, else half), for a 16-bit export's finished frame; sampled by nothing
+    const f32 = kind === 'F' && E.float32,
+      fl = (kind === 'f' || kind === 'F') && E.float;
+    const ifmt = kind === 's' ? gl.SRGB8_ALPHA8 : f32 ? gl.RGBA32F : fl ? gl.RGBA16F : gl.RGBA8;
     // made mid-pass (Before's LB on the first render at a new size): tex2d binds the new texture to the active unit, which
     // may hold a sampler of the pass about to draw into it (uAlpha on unit 5). That draw would read its own target, which
     // WebGL refuses as a feedback loop and Before stayed black; so the unit gets back what it held
     const was = gl.getParameter(gl.TEXTURE_BINDING_2D);
-    const tex = tex2d(w, h, ifmt, gl.RGBA, fl ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, gl.LINEAR);
+    const tex = tex2d(w, h, ifmt, gl.RGBA, f32 ? gl.FLOAT : fl ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, kind === 'F' ? gl.NEAREST : gl.LINEAR);
     const fbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
@@ -187,6 +189,21 @@ export function Engine(canvas, force) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.deleteFramebuffer(f);
       gl.deleteTexture(probe);
+      // full float too (a 16-bit export reads the finished frame back at more than half-float precision)
+      E.float32 = false;
+      if (E.float) {
+        const p32 = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, p32);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 4, 4, 0, gl.RGBA, gl.FLOAT, null);
+        const f2 = gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f2);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, p32, 0);
+        E.float32 = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.deleteFramebuffer(f2);
+        gl.deleteTexture(p32);
+        while (gl.getError()) {}
+      }
       while (gl.getError()) {}
     }
     hdrDefs = E.float ? '' : '#define ENC8\n';
@@ -465,7 +482,7 @@ export function Engine(canvas, force) {
     p.h = h;
     p.L0 = target(w, h, 'f');
     p.dev = target(w, h, 'f');
-    p.fin = target(w, h, '8');
+    p.fin = target(w, h, p.deep ? 'F' : '8');
     let cw = w,
       ch = h;
     for (let i = 0; i < 7; i++) {
@@ -1132,7 +1149,7 @@ export function Engine(canvas, force) {
     U.v2('uGlow', p.glow ? u.halation : 0, p.glow ? u.bloom : 0);
     U.f('uOutSharp', u.outSharp || 0);
     U.f('uSeed', u.seed || 0);
-    U.f('uDither', E.float ? 1 : 0.5);
+    U.f('uDither', p.deep ? 0 : E.float ? 1 : 0.5); // a 16-bit export is not dithered at 8 bits
     U.v4('uDust', u.dust);
     U.v4('uLeak', u.leak);
     U.v2('uDiff', G ? u.diffuse : 0, G ? u.glowFx : 0);
@@ -1177,6 +1194,15 @@ export function Engine(canvas, force) {
     bind(p.fin);
     const px = new Uint8Array(p.w * p.h * 4);
     gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px;
+  };
+  // the finished frame of a pipe made with p.deep = true, as floats 0..1 (RGBA, rows as readFinal gives them)
+  E.readFinalF = function (p) {
+    bind(p.fin);
+    const px = new Float32Array(p.w * p.h * 4);
+    while (gl.getError()) {}
+    gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.FLOAT, px);
+    if (gl.getError()) throw new Error('this graphics driver cannot read the frame back as floats'); // the export says so instead of writing zeros
     return px;
   };
   // downsampled copy of the finished frame for the scopes

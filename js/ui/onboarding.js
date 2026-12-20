@@ -1026,8 +1026,9 @@ async function infoFile(I) {
   }
 }
 // a rough size for an export: bytes per pixel by format and quality, for a typical photo
-function estExportBytes(w, h, fmt, q) {
-  if (fmt === 'png') return w * h * 1.9;
+function estExportBytes(w, h, fmt, q, depth) {
+  if (fmt === 'png') return w * h * (depth === 16 ? 4.2 : 1.9);
+  if (fmt === 'tif') return w * h * 4.2;
   const Q = [
       [30, 0.07],
       [50, 0.1],
@@ -1084,14 +1085,14 @@ export async function openInfo() {
   };
   const [ew, eh] = exportOutDims(I, state.P, eo),
     cap = EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0,
-    est = estExportBytes(ew, eh, EXP.fmt, EXP.q);
+    est = estExportBytes(ew, eh, EXP.fmt, EXP.q, EXP.depth);
   row(
     'Export size',
     ew +
       ' × ' +
       eh +
       ' px ' +
-      (EXP.fmt === 'png' ? 'PNG' : EXP.fmt === 'webp' ? 'WebP' : 'JPEG') +
+      (EXP.fmt === 'png' ? (EXP.depth === 16 ? '16-bit PNG' : 'PNG') : EXP.fmt === 'tif' ? '16-bit TIFF' : EXP.fmt === 'webp' ? 'WebP' : 'JPEG') +
       ', about ' +
       fmtBytes(cap ? Math.min(est, cap) : est) +
       (cap ? ' (at most ' + EXP.size.mb + ' MB)' : '') +

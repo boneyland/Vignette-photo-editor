@@ -124,7 +124,7 @@ async function saveExport(req, res, url) {
     .basename(String(url.searchParams.get('name') || 'export.jpg'))
     .replace(/[^\w .()-]+/g, '_')
     .slice(0, 120);
-  if (!/\.(jpe?g|png|webp)$/i.test(name)) return send(res, 400, { error: 'name must end in .jpg, .png or .webp' });
+  if (!/\.(jpe?g|png|webp|tiff?)$/i.test(name)) return send(res, 400, { error: 'name must end in .jpg, .png, .webp, .tif or .tiff' });
   const chunks = [];
   let size = 0;
   for await (const c of req) {
