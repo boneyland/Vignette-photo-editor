@@ -86,7 +86,7 @@ export const fileBase = () =>
 // ============================================================================
 // Export. The edit is made on a working copy (at most SRC_MAX px); an export
 // renders the original file at its own size, in tiles, so a 24 MP photo comes
-// out at 24 MP. Camera metadata is written back into the JPEG. The dialog
+// out at 24 MP. Camera metadata is written back into every format. The dialog
 // leads with three destinations (Post, Story, Carousel) and keeps the file
 // settings under More.
 // ============================================================================
@@ -320,7 +320,8 @@ export function renderTiledSync(img, p, w, h) {
   return cv;
 }
 // ---- EXIF: a fresh little-endian APP1 with the camera fields we read, orientation reset, and your credit ----
-export function exifSegment(x, o) {
+// The tags, as {ifd0, exif} lists of {tag, type, val}; a TIFF export writes the same ones into its own IFDs.
+export function exifTags(x, o) {
   x = x || {};
   o = o || {};
   const asc = s => {
@@ -357,7 +358,11 @@ export function exifSegment(x, o) {
   if (o.h) add(exif, 0xa003, 4, [o.h]);
   if (x.focal35) add(exif, 0xa405, 3, [Math.round(x.focal35)]);
   if (x.lens) add(exif, 0xa434, 2, asc(x.lens));
-  add(ifd0, 0x8769, 4, [0]); // pointer, patched below
+  return { ifd0, exif };
+}
+export function exifSegment(x, o) {
+  const { ifd0, exif } = exifTags(x, o);
+  ifd0.push({ tag: 0x8769, type: 4, val: [0] }); // pointer, patched below
   ifd0.sort((a, b) => a.tag - b.tag);
   exif.sort((a, b) => a.tag - b.tag);
   const size = e => (e.type === 2 ? e.val.length : e.type === 3 ? 2 * e.val.length : e.type === 4 ? 4 * e.val.length : 8 * e.val.length);
@@ -633,8 +638,13 @@ export async function renderExport(o) {
       D = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, !tif, true);
     let blob;
     if (tif) {
-      const { VignetteStack } = await import('../stack.js');
-      blob = new Blob([await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME })], { type: 'image/tiff' });
+      // the same tags as the other formats' EXIF: the copyright and author always, the camera fields when kept
+      const { VignetteStack } = await import('../stack.js'),
+        t = exifTags(o.exif !== false && img ? img.exif : null, { artist: o.artist, copyright: o.copyright, w: D.w, h: D.h }),
+        arr = (/** @type {{tag: number, type: number, val: any[]}[]} */ l) => l.map(e => [e.tag, e.type, e.val]);
+      blob = new Blob([await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME, ifd0: arr(t.ifd0), exif: arr(t.exif) })], {
+        type: 'image/tiff',
+      });
     } else {
       blob = await withExif(await encodePng16(D.px, D.w, D.h, D.ch), img, {
         camera: o.exif !== false,

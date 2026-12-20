@@ -9,6 +9,10 @@ import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
 
+globalThis.self = globalThis;
+for (const f of ['lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8'));
+const UTIF = /** @type {any} */ (globalThis).UTIF;
+
 const PORT = +process.env.PORT || 8080,
   ORIGIN = `http://localhost:${PORT}`,
   HEADED = !!process.env.HEADED;
@@ -192,7 +196,7 @@ async function run(name) {
       if (process.env.CI) check(tool + ' is installed (CI must run the export-metadata checks)', have);
       else if (!have) console.log('SKIP ' + tool + ' not found: its export-metadata checks do not run');
     }
-    for (const fmt of ['jpg', 'png', 'webp'])
+    for (const fmt of ['jpg', 'png', 'webp', 'tif'])
       for (const camera of [true, false]) {
         const r = await page.evaluate(
           async ([fmt, camera]) => {
@@ -208,10 +212,12 @@ async function run(name) {
               artist: 'Test Person',
             });
             const u = new Uint8Array(await o.blob.arrayBuffer());
-            let ok = false;
+            let ok = fmt === 'tif'; // no browser decodes a TIFF: read back in node below
             try {
-              const b = await createImageBitmap(o.blob);
-              ok = b.width === o.w && b.height === o.h;
+              if (fmt !== 'tif') {
+                const b = await createImageBitmap(o.blob);
+                ok = b.width === o.w && b.height === o.h;
+              }
             } catch (e) {}
             let bin = '';
             for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode(...u.subarray(i, i + 32768));
@@ -222,9 +228,13 @@ async function run(name) {
         const buf = Buffer.from(r.b64, 'base64'),
           str = buf.toString('latin1'),
           tag = fmt + (camera ? ' Keep' : ' Strip');
+        if (fmt === 'tif') {
+          const ifd = UTIF.decode(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length))[0];
+          r.decodes = !!ifd && ifd.t256[0] === r.w && ifd.t257[0] === r.h && ifd.t258[0] === 16;
+        }
         check(
           tag + ': still decodes at its size',
-          r.decodes && r.type === 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt),
+          r.decodes && r.type === 'image/' + ({ jpg: 'jpeg', tif: 'tiff' }[fmt] || fmt),
           JSON.stringify({ type: r.type, w: r.w, h: r.h }),
         );
         check(
