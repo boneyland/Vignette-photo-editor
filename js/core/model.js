@@ -1,7 +1,7 @@
 // The edit recipe, looks, colour maths, geometry, curves, image statistics and automatic masks (docs/es-modules-migration.md, step 1.7).
 import { MAXM, MASK_RES, LUT_N, FILM_W } from './constants.js';
 import { clamp, ctx2d } from './util.js';
-import { S, state, __last } from './state.js';
+import { state, __last } from './state.js';
 import { VL } from '../layers.js';
 import { hooks } from './hooks.js';
 
@@ -1335,10 +1335,12 @@ export function paramCurve(P) {
     return clamp(y, 0, 1);
   };
 }
-export function buildLut(P, e) {
-  const st = S.cur && S.cur.stats,
-    dk = st ? clamp((st.p50 - 0.06) / 0.22, 0.2, 1) : 1; // night: a faded look keeps its blacks, so it does not turn to grey mud
-  const key = JSON.stringify([P.curve, e.whites, e.blacks, e.fade, P.look, dk, P.pcHi, P.pcLi, P.pcDa, P.pcSh, P.pcS1, P.pcS2, P.pcS3]);
+// how much of the look's black lift a night photo keeps: 1 for a normal photo, down to 0.2 for a very dark one (stats = the photo's own)
+export const darkKeep = st => (st ? clamp((st.p50 - 0.06) / 0.22, 0.2, 1) : 1); // night: a faded look keeps its blacks, so it does not turn to grey mud
+// dk is darkKeep() of the photo being rendered (not the open one: filmstrip thumbnails render other photos); the key holds the
+// resolved look (P.look may name a deleted look that falls back to the first), so a change of either rebuilds the LUT
+export function buildLut(P, e, dk = 1) {
+  const key = JSON.stringify([P.curve, e.whites, e.blacks, e.fade, e._look.id, dk, P.pcHi, P.pcLi, P.pcDa, P.pcSh, P.pcS1, P.pcS2, P.pcS3]);
   const pc = paramCurve(P);
   if (key === state.lutKey) return null;
   state.lutKey = key;

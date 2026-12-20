@@ -2,7 +2,7 @@
 import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { LOOKS, buildLut, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
+import { LOOKS, buildLut, darkKeep, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
 import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
@@ -425,7 +425,7 @@ export function devIdentity(p, e) {
 export function renderWith(pipe, img, p, w, h, stage, o) {
   if (GL && needsTrans(p)) ensureTrans(img);
   const u = buildUniforms(img, p, o);
-  const lut = buildLut(p, u._e);
+  const lut = buildLut(p, u._e, darkKeep(img.stats));
   if (lut) E.setLut(lut);
   u.rawSrc = img.src;
   u.ident = !u.outSharp && devIdentity(p, u._e);

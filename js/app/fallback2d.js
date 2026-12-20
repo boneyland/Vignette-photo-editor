@@ -2,7 +2,7 @@
 import { clamp, lerp, $, ctx2d } from '../core/util.js';
 import { LUT_N, PIVOT } from '../core/constants.js';
 import { S, state } from '../core/state.js';
-import { frameSize, effective, buildLut, wbGain, invFilm, film, toSRGB, toLin, I3 } from '../core/model.js';
+import { frameSize, effective, buildLut, darkKeep, wbGain, invFilm, film, toSRGB, toLin, I3 } from '../core/model.js';
 import { glc } from './gl.js';
 import { devIdentity, fullOut, cropMode, DPR, curZoom } from './render.js';
 
@@ -95,7 +95,7 @@ export function cpuRender(img, p, w, h, full) {
     return { before: geo2D(img, p.geo, w, h, full), after };
   } // nothing to develop: the same pixels as Before
   state.lutKey = '';
-  const lut = /** @type {Float32Array} */ (buildLut(p, e)); // not null: buildLut returns null only for an unchanged key, and lutKey was just cleared
+  const lut = /** @type {Float32Array} */ (buildLut(p, e, darkKeep(img.stats))); // not null: buildLut returns null only for an unchanged key, and lutKey was just cleared
   const wb = wbGain(e.temp / 100, e.tint / 100),
     ev = Math.pow(2, e.exposure),
     ce = Math.pow(2, (e.contrast / 100) * 0.72),
