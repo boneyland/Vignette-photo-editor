@@ -342,7 +342,7 @@ for (const raw of [false, true]) {
     ifd0: [
       [0x8298, 2, utf('© Test Person')],
       [0x013b, 2, utf('Test Person')],
-      [0x010f, 2, 'TestCam'],
+      [0x010f, 2, 'TestCam é'], // a plain string: written as UTF-8 too
       [0x0112, 3, [6]], // the writer's own orientation wins
       [0x0131, 2, 'Other'], // and its own software
     ],
@@ -361,12 +361,17 @@ for (const raw of [false, true]) {
   for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
   const s = v => (v == null ? v : String(Array.isArray(v) ? v[0] : v)),
     x = d.exifIFD || {},
-    // UTIF gives a string with bytes over 127 as its bytes
-    utf8 = v => (v == null ? v : /^\d+(,\d+)*$/.test(v) ? Buffer.from(v.split(',').map(Number)).toString('utf8').replace(/\0+$/, '') : v);
+    // UTIF gives a string with bytes over 127 as a list of its bytes, or as a Latin-1 string
+    utf8 = v =>
+      v == null
+        ? v
+        : Buffer.from(/^\d+(,\d+)*$/.test(v) ? v.split(',').map(Number) : [...v].map(c => c.charCodeAt(0)))
+            .toString('utf8')
+            .replace(/\0+$/, '');
   const tags = {
     copyright: utf8(s(d.t33432)),
     artist: s(d.t315),
-    make: s(d.t271),
+    make: utf8(s(d.t271)),
     orientation: d.t274 && d.t274[0],
     software: s(d.t305),
     lens: s(x.t42036),
@@ -379,7 +384,7 @@ for (const raw of [false, true]) {
     same &&
       tags.copyright === '© Test Person' &&
       tags.artist === 'Test Person' &&
-      tags.make === 'TestCam' &&
+      tags.make === 'TestCam é' &&
       tags.orientation === 1 &&
       tags.software === 'Test' &&
       tags.lens === 'Lens 35' &&

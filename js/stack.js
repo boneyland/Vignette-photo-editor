@@ -721,7 +721,7 @@ export const VignetteStack = (function () {
     this.zip = !o.raw && typeof CompressionStream === 'function';
     this.sw = o.software || 'Vignette (stacked)';
     // more tags, as [tag, type, values]: o.ifd0 beside the image's own (one the writer sets itself is left out), o.exif
-    // in an Exif IFD. Types 2 (bytes ending in 0, or a string of ASCII), 3, 4, 5 and 10 (values as [num, den] pairs).
+    // in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes ending in 0), 3, 4, 5 and 10 (values as [num, den] pairs).
     this.ifd0 = o.ifd0 || [];
     this.exif = o.exif || [];
     this.rowB = w * 6;
@@ -798,9 +798,12 @@ export const VignetteStack = (function () {
       xp = [0]; // the Exif IFD's offset, filled in below
     if (X.length) E.push([34665, 4, xp]);
     E.sort((a, b) => a[0] - b[0]); // TIFF wants each IFD's tags in ascending order
+    // a string becomes UTF-8 bytes ending in 0, as exiftool and most writers do, so © and other letters survive
+    const bytes = (/** @type {any[]} */ e) => (typeof e[2] === 'string' ? [e[0], e[1], [...new TextEncoder().encode(e[2]), 0]] : e);
+    E.forEach((e, k) => (E[k] = bytes(e)));
+    X.forEach((e, k) => (X[k] = bytes(e)));
     const size = t => (t === 3 ? 2 : t === 4 ? 4 : t === 5 || t === 10 ? 8 : 1),
-      text = e => e[1] === 2 && typeof e[2] === 'string',
-      cnt = e => (text(e) ? e[2].length + 1 : e[2].length);
+      cnt = e => e[2].length;
     let off = 8;
     // where each IFD starts and each value too long for its entry goes
     const place = list => {
@@ -839,23 +842,19 @@ export const VignetteStack = (function () {
         dv.setUint32(p + 4, cnt(e), true);
         let q = at[k] < 0 ? p + 8 : at[k];
         if (at[k] >= 0) dv.setUint32(p + 8, at[k], true);
-        if (text(e)) {
-          for (let i = 0; i < e[2].length; i++) buf[q + i] = e[2].charCodeAt(i) & 127;
-          buf[q + e[2].length] = 0;
-        } else
-          for (const v of e[2]) {
-            if (t === 2) buf[q] = v;
-            else if (t === 3) dv.setUint16(q, v, true);
-            else if (t === 4) dv.setUint32(q, v, true);
-            else if (t === 5) {
-              dv.setUint32(q, Math.max(0, v[0]), true);
-              dv.setUint32(q + 4, v[1], true);
-            } else {
-              dv.setInt32(q, v[0], true);
-              dv.setInt32(q + 4, v[1], true);
-            }
-            q += z;
+        for (const v of e[2]) {
+          if (t === 2) buf[q] = v;
+          else if (t === 3) dv.setUint16(q, v, true);
+          else if (t === 4) dv.setUint32(q, v, true);
+          else if (t === 5) {
+            dv.setUint32(q, Math.max(0, v[0]), true);
+            dv.setUint32(q + 4, v[1], true);
+          } else {
+            dv.setInt32(q, v[0], true);
+            dv.setInt32(q + 4, v[1], true);
           }
+          q += z;
+        }
       });
       dv.setUint32(start + 2 + list.length * 12, 0, true); // no next IFD
     };
