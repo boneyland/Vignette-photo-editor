@@ -345,15 +345,24 @@ export function section(id, title, o) {
   s.id = 'sec-' + id;
   const ch = icon('chev');
   ch.classList.add('chev');
-  h.append(ch, el('span', null, title), el('i', 'dot'));
+  // the toggle is a real button (Tab, Enter, Space); the reset button stays beside it, not inside it
+  const hd = el('button', 'hd');
+  hd.type = 'button';
+  hd.setAttribute('aria-controls', 'sec-body-' + id);
+  b.id = 'sec-body-' + id;
+  hd.append(ch, el('span', null, title), el('i', 'dot'));
+  h.appendChild(hd);
   const hx = el('span', 'hx');
   h.appendChild(hx);
   if (o.reset) hx.appendChild(ibtn('reset', 'Reset ' + title.toLowerCase(), o.reset));
+  const open = () => hd.setAttribute('aria-expanded', s.classList.contains('shut') ? 'false' : 'true');
   h.onclick = () => {
     s.classList.toggle('shut');
     store.set('shut.' + id, s.classList.contains('shut'));
+    open();
   };
   if (store.get('shut.' + id, !!o.shut)) s.classList.add('shut');
+  open();
   s.append(h, b);
   SEC[id] = { el: s, body: b, title: o.short || title, keys: o.keys, home: o.home, glOnly: o.glOnly };
   return b;

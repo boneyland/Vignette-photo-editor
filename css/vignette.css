@@ -233,11 +233,13 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 .sec{border-bottom:1px solid var(--ln)}
 .sec>h3{margin:0;height:32px;display:flex;align-items:center;gap:6px;padding:0 12px;font:600 10.5px var(--f);letter-spacing:.12em;text-transform:uppercase;color:var(--t2);cursor:pointer}
 .sec>h3:hover{color:var(--t1)}
+.sec>h3 .hd{flex:1;min-width:0;align-self:stretch;display:flex;align-items:center;gap:6px;text-align:left;font:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit}
+.sec>h3 .hd:focus-visible{outline-offset:-1px}
 .sec>h3 .chev{transition:transform .15s;color:var(--t3);width:12px;height:12px}
 .sec.shut>h3 .chev{transform:rotate(-90deg)}
 .sec>h3 .dot{width:4px;height:4px;border-radius:50%;background:var(--t1);opacity:0}
 .sec.mod>h3 .dot{opacity:1}
-.sec>h3 .hx{margin-left:auto;display:flex;gap:2px}
+.sec>h3 .hx{display:flex;gap:2px}
 .sec>h3 .hx .ib{width:24px;height:24px}
 .sec>h3 .hx svg.i{width:13px;height:13px}
 .sec.shut>.body{display:none}
@@ -412,6 +414,8 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 .li.on{background:var(--bg3);color:#fff}
 .li.fut{color:var(--t4)}
 .li .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li button.nm{text-align:left;align-self:stretch}
+.li button.nm:focus-visible{outline-offset:-1px}
 .li .tm{color:var(--t4)}
 .li .ib{width:24px;height:24px;opacity:0}
 .li:hover .ib,.li.on .ib{opacity:1}

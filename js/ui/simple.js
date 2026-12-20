@@ -147,6 +147,8 @@ export function dial(o) {
     if (!cfg.major) cfg.major = cfg.tick * 5;
     lb.textContent = cfg.label || '';
     cv.setAttribute('aria-label', cfg.label || 'Dial');
+    cv.setAttribute('aria-valuemin', String(cfg.min));
+    cv.setAttribute('aria-valuemax', String(cfg.max));
     shown = null;
     draw();
   }
@@ -465,6 +467,8 @@ function buildLookPane(host) {
   track.appendChild(mark);
   strip.append(track);
   strip.setAttribute('aria-label', 'Looks: swipe or tap');
+  strip.setAttribute('role', 'slider');
+  strip.setAttribute('aria-valuemin', '0');
   state.SL = { pos: 0, cells: [], looks: [], strip, track, mark, anim: 0, CW: 72, labs: [] };
   buildCells();
   const ib = intensityBar();
@@ -621,7 +625,13 @@ export function layoutStrip() {
     'px,' +
     (-3 * Math.max(0, 1 - Math.abs(state.SL.pos - Math.round(state.SL.pos)) * 2)).toFixed(2) +
     'px,0)';
-  const near = clamp(Math.round(state.SL.pos), 0, state.SL.looks.length - 1);
+  const near = clamp(Math.round(state.SL.pos), 0, state.SL.looks.length - 1),
+    nl = state.SL.looks[near];
+  // the strip is a slider over the looks: Left and Right step through them
+  const sv = state.SL.strip;
+  sv.setAttribute('aria-valuemax', String(state.SL.looks.length - 1));
+  sv.setAttribute('aria-valuenow', String(near));
+  sv.setAttribute('aria-valuetext', nl ? (nl.id === 'none' ? 'Original' : nl.name) : '');
   state.SL.cells.forEach((c, i) => {
     const d = Math.abs(i - state.SL.pos),
       lift = 3 * Math.max(0, 1 - d);
