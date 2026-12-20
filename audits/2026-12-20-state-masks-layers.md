@@ -59,7 +59,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - Add `histReady` to `openImg`.
   - Load histories one at a time in `resetMany` and free them in `libUnload`.
   - Make `histDrop` wait for a write in flight, and stop `pack` caching a failed deflate.
-- [ ] 3. **Layers: preview vs export** (covers H2, M11, M12, M13, M14) · branch `fix/layers-preview-export` · PR: (none yet)
+- [x] 3. **Layers: preview vs export** (covers H2, M11, M12, M13, M14) · branch `fix/layers-preview-export` · PR: #127
   - One `frameNo(img)` used by both paths, and `shadowBlur` scaled by `dpr` on screen.
   - An edge-colour parse that keeps black.
   - Layers skipped, not drawn unmasked, when their raster mask is unavailable.
