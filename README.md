@@ -1,33 +1,68 @@
 # Vignette
 
-A photo editor that runs in the browser. No build step, no framework, no install for users: serve the folder and open the page. Edits are non-destructive and rendered with WebGL2. It can be installed as an app and works offline.
+A photo editor that runs in the browser.
+No build step, no framework, no install for users: serve the folder and open the page.
+Edits are non-destructive and rendered with WebGL2.
+It can be installed as an app and works offline.
 
 ![Thumbnail](thumb.png)
 
 ## Features
 
-- **Simple and Pro**: Simple is the photo, a strip of looks to scrub through, a dial and five tools; Pro has every panel. Both edit the same recipe, so switching never loses work. Ctrl or ⌘ K opens a command palette that searches every action.
+- **Simple and Pro**: Simple is the photo, a strip of looks to scrub through, a dial and five tools; Pro has every panel.
+  Both edit the same recipe, so switching never loses work.
+  Ctrl or ⌘ K opens a command palette that searches every action.
 - **Develop**: light, white balance, colour mixer (HSL), tone curve, colour grading, lens corrections and defringe, effects (vignette, grain, halation, bloom, film damage, light leaks, tilt-shift and motion blur).
-- **HDR look**: one-click HDR for a single photo with blown-looking highlights and blocked shadows. Local tone mapping with the fast local Laplacian filter (Paris et al. 2011, Aubry et al. 2014) on log luminance compresses the range between large bright and dark areas while keeping (or boosting) the detail in each, without halos; S-curves for brightness, contrast and colour follow. Agents call it as `apply_hdr_look`.
+- **HDR look**: one-click HDR for a single photo with blown-looking highlights and blocked shadows.
+  Local tone mapping with the fast local Laplacian filter (Paris et al. 2011, Aubry et al. 2014) on log luminance compresses the range between large bright and dark areas while keeping (or boosting) the detail in each, without halos; S-curves for brightness, contrast and colour follow.
+  Agents call it as `apply_hdr_look`.
 - **Detail and clean-up**: sharpening, luminance and colour noise reduction, mottling, moiré removal, JPEG artefacts, halos, salt-and-pepper (impulse) noise with a 3×3 or 5×5 window, stripe and banding removal (sensor lines), gradient debanding (smooths the posterised steps in skies and other smooth gradients), and Descreen for scans of printed pages (removes the halftone dot screen, and the moiré it leaves in a scan made smaller).
-- **Stacking**: select several shots of the same scene in the Library and press Stack. They are lined up on the sharpest one (shift, rotation and scale, so a handheld burst works) and merged pixel by pixel, so noise falls by about the square root of the number of shots: 4 shots halve it. Average (the default) keeps the reference shot wherever something moved, so there are no ghosts; Median removes people or cars that pass through fewer than half of the shots; Plain average suits a tripod and a still scene. The result is a new 16-bit TIFF in the Library. Up to 16 shots, decoded at 8 bits per channel.
-- **Super-resolution**: in the same dialog, Size 1.5× or 2× merges the burst onto a finer grid instead. A hand never holds still, so each shot samples the scene a fraction of a pixel apart; the shots are lined up to a few hundredths of a pixel (the stack's alignment, refined per 32 px tile) and every output pixel takes the nearby pixels of every shot through a kernel shaped by the local edges, weighed by how well that shot agrees with the reference there. This recovers detail finer than one shot holds, removes its moiré, reduces noise, and leaves no ghosts of what moved. A port of Wronski et al., [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277) (SIGGRAPH 2019), following the [IPOL 2023 reimplementation](https://www.ipol.im/pub/art/2023/460/) and its [code](https://github.com/Jamy-L/Handheld-Multi-Frame-Super-Resolution) (MIT), adapted from raw Bayer data to ordinary RGB photos. It runs in WebGL2 where available (eight 12 MP shots at 2×: about half a minute, most of it lining up), else in JavaScript. Works best with 8 or more handheld shots of a still scene; a tripod burst has nothing between the pixels to recover. The result is at most 48 MP; larger shots are scaled down first.
-- **Compare with the base photo**: a super-resolution keeps the shot it was lined up on. Under Snapshots, its split button (or "Compare with the base photo" in search) puts that shot, enlarged by bicubic to the same size, left of the split line and the super-resolution right of it, with the current edit on both. The editor works on a copy at most 4096 px long, so a picture larger than that is compared at that size; export renders the full one.
-- **Auto and Fix it**: Auto works out tone from the photo and recognises prints (scanned pages, magazines, posters) by their paper and ink, mapping paper to white and ink to black. It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those. Both run locally.
+- **Stacking**: select several shots of the same scene in the Library and press Stack.
+  They are lined up on the sharpest one (shift, rotation and scale, so a handheld burst works) and merged pixel by pixel, so noise falls by about the square root of the number of shots: 4 shots halve it.
+  Average (the default) keeps the reference shot wherever something moved, so there are no ghosts; Median removes people or cars that pass through fewer than half of the shots; Plain average suits a tripod and a still scene.
+  The result is a new 16-bit TIFF in the Library.
+  Up to 16 shots, decoded at 8 bits per channel.
+- **Super-resolution**: in the same dialog, Size 1.5× or 2× merges the burst onto a finer grid instead.
+  A hand never holds still, so each shot samples the scene a fraction of a pixel apart; the shots are lined up to a few hundredths of a pixel (the stack's alignment, refined per 32 px tile) and every output pixel takes the nearby pixels of every shot through a kernel shaped by the local edges, weighed by how well that shot agrees with the reference there.
+  This recovers detail finer than one shot holds, removes its moiré, reduces noise, and leaves no ghosts of what moved.
+  A port of Wronski et al., [Handheld Multi-Frame Super-Resolution](https://arxiv.org/abs/1905.03277) (SIGGRAPH 2019), following the [IPOL 2023 reimplementation](https://www.ipol.im/pub/art/2023/460/) and its [code](https://github.com/Jamy-L/Handheld-Multi-Frame-Super-Resolution) (MIT), adapted from raw Bayer data to ordinary RGB photos.
+  It runs in WebGL2 where available (eight 12 MP shots at 2×: about half a minute, most of it lining up), else in JavaScript.
+  Works best with 8 or more handheld shots of a still scene; a tripod burst has nothing between the pixels to recover.
+  The result is at most 48 MP; larger shots are scaled down first.
+- **Compare with the base photo**: a super-resolution keeps the shot it was lined up on.
+  Under Snapshots, its split button (or "Compare with the base photo" in search) puts that shot, enlarged by bicubic to the same size, left of the split line and the super-resolution right of it, with the current edit on both.
+  The editor works on a copy at most 4096 px long, so a picture larger than that is compared at that size; export renders the full one.
+- **Auto and Fix it**: Auto works out tone from the photo and recognises prints (scanned pages, magazines, posters) by their paper and ink, mapping paper to white and ink to black.
+  It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those.
+  Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
 - **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools). Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
 - **Before and after**: Space shows the original (a tap toggles it, a hold shows it while held); Y splits the view, with a line to drag between before and after. A snapshot can take Before's place in the split.
 - **History and snapshots**: every edit is a named history step; snapshots save named states to return to.
-- **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos. When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files. In Chromium you can also link a local folder.
+- **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos.
+  When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files.
+  In Chromium you can also link a local folder.
 - **RAW**: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF and more, decoded in the browser by the vendored `lib/flashraw` (WebAssembly).
-- **TIFF and HEIF/HEIC**: TIFF (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey, palette or CMYK; stripped or tiled) is decoded by the vendored `lib/utif`, and a 16-bit TIFF is edited in float, keeping its precision. HEIF/HEIC opens natively where the browser can (Safari) and otherwise through the vendored `lib/libheif` (WebAssembly, about 1.5 MB, fetched only when a HEIC is opened). Both decode in a worker. Colour profiles are converted to sRGB on load: matrix/TRC ICC profiles in TIFF and HEIF (Adobe RGB, ProPhoto, Display P3, grey gamma and the like) and HEIF's nclx descriptions. Profiles built on lookup tables, CMYK profiles and HDR (PQ, HLG) curves are not converted, so such pixels are taken as sRGB. Not supported: floating-point, BigTIFF and JPEG-compressed TIFFs.
-- **SVG**: opened as a photo at a size you choose (its long edge; 4000 px by default), or added as a layer for logos and watermarks. The browser draws it, so scripts and outside images or fonts in the file are ignored. A layer is drawn again at the export's size, so its edges stay sharp.
+- **TIFF and HEIF/HEIC**: TIFF (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey, palette or CMYK; stripped or tiled) is decoded by the vendored `lib/utif`, and a 16-bit TIFF is edited in float, keeping its precision.
+  HEIF/HEIC opens natively where the browser can (Safari) and otherwise through the vendored `lib/libheif` (WebAssembly, about 1.5 MB, fetched only when a HEIC is opened).
+  Both decode in a worker.
+  Colour profiles are converted to sRGB on load: matrix/TRC ICC profiles in TIFF and HEIF (Adobe RGB, ProPhoto, Display P3, grey gamma and the like) and HEIF's nclx descriptions.
+  Profiles built on lookup tables, CMYK profiles and HDR (PQ, HLG) curves are not converted, so such pixels are taken as sRGB.
+  Not supported: floating-point, BigTIFF and JPEG-compressed TIFFs.
+- **SVG**: opened as a photo at a size you choose (its long edge; 4000 px by default), or added as a layer for logos and watermarks.
+  The browser draws it, so scripts and outside images or fonts in the file are ignored.
+  A layer is drawn again at the export's size, so its edges stay sharp.
 - **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
 - **Transparency**: a transparent SVG, PNG, WebP, GIF or AVIF stays transparent: the view shows it over grey checks, PNG and WebP exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts.
-- **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel. A PNG can be 16-bit (More > Bit depth) and TIFF is always 16-bit (agents: `format` `tif`, `bit_depth` 16): the finished frame is read back from the GPU as floats, so a stack, a super-resolution or a 16-bit TIFF leaves at full precision. A 16-bit file has no frame, date or text, no Post, Story or before/after layout (those are 8-bit pictures), and is limited to 100 MP. A TIFF carries the same metadata as the other formats: the copyright, and the camera fields unless Metadata is set to Strip.
+- **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
+  A PNG can be 16-bit (More > Bit depth) and TIFF is always 16-bit (agents: `format` `tif`, `bit_depth` 16): the finished frame is read back from the GPU as floats, so a stack, a super-resolution or a 16-bit TIFF leaves at full precision.
+  A 16-bit file has no frame, date or text, no Post, Story or before/after layout (those are 8-bit pictures), and is limited to 100 MP.
+  A TIFF carries the same metadata as the other formats: the copyright, and the camera fields unless Metadata is set to Strip.
 - **Claude**: when the page runs where Claude is available (as a claude.ai artifact), or anywhere with a provider you bring (More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, a Google Gemini key from AI Studio, Ollama on your own computer, or any other OpenAI-compatible API; the key is kept in the tab's memory only and sent only to that provider), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
-- **Agents (MCP/WebMCP)**: the editing tools are exposed to MCP clients such as Claude Code. On localhost they go through a local relay; on a hosted copy, through the hosted relay (Claude web, desktop and mobile connect to it with OAuth, and each browser tab gets a private session); in a browser with WebMCP built in, they are registered with it directly. See [AGENTS.md](AGENTS.md) and [docs/hosting.md](docs/hosting.md).
+- **Agents (MCP/WebMCP)**: the editing tools are exposed to MCP clients such as Claude Code.
+  On localhost they go through a local relay; on a hosted copy, through the hosted relay (Claude web, desktop and mobile connect to it with OAuth, and each browser tab gets a private session); in a browser with WebMCP built in, they are registered with it directly.
+  See [AGENTS.md](AGENTS.md) and [docs/hosting.md](docs/hosting.md).
 - **Installable and offline**: a service worker keeps every file the editor needs, so the page installs as an app and keeps working without a network (the AI features and the agent relay need one).
 
 ## Run
@@ -58,7 +93,9 @@ To connect an AI agent, see [AGENTS.md](AGENTS.md).
 
 ## Browser support
 
-Tested in current Chromium and Firefox (the end-to-end suite runs in both). WebGL2 is needed for the full editor; without it the GPU-only panels (HDR look, Detail, Lens corrections, Colour mixer, Colour grading, Masks and Layers) are hidden. Other browsers are untested.
+Tested in current Chromium and Firefox (the end-to-end suite runs in both).
+WebGL2 is needed for the full editor; without it the GPU-only panels (HDR look, Detail, Lens corrections, Colour mixer, Colour grading, Masks and Layers) are hidden.
+Other browsers are untested.
 
 ## Tests
 
@@ -71,7 +108,9 @@ npm run format       # Prettier
 npm run typecheck    # TypeScript over the JSDoc, no build step
 ```
 
-`npm install` also turns on a git pre-commit hook that checks the staged files (`npm run check:staged` runs it by hand). Every suite, browser flags and CI notes: [docs/testing.md](docs/testing.md). The ones most often run alone:
+`npm install` also turns on a git pre-commit hook that checks the staged files (`npm run check:staged` runs it by hand).
+Every suite, browser flags and CI notes: [docs/testing.md](docs/testing.md).
+The ones most often run alone:
 
 - `npm run test:chromium` or `test:firefox` runs one browser.
 - `test:impulse`, `test:descreen` and `test:auto` are quicker checks of the impulse noise filter, Descreen and Auto's detection.

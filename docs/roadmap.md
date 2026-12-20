@@ -1,6 +1,8 @@
 # Roadmap
 
-A suggested order, not a commitment; reorder freely. The details of each item are in [missing-features.md](missing-features.md) and [backlog.md](backlog.md). What browsers, hosting or the agent ecosystem stop us building is in [limits.md](limits.md).
+A suggested order, not a commitment; reorder freely.
+The details of each item are in [missing-features.md](missing-features.md) and [backlog.md](backlog.md).
+What browsers, hosting or the agent ecosystem stop us building is in [limits.md](limits.md).
 
 First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` and reordered on 20 December 2026: anything that may be broken first, then the items that finish shipped features or are cheap for what they give. Later that day the two possible bugs were ruled out: the banding and HDR ramp checks pass on a real GPU with Chromium 160 (they fail only on software GL), and the Firefox `test:relay-e2e` check passes locally and in CI.
 

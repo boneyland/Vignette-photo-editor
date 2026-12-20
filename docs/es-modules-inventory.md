@@ -2,7 +2,10 @@
 
 Measured 2026-12-16 at commit `5b202f3`. Part of [es-modules-migration.md](es-modules-migration.md).
 
-How it was made: a throwaway script read `js/vignette.js`, took every declaration that starts at column 0 inside the IIFE (the body is not indented), skipped template-literal text (the GLSL), and counted the words that mention each name per section. It is a text match, not a parser, so it over-counts a little (a local variable with the same name counts as a use) and misses `const a = 1, b = 2` second declarators. Treat the numbers as a guide, not as proof. Re-check a name with a search before moving it.
+How it was made: a throwaway script read `js/vignette.js`, took every declaration that starts at column 0 inside the IIFE (the body is not indented), skipped template-literal text (the GLSL), and counted the words that mention each name per section.
+It is a text match, not a parser, so it over-counts a little (a local variable with the same name counts as a use) and misses `const a = 1, b = 2` second declarators.
+Treat the numbers as a guide, not as proof.
+Re-check a name with a search before moving it.
 
 Sections are the `// ====` headers in the file (the table in the plan).
 
@@ -39,7 +42,10 @@ Sections are the `// ====` headers in the file (the table in the plan).
 
 ### Finding 1: the sections are not layered
 
-At section level the dependency graph is **one single cycle containing 23 of the 24 sections** (only `demo` is free). The model uses the app core and the app core uses the model; `analysis` uses `actions`; `onboarding` is used by `app-core`, `library`, `model`, and so on. The layering in the plan (`gpu → core → app → ui`) is a target, not a description of the file today. Each extraction must first move the few upward edges down or inject them.
+At section level the dependency graph is **one single cycle containing 23 of the 24 sections** (only `demo` is free).
+The model uses the app core and the app core uses the model; `analysis` uses `actions`; `onboarding` is used by `app-core`, `library`, `model`, and so on.
+The layering in the plan (`gpu → core → app → ui`) is a target, not a description of the file today.
+Each extraction must first move the few upward edges down or inject them.
 
 Upward edges that block the first extractions (name, where it lives now):
 
@@ -74,7 +80,9 @@ A module cannot assign to an imported binding, and `export let` is read-only for
 | `CV`, `r2d`, `ghostT`, `askCtl` | onboarding, 2D fallback, Claude panel, actions | 1–3 | none (read by boot) |
 | `slowN`, `imgSeq`, `transSeq`, `viewGen`, `scopeData`, `curveCv`, `ltab`, `cropBase`, `spaceDown`, `expSeq`, `healHover` | various | 1–3 | none (private to their section) |
 
-`P` (the current edit) is the important one. It is read in 19 sections and replaced 8 times (when a photo is selected, on undo and so on), so importers must always go through `state.P`, never keep a reference to it. The ones private to one section can stay `let` inside their module.
+`P` (the current edit) is the important one.
+It is read in 19 sections and replaced 8 times (when a photo is selected, on undo and so on), so importers must always go through `state.P`, never keep a reference to it.
+The ones private to one section can stay `let` inside their module.
 
 `S` (editor state), `E` (the GPU engine, `Engine(glc, FORCE)`) and `GL` (a boolean, never reassigned) are `const`, so they can be exported as they are.
 
@@ -109,7 +117,11 @@ Read from vendored code (classic scripts that set globals, which stay as they ar
 
 `index.html` has no inline handlers and no inline scripts: four `<script src>` tags (`layers.js`, `vignette.js`, `agent/vignette-webmcp.js`, `pwa.js`) in that order. One `ResizeObserver` snippet at the top of `vignette.js` runs before the IIFE.
 
-Workers: `stack-worker.js` uses `importScripts('stack.js', 'superres.js')`, `formats-worker.js` uses `importScripts(BASE + 'js/formats.js')`, and `formats.js` itself branches on `importScripts`. A classic worker cannot `import` a module, so each of these workers must become a module worker (`new Worker(url, { type: 'module' })`) in the same PR that turns its scripts into modules. There is also a third worker, the impulse and descreen pool (`vignette.js:3148`): it is built at run time from `f.toString()` of `impulseDenoise`, `dsFFT`, `dsLoad`, `dsWin`, `dsSpan`, `dsBox`, `dsMask`, `dsLinF`, `dsEncF`, `dsTab` and `descreenRows`, pasted into a Blob. **Those functions must stay self-contained** (no imports, no references to outside names) wherever they move to, or the worker breaks without any error at load time. `test:impulse` and `test:descreen` exercise it.
+Workers: `stack-worker.js` uses `importScripts('stack.js', 'superres.js')`, `formats-worker.js` uses `importScripts(BASE + 'js/formats.js')`, and `formats.js` itself branches on `importScripts`.
+A classic worker cannot `import` a module, so each of these workers must become a module worker (`new Worker(url, { type: 'module' })`) in the same PR that turns its scripts into modules.
+There is also a third worker, the impulse and descreen pool (`vignette.js:3148`): it is built at run time from `f.toString()` of `impulseDenoise`, `dsFFT`, `dsLoad`, `dsWin`, `dsSpan`, `dsBox`, `dsMask`, `dsLinF`, `dsEncF`, `dsTab` and `descreenRows`, pasted into a Blob.
+**Those functions must stay self-contained** (no imports, no references to outside names) wherever they move to, or the worker breaks without any error at load time.
+`test:impulse` and `test:descreen` exercise it.
 
 ## 0.3 Serving modules
 
@@ -118,5 +130,7 @@ Checked on `serve.mjs` and `render.yaml`, no change needed.
 - `serve.mjs` serves `.js` as `text/javascript`, sends COOP/COEP/CORP on every file, and serves nested folders. Any folder under `js/` works.
 - `render.yaml` copies `css js agent lib samples icons` with `cp -R` (subfolders included) and puts the COOP/COEP headers on all paths.
 - A probe page (a module that imports a module from a subfolder, plus a module worker that imports the same module, served by a copy of `serve.mjs`) works in **Chromium and Firefox Developer Edition**: modules load, `crossOriginIsolated` is true in the page and in the module worker, `SharedArrayBuffer` exists. A module imported by a worker is a separate instance from the page's, as expected: workers must not rely on shared state.
-- `sw.js` `PRECACHE` is an explicit list. `test:pwa` walks `css js agent lib samples icons` recursively and fails when a shipped file is not listed, so new subfolders are covered. `test:render-build` checks every `<script src>` in `index.html` and every precached file is published; it does not follow `import`s, so the precache test is what catches a missing module.
+- `sw.js` `PRECACHE` is an explicit list.
+  `test:pwa` walks `css js agent lib samples icons` recursively and fails when a shipped file is not listed, so new subfolders are covered.
+  `test:render-build` checks every `<script src>` in `index.html` and every precached file is published; it does not follow `import`s, so the precache test is what catches a missing module.
 - Cross-origin isolation (needed by the RAW decoder's threads) is unaffected by module scripts: they are same-origin.

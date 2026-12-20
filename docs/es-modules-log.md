@@ -1,6 +1,8 @@
 # ES modules migration: Log
 
-The dated notes for [es-modules-migration.md](es-modules-migration.md): what each step did, what it scoped down, and what its review found but left alone. Newest at the bottom. Read the entries a step's row cites, not the whole file.
+The dated notes for [es-modules-migration.md](es-modules-migration.md): what each step did, what it scoped down, and what its review found but left alone.
+Newest at the bottom.
+Read the entries a step's row cites, not the whole file.
 
 | Date | Note |
 |---|---|

@@ -8,7 +8,9 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 
 ## Why
 
-`js/vignette.js` is about 10,500 lines in one IIFE with roughly 560 functions sharing one closure. It is hard to navigate and review, parallel PRs conflict, and a person or agent editing it cannot see what an edit touches. Native ES modules (`<script type="module">`, no bundler) give explicit imports and exports, load-time errors for a missing export, small files to read, and modules that Node can test directly.
+`js/vignette.js` is about 10,500 lines in one IIFE with roughly 560 functions sharing one closure.
+It is hard to navigate and review, parallel PRs conflict, and a person or agent editing it cannot see what an edit touches.
+Native ES modules (`<script type="module">`, no bundler) give explicit imports and exports, load-time errors for a missing export, small files to read, and modules that Node can test directly.
 
 ## Decisions
 
@@ -19,15 +21,23 @@ Track progress in the tables below: tick the box and fill in the PR when a step 
 
 ## Rules for every step
 
-1. One module (or a small group) per PR. Move code without changing it. No refactors, renames or fixes in the same PR (except 4.14a–d, which are the fixes parked by earlier steps: they change behaviour on purpose, one fix per commit, and move no code). One exception: turning a reassigned binding into a state property (`P` to `state.P`, `lutKey` to `state.lutKey` and so on, step 1.5) is a rename by necessity. Do it with a script that skips local bindings of the same name and GLSL text (`\bP\b` matches 444 times in `vignette.js`, not all of them the editor's `P`), commit the script's output on its own, and put the script in the PR description so the reviewer can rerun it.
-2. Explicit `import`/`export`. No new `window.*` globals. Since 4.12 the page sets none of its own; the tests reach it through `tests/hooks.mjs`.
+1. One module (or a small group) per PR.
+   Move code without changing it.
+   No refactors, renames or fixes in the same PR (except 4.14a–d, which are the fixes parked by earlier steps: they change behaviour on purpose, one fix per commit, and move no code).
+   One exception: turning a reassigned binding into a state property (`P` to `state.P`, `lutKey` to `state.lutKey` and so on, step 1.5) is a rename by necessity.
+   Do it with a script that skips local bindings of the same name and GLSL text (`\bP\b` matches 444 times in `vignette.js`, not all of them the editor's `P`), commit the script's output on its own, and put the script in the PR description so the reviewer can rerun it.
+2. Explicit `import`/`export`.
+   No new `window.*` globals.
+   Since 4.12 the page sets none of its own; the tests reach it through `tests/hooks.mjs`.
 3. Add every new file to `sw.js` `PRECACHE` and make sure the `render.yaml` static build copies it (`test:pwa` and `test:render-build` fail when one is missing).
 4. No circular imports. If a move would create one, move the shared piece into a lower module first.
 5. Run before merging: `npm run test:chromium` and `npm run test:firefox` (`HEADED=1 xvfb-run -a` without a GPU), plus `npm run lint` and the quick checks (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`), plus any suite named in the step. CI must be green.
 6. Unedited renders must stay pixel-exact, and undo, reload and export must still work. The e2e suite checks these.
 7. When a step moves a function that `test:impulse`, `test:descreen`, `test:auto`, `test:stack` or `test:superres` loads from source, repoint that test in the same PR. Keep functions that the impulse and descreen worker builds with `toString()` self-contained.
 8. Update `docs/architecture.md` in the same PR as each extraction.
-9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`. Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox. The step's own PR updates docs/es-modules-migration.md.
+9. Follow the repo's PR workflow: its own worktree and branch, `refactor/esm-<module>`.
+   Put the worktree in `.worktrees/esm-<module>` inside the repo (ignored through `.git/info/exclude`), where the sandboxed Bash tool can read, write and run tests; a worktree beside the repo is outside the sandbox.
+   The step's own PR updates docs/es-modules-migration.md.
 
 ## Models and how to run a step
 
@@ -35,7 +45,9 @@ The Model column in each phase table says which model a step needs:
 
 - **Sonnet**: a mechanical move. Start the session on Sonnet 5.5 (`/model sonnet`) and let it do the whole step: worktree, move, tests, PR.
 - **Opus**: the step needs design decisions or a change that tests may not catch (the state rename, the engine interface, the workers, the agent contract). Run the whole step on Opus.
-- **Split**: Opus plans and reviews, a Sonnet sub-agent does the edit. Start the session on Opus and say "use a Sonnet sub-agent for the edit". Then:
+- **Split**: Opus plans and reviews, a Sonnet sub-agent does the edit.
+  Start the session on Opus and say "use a Sonnet sub-agent for the edit".
+  Then:
   1. Opus creates the worktree (`.worktrees/esm-<module>`) and branch, runs `npm install` in it, reads the code as it is now, and writes the **cut list**: the names that move, the names that are passed in instead of imported (and from where), the import and export lines, the tests to repoint, and anything that must stay self-contained. The cut list goes in the PR description.
   2. Opus spawns the Sonnet sub-agent with a complete brief (see "Sub-agent brief" below). The sub-agent starts with no context, so the brief must stand on its own.
   3. The sub-agent moves the code, updates `sw.js`, `docs/architecture.md` and the repointed tests, and runs the quick checks only (`test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`). It does not run browser suites, so only one browser runs at a time.
@@ -51,8 +63,12 @@ Every brief for a Split step's sub-agent contains all of these:
 2. **What:** the cut list, word for word as in the PR description.
 3. **Rules:** move without changing (rule 1), explicit imports and exports and no new `window.*` globals (rule 2), add new files to `sw.js` `PRECACHE` (rule 3), no circular imports (rule 4), repoint tests that read moved functions and keep the worker's `toString()` functions self-contained (rule 7), update `docs/architecture.md` (rule 8). Anything the cut list does not cover: stop and ask in the report, do not decide.
 4. **Checks to run:** `npm run lint`, `npm run test:imports`, `npm run test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:render-build`, plus a `node --check` on each new or changed `.js` file. No browser suites: Opus runs those after, so only one browser runs at a time.
-5. **Git:** read-only only (`git status`, `git diff`). Never `git add`, `git commit`, `git stash`, `git push`, `git worktree` or `gh`: Opus does those. In the sandbox the worktree's index is read-only anyway.
-6. **Sandbox:** inside `.worktrees/` the sandboxed Bash tool can read, write and run the checks. If a check still fails with `Operation not permitted`, `Read-only file system` or a missing file that exists, rerun that command with the sandbox disabled, once; this does not extend to the git and `gh` commands in item 5. Do not give up on a check, skip it or call it passed without its output.
+5. **Git:** read-only only (`git status`, `git diff`).
+   Never `git add`, `git commit`, `git stash`, `git push`, `git worktree` or `gh`: Opus does those.
+   In the sandbox the worktree's index is read-only anyway.
+6. **Sandbox:** inside `.worktrees/` the sandboxed Bash tool can read, write and run the checks.
+   If a check still fails with `Operation not permitted`, `Read-only file system` or a missing file that exists, rerun that command with the sandbox disabled, once; this does not extend to the git and `gh` commands in item 5.
+   Do not give up on a check, skip it or call it passed without its output.
 7. **Report:** the files changed, every name moved (and any in the cut list that were not), each check's result with its last lines of output, and anything blocked or unclear. Report failures as failures.
 
 ### Sandbox and test-running notes
@@ -86,7 +102,11 @@ main.js (boot, wire)
               └ gpu/   shaders, engine, pure maths
 ```
 
-The shared editor state (`P`, `S`, `img`, `store`) is the hard part. It moves first, into `core/state.js`, as exported objects that other modules mutate in place. Do not use `export let` for values that get reassigned, because importers cannot assign to them. Wrap reassigned values in an object (`state.img = …`). The GPU engine instance (`E`, `GL`) is not part of it: see step 1.6.
+The shared editor state (`P`, `S`, `img`, `store`) is the hard part.
+It moves first, into `core/state.js`, as exported objects that other modules mutate in place.
+Do not use `export let` for values that get reassigned, because importers cannot assign to them.
+Wrap reassigned values in an object (`state.img = …`).
+The GPU engine instance (`E`, `GL`) is not part of it: see step 1.6.
 
 Where a module needs a name from a layer above it, or an import would close a cycle, it reads the name through `core/hooks.js` (`hooks.toast()` and so on), which `js/wiring.js` fills once before boot (step 4.13). Add a slot there rather than a new `window.*` global or a setter.
 
@@ -103,11 +123,17 @@ Where a module needs a name from a layer above it, or an import would close a cy
 
 #### What Phase 0 found
 
-1. **The sections are not layered today.** Nearly every section uses every other (one cycle of 23 sections). Each extraction has to move a few helpers down first. The plan below is reordered for that: helpers and state before the GPU engine and the model.
-2. **31 bindings are reassigned** (`P`, `lutKey`, `uploaded`, `lastPipeKey`, `maskSeq`, `reduceMotion` and others). They go on a state object. `P` must always be read as `state.P`.
+1. **The sections are not layered today.** Nearly every section uses every other (one cycle of 23 sections).
+   Each extraction has to move a few helpers down first.
+   The plan below is reordered for that: helpers and state before the GPU engine and the model.
+2. **31 bindings are reassigned** (`P`, `lutKey`, `uploaded`, `lastPipeKey`, `maskSeq`, `reduceMotion` and others).
+   They go on a state object.
+   `P` must always be read as `state.P`.
 3. **Three node tests read `js/vignette.js` as text** (`test:impulse`, `test:descreen`, `test:auto`) and two `eval` the stack scripts (`test:stack`, `test:superres`). They must be repointed in the PR that moves what they read.
 4. **The impulse and descreen worker is built from `Function.toString()`.** Those functions must stay self-contained when moved.
-5. **`window.__app` and `window.__vignetteAgent` are the test and agent contracts.** Keep them until the end, and build them from imports. (Done in 4.12: both are gone from the page; `ui/test-hooks.js` exports them and `tests/hooks.mjs` puts them on the test page.)
+5. **`window.__app` and `window.__vignetteAgent` are the test and agent contracts.**
+   Keep them until the end, and build them from imports.
+   (Done in 4.12: both are gone from the page; `ui/test-hooks.js` exports them and `tests/hooks.mjs` puts them on the test page.)
 6. **Classic workers use `importScripts`.** Each must become a module worker in the same PR as its scripts. Both browsers support module workers.
 
 #### Folder layout
@@ -146,7 +172,9 @@ Goal: the page loads `js/main.js` as a module, which imports the extracted modul
 | [x] | 1.7 `core/model.js`: first move or inject its upward edges (`screenFor`, `cpuReadable`, `frame`, `isRaster`, `layerTex`, `cap`, `skinMask`, `finishMask`, `keepLargest`). Repoint `test:auto`. | Split | 1575–2411 | #26 |
 | [x] | 1.8 `core/analysis.js`: depends on the model and uses `__last` (from actions); do after 1.5 and 1.7. | Sonnet | 2412–2530 | #26 |
 
-Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue. Otherwise apply the stop rule. Keep `window.__app` and `window.__vignetteAgent` working throughout.
+Checkpoint after 1.8: if no extra cycles were needed and the diffs stayed mechanical, continue.
+Otherwise apply the stop rule.
+Keep `window.__app` and `window.__vignetteAgent` working throughout.
 
 ### Phase 2: data and decoding
 
@@ -214,7 +242,11 @@ Not part of "Done when"; start once Phase 4 is finished, since rule 1 allows mov
 | [-] | 5.2 (closed, not done: see the [Log](es-modules-log.md), 2026-12-19) Generate `sw.js` `PRECACHE` (moved from 4.14, from Gemini's review of #67): it is a hand-kept list that `test:pwa` checks, so a new file that is not added fails CI. Generate it from the `css/`, `js/`, `agent/`, `lib/`, `samples/` and `icons/` folders in a script that `test:pwa` runs or checks, instead of editing it by hand. A tooling change, not a fix: decide first, since the project has no build step. | Sonnet | Decision first. After 4.14d (which changes what is precached). | |
 | [x] | 5.3 `strictNullChecks`, once 5.1 is done: turn it on, count the findings in each folder, fix them folder by folder (`core/` first), as 5.1 did with its marked files. | Opus | After 5.1. Done as a second pass of `npm run typecheck` with the option on, failing on every file except those in `tests/strict-null-pending.txt`, which only shrinks; when it is empty the option moves into `jsconfig.json`. A first count: 2,088 errors in 52 files (core 28, gpu 435, app 263, agent 11, ui 1,216, the root modules 135). Part 1: `core/`, `gpu/`, `app/` and `agent/` cleared, with `ctx2d()`, `curPhoto()`, `State` and `FolderRoot`; 754 errors left in 34 files (`ui/` 624, the root modules and the stack worker 130). Part 2: `ui/` cleared (624 errors), with `dlgBox()`; 130 left in `js/formats.js`, `layers.js`, `main.js`, `pwa.js`, `stack.js`, `superres.js` and `stack-worker.js`. Part 3: those cleared, and the option moved into `jsconfig.json` (the second pass and the list are gone). | #91, #92, #93 |
 
-Prettier: adopted on 2026-12-19, before 5.1, with no branches open. One commit reformatted every `.js` and `.mjs` file (print width 160, single quotes, no parentheses around a single arrow parameter); it is listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs` to use it). `npm run format:check` is in the quick checks and the pre-commit hook checks staged files. The three node tests that cut functions out of the source by searching its text (`test:impulse`, `test:descreen`, `test:auto`) now take them by name from a parse (`tests/source-decl.mjs`), so layout no longer matters to them. Measured over every `.js` and `.mjs` file outside `lib/`: 18,841 lines became 49,689, and 1.76 MB became 1.92 MB (9% more, nearly all indentation).
+Prettier: adopted on 2026-12-19, before 5.1, with no branches open.
+One commit reformatted every `.js` and `.mjs` file (print width 160, single quotes, no parentheses around a single arrow parameter); it is listed in `.git-blame-ignore-revs` (`git config blame.ignoreRevsFile .git-blame-ignore-revs` to use it).
+`npm run format:check` is in the quick checks and the pre-commit hook checks staged files.
+The three node tests that cut functions out of the source by searching its text (`test:impulse`, `test:descreen`, `test:auto`) now take them by name from a parse (`tests/source-decl.mjs`), so layout no longer matters to them.
+Measured over every `.js` and `.mjs` file outside `lib/`: 18,841 lines became 49,689, and 1.76 MB became 1.92 MB (9% more, nearly all indentation).
 
 ## Risks and mitigations
 

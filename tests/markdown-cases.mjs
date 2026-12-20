@@ -49,5 +49,25 @@ catches('a link with a bad %-escape', 'See [x](bad%ZZ.md).\n', 1, /%-escapes are
 catches('a link to a missing heading', 'See [x](other.md#nope).\n', 1, /#nope in docs\/other\.md, which has no such heading/);
 catches('a link to a missing heading in the same file', '# Here\n\nSee [x](#there).\n', 3, /#there in docs\/x\.md/);
 
+clean('two sentences on a line, then one per line', 'One here. Two here.\nThree here.\nFour here.\n');
+clean(
+  'abbreviations, initials, code spans, link addresses and a bold label are not sentence ends',
+  'Use e.g. Foo, i.e. Bar, vs. Baz and J. Smith. Run `a. B. C. D` there.\nSee [x](https://x.org/a. B. C) and [y](https://x.org/b. C. D).\n\n**Scan.** One here. Two here.\n',
+);
+clean(
+  'sentences in a table row, a heading and a code fence',
+  '# One. Two. Three.\n\n| A | B |\n|---|---|\n| One. Two. | Three. Four. |\n\n```\nOne. Two. Three.\n```\n',
+);
+catches('three sentences on a line', 'Text.\n\nOne here. Two here. Three here.\n', 3, /3 sentences on one line/);
+catches('three sentences in a list item', '- One here. Two here. `Three` here.\n', 1, /3 sentences on one line/);
+catches('three sentences in a quote', '> One here! Two here? (Three here.)\n', 1, /3 sentences on one line/);
+{
+  const text = 'One here. Two here. Three here.\nFour here.\n';
+  const p = checkMarkdown('docs/x.md', text, read, new Set([2]));
+  expect('a line the commit leaves alone is not checked for sentences', !p.length, p.join('; '));
+  const q = checkMarkdown('docs/x.md', text, read, new Set([1]));
+  expect('a line the commit changes is', q.length === 1 && /^docs\/x\.md:1: 3 sentences/.test(q[0]), q.join('; ') || 'nothing reported');
+}
+
 console.log(failed ? `\n${failed} failed` : '\nall passed');
 process.exit(failed ? 1 : 0);
