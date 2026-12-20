@@ -8,6 +8,7 @@ import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
+import { histReady } from '../app/hist-store.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts } from '../app/formats.js';
 import { SRC_MAX, setProxy, selectImage } from '../app/photos.js';
@@ -101,6 +102,7 @@ export async function libOpen(img) {
   }
   busy(true, 'Opening ' + img.name, 0.4);
   const ok = await libLoad(img);
+  if (ok) await histReady(img);
   busy(false);
   if (!ok) return;
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);

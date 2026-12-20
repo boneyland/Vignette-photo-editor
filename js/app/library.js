@@ -243,7 +243,7 @@ function recOf(img) {
 }
 // a recipe kept in this browser's library: the masks come back with their painted and detected pixels, brush masks included
 // (a link or a sidecar cannot carry those, so sanitizeRecipe leaves brush masks out)
-function restoreP(raw) {
+export function restoreP(raw) {
   const p = sanitizeRecipe(raw);
   if (!raw || !Array.isArray(raw.masks)) return p;
   const px = r => r instanceof Uint8Array && r.length === MASK_RES * MASK_RES;
@@ -251,6 +251,11 @@ function restoreP(raw) {
   for (const s of raw.masks.slice(0, MAXM)) {
     const m = sanitizeMask(s, true);
     if (!m) continue;
+    // the same id as before: the history's steps and the edit replay match a mask across steps by it
+    if (Number.isInteger(s.id) && s.id > 0 && s.id < 1e9 && !p.masks.some(o => o.id === s.id)) {
+      m.id = s.id;
+      state.maskSeq = Math.max(state.maskSeq, s.id + 1);
+    }
     if (px(s.raster)) m.raster = s.raster;
     else if (m.type === 'brush') m.raster = new Uint8Array(MASK_RES * MASK_RES);
     if (px(s.base)) m.base = s.base;

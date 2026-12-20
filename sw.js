@@ -40,6 +40,7 @@ const PRECACHE = [
   'js/app/gl.js',
   'js/app/cleanup.js',
   'js/app/render.js',
+  'js/app/hist-store.js',
   'js/app/history.js',
   'js/app/library.js',
   'js/app/folders.js',
