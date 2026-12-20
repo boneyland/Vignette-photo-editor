@@ -67,7 +67,7 @@ function sameP(a, b) {
   return true;
 }
 
-/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, t?: any }} HistState */
+/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, t?: any }} HistState */
 /** @type {WeakMap<object, HistState>} */
 const states = new WeakMap();
 const stOf = img => {
@@ -185,8 +185,11 @@ async function histWrite(img) {
   const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array ? ref(v) : v));
   const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
   if (!img.dbid) return;
+  const s = stOf(img);
+  s.saved = false;
   try {
     await libTx('blobs', 'readwrite', st => st.put(val, keyOf(img)));
+    s.saved = true;
   } catch (e) {
     console.warn('history not saved', e);
   }
@@ -198,7 +201,7 @@ export async function histFree(img) {
   const s = img && img.dbid ? states.get(img) : null;
   if (!s || !s.ready || !Z || !LIB.db || LIB.full) return;
   await histSave(img, true);
-  if (states.get(img) !== s || s.t || s.busy || S.cur === img || S.imgs.includes(img)) return;
+  if (states.get(img) !== s || !s.saved || s.t || s.busy || S.cur === img || S.imgs.includes(img)) return; // a failed write keeps the steps in memory
   s.ready = undefined;
   img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
   img.hi = 0;
