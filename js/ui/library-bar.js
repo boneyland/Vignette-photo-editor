@@ -462,7 +462,7 @@ export function applySync(src, targets, groups, label) {
   return n;
 }
 // onIn: the groups ticked so far, kept when picking another source rebuilds the dialog
-/** @param {any[]} list @param {any} [srcIn] @param {Set<string>} [onIn] */
+/** @param {import('../app/photos.js').Photo[]} list @param {import('../app/photos.js').Photo} [srcIn] @param {Set<string>} [onIn] */
 export function libSyncDialog(list, srcIn, onIn) {
   const src = srcIn || syncSource(list),
     targets = list.length === 1 && src !== list[0] ? list : list.filter(i => i !== src);
