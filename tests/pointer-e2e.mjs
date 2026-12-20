@@ -136,6 +136,31 @@ async function run(name) {
     await page.click('#sec-grade > h3');
     clean('Colour grading opened and closed');
 
+    // the same for the tone curve's canvas: it must not be blank when its section opens
+    const curveInk = () =>
+      page.evaluate(() => {
+        const c = document.querySelector('#curve'),
+          r = c.getBoundingClientRect();
+        if (!r.width || !c.width) return 0;
+        const a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 3; i < a.length; i += 4) if (a[i]) n++;
+        return n;
+      });
+    await page.evaluate(() => {
+      const s = document.querySelector('#sec-curve');
+      if (!s.classList.contains('shut')) s.querySelector('h3').click();
+      // wipe what an earlier draw left, as at a start-up with the section shut
+      const c = document.querySelector('#curve');
+      c.width = c.height = 0;
+    });
+    await page.click('#sec-curve > h3');
+    await sleep(300);
+    const cInk = await curveInk();
+    check('Tone curve opened: its canvas is drawn', cInk > 100, String(cInk));
+    await page.click('#sec-curve > h3');
+    clean('Tone curve opened and closed');
+
     // pro mode: the view tool
     await drag();
     clean('a plain drag on the photo');

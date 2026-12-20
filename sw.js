@@ -78,6 +78,7 @@ const PRECACHE = [
   'js/ui/set.js',
   'js/ui/folders.js',
   'js/core/region.js',
+  'js/core/curve-edit.js',
   'js/core/look-transfer.js',
   'js/app/layer-tex.js',
   'js/layers.js',
