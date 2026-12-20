@@ -59,9 +59,14 @@ async function deflate(parts) {
       out.push(value);
     }
   })();
-  for (const p of parts) await w.write(p);
-  await w.close();
-  await reading;
+  try {
+    for (const p of parts) await w.write(p);
+    await w.close();
+    await reading;
+  } catch (e) {
+    reading.catch(() => {}); // already failed here; nothing else should report it
+    throw e;
+  }
   return out;
 }
 // px: Uint16Array, w x h x ch (3: RGB, 4: RGBA), 0..65535. o.raw forces stored blocks. Returns a Blob (image/png).
@@ -88,7 +93,14 @@ export async function encodePng16(px, w, h, ch, o) {
     }
     parts.push(buf);
   }
-  const z = o.raw || typeof CompressionStream !== 'function' ? stored(parts) : await deflate(parts);
+  let z;
+  if (o.raw || typeof CompressionStream !== 'function') z = stored(parts);
+  else
+    try {
+      z = await deflate(parts);
+    } catch (e) {
+      z = stored(parts); // a failed stream still gives a valid, larger file
+    }
   const ihdr = new Uint8Array(13),
     v = new DataView(ihdr.buffer);
   v.setUint32(0, w);

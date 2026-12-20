@@ -335,7 +335,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           needPhoto();
           const norm = String(format || 'jpg').toLowerCase(),
             fmt = ['jpg', 'png', 'webp', 'tif'].includes(norm) ? norm : norm === 'tiff' ? 'tif' : 'jpg';
-          const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: bit_depth === 16 ? 16 : 8 };
+          const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: Number(bit_depth) === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
           const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
