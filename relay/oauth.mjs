@@ -37,7 +37,7 @@ export function createOAuth({ relayToken, secret, confirm, publicUrl, limiter, l
     .createHmac('sha256', secret || relayToken)
     .update('vignette-relay oauth v1')
     .digest();
-  const startedMs = Date.now(); // codes issued before this process started could have been used already
+  const startedMs = Date.now(); // codes issued before this process started, or in its first millisecond, could have been used already
   const sign = payload => {
     const p = b64u(JSON.stringify(payload));
     return (
@@ -431,7 +431,7 @@ ${error ? `<p class="err">${esc(error)}</p>` : ''}
           oauthError(res, 400, 'invalid_grant', 'the code is invalid or has expired');
           return true;
         }
-        if (!(c.im >= startedMs)) {
+        if (!(c.im > startedMs)) {
           oauthError(res, 400, 'invalid_grant', 'the relay restarted since this code was issued; sign in again');
           return true;
         }
