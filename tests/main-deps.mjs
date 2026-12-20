@@ -16,6 +16,9 @@ try {
   /* not in git */
 }
 
+/** the main checkout's folder (this one, outside a worktree), or null outside git */
+export const mainCheckout = main;
+
 export const usingMainDeps = !!(
   nodeModule.register &&
   main &&

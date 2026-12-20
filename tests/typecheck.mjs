@@ -6,8 +6,10 @@
 // strictNullChecks is on (jsconfig.json; step 5.3, docs/es-modules-migration.md).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mainCheckout } from './main-deps.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rel = f => path.relative(root, f).split(path.sep).join('/');
@@ -20,7 +22,8 @@ const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e => (e.isD
 const files = ['js', 'agent'].flatMap(d => walk(path.join(root, d))).filter(f => f.endsWith('.js'));
 // the page's files, and the module workers on their own (they need the worker's types, not the page's)
 const CONFIGS = ['jsconfig.json', 'jsconfig.workers.json'];
-const runTsc = (dir, extra = []) => CONFIGS.map(c => spawnSync(tsc, ['-p', path.join(dir, c), '--pretty', 'false', ...extra], { cwd: dir, encoding: 'utf8' }));
+const runTsc = (dir, extra = []) =>
+  CONFIGS.map(c => spawnSync(process.execPath, [tsc, '-p', path.join(dir, c), '--pretty', 'false', ...extra], { cwd: dir, encoding: 'utf8' }));
 const readList = f =>
   new Set(
     fs
@@ -48,9 +51,19 @@ for (const f of listed)
         : `${f}: listed in tests/ts-nocheck.txt but does not exist`,
     );
 
-// tsc itself
-const tsc = path.join(root, 'node_modules/.bin/tsc');
-if (!fs.existsSync(tsc)) {
+// tsc itself: this checkout's TypeScript or, in a git worktree with no node_modules of its own, the main checkout's
+// (as tests/main-deps.mjs does for the pre-commit hook's other checks), so the hook type-checks there too
+const findTs = dir => {
+  try {
+    return createRequire(path.join(dir, 'package.json')).resolve('typescript/package.json');
+  } catch {
+    return '';
+  }
+};
+const tsPkg = findTs(root) || (mainCheckout ? findTs(mainCheckout) : '');
+const tsc = tsPkg && path.join(path.dirname(tsPkg), JSON.parse(fs.readFileSync(tsPkg, 'utf8')).bin.tsc);
+const nodeModules = path.dirname(path.dirname(tsPkg)); // the node_modules TypeScript came from
+if (!tsc || !fs.existsSync(tsc)) {
   console.error('typecheck: TypeScript is not installed: run `npm install`');
   process.exit(1);
 }
@@ -62,8 +75,9 @@ const out = runs
   .join('\n');
 if (byFile) {
   // a marked file's errors are hidden by its marker, so count them in a copy with the markers taken out
-  fs.mkdirSync(path.join(root, 'node_modules/.cache'), { recursive: true });
-  const tmp = fs.mkdtempSync(path.join(root, 'node_modules/.cache/typecheck-'));
+  // in that node_modules, so a worktree does not get a node_modules of its own (tests/main-deps.mjs looks for one)
+  fs.mkdirSync(path.join(nodeModules, '.cache'), { recursive: true });
+  const tmp = fs.mkdtempSync(path.join(nodeModules, '.cache/typecheck-'));
   try {
     for (const d of ['js', 'agent', 'types']) fs.cpSync(path.join(root, d), path.join(tmp, d), { recursive: true });
     for (const f of marked) {
@@ -71,7 +85,7 @@ if (byFile) {
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').replace(MARK, '//'));
     }
     for (const c of CONFIGS) fs.copyFileSync(path.join(root, c), path.join(tmp, c));
-    fs.symlinkSync(path.join(root, 'node_modules'), path.join(tmp, 'node_modules'), 'junction'); // a junction needs no admin rights on Windows
+    fs.symlinkSync(nodeModules, path.join(tmp, 'node_modules'), 'junction'); // a junction needs no admin rights on Windows
     const all = runTsc(tmp)
       .map(r => r.stdout + r.stderr)
       .join('\n');
