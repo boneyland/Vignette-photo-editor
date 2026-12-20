@@ -411,9 +411,9 @@ function buildCurve() {
     if (i < 0 || !p[i]) return;
     const [ox, oy] = p[i];
     // an emptied or invalid box keeps the point's value; nothing commits when the value did not change
-    const vx = parseLevel(inI.value),
-      vy = parseLevel(inO.value);
-    const [x, y] = movePoint(p, i, vx ?? p[i][0], vy ?? p[i][1]);
+    // and a box still showing its rounded value keeps the exact one, so typing in Out does not nudge In
+    const keep = (/** @type {number|null} */ v, /** @type {number} */ o) => (v === null || Math.round(v * 255) === Math.round(o * 255) ? o : v);
+    const [x, y] = movePoint(p, i, keep(parseLevel(inI.value), ox), keep(parseLevel(inO.value), oy));
     inI.value = Math.round(x * 255);
     inO.value = Math.round(y * 255);
     if (x === ox && y === oy) return;

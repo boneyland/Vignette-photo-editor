@@ -150,6 +150,9 @@ async function run(name) {
     await page.evaluate(() => {
       const s = document.querySelector('#sec-curve');
       if (!s.classList.contains('shut')) s.querySelector('h3').click();
+      // wipe what an earlier draw left, as at a start-up with the section shut
+      const c = document.querySelector('#curve');
+      c.width = c.height = 0;
     });
     await page.click('#sec-curve > h3');
     await sleep(300);
