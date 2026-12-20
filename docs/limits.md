@@ -1,6 +1,8 @@
 # Browser limits and things not practical to build
 
-These are set by browsers, hosting or the agent ecosystem, not by the code. Most have a workaround already; the rest wait on browsers. Gaps we could build today are in [missing-features.md](missing-features.md).
+These are set by browsers, hosting or the agent ecosystem, not by the code.
+Most have a workaround already; the rest wait on browsers.
+Gaps we could build today are in [missing-features.md](missing-features.md).
 
 Kinds: **Browser** (a browser feature most browsers lack), **Design** (a consequence of how Vignette works), **Ecosystem** (agent clients), **Memory** (tab memory), **Hosting**, **Workflow**, and **Not practical** (possible in principle, not worth it now).
 

@@ -1,12 +1,16 @@
 # Missing features
 
-Things a photo editor user would expect that Vignette does not have yet, and that the browser does not stop us building. What the browser or hosting does stop is in [limits.md](limits.md); the suggested order is in [roadmap.md](roadmap.md). What already exists is in the [README](../README.md).
+Things a photo editor user would expect that Vignette does not have yet, and that the browser does not stop us building.
+What the browser or hosting does stop is in [limits.md](limits.md); the suggested order is in [roadmap.md](roadmap.md).
+What already exists is in the [README](../README.md).
 
 First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026. The selection gaps were added on 20 December 2026.
 
 ## Selections and cutouts
 
-Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine.js`): brush (with an edge-snapping brush), linear, radial, Subject, Sky, Skin, luminance and colour range, tap an object (region growing, like a magic wand), select by description (needs an AI provider), invert, feather and edge shift. A mask limits its own adjustments, or a layer's visibility. It cannot be cut, copied, filled or deleted as a GIMP or Photoshop selection can.
+Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine.js`): brush (with an edge-snapping brush), linear, radial, Subject, Sky, Skin, luminance and colour range, tap an object (region growing, like a magic wand), select by description (needs an AI provider), invert, feather and edge shift.
+A mask limits its own adjustments, or a layer's visibility.
+It cannot be cut, copied, filled or deleted as a GIMP or Photoshop selection can.
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |

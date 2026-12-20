@@ -33,7 +33,9 @@ Needs Node 22+.
 node serve.mjs --photos ~/Pictures/to-edit --exports ~/Pictures/edited
 ```
 
-Defaults are `./photos` (read only) and `./exports` (write only, never overwrites). Open <http://localhost:8080/>. The Library also lists the photos folder.
+Defaults are `./photos` (read only) and `./exports` (write only, never overwrites).
+Open <http://localhost:8080/>.
+The Library also lists the photos folder.
 
 Connect an agent (Claude Code shown; other clients take the same command):
 
@@ -47,7 +49,9 @@ Gotchas:
 - Different port: `node serve.mjs --port 9000`, open `http://localhost:9000/?relay=9333`, and update `--widget-origin` to match.
 - Use one editor tab. With two, the relay suffixes the tool names.
 - Agent edits land in History labelled "Claude: ...".
-- Each editing step animates its sliders and lasts at least 1.25 s so a person can follow it. For batch work or a headless browser, open the page with `?instant=1` or have the agent call `set_instant` with `on: true`: steps then apply at once. The OS's reduced-motion setting, and a hidden tab while an agent works, do the same.
+- Each editing step animates its sliders and lasts at least 1.25 s so a person can follow it.
+  For batch work or a headless browser, open the page with `?instant=1` or have the agent call `set_instant` with `on: true`: steps then apply at once.
+  The OS's reduced-motion setting, and a hidden tab while an agent works, do the same.
 
 ## Host on Render
 
@@ -64,6 +68,6 @@ npm run format     # Prettier, the only layout rules; CI and the pre-commit hook
 npm run typecheck  # TypeScript over the JSDoc, no build step; files marked // @ts-nocheck are in tests/ts-nocheck.txt, strictNullChecks on
 ```
 
-`npm install` also turns on a git pre-commit hook (`.githooks/pre-commit`, checks in `tests/pre-commit.mjs`; `npm run check:staged` runs it by hand, `git commit --no-verify` skips it once). It checks the staged files: conflict markers, JSON, Markdown (tables, lists, code fences, links; `npm run lint:md` checks every `.md` file), ESLint, Prettier, `sw.js`'s `PRECACHE`, `test:imports`, the type check, and no secrets, home-folder dotfiles or files over 10 MB.
+`npm install` also turns on a git pre-commit hook (`.githooks/pre-commit`, checks in `tests/pre-commit.mjs`; `npm run check:staged` runs it by hand, `git commit --no-verify` skips it once). It checks the staged files: conflict markers, JSON, Markdown (tables, lists, code fences, links, no more than two sentences on a line it changes; `npm run lint:md` checks every `.md` file), ESLint, Prettier, `sw.js`'s `PRECACHE`, `test:imports`, the type check, and no secrets, home-folder dotfiles or files over 10 MB.
 
 Every suite, the quick no-browser checks, browser flags and CI notes: [docs/testing.md](docs/testing.md). Headless Firefox needs a GPU for WebGL2; without one use `HEADED=1 xvfb-run -a npm test`.

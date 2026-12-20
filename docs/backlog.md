@@ -1,6 +1,8 @@
 # Backlog
 
-Smaller fixes, test debt, chores and ideas, not yet scheduled. Larger gaps are in [missing-features.md](missing-features.md) and the suggested order in [roadmap.md](roadmap.md). Audit findings and their fix plans are in [`audits/`](../audits/STATUS.md).
+Smaller fixes, test debt, chores and ideas, not yet scheduled.
+Larger gaps are in [missing-features.md](missing-features.md) and the suggested order in [roadmap.md](roadmap.md).
+Audit findings and their fix plans are in [`audits/`](../audits/STATUS.md).
 
 Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026. The banding and Firefox relay items were checked and closed on 20 December 2026 at `b826a5b`.
 
