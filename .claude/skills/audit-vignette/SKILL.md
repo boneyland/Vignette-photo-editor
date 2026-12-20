@@ -117,7 +117,7 @@ Hot spots (last 300 commits): `<file or area>` <n>, ...
 ## Fix plan
 Not started. Each item is one branch and one pull request against main, reviewed and squash-merged by the maintainer once CI
 passes, in this order. Line numbers are at commit <sha>; if they have moved, find the code by the quoted evidence.
-Tick an item, with its PR number and squash commit, when it is merged.
+Tick an item, with its PR number, in a commit on that PR's own branch.
 
 - [ ] 1. **<bugs first>**: ... (covers H1, M3) · branch `fix/<area>-<topic>` · PR: (none yet)
 - [ ] 2. ...
@@ -206,5 +206,5 @@ Screenshots stay in `exports/audit/` (git-ignored); attach the ones the findings
 - Before opening the PR, check the change with `verify-vignette` (it picks the tests that cover it and runs them lightly). Run the area's tests in Chromium, then Firefox where it matters, one after the other.
 - Push the branch and open a PR against `main`: title in the repo's style (`<Area>: <what changed>`), body with what was wrong, the finding IDs and the report it came from, what changed, how it was tested (the exact `N/M passed` lines), and anything not covered. Add `boneyland` as assignee and request their review. Link the PR in the report's Fix plan item.
 - Wait for CI (`test.yml`) and read every failed check before asking for review: fix real failures on the branch; never skip, loosen or quarantine a test to get green, and never add a line to `tests/software-gl-known-failures.txt` for a new failure. For a visible change, look at the PR's Render preview too. For a `relay/` or `render.yaml` change, say in the PR that merging deploys the hosted relay for every user, and what users or agents will notice (for example a sign-out when a secret changes).
-- Answer review comments on the same branch. Don't merge; the maintainer squash-merges. Once merged, tick the plan item with the PR number and squash commit (in the next audit report, or on the report's PR if it is still open).
+- Answer review comments on the same branch. Don't merge; the maintainer squash-merges. Tick the plan item with its PR number on the same branch, in the PR itself (`- [x] 1. … · PR: #<n>`), so the merge updates the report on `main`; never on `main` after the merge. The report must already be on `main` when the branch is cut (commit it first if it isn't), or the branch has no report to tick.
 - Report the PRs opened, their CI state, and what's left.
