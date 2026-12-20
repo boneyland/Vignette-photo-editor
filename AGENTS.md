@@ -6,7 +6,8 @@ A browser photo editor with no build step. Its editing tools are also exposed to
 MCP client ── stdio ── webmcp-local-relay ── WebSocket (127.0.0.1:9333) ── editor tab (WebMCP tools)
 ```
 
-The agent tools switch on when the page is served from localhost. Anywhere else (for example on Render) they switch on when the deployment names its relay in `relay.json` (every visitor's tab then gets a private session, no setup), once a relay is set by hand under More > Agent relay, or in a browser with WebMCP built in (`document.modelContext`, or `navigator.modelContext` in older builds such as Opera with its WebMCP flag; the tools go on both, through the polyfill, which also keeps them visible to extensions such as Claude in Chrome):
+On localhost the tools go through a local relay, as above.
+Anywhere else (for example on Render) they go through the hosted relay, or straight to a browser with WebMCP built in; [docs/architecture.md](docs/architecture.md) says when each one switches on.
 
 ```
 remote MCP client (Claude web/desktop/mobile, Claude Code) ── HTTPS /mcp (OAuth or token) ── relay/server.mjs ── wss /page (session or token) ── editor tab
@@ -16,14 +17,27 @@ remote MCP client (Claude web/desktop/mobile, Claude Code) ── HTTPS /mcp (OA
 
 Details for every file and module: [docs/architecture.md](docs/architecture.md).
 
-- `index.html`, `css/vignette.css`, `js/main.js` (entry module) and the editor's modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (`js/core/hooks.js` holds the names they cannot import, filled once by `js/wiring.js`; the single `js/vignette.js` was split up in `docs/es-modules-migration.md`). The editing tools, shared by the in-app Claude panel and agents, are in `makeTools()` in `js/ui/tools.js`.
+- `index.html`, `css/vignette.css`, `js/main.js` (entry module) and the editor's modules under `js/core/`, `js/gpu/`, `js/app/` and `js/ui/` (`js/core/hooks.js` holds the names they cannot import, filled once by `js/wiring.js`). The editing tools, shared by the in-app Claude panel and agents, are in `makeTools()` in `js/ui/tools.js`.
 - `agent/vignette-webmcp.js` registers those tools (and the file tools) over WebMCP.
-- `serve.mjs` local server (`--help` for flags); `relay/` the hosted relay and its OAuth server; `render.yaml` the Render Blueprint.
 - `js/layers.js`, `js/stack.js`, `js/superres.js`, `js/formats.js` (and their workers) image layers, stacking, super-resolution, TIFF/HEIF decoding: modules with few imports.
-- `sw.js` precaches every shipped file: add a file to its `PRECACHE` list when you add one to `css/`, `js/`, `agent/`, `lib/`, `samples/` or `icons/` (`test:pwa` fails when one is missing).
-- `lib/` vendored, unmodified (each has a `VERSIONS.txt`; keep the relay CLI in `package.json` on the same version as `lib/webmcp/`). `samples/` sample photos, loaded by URL, so the page must be served.
+- `serve.mjs` local server (`--help` for flags); `relay/` the hosted relay and its OAuth server; `render.yaml` the Render Blueprint.
+- `sw.js` the service worker; `lib/` vendored code, unmodified; `samples/` sample photos, loaded by URL, so the page must be served.
+- Planning: [docs/roadmap.md](docs/roadmap.md), [docs/missing-features.md](docs/missing-features.md), [docs/limits.md](docs/limits.md) (browser and hosting limits) and [docs/backlog.md](docs/backlog.md).
+
+## Making a change
+
+- Changes to code, tests, `render.yaml` or other behaviour go on a branch named for what they do, such as `fix/<topic>`, and reach `main` through a pull request.
+  The maintainer reviews and squash-merges each one; an agent never merges or approves a PR.
+- A PR's title becomes the squash commit's subject: `<Area>: <what changed>`, for example `Export: ...` or `Layers and frames: ...`.
+- CI (`.github/workflows/test.yml`) runs on every PR, and skips a change that touches only Markdown and `.claude/`.
+- British spelling in code, comments, the interface and the docs (`colour`, `optimise`).
+- When you add a file to `css/`, `js/`, `agent/`, `lib/`, `samples/` or `icons/`, add it to `sw.js`'s `PRECACHE` list (`test:pwa` and the pre-commit hook fail when one is missing).
 - When you add or move a module, update `docs/architecture.md`.
-- Planning: [docs/roadmap.md](docs/roadmap.md), [docs/missing-features.md](docs/missing-features.md), [docs/limits.md](docs/limits.md) (browser and hosting limits) and [docs/backlog.md](docs/backlog.md). Update them when a change ships or finds a gap.
+- Each folder in `lib/` has a `VERSIONS.txt`; keep the relay CLI in `package.json` on the same version as `lib/webmcp/`.
+- Keep the project skills in `.claude/skills/` (`audit-vignette`, `verify-vignette`) in step with the repo.
+  When a change adds, moves or removes a file, a test or an `npm run` script, or changes how CI, the review or the deploy works, check whether a skill names it and update the skill too.
+  When a skill's step turns out wrong while you follow it, fix the skill as well.
+- Update the planning docs when a change ships or finds a gap.
 
 ## Run
 
@@ -48,7 +62,6 @@ Gotchas:
 - Server and relay listen on 127.0.0.1 only, and the server rejects non-localhost Host headers. Agents can only read `photos/` and write `exports/`, through the page.
 - Different port: `node serve.mjs --port 9000`, open `http://localhost:9000/?relay=9333`, and update `--widget-origin` to match.
 - Use one editor tab. With two, the relay suffixes the tool names.
-- Agent edits land in History labelled "Claude: ...".
 - Each editing step animates its sliders and lasts at least 1.25 s so a person can follow it.
   For batch work or a headless browser, open the page with `?instant=1` or have the agent call `set_instant` with `on: true`: steps then apply at once.
   The OS's reduced-motion setting, and a hidden tab while an agent works, do the same.
@@ -68,6 +81,7 @@ npm run format     # Prettier, the only layout rules; CI and the pre-commit hook
 npm run typecheck  # TypeScript over the JSDoc, no build step; files marked // @ts-nocheck are in tests/ts-nocheck.txt, strictNullChecks on
 ```
 
-`npm install` also turns on a git pre-commit hook (`.githooks/pre-commit`, checks in `tests/pre-commit.mjs`; `npm run check:staged` runs it by hand, `git commit --no-verify` skips it once). It checks the staged files: conflict markers, JSON, Markdown (tables, lists, code fences, links, no more than two sentences on a line it changes; `npm run lint:md` checks every `.md` file), ESLint, Prettier, `sw.js`'s `PRECACHE`, `test:imports`, the type check, and no secrets, home-folder dotfiles or files over 10 MB.
+`npm install` also turns on a git pre-commit hook that checks the staged files (`npm run check:staged` runs it by hand, `git commit --no-verify` skips it once).
+In Markdown it allows no more than two sentences on a line the commit changes, so write one or two sentences per line and don't hard-wrap.
 
-Every suite, the quick no-browser checks, browser flags and CI notes: [docs/testing.md](docs/testing.md). Headless Firefox needs a GPU for WebGL2; without one use `HEADED=1 xvfb-run -a npm test`.
+Every suite, what the hook checks, the quick no-browser checks, browser flags and CI notes: [docs/testing.md](docs/testing.md). Headless Firefox needs a GPU for WebGL2; without one use `HEADED=1 xvfb-run -a npm test`.

@@ -62,6 +62,7 @@ It can be installed as an app and works offline.
 - **Claude**: when the page runs where Claude is available (as a claude.ai artifact), or anywhere with a provider you bring (More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, a Google Gemini key from AI Studio, Ollama on your own computer, or any other OpenAI-compatible API; the key is kept in the tab's memory only and sent only to that provider), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
 - **Agents (MCP/WebMCP)**: the editing tools are exposed to MCP clients such as Claude Code.
   On localhost they go through a local relay; on a hosted copy, through the hosted relay (Claude web, desktop and mobile connect to it with OAuth, and each browser tab gets a private session); in a browser with WebMCP built in, they are registered with it directly.
+  An agent's edits land in History labelled "Claude: ...".
   See [AGENTS.md](AGENTS.md) and [docs/hosting.md](docs/hosting.md).
 - **Installable and offline**: a service worker keeps every file the editor needs, so the page installs as an app and keeps working without a network (the AI features and the agent relay need one).
 
