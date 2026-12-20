@@ -258,6 +258,55 @@ async function run(name) {
       return { L, R };
     });
     check('a transparent PNG keeps its alpha as well', r && r.L[2] > 240 && r.L[3] === 255 && r.R[3] === 0, JSON.stringify(r));
+    // a transparent PNG added as an image layer keeps its transparency: the photo shows through, not black
+    r = await page.evaluate(async () => {
+      const a = window.__app;
+      await a.openFiles([window.__t.file('grey.svg')]);
+      if (!(await window.__t.opened('grey'))) return null;
+      const c = new OffscreenCanvas(200, 100),
+        x = c.getContext('2d');
+      x.fillStyle = '#f00';
+      x.fillRect(0, 0, 100, 100);
+      const lay = await window.__vignetteAgent.addLayer(new File([await c.convertToBlob({ type: 'image/png' })], 'mark.png', { type: 'image/png' }));
+      await a.idle();
+      const e = await a.renderExport({ fmt: 'png', size: { mode: 'long', long: 400 }, keepCanvas: true }),
+        d = e.canvas.getContext('2d'),
+        px = (u, v) => [...d.getImageData(Math.round(u * (e.canvas.width - 1)), Math.round(v * (e.canvas.height - 1)), 1, 1).data];
+      return { layer: !!lay, solid: px(0.25, 0.5), clear: px(0.75, 0.5) };
+    });
+    check(
+      'a transparent PNG layer shows the photo under its transparent part, not black',
+      r && r.layer && r.solid[0] > 200 && r.solid[1] < 60 && Math.abs(r.clear[0] - 128) < 12 && Math.abs(r.clear[2] - 128) < 12,
+      JSON.stringify(r),
+    );
+    await page.evaluate(() => window.__app.selectImage(window.__app.S.imgs.findIndex(i => i.name === 'logo')));
+
+    // a transparent raster larger than the working size remembers its real size, and exports at it with its alpha
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = new OffscreenCanvas(5000, 2500),
+        x = c.getContext('2d');
+      x.fillStyle = '#00f';
+      x.fillRect(0, 0, 2500, 2500);
+      const blob = await c.convertToBlob({ type: 'image/png' });
+      c.width = c.height = 0;
+      await a.openFiles([new File([blob], 'huge.png', { type: 'image/png' })]);
+      if (!(await window.__t.opened('huge'))) return null;
+      const cur = window.__t.cur(),
+        e = await a.renderExport({ fmt: 'png', keepCanvas: true }),
+        d = e.canvas.getContext('2d'),
+        L = [...d.getImageData(1250, 1250, 1, 1).data],
+        R = [...d.getImageData(3750, 1250, 1, 1).data];
+      const out = { cur, w: e.canvas.width, h: e.canvas.height, L, R };
+      e.canvas.width = e.canvas.height = 0;
+      return out;
+    });
+    check(
+      'a transparent PNG larger than the working size records its real size and exports at it',
+      r && r.cur.origW === 5000 && r.cur.origH === 2500 && r.w === 5000 && r.h === 2500,
+      JSON.stringify(r),
+    );
+    check('… with its alpha kept at that size', r && r.L[2] > 240 && r.L[3] === 255 && r.R[3] === 0, JSON.stringify(r && { L: r.L, R: r.R }));
     await page.evaluate(() => window.__app.selectImage(window.__app.S.imgs.findIndex(i => i.name === 'logo')));
 
     // closing the dialog opens nothing

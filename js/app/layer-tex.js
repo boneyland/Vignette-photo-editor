@@ -108,12 +108,12 @@ function loadLayer(key) {
   })();
   return ent.loading;
 }
-// long: the long edge to decode at, LAYER_MAX unless an export asks for an SVG layer larger (sharpLayersAt); an SVG keeps its transparency
+// long: the long edge to decode at, LAYER_MAX unless an export asks for an SVG layer larger (sharpLayersAt); o.alpha keeps the bitmap's own transparency (straight alpha, which the layer shader multiplies by L.a), not matted on black
 export async function layerSource(blob, long) {
   if (!GL) throw new Error('needs WebGL2');
   const lim = long || LAYER_MAX,
     svg = await isSvgFile(blob);
-  const dec = await decodeOriginal(blob, lim, svg ? { alpha: true, svgLong: lim } : null),
+  const dec = await decodeOriginal(blob, lim, svg ? { alpha: true, svgLong: lim } : { alpha: true }),
     fsrc = sourceOfDecoded(dec, lim);
   if (fsrc) {
     if (dec.bmp && dec.bmp.close) dec.bmp.close();

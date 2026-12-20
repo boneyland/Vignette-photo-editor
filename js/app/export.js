@@ -261,9 +261,10 @@ function tile16(pipe, img, alpha, rw, rh) {
         g *= k;
         b *= k;
       } else {
-        r = r * v + 1 - v;
-        g = g * v + 1 - v;
-        b = b * v + 1 - v;
+        // the readback colours are already premultiplied (matted on black), so no second multiply: as applyCov and FS_VIEW
+        r = r + 1 - v;
+        g = g + 1 - v;
+        b = b + 1 - v;
       }
     }
     out[j] = q(r);
@@ -667,7 +668,7 @@ export async function renderExport(o) {
   }
   const wanted16 = deep16(o); // here only for a Post, Story or before/after, which are 8-bit pictures: a TIFF becomes a PNG, and the result says so
   if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
-  let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt || 'jpg') !== 'jpg' && !o.target && !pair);
+  let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair); // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
       H = o.target === 'post' ? 1350 : 1920;
