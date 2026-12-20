@@ -720,6 +720,10 @@ export const VignetteStack = (function () {
     this.h = h;
     this.zip = !o.raw && typeof CompressionStream === 'function';
     this.sw = o.software || 'Vignette (stacked)';
+    // more tags, as [tag, type, values]: o.ifd0 beside the image's own (one the writer sets itself is left out), o.exif
+    // in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes ending in 0), 3, 4, 5 and 10 (values as [num, den] pairs).
+    this.ifd0 = o.ifd0 || [];
+    this.exif = o.exif || [];
     this.rowB = w * 6;
     this.rps = Math.max(1, Math.min(h, Math.floor((1 << 20) / this.rowB)));
     this.strips = [];
@@ -788,17 +792,36 @@ export const VignetteStack = (function () {
       ...(zip ? [[317, 3, [2]]] : []),
       [339, 3, [1, 1, 1]],
     ];
-    const size = t => (t === 3 ? 2 : t === 4 ? 4 : 1),
-      cnt = e => (e[1] === 2 ? e[2].length + 1 : e[2].length);
-    let off = 8 + 2 + E.length * 12 + 4;
-    const at = [];
-    for (const e of E) {
-      const b = cnt(e) * size(e[1]);
-      if (b > 4) {
-        at.push(off);
-        off += b + (b & 1);
-      } else at.push(-1);
-    }
+    const own = new Set(E.map(e => e[0]));
+    for (const e of this.ifd0) if (!own.has(e[0]) && e[0] !== 34665) E.push(e);
+    const X = this.exif.slice().sort((a, b) => a[0] - b[0]),
+      xp = [0]; // the Exif IFD's offset, filled in below
+    if (X.length) E.push([34665, 4, xp]);
+    E.sort((a, b) => a[0] - b[0]); // TIFF wants each IFD's tags in ascending order
+    // a string becomes UTF-8 bytes ending in 0, as exiftool and most writers do, so © and other letters survive
+    const bytes = (/** @type {any[]} */ e) => (typeof e[2] === 'string' ? [e[0], e[1], [...new TextEncoder().encode(e[2]), 0]] : e);
+    E.forEach((e, k) => (E[k] = bytes(e)));
+    X.forEach((e, k) => (X[k] = bytes(e)));
+    const size = t => (t === 3 ? 2 : t === 4 ? 4 : t === 5 || t === 10 ? 8 : 1),
+      cnt = e => e[2].length;
+    let off = 8;
+    // where each IFD starts and each value too long for its entry goes
+    const place = list => {
+      const at = [],
+        start = off;
+      off += 2 + list.length * 12 + 4;
+      for (const e of list) {
+        const b = cnt(e) * size(e[1]);
+        if (b > 4) {
+          at.push(off);
+          off += b + (b & 1);
+        } else at.push(-1);
+      }
+      return { start, at };
+    };
+    const L0 = place(E),
+      L1 = X.length ? place(X) : null;
+    if (L1) xp[0] = L1.start;
     let data = off;
     for (let i = 0; i < strips.length; i++) {
       so[i] = data;
@@ -808,26 +831,35 @@ export const VignetteStack = (function () {
       dv = new DataView(buf.buffer);
     buf.set([0x49, 0x49, 42, 0]);
     dv.setUint32(4, 8, true);
-    dv.setUint16(8, E.length, true);
-    E.forEach((e, k) => {
-      const p = 10 + k * 12,
-        n = cnt(e),
-        z = size(e[1]);
-      dv.setUint16(p, e[0], true);
-      dv.setUint16(p + 2, e[1], true);
-      dv.setUint32(p + 4, n, true);
-      let q = at[k] < 0 ? p + 8 : at[k];
-      if (at[k] >= 0) dv.setUint32(p + 8, at[k], true);
-      if (e[1] === 2) {
-        for (let i = 0; i < e[2].length; i++) buf[q + i] = e[2].charCodeAt(i) & 127;
-        buf[q + e[2].length] = 0;
-      } else
+    const write = (list, { start, at }) => {
+      dv.setUint16(start, list.length, true);
+      list.forEach((e, k) => {
+        const p = start + 2 + k * 12,
+          t = e[1],
+          z = size(t);
+        dv.setUint16(p, e[0], true);
+        dv.setUint16(p + 2, t, true);
+        dv.setUint32(p + 4, cnt(e), true);
+        let q = at[k] < 0 ? p + 8 : at[k];
+        if (at[k] >= 0) dv.setUint32(p + 8, at[k], true);
         for (const v of e[2]) {
-          if (z === 2) dv.setUint16(q, v, true);
-          else dv.setUint32(q, v, true);
+          if (t === 2) buf[q] = v;
+          else if (t === 3) dv.setUint16(q, v, true);
+          else if (t === 4) dv.setUint32(q, v, true);
+          else if (t === 5) {
+            dv.setUint32(q, Math.max(0, v[0]), true);
+            dv.setUint32(q + 4, v[1], true);
+          } else {
+            dv.setInt32(q, v[0], true);
+            dv.setInt32(q + 4, v[1], true);
+          }
           q += z;
         }
-    });
+      });
+      dv.setUint32(start + 2 + list.length * 12, 0, true); // no next IFD
+    };
+    write(E, L0);
+    if (L1) write(X, L1);
     let q = off;
     for (let i = 0; i < strips.length; i++) {
       buf.set(strips[i], q);

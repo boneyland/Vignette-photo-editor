@@ -330,6 +330,70 @@ for (const raw of [false, true]) {
   for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
   check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ') reads back exactly', same, tif.length + ' bytes');
 }
+// ---- 16-bit TIFF with metadata: extra IFD0 tags and an Exif IFD, as the export writes them ----------------------------
+for (const raw of [false, true]) {
+  const w = 40,
+    h = 30,
+    px = new Uint16Array(w * h * 3).map((_, i) => (i * 977) & 0xffff),
+    utf = s => [...new TextEncoder().encode(s), 0];
+  const tif = await S.tiff16(px, w, h, {
+    raw,
+    software: 'Test',
+    ifd0: [
+      [0x8298, 2, utf('© Test Person')],
+      [0x013b, 2, utf('Test Person')],
+      [0x010f, 2, 'TestCam é'], // a plain string: written as UTF-8 too
+      [0x0112, 3, [6]], // the writer's own orientation wins
+      [0x0131, 2, 'Other'], // and its own software
+    ],
+    exif: [
+      [0xa434, 2, utf('Lens 35')],
+      [0x8827, 3, [400]],
+      [0x829d, 5, [[280, 100]]],
+      [0x9204, 10, [[-70, 100]]],
+    ],
+  });
+  const ifds = UTIF.decode(tif.buffer),
+    d = /** @type {any} */ (ifds[0]);
+  UTIF.decodeImage(tif.buffer, d);
+  const got = new Uint16Array(d.data.buffer, d.data.byteOffset, w * h * 3);
+  let same = true;
+  for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
+  const s = v => (v == null ? v : String(Array.isArray(v) ? v[0] : v)),
+    x = d.exifIFD || {},
+    // UTIF gives a string with bytes over 127 as a list of its bytes, or as a Latin-1 string
+    utf8 = v =>
+      v == null
+        ? v
+        : Buffer.from(/^\d+(,\d+)*$/.test(v) ? v.split(',').map(Number) : [...v].map(c => c.charCodeAt(0)))
+            .toString('utf8')
+            .replace(/\0+$/, '');
+  const tags = {
+    copyright: utf8(s(d.t33432)),
+    artist: s(d.t315),
+    make: utf8(s(d.t271)),
+    orientation: d.t274 && d.t274[0],
+    software: s(d.t305),
+    lens: s(x.t42036),
+    iso: x.t34855 && x.t34855[0],
+    f: x.t33437 && x.t33437[0],
+    bias: x.t37380 && x.t37380[0],
+  };
+  check(
+    '16-bit TIFF with metadata (' + (raw ? 'uncompressed' : 'Deflate') + '): pixels, IFD0 and Exif tags read back',
+    same &&
+      tags.copyright === '© Test Person' &&
+      tags.artist === 'Test Person' &&
+      tags.make === 'TestCam é' &&
+      tags.orientation === 1 &&
+      tags.software === 'Test' &&
+      tags.lens === 'Lens 35' &&
+      tags.iso === 400 &&
+      Math.abs(tags.f - 2.8) < 1e-9 &&
+      Math.abs(tags.bias + 0.7) < 1e-9,
+    JSON.stringify(tags),
+  );
+}
 
 console.log(fails ? fails + ' FAILED' : 'all passed');
 process.exit(fails ? 1 : 0);
