@@ -171,7 +171,7 @@ export function commands() {
     const s = SEC[id];
     if (!s.home || !s.el.isConnected || (s.glOnly && !GL)) continue;
     const tab = s.home.split(':')[1],
-      h = s.el.querySelector('h3 > span'),
+      h = s.el.querySelector('h3 .hd > span'),
       full = (h && h.textContent) || s.title;
     if (full === tabName[tab]) continue;
     out.push({
