@@ -270,6 +270,108 @@ async function run(name) {
     await ptr('pointerup', 1, cx + 50, cy + 20);
     await sleep(60);
     clean('Simple: a finger hold, then a drag');
+
+    // animations in flight when the control or the photo changes (no ?instant=1: the coasts and tweens are the subject).
+    // A dial of its own, on two develop keys, driven by pointer events; a flick leaves it coasting
+    const pg = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    await exposeHooks(pg);
+    pg.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n')[1]));
+    await pg.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await pg.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await until(() => pg.evaluate(() => !!(window.__app && window.__app.S.imgs.length > 1 && window.__app.S.cur)));
+    await pg.evaluate(() => {
+      const A = window.__app,
+        host = document.createElement('div');
+      host.style.cssText = 'position:fixed;left:0;top:0;width:300px;z-index:99999';
+      document.body.append(host);
+      const cfg = k => ({ label: k, name: k, min: -100, max: 100, def: 0, get: () => A.P[k], set: v => (A.P[k] = v) });
+      const dl = A.dial(cfg('exposure'));
+      host.append(dl);
+      const cv = dl.querySelector('canvas');
+      cv.setPointerCapture = () => {};
+      const ev = (t, x) =>
+        cv.dispatchEvent(new PointerEvent(t, { pointerId: 1, pointerType: 'mouse', clientX: x, clientY: 20, button: 0, bubbles: true, cancelable: true }));
+      const raf = () => new Promise(r => requestAnimationFrame(() => r()));
+      window.__dl = {
+        cfg,
+        dl,
+        ev,
+        async flick() {
+          ev('pointerdown', 250);
+          for (let i = 1; i <= 6; i++) {
+            await raf();
+            ev('pointermove', 250 - i * 10);
+          }
+          ev('pointerup', 190);
+        },
+        hist: () => A.S.cur.hist.map(h => h.label),
+      };
+    });
+    const dlg = await pg.evaluate(async () => {
+      const A = window.__app,
+        D = window.__dl,
+        h0 = D.hist().length;
+      // M1: flick Exposure, then bind the dial to Contrast while it coasts: Contrast is not written, Exposure lands in History
+      await D.flick();
+      const mid = A.P.exposure;
+      D.dl.bind(D.cfg('contrast'));
+      await new Promise(r => setTimeout(r, 700));
+      const m1 = { mid, exposure: A.P.exposure, contrast: A.P.contrast, labels: D.hist().slice(h0) };
+      // M2: flick again, catch it with a still tap: the flick keeps its History entry
+      D.dl.bind(D.cfg('exposure'));
+      const h1 = D.hist().length;
+      await D.flick();
+      await new Promise(r => setTimeout(r, 80));
+      const a = A.P.exposure;
+      await new Promise(r => setTimeout(r, 60));
+      const coasting = A.P.exposure !== a;
+      D.ev('pointerdown', 150);
+      D.ev('pointerup', 150);
+      await new Promise(r => setTimeout(r, 400));
+      const m2 = { coasting, labels: D.hist().slice(h1), top: A.S.cur.hist.at(-1).P.exposure, now: A.P.exposure };
+      return { m1, m2 };
+    });
+    check(
+      'a dial rebound mid-coast lands on its old control: the new one is untouched',
+      dlg.m1.mid > 0 && dlg.m1.contrast === 0 && dlg.m1.exposure >= dlg.m1.mid && dlg.m1.labels.length === 1 && /^exposure /.test(dlg.m1.labels[0]),
+      JSON.stringify(dlg.m1),
+    );
+    check(
+      'catching a coasting dial keeps the flick as a History entry',
+      dlg.m2.coasting && dlg.m2.labels.length === 1 && /^exposure /.test(dlg.m2.labels[0]) && dlg.m2.top === dlg.m2.now,
+      JSON.stringify(dlg.m2),
+    );
+    // a preset tween (420 ms) then another photo: the old photo gets the preset, the new one nothing
+    const sw = await pg.evaluate(async () => {
+      const A = window.__app,
+        I0 = A.S.cur,
+        i1 = A.S.imgs.findIndex(x => x !== I0),
+        I1 = A.S.imgs[i1],
+        p1 = JSON.stringify(I1.P),
+        n1 = I1.hist.length,
+        n0 = I0.hist.length;
+      A.applyDevelop({ saturation: 37 }, 'Preset: test');
+      await new Promise(r => setTimeout(r, 100));
+      A.selectImage(i1);
+      await new Promise(r => setTimeout(r, 800));
+      return {
+        cur: A.S.cur === I1,
+        newHist: I1.hist.length - n1,
+        newSame: JSON.stringify(I1.P) === p1 && JSON.stringify(A.P) === p1,
+        oldLabels: I0.hist.slice(n0).map(h => h.label),
+        oldSat: I0.P.saturation,
+      };
+    });
+    check(
+      'a preset tween cut off by a photo switch is committed on the old photo, nothing on the new one',
+      sw.cur && sw.newHist === 0 && sw.newSame && sw.oldLabels.join() === 'Preset: test' && sw.oldSat === 37,
+      JSON.stringify(sw),
+    );
+    clean('animations across a rebind and a photo switch');
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();

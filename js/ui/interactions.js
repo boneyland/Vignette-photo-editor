@@ -148,7 +148,7 @@ viewEl.addEventListener('pointerdown', e => {
     const c = proxyColorAt(scr2src(x, y));
     if (!c) return;
     const [t, ti] = wbFromColor(c[0], c[1], c[2]);
-    tweenTo({ temp: t, tint: ti }, 320).then(() => commit('White balance from picked neutral'));
+    tweenTo({ temp: t, tint: ti }, 320, () => commit('White balance from picked neutral'));
     setTool('view');
     return;
   }
@@ -1467,6 +1467,7 @@ function directUp(g) {
 function steerBegin(g) {
   const [vw, vh] = viewSize();
   g.kind = 'steer';
+  g.img = S.cur;
   g.a0 = state.P.lookAmt;
   g.m0 = state.P.lookMood || 0;
   g.sx = Math.max(220, vw * 0.7);
@@ -1477,6 +1478,7 @@ function steerBegin(g) {
   cancelTweens && cancelTweens();
 }
 function steerMove(g, x, y) {
+  if (S.cur !== g.img) return; // the photo changed under the finger
   const dx = x - g.x0,
     dy = y - g.y0;
   const a = clamp(Math.round(g.a0 + (dx / g.sx) * 100), 0, 100),
@@ -1492,6 +1494,7 @@ function steerMove(g, x, y) {
 function steerEnd(g) {
   S.steer = null;
   schedule();
+  if (S.cur !== g.img) return;
   if (state.P.lookAmt !== g.a0 || (state.P.lookMood || 0) !== g.m0)
     commit('Steer ' + lookById(state.P.look).name + ': ' + state.P.lookAmt + '%, ' + moodWord());
 }

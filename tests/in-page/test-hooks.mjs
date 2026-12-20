@@ -42,7 +42,7 @@ import { libOpen, LV, openLibrary, closeLibrary, libVisible, renderLibrary, setL
 import { renderLibFoot, applySync, matchLook } from '../../js/ui/library-bar.js';
 import { LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, batchUndo, openBatch } from '../../js/ui/batch.js';
 import { agentHooks } from '../../js/ui/agent-hooks.js';
-import { presetCode, importPresetCode, renderStrip } from '../../js/ui/panels.js';
+import { presetCode, importPresetCode, renderStrip, applyDevelop } from '../../js/ui/panels.js';
 import { setDrawer } from '../../js/ui/layout.js';
 import { syncClaudeUI, selectByDescription, claudeLooks, critique, sourcePixels, applyReference, zoneStats, objectAt } from '../../js/ui/assist.js';
 import { growRegion } from '../../js/core/region.js';
@@ -120,6 +120,7 @@ export const app = {
   setLibSelecting,
   presetCode,
   importPresetCode,
+  applyDevelop,
   openCarousel,
   openStory,
   syncClaudeUI,
