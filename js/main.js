@@ -25,6 +25,7 @@ import { GL, E } from './app/gl.js';
 import { DEMO } from './core/demo.js';
 import { resetEdits, edited, deletePhoto } from './ui/photo-menu.js';
 import { buildLayers } from './ui/layers-panel.js';
+import { resetLayerTexes } from './app/layer-tex.js';
 import { buildFrameSection } from './ui/frames.js';
 import { pwa } from './pwa.js';
 import { agentLinks } from './core/agent-links.js';
@@ -285,13 +286,15 @@ function wire() {
     E.onrestored = () => {
       drawView.key = '';
       for (const p of [mainPipe, thumbPipe]) {
-        p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null;
+        p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.LY0 = p.LY1 = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null;
         p.G = [];
         p.D = [];
         p.B = [];
         p.Uc = [];
         p.w = p.h = 0;
       }
+      E.progLayer = null;
+      resetLayerTexes();
       state.uploaded = [];
       state.lutKey = '';
       state.lastPipeKey = '';

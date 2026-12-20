@@ -48,6 +48,11 @@ function vecTexAt(L, ppu, maxPx, cache) {
   }
   return src;
 }
+// after a lost context is restored: every texture here belonged to the dead one, so forget them without freeing; they load again on demand
+export function resetLayerTexes() {
+  layerTexes.clear();
+  vecTexes.clear();
+}
 function dropVecTexes() {
   for (const e of vecTexes.values()) E.freeTex(e.src.tex);
   vecTexes.clear();

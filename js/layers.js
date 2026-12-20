@@ -346,7 +346,8 @@ void main(){
       let mh = -1,
         me = -1;
       const hi = masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op));
-      if (hi >= 0 && masks[hi].on !== false && maskOk(masks[hi])) {
+      if (hi >= 0 && masks[hi].on !== false) {
+        if (!maskOk(masks[hi])) continue; // its raster mask is not available here: leave the layer out, not drawn over the whole frame
         mh = hi;
         me = hi + 1;
         while (me < masks.length && me < 10 && masks[me].op) me++;
@@ -479,10 +480,11 @@ void main(){
     }
     const id = x.getImageData(0, 0, w, h),
       d = id.data,
-      n = parseInt(String(edge).slice(1), 16) || 0xffffff,
-      r = n >> 16,
-      g = (n >> 8) & 255,
-      bl = n & 255;
+      n = parseInt(String(edge).slice(1), 16),
+      m = Number.isNaN(n) ? 0xffffff : n,
+      r = m >> 16,
+      g = (m >> 8) & 255,
+      bl = m & 255;
     for (let i = 0; i < d.length; i += 4)
       if (!d[i + 3]) {
         d[i] = r;

@@ -1,5 +1,12 @@
 // Small helpers shared by every part of the editor (docs/es-modules-migration.md, step 1.2).
 
+// The film frame's number for a photo: its place among the open photos, from 11 (the rebate's "14 ▸ 14A"); 12 for one that is not open.
+// The screen and the export both call it, so they print the same number.
+export const frameNo = (imgs, img) => {
+  const i = imgs.indexOf(img);
+  return i < 0 ? 12 : i + 11;
+};
+
 // For the type checker only (npm run typecheck): an object literal's type in a .js file is open, so reading a
 // property it does not have is not an error. Closed<typeof x> is the same shape, closed: an unknown property or a
 // value of the wrong type is an error. Shared shapes are declared with it (S in core/state.js, Recipe in core/model.js).
