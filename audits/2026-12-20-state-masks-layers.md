@@ -50,7 +50,7 @@ Each item is one branch and one pull request against main, reviewed and squash-m
 Line numbers are at commit 4f8ce01; if they have moved, find the code by the quoted evidence.
 Tick an item, with its PR number, in a commit on that PR's own branch.
 
-- [ ] 1. **Recipes from outside** (covers H1, M3, L-S6) · branch `fix/state-recipe-input` · PR: (none yet)
+- [x] 1. **Recipes from outside** (covers H1, M3, L-S6) · branch `fix/state-recipe-input` · PR: #125
   - Use `Object.hasOwn(MASK_TYPES, …)` in all four checks, and add a share-codes case for a prototype name as a mask `type`.
   - Give `recipeDiff` the vector layers and make `edited()` count layers.
   - A crafted `#r3`/`#r4` code must not switch photos.
