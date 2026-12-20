@@ -46,6 +46,8 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:sky` runs the automatic sky mask on the sample photos' 320 px proxies in `tests/fixtures/sky/` (no browser) and checks its coverage and points that must, or must not, be sky: sky boxed in by palm fronds, a sea horizon, a far hazy ridge, and white walls behind a person that are not sky.
 Each fixture is the editor's `img.proxy` for that sample (width and height as two big-endian 16-bit numbers, then RGB, gzipped): regenerate it when a sample photo or the proxy size changes.
 
+`test:curve-edit` checks the tone curve's point editing in `js/core/curve-edit.js` (no browser): a click left of a moved black point keeps the points in order, a drag cannot pass a neighbour, and an empty or invalid typed value is ignored.
+
 `test:sync-groups` checks that every develop key is in exactly one of the copy/paste and Library Sync groups (`SYNC_GROUPS` in `js/ui/library-bar.js`), so a new slider is not silently left out of both, and that every key the panels list is in a group.
 `test:serve-paths` starts `serve.mjs` on a free port and sends raw HTTP: `..` in every spelling, hidden files, a symlink out of the photos folder, hostile `export` names, nothing written outside the exports folder or overwritten.
 `test:relay` checks the hosted relay without a browser (tokens, origins, forwarding, one tab at a time, timeouts, private sessions and codes, the OAuth flow with the MCP SDK's own client).

@@ -42,6 +42,7 @@
     "test:share-codes": "node tests/share-codes.mjs",
     "test:sync-groups": "node tests/sync-groups.mjs",
     "test:sky": "node tests/sky-mask.mjs",
+    "test:curve-edit": "node tests/curve-edit.mjs",
     "test:serve-paths": "node tests/serve-paths.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
