@@ -61,6 +61,16 @@ Left out (no agent reads them): `lib/` code (vendored, unmodified; its pins are 
    Masks (brush, subject, sky, ranges), image layers, blend modes, frame text; crop, straighten, lens corrections, heal, the working-size proxy vs full-resolution export consistency.
    Also the vector text and shape layers (`kind: 'text'` or `'shape'`) in the layer modules: `VL.draw()`, `vecTexAt()` and its cache key `VL.vecKey()`, `sharpLayersAt()` redrawing them at export size (the screen texture and the export must agree), a text layer's `scale` as type size, their masks and blend modes, undo and reload, and the `add_text_layer`, `add_shape_layer` and `update_layer` tools' arguments against what the drawing code accepts.
    Tests: `test:layers`, `test:vector-layers`.
+   **Mask quality**: a code read cannot tell whether a mask is good, so the session runs [mask-gallery.mjs](mask-gallery.mjs) itself (one browser, the same set-up as the a11y scan) and looks at every sheet before briefing the agents:
+
+   ```
+   nice -n 10 node .claude/skills/audit-vignette/mask-gallery.mjs --out exports/audit/YYYY-MM-DD-masks
+   ```
+
+   It runs Sky and Subject on each photo in `samples/` and writes, per photo and mask, the photo, the photo with the mask tinted red and the mask alone, with its coverage.
+   Look for sky missed (left at the frame's edges, between buildings, behind leaves, a clear blue sky not found at all: Beach covered 0% on 2026-12-20), and for sky taken where there is none (an indoor wall, water, a white shirt: Portrait's wall was 53% "sky").
+   Each is a finding, with the sheet cited; give the agents the coverage numbers and what the sheets show, so they can trace the cause in `skyMask()` or `subjectMask()` (seed, thresholds, the connected-to-the-top rule).
+   With reference masks drawn by hand (`--refs <dir>`, `<photo>-<mask>.png`, white = selected) it also gives IoU and the share missed or taken, so a fix can be measured before and after.
 5. **io**: `js/app/raw.js`, `js/app/formats.js`, `js/formats.js`, `js/formats-worker.js`, `js/app/photos.js` (photos and sample photographs), `js/app/export.js`, `js/app/png16.js` (16-bit PNG encoder), `js/app/zip.js`, `js/ui/svg-size.js`, photo info.
    File open (JPEG, PNG, TIFF, HEIC, SVG, RAW via `lib/flashraw`), EXIF and metadata read/write, export (JPEG, PNG, WebP, size caps), DPI and bit depth.
    SVG and transparency: `decodeSvg()` (drawn by the browser through an image element: scripts and external references must not run or load), `svgOpts()` and the size dialog, `splitAlpha()` and `img.alphaTex`, the alpha path through `FS_GEOM`, the layer pass (`p.cov`) and `FS_VIEW`, and `applyCov()` un-matting PNG and WebP exports or putting JPEG on white.
@@ -253,8 +263,11 @@ These two areas look at the running editor, not at a file list, so they skip the
 1. **Set up.** `npm ci`, then `npm i --no-save axe-core` (axe-core is not a dependency; `--no-save` leaves `package.json` and the lock file alone, and the scan runs without it, minus the automated rules).
    In a cloud session use the preinstalled Chromium.
    On the maintainer's machine set `CHROME` and `FIREFOX`, run with the sandbox off and keep to port 8180, as `verify-vignette` describes.
-2. **Scan.** [a11y-scan.mjs](a11y-scan.mjs) serves the checkout, opens the editor with `?instant=1` and, per state, writes a screenshot and checks axe-core's WCAG 2.1 A/AA rules, a Tab walk (stops, visible ring, focus off screen, focus leaving an open modal, what Escape does and where focus goes) and layout (horizontal scroll, controls cut off, targets under 24 px).
-   Its default states are `view`, `library`, `info`, `palette` and `keys`; add more with `--state "<name>=<js>"`, for example `--state "simple=__app.setMode('simple')"` or `--state "relay=document.querySelector('#b-more').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('#m-relay').click()"`.
+2. **Scan.** [a11y-scan.mjs](a11y-scan.mjs) serves the checkout, opens the editor with `?instant=1` and, per state, writes a screenshot and checks axe-core's WCAG 2.1 A/AA rules, a Tab walk (stops, visible ring, focus off screen, focus leaving an open modal, what Escape does and where focus goes) and layout (horizontal scroll, controls cut off at the window's edge, controls partly clipped by a box that hides its overflow, controls covered by another element, pairs of controls whose boxes overlap with their outline counted, targets under 24 px).
+   A state can also return a **probe**, `{ probe, ok, detail }`, for behaviour a screenshot cannot show; a failed probe is a finding.
+   Its default states are `view`, `library`, `info`, `palette`, `keys`, `ask` (the Ask bar with its hint and suggestions, through a stub provider), `sync` (the Library's Sync settings dialog over three photos) and `sync-switch` (the same after changing the ticked groups and picking another source photo; its probe checks the ticks are kept).
+   A dialog or bar that only appears after a few steps is not seen unless a state opens it: when the area under audit has one (a Library action's dialog, an export, a mask panel), add a state for it, and add it to the defaults when it is worth keeping.
+   Add more with `--state "<name>=<js>"`, for example `--state "simple=__app.setMode('simple')"` or `--state "relay=document.querySelector('#b-more').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('#m-relay').click()"`.
    Run it at 100% and at 200% zoom, one after the other:
 
    ```
@@ -265,7 +278,9 @@ These two areas look at the running editor, not at a file list, so they skip the
 
    then once in Firefox (`--browser firefox`) on the maintainer's machine, or say it was not run.
    At 200% zoom (a 700 x 450 CSS px viewport) the editor switches to its phone layout, so that run covers the phone layout too.
-   `report.json` holds each state's axe violations (rule, WCAG criteria, the first elements), the Tab order and the layout lists.
+   `report.json` holds each state's axe violations (rule, WCAG criteria, the first elements), the Tab order, the layout lists and the probe.
+   The layout lists are leads: check each against its screenshot.
+   Some overlaps are on purpose (the filmstrip's More button sits on its thumbnail); a clipped or covered button, or a selection ring drawn over its neighbour, is a finding.
 3. **By hand**, for what a scan cannot judge: the keyboard path through the hot tools (adjust a slider and type a value, pick a Look, crop, add a mask, export) in Simple and Pro; whether each ring is visible enough against its background (look at the screenshot, not only the computed style); slider ARIA as values change (read `aria-valuenow`/`aria-valuetext` before and after a key press); `prefers-reduced-motion` (`page.emulateMedia({ reducedMotion: 'reduce' })`). Screen readers are not available here: read the names and roles from the accessibility tree (`page.accessibility.snapshot()` or axe's results) and say in Not checked that no screen reader was used.
 4. **Find the cause.** axe reports elements, not causes: group its nodes by rule, find the code that builds them (grep the class or id in `js/` and `css/vignette.css`), and write one finding per cause, with how many elements it affects.
    For contrast, give the two colours, the ratio and the CSS variable to change; check that a fix does not break another state (the same variable is used widely).
