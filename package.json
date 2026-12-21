@@ -46,6 +46,7 @@
     "test:curve-edit": "node tests/curve-edit.mjs",
     "test:frame-no": "node tests/frame-no.mjs",
     "test:colour": "node tests/colour-maths.mjs",
+    "test:exif": "node tests/exif.mjs",
     "test:serve-paths": "node tests/serve-paths.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
