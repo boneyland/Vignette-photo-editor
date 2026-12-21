@@ -8,7 +8,7 @@ import { syncAll, syncers, invalidate } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { histReady, histSave } from '../app/hist-store.js';
-import { renderExport } from '../app/export.js';
+import { renderExport, safeBase } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK, CMD_EXTRA } from './palette.js';
@@ -410,12 +410,7 @@ export async function batchApply(rows, label) {
     for (const e of ex) {
       const r = await hooks.withPhoto(e.img, () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }));
       if (!r) continue;
-      let base =
-          e.img.name
-            .replace(/[^\w\- ]+/g, '')
-            .trim()
-            .replace(/\s+/g, '-')
-            .toLowerCase() || 'photo',
+      let base = safeBase(e.img.name),
         nm = base,
         k = 2;
       while (names.has(nm)) nm = base + '-' + k++;

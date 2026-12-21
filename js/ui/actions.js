@@ -24,7 +24,7 @@ import { E, GL } from '../app/gl.js';
 import { appEl, cancelTweens, coarse, invalidate, renderWith, syncAll, syncMasks, tweenTo, viewRect } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { cpuRender } from '../app/fallback2d.js';
-import { exportName, exportOutDims, renderExport } from '../app/export.js';
+import { capHonoured, exportName, exportOutDims, renderExport } from '../app/export.js';
 import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
@@ -709,7 +709,9 @@ export function openExport() {
       upd();
     },
   );
-  szw.append(szSeg, szIn);
+  const szNote = el('span', 'msg', 'A size limit only works for JPEG and WebP; a PNG or TIFF is saved whole.');
+  szNote.id = 'exp-size-note';
+  szw.append(szSeg, szIn, szNote);
   const szRow = row('Size', szw);
   szIn.oninput = () => {
     const v = +szIn.value;
@@ -864,7 +866,7 @@ export function openExport() {
     exif: EXP.exif !== false,
     copyright: EXP.copyright,
     artist: EXP.artist,
-    maxBytes: EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0,
+    maxBytes: EXP.target === 'file' && EXP.size.mode === 'bytes' && capHonoured(EXP) ? EXP.size.mb * 1048576 : 0,
   });
   function updName() {
     fnHelp.textContent =
@@ -884,7 +886,7 @@ export function openExport() {
       ' × ' +
       h +
       ' px' +
-      (EXP.target === 'file' && EXP.size.mode === 'bytes' ? ', at most ' + EXP.size.mb + ' MB' : '') +
+      (opts().maxBytes ? ', at most ' + EXP.size.mb + ' MB' : '') +
       (EXP.target === 'file' && state.P.frame.style !== 'none'
         ? opts().fmt === 'tif' || opts().depth === 16
           ? ', frame left out of a 16-bit file'
@@ -903,7 +905,10 @@ export function openExport() {
     qrow.style.display = EXP.fmt === 'png' || EXP.fmt === 'tif' ? 'none' : '';
     drow.style.display = EXP.fmt === 'png' ? '' : 'none';
     const m = EXP.size.mode;
-    szIn.style.display = m === 'full' ? 'none' : '';
+    const capOk = capHonoured(EXP);
+    szSeg.lastChild.style.display = capOk ? '' : 'none'; // File size: PNG and 16-bit files have no quality to trade
+    szNote.style.display = !capOk && m === 'bytes' ? '' : 'none';
+    szIn.style.display = m === 'full' || (m === 'bytes' && !capOk) ? 'none' : '';
     szIn.value = m === 'long' ? EXP.size.long : m === 'mp' ? EXP.size.mp : EXP.size.mb;
     szIn.step = m === 'long' ? 1 : 0.1;
     szIn.setAttribute('aria-label', m === 'long' ? 'Long edge in pixels' : m === 'mp' ? 'Megapixels' : 'Largest file size in MB');

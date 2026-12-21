@@ -260,6 +260,56 @@ async function run(name) {
           );
         }
       }
+    // an export that passes no metadata options (the agent, the library zip, a batch) follows the saved Export settings, and the size limit holds
+    const saved = await page.evaluate(async () => {
+      const { store } = await import('/js/core/state.js'),
+        X = await import('/js/app/export.js'),
+        a = window.__app,
+        text = async b => {
+          const u = new Uint8Array(await b.arrayBuffer());
+          let s = '';
+          for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768));
+          return s;
+        },
+        before = store.get('export2', null),
+        out = {};
+      a.S.cur.exif = { make: 'TestCam', model: 'X1', iso: 400, lens: 'Lens 35' };
+      store.set('export2', { exif: false, copyright: 'Saved Owner', artist: '' });
+      const base = { fmt: 'jpg', q: 90, size: { mode: 'long', long: 240 }, layout: 'edit' };
+      const r1 = await a.renderExport(base);
+      out.strip = await text(r1.blob);
+      out.keep = await text((await a.renderExport(Object.assign({ exif: true }, base))).blob); // an explicit value wins
+      // a size limit far below what the search reaches: the file, EXIF included, still fits
+      const cap = 8000,
+        r2 = await a.renderExport({ fmt: 'jpg', q: 95, size: { mode: 'long', long: 1000 }, layout: 'edit', maxBytes: cap });
+      out.cap = { size: r2.blob.size, cap, w: r2.w, type: r2.blob.type };
+      out.exif = (await text(r2.blob)).includes('Saved Owner');
+      out.honoured = [
+        X.capHonoured({ fmt: 'jpg' }),
+        X.capHonoured({ fmt: 'webp' }),
+        X.capHonoured({ fmt: 'png' }),
+        X.capHonoured({ fmt: 'png', depth: 16 }),
+        X.capHonoured({ fmt: 'tif' }),
+      ];
+      out.base = [X.safeBase('Café 東京.jpg'), X.safeBase('***'), X.safeBase(''), X.exportName('{name}', { w: 1, h: 1, fmt: 'jpg' }, { name: 'Café 東京' })];
+      if (before) store.set('export2', before);
+      else store.del('export2');
+      return out;
+    });
+    check('no options: Strip from the saved settings leaves out the camera', !saved.strip.includes('TestCam') && !saved.strip.includes('Lens 35'));
+    check('no options: the saved copyright is written', saved.strip.includes('Saved Owner'));
+    check('an explicit exif:true overrides the saved Strip', saved.keep.includes('TestCam') && saved.keep.includes('Saved Owner'));
+    check(
+      'a File size limit below what bisection reaches still holds, EXIF included',
+      saved.cap.type === 'image/jpeg' && saved.cap.size <= saved.cap.cap && saved.exif,
+      JSON.stringify(saved.cap),
+    );
+    check('the size limit applies to JPEG and WebP only', JSON.stringify(saved.honoured) === '[true,true,false,false,false]', JSON.stringify(saved.honoured));
+    check(
+      'file names keep letters of any script, and {name} uses the photo given',
+      saved.base[0] === 'café-東京jpg' && saved.base[1] === 'photo' && saved.base[2] === 'photo' && saved.base[3] === 'café-東京.jpg',
+      JSON.stringify(saved.base),
+    );
     // a 16-bit TIFF, opened as a file
     await page.evaluate(async () => {
       const b = await (await fetch('/tests/fixtures/rgb16-le.tif')).blob();
