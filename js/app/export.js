@@ -8,6 +8,7 @@ import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
 import { crc32 } from './zip.js';
+import { exifNum } from '../core/analysis.js';
 import { encodePng16 } from './png16.js';
 import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
@@ -349,15 +350,22 @@ export function exifTags(x, o) {
   add(ifd0, 0x0131, 2, asc(APP_NAME));
   if (o.artist) add(ifd0, 0x013b, 2, asc(o.artist));
   if (o.copyright) add(ifd0, 0x8298, 2, asc(o.copyright));
-  if (x.exposureTime) add(exif, 0x829a, 5, [rat(x.exposureTime, x.exposureTime < 1 ? 1000000 : 100)]);
-  if (x.fNumber) add(exif, 0x829d, 5, [rat(x.fNumber, 100)]);
-  if (x.iso) add(exif, 0x8827, 3, [Math.min(65535, Math.round(x.iso))]);
+  // numbers only: a record saved in the library earlier may hold a string
+  const et = exifNum(x.exposureTime),
+    fn = exifNum(x.fNumber),
+    iso = exifNum(x.iso),
+    bias = exifNum(x.bias),
+    fl = exifNum(x.focalLength),
+    f35 = exifNum(x.focal35);
+  if (et) add(exif, 0x829a, 5, [rat(et, et < 1 ? 1000000 : 100)]);
+  if (fn) add(exif, 0x829d, 5, [rat(fn, 100)]);
+  if (iso) add(exif, 0x8827, 3, [Math.min(65535, Math.round(iso))]);
   if (x.taken) add(exif, 0x9003, 2, asc(x.taken));
-  if (x.bias) add(exif, 0x9204, 10, [rat(x.bias, 100)]);
-  if (x.focalLength) add(exif, 0x920a, 5, [rat(x.focalLength, 100)]);
+  if (bias) add(exif, 0x9204, 10, [rat(bias, 100)]);
+  if (fl) add(exif, 0x920a, 5, [rat(fl, 100)]);
   if (o.w) add(exif, 0xa002, 4, [o.w]);
   if (o.h) add(exif, 0xa003, 4, [o.h]);
-  if (x.focal35) add(exif, 0xa405, 3, [Math.round(x.focal35)]);
+  if (f35) add(exif, 0xa405, 3, [Math.round(f35)]);
   if (x.lens) add(exif, 0xa434, 2, asc(x.lens));
   return { ifd0, exif };
 }

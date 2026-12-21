@@ -22,7 +22,7 @@ import {
   subjectMask,
   toLin,
 } from '../core/model.js';
-import { findHorizon, skyMask } from '../core/analysis.js';
+import { exifNum, findHorizon, skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, cancelTweens, invalidate, isPhone, renderWith, schedule, syncAll, syncMasks, syncers, thumbPipe } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
@@ -1147,11 +1147,16 @@ export async function openInfo() {
   } else if (Object.keys(x).length) {
     row('Camera', [x.make, x.model].filter(Boolean).join(' '));
     row('Lens', x.lens);
-    row('Exposure', x.exposureTime ? (x.exposureTime >= 0.4 ? +x.exposureTime.toFixed(1) : '1/' + Math.round(1 / x.exposureTime)) + ' s' : '');
-    row('Aperture', x.fNumber ? 'f/' + +x.fNumber.toFixed(1) : '');
-    row('ISO', x.iso);
-    row('Focal length', x.focalLength ? Math.round(x.focalLength) + ' mm' + (x.focal35 ? ' (' + x.focal35 + ' mm equiv.)' : '') : '');
-    row('Compensation', x.bias ? (x.bias > 0 ? '+' : '') + x.bias.toFixed(1) + ' EV' : '');
+    const et = exifNum(x.exposureTime),
+      fn = exifNum(x.fNumber),
+      fl = exifNum(x.focalLength),
+      f35 = exifNum(x.focal35),
+      bias = exifNum(x.bias);
+    row('Exposure', et > 0 ? (et >= 0.4 ? +et.toFixed(1) : '1/' + Math.round(1 / et)) + ' s' : '');
+    row('Aperture', fn > 0 ? 'f/' + +fn.toFixed(1) : '');
+    row('ISO', exifNum(x.iso) || '');
+    row('Focal length', fl > 0 ? Math.round(fl) + ' mm' + (f35 ? ' (' + f35 + ' mm equiv.)' : '') : '');
+    row('Compensation', bias ? (bias > 0 ? '+' : '') + bias.toFixed(1) + ' EV' : '');
     row('Taken', x.taken);
     row('Orientation tag', x.orientation ? x.orientation + (x.orientation > 1 ? ' (applied on open)' : '') : '');
     row('Software', x.software);

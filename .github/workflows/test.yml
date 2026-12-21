@@ -45,6 +45,7 @@ jobs:
       - run: npm run test:curve-edit
       - run: npm run test:frame-no
       - run: npm run test:colour
+      - run: npm run test:exif
       - run: npm run test:serve-paths
       - run: npm run test:relay
       - run: npm run test:render-build
