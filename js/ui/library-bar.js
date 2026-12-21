@@ -11,7 +11,7 @@ import { appEl, syncAll, invalidate } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { histDrop } from '../app/hist-store.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
-import { renderExport } from '../app/export.js';
+import { renderExport, safeBase } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { makeImage, selectImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
@@ -990,12 +990,7 @@ export function libExportDialog(list) {
       await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
       const r = await withPhoto(list[i], () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }));
       if (!r) continue;
-      let base =
-          list[i].name
-            .replace(/[^\w\- ]+/g, '')
-            .trim()
-            .replace(/\s+/g, '-')
-            .toLowerCase() || 'photo',
+      let base = safeBase(list[i].name),
         nm = base,
         k = 2;
       while (names.has(nm)) nm = base + '-' + k++;

@@ -5,7 +5,7 @@ import { clamp, el, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
-import { canvasBlob, fileBase } from '../app/export.js';
+import { canvasBlob, fileBase, savedMeta, withExif } from '../app/export.js';
 import { makeZip } from '../app/zip.js';
 import { seg, ibtn } from './components.js';
 import { rrect, loadFonts } from './frames.js';
@@ -381,7 +381,8 @@ export async function openCarousel() {
     const sl = carouselSlices(big, o.n, o.aspect),
       files = [];
     for (let i = 0; i < sl.length; i++) {
-      const bl = await canvasBlob(sl[i], 'image/jpeg', 0.92);
+      // the same Camera details, Author and Copyright as the Export dialog saved
+      const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), S.cur, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
       files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: new Uint8Array(await bl.arrayBuffer()) });
     }
     const zip = makeZip(files);

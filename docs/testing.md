@@ -38,7 +38,7 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
-`test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory) and the metadata of JPEG, PNG and WebP exports (read back with `exiftool` and `webpinfo`: CI installs both and fails without them, locally a missing one prints SKIP).
+`test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory) and the metadata of JPEG, PNG and WebP exports (read back with `exiftool` and `webpinfo`: CI installs both and fails without them, locally a missing one prints SKIP); also that an export given no metadata options follows the saved Export settings, that a File size limit holds with the EXIF counted, and the file-name rule (`safeBase()`).
 `test:pointer` presses on the photo with every tool and gesture (mouse, touch, pinch, pen, Simple's steering) and fails on any page error: the agent suites never send pointer events, so a broken handler passes them. It also drives the develop panels from the keyboard: a shut section header (Enter, Space, `aria-expanded`), a preset row, a History row, a grading wheel (arrows, Shift, Home) and the dial's `aria-valuemin`/`max`.
 `test:formats` checks TIFF and HEIC against the PNG references in `tests/fixtures`.
 `test:svg` checks opening SVG (size dialog, default sizes, the photos folder), transparency (view, thumbnails and Look previews, PNG and JPEG exports) and SVG layers (transparent, sharp at export size).

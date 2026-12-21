@@ -28,7 +28,7 @@ import { appEl, cancelTweens, invalidate, isPhone, renderWith, schedule, syncAll
 import { commit, setP } from '../app/history.js';
 import { dbGet } from '../app/library.js';
 import { RAW_RX, headBytes } from '../app/raw.js';
-import { cornerMark, exportOutDims, fileBase, fullOutSize, rawOf } from '../app/export.js';
+import { capHonoured, cornerMark, exportOutDims, fileBase, fullOutSize, rawOf } from '../app/export.js';
 import { sampleCredit, sampleURL } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { maxCrop, refitCrop, setTool } from './masks.js';
@@ -1079,20 +1079,35 @@ export async function openInfo() {
   row('Cropped', cw + ' × ' + ch + ' px, ' + mp(cw, ch));
   const eo = {
     fmt: EXP.fmt,
+    depth: EXP.fmt === 'tif' ? 16 : EXP.depth,
     size: EXP.target === 'file' ? EXP.size : { mode: 'full' },
     layout: EXP.target === 'file' ? EXP.layout : 'edit',
     target: EXP.target === 'file' ? null : EXP.target,
   };
   const [ew, eh] = exportOutDims(I, state.P, eo),
-    cap = EXP.target === 'file' && EXP.size.mode === 'bytes' ? EXP.size.mb * 1048576 : 0,
-    est = estExportBytes(ew, eh, EXP.fmt, EXP.q, EXP.depth);
+    cap = EXP.target === 'file' && EXP.size.mode === 'bytes' && capHonoured(EXP) ? EXP.size.mb * 1048576 : 0,
+    est = EXP.target !== 'file' ? estExportBytes(ew, eh, EXP.fmt === 'tif' ? 'png' : EXP.fmt, EXP.q, 8) : estExportBytes(ew, eh, EXP.fmt, EXP.q, EXP.depth);
   row(
     'Export size',
     ew +
       ' × ' +
       eh +
       ' px ' +
-      (EXP.fmt === 'png' ? (EXP.depth === 16 ? '16-bit PNG' : 'PNG') : EXP.fmt === 'tif' ? '16-bit TIFF' : EXP.fmt === 'webp' ? 'WebP' : 'JPEG') +
+      (EXP.target !== 'file' // a Post or Story is an 8-bit picture: a TIFF or 16-bit PNG comes out as an 8-bit PNG
+        ? EXP.fmt === 'png' || EXP.fmt === 'tif'
+          ? 'PNG'
+          : EXP.fmt === 'webp'
+            ? 'WebP'
+            : 'JPEG'
+        : EXP.fmt === 'png'
+          ? EXP.depth === 16
+            ? '16-bit PNG'
+            : 'PNG'
+          : EXP.fmt === 'tif'
+            ? '16-bit TIFF'
+            : EXP.fmt === 'webp'
+              ? 'WebP'
+              : 'JPEG') +
       ', about ' +
       fmtBytes(cap ? Math.min(est, cap) : est) +
       (cap ? ' (at most ' + EXP.size.mb + ' MB)' : '') +

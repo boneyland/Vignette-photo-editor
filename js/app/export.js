@@ -77,12 +77,21 @@ export function composePair(after, before, layout, mark) {
   if (mark) cornerMark(x, cv.width, cv.height);
   return cv;
 }
-export const fileBase = () =>
-  curPhoto()
-    .name.replace(/[^\w\- ]+/g, '')
-    .trim()
-    .replace(/\s+/g, '-')
-    .toLowerCase() || 'photo';
+// the one file-name rule: letters and digits of any script (café, 東京), '_' and '-' kept, spaces become '-', lower case,
+// at most 120 characters, 'photo' when nothing is left
+export const safeBase = name =>
+  [
+    ...String(name == null ? '' : name)
+      .normalize('NFC')
+      .replace(/[^\p{L}\p{M}\p{N}_\- ]+/gu, '')
+      .trim()
+      .replace(/\s+/g, '-')
+      .toLowerCase(),
+  ]
+    .slice(0, 120) // characters, not UTF-16 units, so a pair is never cut in half
+    .join('')
+    .replace(/-+$/, '') || 'photo';
+export const fileBase = () => safeBase(curPhoto().name);
 
 // ============================================================================
 // Export. The edit is made on a working copy (at most SRC_MAX px); an export
@@ -551,11 +560,15 @@ export function exportOutDims(img, p, o) {
   if (o.target === 'post') return [1080, 1350];
   if (o.target === 'story') return [1080, 1920];
   const [w, h] = exportDims(img, p, o);
+  if (deep16(o) && o.layout !== 'pair' && o.layout !== 'split') return [w, h]; // a 16-bit file has no frame
   if (o.layout === 'pair') return [w * 2 + Math.max(2, Math.round(w * 0.012)), h];
   if (o.frame === false || o.layout === 'split') return [w, h];
   const L = hooks.frameLayout(w, h, p.frame);
   return L ? [Math.round(L.W), Math.round(L.H)] : [w, h];
 }
+// Encode the canvas as JPEG or WebP. With maxBytes: bisect the quality between 0.35 and the asked-for one; if even the lowest is
+// too big, shrink the picture (always encoded at that lowest quality, which is where the size estimate comes from) until it fits,
+// in at most 5 rounds. PNG has no quality to trade, so the cap does not apply to it (capHonoured says which formats it applies to).
 export async function encodeTo(cv, fmt, q, maxBytes) {
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
   if (!maxBytes || fmt === 'png') return canvasBlob(cv, type, fmt === 'png' ? undefined : (q || 90) / 100);
@@ -563,7 +576,7 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
     hi = Math.min(0.98, (q || 92) / 100),
     best = null; // a few rounds of bisection on quality
   let b = await canvasBlob(cv, type, hi);
-  if (b && b.size <= maxBytes) return b;
+  if (!b || b.type !== type || b.size <= maxBytes) return b; // (a browser without the encoder gives a PNG: nothing to search)
   for (let i = 0; i < 6; i++) {
     const m = (lo + hi) / 2;
     b = await canvasBlob(cv, type, m);
@@ -574,14 +587,37 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
     } else hi = m;
   }
   if (best) return best;
-  const c2 = document.createElement('canvas'),
-    k = Math.sqrt(maxBytes / Math.max(1, (b && b.size) || maxBytes * 2)) * 0.95;
-  c2.width = Math.max(64, Math.round(cv.width * k));
-  c2.height = Math.max(64, Math.round(cv.height * k));
-  const x = ctx2d(c2);
-  x.imageSmoothingQuality = 'high';
-  x.drawImage(cv, 0, 0, c2.width, c2.height);
-  return canvasBlob(c2, type, 0.8);
+  // nothing fitted down to the lowest quality: scale the picture down, at that quality, until the file fits
+  const q0 = 0.35;
+  b = await canvasBlob(cv, type, q0);
+  let scale = 1;
+  for (let i = 0; i < 5 && b && b.size > maxBytes; i++) {
+    const k = Math.sqrt(maxBytes / b.size) * 0.95,
+      s2 = Math.max(scale * k, 64 / Math.min(cv.width, cv.height));
+    if (s2 >= scale) break; // already at the smallest size
+    scale = s2;
+    const c2 = document.createElement('canvas');
+    c2.width = Math.max(1, Math.round(cv.width * scale));
+    c2.height = Math.max(1, Math.round(cv.height * scale));
+    const x = ctx2d(c2);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cv, 0, 0, c2.width, c2.height);
+    b = await canvasBlob(c2, type, q0);
+  }
+  return b;
+}
+// the formats the "File size" limit applies to: those with a quality to trade (not PNG, nor the 16-bit PNG and TIFF)
+export const capHonoured = o => !deep16(o) && (o.fmt === 'jpg' || o.fmt === 'jpeg' || o.fmt === 'webp');
+// an upper bound on what withExif adds to a file, so the size limit can leave room for it
+export function metaReserve(img, o) {
+  const seg = exifSegment(o.camera === false || !img ? null : img.exif, o),
+    txt = (s, k) => (s ? 12 + k + 1 + Math.min(String(s).length, 200) : 0);
+  return seg.length + 18 + 12 + txt(o.copyright, 9) + txt(o.artist, 6) + txt(APP_NAME, 8);
+}
+// the Export dialog's saved Camera details, Author and Copyright, for an export that does not pass its own
+export function savedMeta() {
+  const v = store.get('export2', {}) || {};
+  return { camera: v.exif !== false, artist: typeof v.artist === 'string' ? v.artist : '', copyright: typeof v.copyright === 'string' ? v.copyright : '' };
 }
 export function coverInto(src, W, H, fill) {
   const cv = document.createElement('canvas');
@@ -621,6 +657,13 @@ export const deep16 = o => o.fmt === 'tif' || o.fmt === 'tiff' || (o.fmt === 'pn
 // o: {size | long, fmt, depth, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
 export async function renderExport(o) {
   o = o || {};
+  // what the caller leaves out (an agent, the library, a batch) comes from the saved Export settings; a value it sets, even exif:false or '', wins
+  const sv = savedMeta();
+  o = Object.assign({}, o, {
+    exif: o.exif === undefined ? sv.camera : o.exif,
+    artist: o.artist === undefined ? sv.artist : o.artist,
+    copyright: o.copyright === undefined ? sv.copyright : o.copyright,
+  });
   const img = S.cur,
     pair = o.layout === 'pair' || o.layout === 'split';
   let [w, h] = exportDims(img, state.P, o);
@@ -691,14 +734,22 @@ export async function renderExport(o) {
   } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, state.P, img);
   if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
   else if (o.mark === true) cornerMark(ctx2d(cv), cv.width, cv.height);
+  const meta = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height };
   let fmt = o.fmt || 'jpg',
-    blob = await encodeTo(cv, fmt, o.q, o.maxBytes);
-  const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+    cap = o.maxBytes && capHonoured({ fmt }) ? Math.max(2048, o.maxBytes - metaReserve(img, meta)) : 0, // the EXIF is added after the search
+    blob = await encodeTo(cv, fmt, o.q, cap);
+  let type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+  if (cap && fmt === 'webp' && blob && blob.type !== type) {
+    // this browser has no WebP encoder (it gave a PNG): a JPEG keeps the size limit
+    fmt = 'jpg';
+    type = 'image/jpeg';
+    blob = await encodeTo(cv, fmt, o.q, cap);
+  }
   if (!blob || (blob.type && blob.type !== type)) {
     blob = await canvasBlob(cv, 'image/png');
     fmt = 'png';
   }
-  blob = await withExif(blob, img, { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height });
+  blob = await withExif(blob, img, meta);
   return { blob, w: cv.width, h: cv.height, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
@@ -708,7 +759,7 @@ export function exportName(tpl, r, img, extra) {
     pad = n => String(n).padStart(2, '0');
   const t = (tpl || '{name}-' + APP_SLUG).replace(/\{(\w+)\}/g, (m, k) =>
     k === 'name'
-      ? fileBase()
+      ? safeBase(img ? img.name : curPhoto().name)
       : k === 'date'
         ? d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate())
         : k === 'n'
@@ -725,7 +776,8 @@ export function exportName(tpl, r, img, extra) {
   );
   return (
     (t
-      .replace(/[^\w\- .]+/g, '')
+      .normalize('NFC')
+      .replace(/[^\p{L}\p{M}\p{N}_\- .]+/gu, '')
       .trim()
       .replace(/\s+/g, '-') || 'photo') +
     (extra || '') +

@@ -6,7 +6,7 @@ import { autoParams, cloneP, DEVELOP_KEYS, rangeOf, toLin } from '../core/model.
 import { curP } from '../app/photos.js';
 import { clamp, el, ctx2d } from '../core/util.js';
 import { sharpExpo, claudeJSON, clMsg } from './assist.js';
-import { renderExport } from '../app/export.js';
+import { renderExport, safeBase } from '../app/export.js';
 import { invalidate } from '../app/render.js';
 import { makeZip } from '../app/zip.js';
 import { __last, S, state, dlgBox } from '../core/state.js';
@@ -273,12 +273,7 @@ export async function setExport(plan, which, host) {
       invalidate(0);
     }
     if (!r) continue;
-    const base =
-      o.img.name
-        .replace(/[^\w\- ]+/g, '')
-        .trim()
-        .replace(/\s+/g, '-')
-        .toLowerCase() || 'photo';
+    const base = safeBase(o.img.name);
     files.push({ name: String(i + 1).padStart(2, '0') + '-' + base + '.jpg', data: new Uint8Array(await r.blob.arrayBuffer()), w: r.w, h: r.h });
   }
   const zip = makeZip(files);
