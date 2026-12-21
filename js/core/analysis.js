@@ -347,6 +347,9 @@ export function healSource(img, x, y, r) {
   return { dx: b.dx, dy: b.dy, g: clamp(around[0] / Math.max(b.m, 1e-4), 0.7, 1.4) };
 }
 // EXIF, read from the JPEG's APP1 segment here in the page. Returns {} when there is none.
+const EXIF_TEXT = new Set(['make', 'model', 'software', 'taken', 'lens']);
+// A number from an EXIF record, or 0 when it is not a finite number (a record saved in the library before readExif checked the types may hold a string).
+export const exifNum = v => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 export function readExif(buf) {
   const out = {};
   try {
@@ -404,8 +407,14 @@ export function readExif(buf) {
           const sz = [0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8][type] || 1,
             vp = cnt * sz > 4 ? t + u32(e + 8) : e + 8;
           if (vp + cnt * sz > v.byteLength) continue;
-          out[name] =
-            type === 2 ? str(vp, cnt) : type === 3 ? u16(vp) : type === 4 ? u32(vp) : type === 5 ? rat(vp) : type === 10 ? rat(vp, true) : v.getUint8(vp);
+          // a tag keeps only the type it is meant to have: text from ASCII, numbers from the numeric types (anything else is dropped, not coerced)
+          if (EXIF_TEXT.has(name)) {
+            if (type === 2) out[name] = str(vp, cnt);
+            continue;
+          }
+          if (!cnt) continue;
+          const val = type === 1 ? v.getUint8(vp) : type === 3 ? u16(vp) : type === 4 ? u32(vp) : type === 5 ? rat(vp) : type === 10 ? rat(vp, true) : NaN;
+          if (Number.isFinite(val)) out[name] = val;
         }
       };
       ifd(t + u32(t + 4), { 0x010f: 'make', 0x0110: 'model', 0x0112: 'orientation', 0x8769: 'exifIFD', 0x0131: 'software' });
@@ -428,16 +437,21 @@ export function readExif(buf) {
 export function exifLine(x) {
   // "Camera · lens · 1/250 s · f/2.8 · ISO 400 · 35 mm"
   if (!x) return '';
-  const a = [];
-  const cam = [x.make, x.model]
+  const a = [],
+    text = t => (typeof t === 'string' ? t : ''),
+    et = exifNum(x.exposureTime),
+    fn = exifNum(x.fNumber),
+    iso = exifNum(x.iso),
+    fl = exifNum(x.focalLength);
+  const cam = [text(x.make), text(x.model)]
     .filter(Boolean)
     .join(' ')
     .replace(/^(\S+) \1/i, '$1');
   if (cam) a.push(cam);
-  if (x.lens) a.push(x.lens);
-  if (x.exposureTime) a.push((x.exposureTime >= 0.4 ? +x.exposureTime.toFixed(1) : '1/' + Math.round(1 / x.exposureTime)) + ' s');
-  if (x.fNumber) a.push('f/' + +x.fNumber.toFixed(1));
-  if (x.iso) a.push('ISO ' + x.iso);
-  if (x.focalLength) a.push(Math.round(x.focalLength) + ' mm');
+  if (text(x.lens)) a.push(text(x.lens));
+  if (et > 0) a.push((et >= 0.4 ? +et.toFixed(1) : '1/' + Math.round(1 / et)) + ' s');
+  if (fn > 0) a.push('f/' + +fn.toFixed(1));
+  if (iso > 0) a.push('ISO ' + iso);
+  if (fl > 0) a.push(Math.round(fl) + ' mm');
   return a.join('  ·  ');
 }
