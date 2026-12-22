@@ -8,8 +8,7 @@ import { syncAll, syncers, invalidate } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { histReady, histSave } from '../app/hist-store.js';
-import { renderExport, safeBase } from '../app/export.js';
-import { sendZips } from '../app/zip.js';
+import { renderExport, exportZip } from '../app/export.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK, CMD_EXTRA } from './palette.js';
 import { curP } from '../app/photos.js';
@@ -369,6 +368,7 @@ export async function batchPreview(plan, list) {
   }
   return [...per.values()];
 }
+// resolves { msg, bad }: what the export said, and which photos it could not export ('' for none)
 export async function batchApply(rows, label) {
   const undo = { label, items: /** @type {any[]} */ ([]) };
   for (const e of rows) {
@@ -403,32 +403,28 @@ export async function batchApply(rows, label) {
   LIBU.push(undo);
   syncLibUndo();
   const ex = rows.filter(e => e.exp);
-  let msg = '';
+  let out = { msg: '', bad: '' };
   if (ex.length) {
-    const files = [],
-      names = new Set();
-    for (const e of ex) {
-      const r = await hooks.withPhoto(e.img, () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }));
-      if (!r) continue;
-      let base = safeBase(e.img.name),
-        nm = base,
-        k = 2;
-      while (names.has(nm)) nm = base + '-' + k++;
-      names.add(nm);
-      files.push({ name: nm + '.' + r.fmt, data: r.blob, w: r.w, h: r.h });
+    try {
+      out = await exportZip(
+        ex.map(e => ({ img: e.img, render: () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }) })),
+        {
+          zipName: n => APP_SLUG + '-' + n + '-photos.zip',
+          send: (zip, n) => hooks.deliver(zip, n, null),
+          made: (files, name, { parts }) => {
+            __last.batchZip = { name, files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h), ...(parts.length > 1 && { parts }) };
+          },
+        },
+      );
+    } catch (e) {
+      // the edits above are in and can be undone: only the zip is missing
+      console.warn(e);
+      const bad = 'Could not export: ' + ((e && e.message) || e);
+      out = { msg: bad, bad };
     }
-    const name = APP_SLUG + '-' + files.length + '-photos.zip';
-    msg = await sendZips(
-      files,
-      name,
-      (zip, n) => hooks.deliver(zip, n, null),
-      ({ parts }) => {
-        __last.batchZip = { name, files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h), ...(parts.length > 1 && { parts }) };
-      },
-    );
   }
   hooks.renderLibrary();
-  return msg;
+  return out;
 }
 export function batchUndo() {
   const u = LIBU.pop();
@@ -593,12 +589,26 @@ export async function openBatch(text) {
     go.disabled = true;
     msg.textContent = 'Applying…';
     const label = 'Batch: ' + (plan.summary || text).slice(0, 48);
-    const m = await batchApply(
-      rows.filter(e => use.has(e)),
-      label,
-    );
-    closeDialog();
-    toast('Applied to ' + use.size + (use.size === 1 ? ' photo' : ' photos') + '. ' + (m ? m + '. ' : '') + 'Undo batch is beside the box.', 3600);
+    try {
+      const { msg: said, bad } = await batchApply(
+        rows.filter(e => use.has(e)),
+        label,
+      );
+      closeDialog();
+      toast(
+        'Applied to ' +
+          use.size +
+          (use.size === 1 ? ' photo' : ' photos') +
+          '. ' +
+          (said ? said.replace(/\.$/, '') + '. ' : '') +
+          'Undo batch is beside the box.',
+        bad ? 7000 : 3600,
+      );
+    } catch (e) {
+      console.warn(e);
+      msg.textContent = 'Could not apply: ' + ((e && e.message) || e);
+      go.disabled = false;
+    }
   };
   for (const e of rows) {
     if (!state.dlgEl) return;

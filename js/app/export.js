@@ -13,6 +13,7 @@ import { encodePng16 } from './png16.js';
 import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
 import { libOriginal } from './folders.js';
+import { sendZips } from './zip.js';
 import { hooks } from '../core/hooks.js';
 import { ctx2d } from '../core/util.js';
 
@@ -550,4 +551,42 @@ export function exportName(tpl, r, img, extra) {
     '.' +
     r.fmt
   );
+}
+// Renders library photos one after another and hands them on as a zip. jobs: [{ img, render, name }], name the file's
+// without its ending (the photo's own by default). A photo that fails, or whose original cannot be opened, does not lose
+// the rest; with none left there is no zip. before(i) is awaited before each photo, zipName(n) names the zip of n files,
+// send and made are sendZips()'s, made with the files and the zip's name in front.
+// Resolves { msg, bad }: what to tell the user, and the part of it about photos that failed ('' for none).
+export async function exportZip(jobs, { before = /** @type {(i: number) => any} */ (() => {}), zipName, send, made }) {
+  const files = /** @type {{ name: string, data: Blob, w: number, h: number }[]} */ ([]),
+    names = new Set(),
+    failed = new Map(); // the names, by what went wrong
+  for (let i = 0; i < jobs.length; i++) {
+    const { img, render, name } = jobs[i];
+    let r = /** @type {Awaited<ReturnType<typeof renderExport>> | null} */ (null),
+      why = '';
+    await before(i);
+    try {
+      r = await hooks.withPhoto(img, render);
+      if (!r) why = img.lib && img.lib.gone ? 'no longer in the library' : 'the original could not be opened';
+    } catch (e) {
+      console.warn(e);
+      why = String((e && e.message) || e).replace(/\.$/, '');
+    }
+    if (!r) {
+      failed.set(why, [...(failed.get(why) || []), img.name]);
+      continue;
+    }
+    const base = name || safeBase(img.name);
+    let nm = base,
+      k = 2;
+    while (names.has(nm)) nm = base + '-' + k++;
+    names.add(nm);
+    files.push({ name: nm + '.' + r.fmt, data: r.blob, w: r.w, h: r.h });
+  }
+  const bad = failed.size ? 'Could not export ' + [...failed].map(([why, n]) => n.join(', ') + ': ' + why).join('; ') : '';
+  if (!files.length) return { msg: bad || 'Nothing to export', bad };
+  const zip = zipName(files.length),
+    said = await sendZips(files, zip, send, o => made(files, zip, o));
+  return { msg: bad ? said.replace(/\.$/, '') + '. ' + bad : said, bad };
 }
