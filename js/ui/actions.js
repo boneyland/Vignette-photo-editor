@@ -12,6 +12,7 @@ import {
   decodeRecipe,
   encodeRecipe,
   fitCrop,
+  mergeMasks,
   newMask,
   printRange,
   printTone,
@@ -21,7 +22,7 @@ import {
 } from '../core/model.js';
 import { findHorizon } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, cancelTweens, coarse, invalidate, renderWith, syncAll, syncMasks, tweenTo, viewRect } from '../app/render.js';
+import { appEl, cancelTweens, coarse, invalidate, renderWith, settleAnims, syncAll, syncMasks, tweenTo, viewRect } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
@@ -1119,28 +1120,34 @@ export function copySettings(groups, from) {
   openDialog('Copy edits', b, ft);
   go.focus();
 }
+// Paste and Sync: write the ticked groups of the recipe `sp` into `P`, the recipe of `img`. The sliders' numbers are returned
+// instead, for the caller to glide to or set
+export function mergeGroups(img, P, sp, groups) {
+  const nums = {};
+  for (const [id, , keys] of hooks.SYNC_GROUPS)
+    if (groups.includes(id))
+      for (const k of keys) {
+        if (k === 'masks') {
+          const sel = P === state.P ? P.masks[S.sel] : null;
+          P.masks = mergeMasks(P.masks, sp.masks);
+          if (P === state.P) {
+            // the selection stays on its mask; when that one is replaced, on a mask that is there, as after Undo
+            const i = P.masks.indexOf(sel);
+            S.sel = i >= 0 ? i : clamp(S.sel, P.masks.length ? 0 : -1, P.masks.length - 1);
+          }
+        } else if (typeof sp[k] === 'number') nums[k] = sp[k];
+        else P[k] = JSON.parse(JSON.stringify(sp[k]));
+      }
+  // a crop that fits a straightened photo can reach past the edges of one with another shape. A folder photo still waiting
+  // for its thumbnail has a stand-in size, so its crop is taken as it is
+  if (groups.includes('geo') && !(img.lib && img.lib.pending)) P.geo.crop = fitCrop(img, P.geo, P.geo.crop);
+  return nums;
+}
 export function pasteGroups(groups, label) {
   const sp = S.clipP;
   if (!sp || !S.cur) return Promise.resolve();
-  cancelTweens();
-  const tgt = {};
-  for (const g of hooks.SYNC_GROUPS)
-    if (groups.includes(g[0]))
-      for (const k of g[2]) {
-        if (k === 'masks') {
-          state.P.masks = state.P.masks
-            .filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject')
-            .concat(
-              cloneP(sp)
-                .masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color')
-                .map(m => Object.assign(m, { id: state.maskSeq++ })),
-            )
-            .slice(0, MAXM);
-          syncMasks(S.cur, state.P);
-        } else if (typeof sp[k] === 'number') tgt[k] = sp[k];
-        else state.P[k] = JSON.parse(JSON.stringify(sp[k]));
-      }
-  if (groups.includes('geo')) state.P.geo.crop = fitCrop(S.cur, state.P.geo, state.P.geo.crop);
+  settleAnims(); // a running Auto, preset or dial lands and commits first, as its own undo step
+  const tgt = mergeGroups(S.cur, state.P, sp, groups);
   return tweenTo(tgt, 380, () => {
     syncAll();
     invalidate(0);

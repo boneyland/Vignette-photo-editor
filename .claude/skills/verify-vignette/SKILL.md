@@ -94,7 +94,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
 | `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |
-| Mask groups, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
+| Mask groups, the masks Paste and Sync copy, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |
 | `index.html`, `css/vignette.css`, panels, layout | `test:palette`, `test:library-select`, plus screenshots |
 | `relay/package.json`, `relay/package-lock.json` | `test:relay-install`, and the next row |

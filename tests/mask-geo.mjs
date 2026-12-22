@@ -1,7 +1,7 @@
 // Mask groups and quarter turns in js/core/model.js, without a browser: what the shader is told about a hidden mask,
-// what a delete takes along and where the selection goes, and which way a turn goes on a flipped photo.
+// what a delete takes along and where the selection goes, which masks Paste and Sync copy and keep, and which way a turn goes on a flipped photo.
 // usage: npm run test:mask-geo   (node only)
-import { buildUniforms, geoMatrix, m3ap, maskGroupEnd, newMask, newP, removeMask, turnGeo } from '../js/core/model.js';
+import { buildUniforms, geoMatrix, m3ap, maskGroupEnd, mergeMasks, newMask, newP, removeMask, turnGeo } from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
 
 Object.defineProperty(hooks, 'GL', { value: false }); // js/wiring.js fills it in the page; the masks do not depend on it
@@ -65,6 +65,57 @@ for (const [name, i, sel, want] of [
 {
   const m = [{ op: 'add' }, { op: 'add' }];
   check('delete: a first mask marked as combined is still the first of its group', removeMask(m, 0, 0) === -1 && m.length === 0);
+}
+
+// Paste and Sync. A mask is written as its type's letter, after its op (+ - &) and before @ when it shapes a layer
+{
+  const TYPES = { b: 'brush', s: 'sky', j: 'subject', l: 'linear', r: 'radial', u: 'lum', c: 'color' },
+    OPS = { '+': 'add', '-': 'sub', '&': 'int' };
+  const parse = (str, from) =>
+    (str.match(/[-+&]?[a-z]@?/g) || []).map(x => {
+      const op = OPS[x[0]],
+        type = TYPES[op ? x[1] : x[0]];
+      return newMask(type, { name: from, ...(op ? { op } : {}), ...(x.endsWith('@') ? { layer: 7 } : {}) });
+    });
+  const letter = Object.fromEntries(Object.entries(TYPES).map(([k, v]) => [v, k])),
+    sign = Object.fromEntries(Object.entries(OPS).map(([k, v]) => [v, k]));
+  // the merged list, a bar between the masks the photo kept and the copied ones
+  const show = ms => {
+    const s = n =>
+      ms
+        .filter(m => m.name === n)
+        .map(m => (m.op ? sign[m.op] : '') + letter[m.type] + (m.layer != null ? '@' : ''))
+        .join('');
+    return s('own') + '|' + s('src');
+  };
+  for (const [name, own, src, want] of [
+    ['a plain gradient is copied', '', 'l', '|l'],
+    ['a group is copied whole and in order', '', 'l-r&u', '|l-r&u'],
+    ['a group with a painted head is left out whole', '', 'b-lr', '|r'],
+    ['a group with a sky mask further on is left out whole', '', 'l-s+rc', '|c'],
+    ["a layer's mask is left out with its group", '', 'l@-ru', '|u'],
+    ["the photo's gradients are replaced", 'l+ru', 'c', '|c'],
+    ['a group with a painted head is kept whole', 'b-l&ur', 'c', 'b-l&u|c'],
+    ['a group with a subject mask further on is kept whole', 'l+jr', 'c', 'l+j|c'],
+    ["a layer's mask is kept with its group", 'l@-rl', 'c', 'l@-r|c'],
+    ['nothing to copy still clears the gradients', 'bl', '', 'b|'],
+    ['a first mask marked as combined does not join the group above', 'b', '-l+r', 'b|l+r'],
+    ["the photo's first mask marked as combined heads its group", '-l+bu', 'c', '-l+b|c'],
+    ['a group that does not fit is left out whole, one that does is copied', 'bbbbbbbb', 'l-r+uc', 'bbbbbbbb|c'],
+    ['a group that just fits is copied', 'bbbbbbb', 'l-r+uc', 'bbbbbbb|l-r+u'],
+    ["the limit never cuts the photo's own group", 'b+l+l+l+l+l+l+l+l+l+l', 'c', 'b+l+l+l+l+l+l+l+l+l+l|'],
+  ]) {
+    const got = show(mergeMasks(parse(own, 'own'), parse(src, 'src')));
+    check('merge: ' + name, got === want, got);
+  }
+  const own = parse('bl', 'own'),
+    src = parse('l-r', 'src'),
+    before = JSON.stringify(src),
+    out = mergeMasks(own, src);
+  check('merge: a kept mask is the same object, so the selection can follow it', out[0] === own[0]);
+  check('merge: copies have ids of their own', new Set([...own, ...src, ...out.slice(1)].map(m => m.id)).size === 6 && out.length === 3);
+  out[1].adj.exposure = out[1].p0[0] = 3;
+  check('merge: the source is not changed, nor shared with the copy', JSON.stringify(src) === before);
 }
 
 // a clockwise turn: what was at the left of the bottom edge is now at the left of the top edge
