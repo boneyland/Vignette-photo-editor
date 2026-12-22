@@ -654,7 +654,9 @@ async function serverFile(root, path) {
   try {
     const r = await fetch(serverUrl(path), { cache: 'no-store' });
     // the server may have been started again with another folder since the last scan: the answer names the one it came from
-    if (r.headers.get('x-photos-folder') !== encodeURIComponent(root.dir)) {
+    // (not from a serve.mjs that has been running since before it did so: there the last scan is all there is to go by)
+    const from = r.headers.get('x-photos-folder');
+    if (from !== null && from !== encodeURIComponent(root.dir)) {
       scanSoon();
       return null;
     }

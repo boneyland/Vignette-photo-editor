@@ -258,6 +258,30 @@ async function twoFolders(browser) {
     const again = await openA(true);
     check('with A shared again its photo opens, with its edit', (await lib()) === both && again === '3000:3000', (await lib()) + ' ' + again);
 
+    // a serve.mjs still running from before its answers named the folder
+    const plain = await page.context().newPage();
+    let old;
+    try {
+      await plain.route('**/photos/**', async route => {
+        const res = await route.fetch(),
+          headers = res.headers();
+        delete headers['x-photos-folder'];
+        await route.fulfill({ response: res, headers });
+      });
+      await exposeHooks(plain);
+      await plain.goto(ORIGIN + '/', { waitUntil: 'load' });
+      old = await plain.evaluate(async () => {
+        const A = window.__app;
+        await A.libReady();
+        await A.linkServer();
+        const f = await A.libOriginal(A.lib().find(i => i.name === 'only-a'));
+        return !!f && f.size > 0 && !(await fetch('photos/only-a.png', { cache: 'no-store' })).headers.has('x-photos-folder');
+      });
+    } finally {
+      await plain.close();
+    }
+    check('photos still open from a server that does not name its folder', old);
+
     // unlinking the folder that is not shared leaves the other on
     const unlink = perm =>
       page.evaluate(async perm => {
