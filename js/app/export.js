@@ -9,7 +9,7 @@ import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
-import { exifSegment, exifTags, pngMeta, samples16, widen16, withExif } from './export-data.js';
+import { ICC_ROOM, exifSegment, exifTags, pngMeta, samples16, widen16, withExif } from './export-data.js';
 import { encodePng16 } from './png16.js';
 import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
@@ -375,11 +375,12 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
 }
 // the formats the "File size" limit applies to: those with a quality to trade (not PNG, nor the 16-bit PNG and TIFF)
 export const capHonoured = o => !deep16(o) && (o.fmt === 'jpg' || o.fmt === 'jpeg' || o.fmt === 'webp');
-// an upper bound on what withExif adds to a file, so the size limit can leave room for it
+// an upper bound on what withExif adds to a file, so the size limit can leave room for it. Deliberately generous: ICC_ROOM is
+// always in it, though Chromium's encoder writes a profile of its own and withExif then adds none, which leaves about 1 KB unused
 export function metaReserve(img, o) {
   const seg = exifSegment(o.camera === false || !img ? null : img.exif, o),
     txt = (s, k) => (s ? 12 + k + 1 + Math.min(String(s).length, 200) : 0);
-  return seg.length + 18 + 12 + txt(o.copyright, 9) + txt(o.artist, 6) + txt(APP_NAME, 8);
+  return seg.length + ICC_ROOM + 18 + 12 + txt(o.copyright, 9) + txt(o.artist, 6) + txt(APP_NAME, 8);
 }
 // the Export dialog's saved Camera details, Author and Copyright, for an export that does not pass its own
 export function savedMeta() {
@@ -510,7 +511,7 @@ export async function renderExport(o) {
   else if (o.mark === true) cornerMark(ctx2d(cv), cv.width, cv.height);
   const meta = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height };
   let fmt = o.fmt || 'jpg',
-    cap = o.maxBytes && capHonoured({ fmt }) ? Math.max(2048, o.maxBytes - metaReserve(img, meta)) : 0, // the EXIF is added after the search
+    cap = o.maxBytes && capHonoured({ fmt }) ? Math.max(1024, o.maxBytes - metaReserve(img, meta)) : 0, // the EXIF and the profile are added after the search
     out = await encodeTo(cv, fmt, o.q, cap);
   let blob = out.blob,
     type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';

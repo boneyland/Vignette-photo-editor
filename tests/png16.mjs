@@ -1,11 +1,13 @@
 // The 16-bit PNG writer (js/app/png16.js) without a browser: encodes noise as RGB and RGBA, with the compressed and the
 // stored (no CompressionStream) paths, decodes it again here with node's zlib and checks every sample, the IHDR and the
-// chunk CRCs, and that the Sub filter and the sRGB chunk are there. Then the streaming: metadata chunks in place, rows made
+// chunk CRCs, and that the Sub filter and the sRGB profile are there. Then the streaming: metadata chunks in place, rows made
 // only as they are written, several IDATs, and a CompressionStream that fails midway, from either end.
 // usage: node tests/png16.mjs
 import zlib from 'node:zlib';
 import { encodePng16, pngChunk } from '../js/app/png16.js';
 import { crc32 } from '../js/app/zip.js';
+import { SRGB_ICC } from '../js/srgb-icc.js';
+import { profilesIn } from './icc-parse.mjs';
 
 let fails = 0;
 const check = (name, ok, extra) => {
@@ -57,14 +59,17 @@ for (const ch of [3, 4])
     px[0] = 0;
     px[1] = 65535;
     const blob = await encodePng16(px, w, h, ch, { raw }),
-      d = decode(new Uint8Array(await blob.arrayBuffer())),
+      file = new Uint8Array(await blob.arrayBuffer()),
+      d = decode(file),
       tag = ch + ' channels, ' + (raw ? 'stored' : 'deflate');
     check(tag + ': a PNG blob', blob.type === 'image/png');
     check(
       tag + ': 16-bit, ' + (ch === 4 ? 'RGBA' : 'RGB') + ', right size',
       d.ihdr.depth === 16 && d.ihdr.color === (ch === 4 ? 6 : 2) && d.ihdr.w === w && d.ihdr.h === h,
     );
-    check(tag + ': IHDR, sRGB, IDAT, IEND in order, CRCs right', d.types[0] === 'IHDR' && d.types[1] === 'sRGB' && d.types.at(-1) === 'IEND' && d.crcOk);
+    check(tag + ': IHDR, iCCP, IDAT, IEND in order, CRCs right', d.types[0] === 'IHDR' && d.types[1] === 'iCCP' && d.types.at(-1) === 'IEND' && d.crcOk);
+    const { profiles, faults } = profilesIn(file);
+    check(tag + ': one sRGB profile', profiles.length === 1 && Buffer.compare(profiles[0], SRGB_ICC) === 0 && !faults.length, faults.join());
     let same = d.out.length === px.length;
     for (let i = 0; same && i < px.length; i++) if (d.out[i] !== px[i]) same = false;
     check(tag + ': every sample reads back exactly', same);
@@ -86,7 +91,7 @@ const noise = (w, h) => {
 };
 const samples = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 const read = async blob => decode(new Uint8Array(await blob.arrayBuffer()));
-const manyIdats = d => d.sizes.length >= 3 && d.sizes.every(n => n <= 1 << 20) && d.types.join() === 'IHDR,sRGB,' + 'IDAT,'.repeat(d.sizes.length) + 'IEND';
+const manyIdats = d => d.sizes.length >= 3 && d.sizes.every(n => n <= 1 << 20) && d.types.join() === 'IHDR,iCCP,' + 'IDAT,'.repeat(d.sizes.length) + 'IEND';
 const W = 600,
   H = 600;
 for (const raw of [false, true]) {
@@ -99,7 +104,7 @@ for (const raw of [false, true]) {
 {
   const meta = [pngChunk('eXIf', new Uint8Array([1, 2, 3])), pngChunk('tEXt', new Uint8Array([65, 0, 66]))],
     d = await read(await encodePng16(noise(8, 8), 8, 8, 3, { meta }));
-  check('metadata chunks go straight after IHDR, in order, CRCs right', d.types.join() === 'IHDR,eXIf,tEXt,sRGB,IDAT,IEND' && d.crcOk, d.types.join());
+  check('metadata chunks go straight after IHDR, in order, CRCs right', d.types.join() === 'IHDR,eXIf,tEXt,iCCP,IDAT,IEND' && d.crcOk, d.types.join());
 }
 // CompressionStream stand-ins around the real one
 const Real = globalThis.CompressionStream;

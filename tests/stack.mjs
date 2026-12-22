@@ -5,6 +5,8 @@
 // usage: node tests/stack.mjs
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import { SRGB_ICC } from '../js/srgb-icc.js';
+import { profilesIn } from './icc-parse.mjs';
 
 const APP = new URL('..', import.meta.url).pathname;
 // evaluated in this realm: typed arrays passed into a vm context from outside run several times slower
@@ -358,12 +360,28 @@ for (const raw of [false, true]) {
   const w = 333,
     h = 211,
     px = new Uint16Array(w * h * 3).map((_, i) => ((i * 2654435761) >>> 7) & 0xffff),
-    sha = crypto
-      .createHash('sha256')
-      .update(await bytesOf(await S.tiff16(px, w, h, { raw: true })))
-      .digest('hex');
-  // the bytes the writer gave before it could write alpha
-  check('a 16-bit RGB TIFF is unchanged, byte for byte', sha === 'ab551f363dab34a10f252f6543389b1ee6bebd95e423de45360e4929030cd565', sha);
+    tif = await bytesOf(await S.tiff16(px, w, h, { raw: true })),
+    { profiles, faults } = profilesIn(tif);
+  check('a 16-bit TIFF has one sRGB profile', profiles.length === 1 && Buffer.compare(profiles[0], SRGB_ICC) === 0 && !faults.length, faults.join());
+  // the same file with the profile taken out: its tag is the last of the IFD and its bytes the last before the strip
+  const v = new DataView(tif.buffer),
+    n = v.getUint16(8, true),
+    end = 10 + n * 12, // of the entries
+    strip = tif.length - w * h * 6;
+  v.setUint16(8, n - 1, true);
+  for (let p = 10; p < end - 12; p += 12) {
+    const [tag, type, count] = [v.getUint16(p, true), v.getUint16(p + 2, true), v.getUint32(p + 4, true)];
+    if (tag === 273) v.setUint32(p + 8, strip - 12 - SRGB_ICC.length, true);
+    else if (count * { 2: 1, 3: 2, 4: 4 }[type] > 4) v.setUint32(p + 8, v.getUint32(p + 8, true) - 12, true);
+  }
+  const sha = crypto
+    .createHash('sha256')
+    .update(tif.subarray(0, end - 12))
+    .update(tif.subarray(end, strip - SRGB_ICC.length))
+    .update(tif.subarray(strip))
+    .digest('hex');
+  // the bytes the writer gave before it could write alpha or a profile
+  check('a 16-bit RGB TIFF is otherwise unchanged, byte for byte', sha === 'ab551f363dab34a10f252f6543389b1ee6bebd95e423de45360e4929030cd565', sha);
 }
 // ---- 16-bit TIFF with metadata: extra IFD0 tags and an Exif IFD, as the export writes them ----------------------------
 for (const raw of [false, true]) {
