@@ -4,9 +4,11 @@
 import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
-import { makeImage, curP, selectImage } from './photos.js';
+import { makeImage, curP } from './photos.js';
 import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
 import { pushStep } from './history.js';
+import { histDrop } from './hist-store.js';
+import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
@@ -182,12 +184,15 @@ export async function syncRoot(root, list, o) {
     }
     if (++k % 400 === 0) await yieldNow();
   }
-  // a photo gone from the server's photos folder leaves the library; elsewhere it is kept, marked missing, in case the folder comes back
+  // a photo gone from the server's photos folder leaves the library; elsewhere, and under a folder the server could not
+  // read (o.unread, '' for all of it), the photo is kept, marked missing, in case it comes back
+  const unread = new Set(o.unread),
+    unlisted = p => p.split('/').some((_, i, a) => unread.has(a.slice(0, i).join('/')));
   let missing = 0;
   const gone = new Set();
   for (const [p, img] of byPath)
     if (!seen.has(p)) {
-      if (root.mode === 'server') gone.add(img);
+      if (root.mode === 'server' && !unlisted(p)) gone.add(img);
       else {
         img.lib.missing = true;
         missing++;
@@ -388,10 +393,11 @@ export async function folderFile(fs, quiet) {
     return null;
   }
 }
-export async function libOriginal(img) {
+// quiet: no permission prompt and no message, for a photo the user did not ask to open
+export async function libOriginal(img, quiet) {
   if (img.lib.fsrc) {
-    const f = await folderFile(img.lib.fsrc);
-    if (!f) {
+    const f = await folderFile(img.lib.fsrc, quiet);
+    if (!f && !quiet) {
       const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root);
       hooks.toast(
         r && r.mode === 'snapshot'
@@ -533,6 +539,8 @@ export async function writeSidecar(img, root) {
 }
 // take photos out of the library (not the files): their records, thumbnails and open tabs
 export async function dropImages(gone) {
+  await hooks.libLeave(gone); // out of view, S.lib and S.imgs first: nothing can open or save them during the reads below
+  const layers = await layerRefs(gone);
   for (const img of gone) {
     clearTimeout(LIB.saveT.get(img.dbid));
     clearTimeout(FOLD.sideT.get(img.dbid));
@@ -540,9 +548,6 @@ export async function dropImages(gone) {
     if (img.lib.url) URL.revokeObjectURL(img.lib.url);
     if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
   }
-  const keep = S.lib.filter(i => !gone.has(i));
-  S.lib.length = 0;
-  for (const i of keep) S.lib.push(i);
   FOLD.q = FOLD.q.filter(i => !gone.has(i));
   LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
   if (LIB.db) {
@@ -552,14 +557,9 @@ export async function dropImages(gone) {
       });
     } catch (e) {}
   }
-  for (const img of [...S.imgs])
-    if (gone.has(img)) {
-      if (S.cur === img) {
-        const o = S.imgs.find(q => !gone.has(q));
-        hooks.libUnload(img);
-        if (o) selectImage(o);
-      } else hooks.libUnload(img);
-    }
+  await histDrop(gone); // before libUnload, which would write a waiting history back
+  for (const img of gone) if (img.src || img.bitmap) hooks.libUnload(img);
+  dropLayerBlobs(layers, gone); // not awaited: it may read the whole library
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
 export async function loadFolders() {
@@ -598,7 +598,7 @@ export async function loadFolders() {
 // ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
 // Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
 // own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear, and
-// photos removed from it leave the library on the next scan (other folders keep them, marked missing).
+// photos removed from it leave the library on the next scan, unless none are left (other folders keep them, marked missing).
 // Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
 export const SERVER_ROOT = 'fserver';
 export const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
@@ -656,7 +656,8 @@ export async function linkServer() {
     const list = j.photos
       .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
       .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
-    return syncRoot(root, list);
+    // An empty folder may be a drive that is not mounted: it counts as unread, so its photos are kept, marked missing, with their edits
+    return syncRoot(root, list, { unread: !list.length ? [''] : Array.isArray(j.unread) ? j.unread : [] });
   })();
   FOLD.serverScan = run;
   try {

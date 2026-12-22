@@ -6,12 +6,13 @@ import { $, el, icon, clamp } from '../core/util.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, isPhone, invalidate, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
+import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
+import { dropLayerBlobs } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts } from '../app/formats.js';
-import { SRC_MAX, setProxy, selectImage } from '../app/photos.js';
+import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
 import { ibtn } from './components.js';
 import { hideInvite } from './simple.js';
 import { loadSavedLooks } from './vibe.js';
@@ -29,12 +30,12 @@ import { hooks } from '../core/hooks.js';
 // memory for this visit and says so.
 // ============================================================================
 const LAST_PHOTO = store.get('lastPhoto', null); // read before boot selects a built-in photo
-// decode the stored original back into a working image
-export async function libLoad(img) {
+// decode the stored original back into a working image; quiet: say nothing and ask for nothing if it is out of reach
+export async function libLoad(img, quiet) {
   if (img.src || img.bitmap) return true;
-  const blob = await libOriginal(img);
+  const blob = await libOriginal(img, quiet);
   if (!blob) {
-    if (!img.lib.fsrc) toast('The original of ' + img.name + ' is missing from this device');
+    if (!img.lib.fsrc && !quiet) toast('The original of ' + img.name + ' is missing from this device');
     return false;
   }
   try {
@@ -73,7 +74,7 @@ export async function libLoad(img) {
     return true;
   } catch (e) {
     console.warn(e);
-    toast('Could not decode ' + img.name);
+    if (!quiet) toast('Could not decode ' + img.name);
     return false;
   }
 }
@@ -92,13 +93,44 @@ export function libUnload(img) {
   img.proxy = null;
   histFree(img); // saves what is waiting, then lets go of the loaded steps; the next open reads them again
 }
+// Photos leave the library: if the one in view is among them, another is shown first. Then they are out of S.lib and S.imgs
+// in one go and marked, so none can be opened or saved while their records are deleted (dropImages in app/folders.js).
+export async function libLeave(gone) {
+  if (gone.has(S.cur)) {
+    settleAnims(); // running animations land on the photo they began on, while it is still in the library
+    const next = S.imgs.find(q => !gone.has(q)) || (await libNext(gone));
+    if (gone.has(S.cur)) selectImage(next); // else the user opened another one meanwhile
+  }
+  for (const img of gone) img.lib.gone = true;
+  for (const a of [S.lib, S.imgs]) {
+    const keep = a.filter(i => !gone.has(i));
+    a.length = 0;
+    for (const i of keep) a.push(i);
+  }
+  hooks.renderStrip();
+}
+// what to show when no other photo is open: another of yours (a few tries: an original may be out of reach), else a sample, as at the start
+async function libNext(gone) {
+  let next;
+  for (const img of S.lib.filter(i => !gone.has(i) && !i.lib.missing && !i.lib.bad).slice(0, 3)) {
+    if (await libLoad(img, true)) {
+      await histReady(img);
+      next = img;
+      break;
+    }
+    if (!gone.has(S.cur)) return S.cur;
+  }
+  next = next || (await addSample(isPhone() ? 'portrait' : 'skyline').catch(e => console.warn(e))) || addDemo('ridge', false);
+  if (S.imgs.indexOf(next) < 0) S.imgs.push(next);
+  return next;
+}
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
 export function libTrimOpen(keep) {
   const open = S.imgs.filter(i => i.kind === 'user' && i !== keep && i !== S.cur);
   while (open.length > 4) libUnload(open.shift());
 }
 export async function libOpen(img) {
-  if (!img) return;
+  if (!img || (img.lib && img.lib.gone)) return;
   if (S.cur === img) {
     closeLibrary();
     return;
@@ -108,6 +140,10 @@ export async function libOpen(img) {
   if (ok) await histReady(img);
   busy(false);
   if (!ok) return;
+  if (img.lib.gone) {
+    libUnload(img); // deleted while it was loading
+    return;
+  }
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   libTrimOpen(img);
   closeLibrary();
@@ -139,6 +175,7 @@ export async function libBoot() {
   } catch (e) {
     console.warn('folders', e);
   }
+  dropLayerBlobs(); // what an earlier clean-up had to leave
   syncLibNote();
   syncLibButton();
   const last = LAST_PHOTO,

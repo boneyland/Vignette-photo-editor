@@ -549,6 +549,143 @@ async function run(name) {
       !!ghosts && ghosts.tweening > 0 && ghosts.jLib && !ghosts.left.length && ghosts.cur && ghosts.kept,
       JSON.stringify(ghosts),
     );
+    // a photo clicked while it is being deleted (its thumbnail is still there for a moment) does not come back into view
+    const late = await page.evaluate(async () => {
+      const A = window.__app,
+        [I, J] = A.lib().filter(i => i.dbid);
+      await A.openImg(J);
+      await A.openImg(I);
+      const thumb = [...document.querySelectorAll('#strip .th-i')].find(t => t.getAttribute('aria-label') === I.name).querySelector('.th-open');
+      A.libDeleteDialog([I]);
+      const go = document.querySelector('#lib-del-go');
+      go.click();
+      let tries = 0;
+      for (; tries < 500 && go.isConnected && go.offsetParent; tries++) {
+        thumb.click();
+        A.openImg(I);
+        await new Promise(r => setTimeout(r, 0));
+      }
+      A.histSave(I, true);
+      await new Promise(r => setTimeout(r, 1000));
+      return {
+        tries,
+        cur: A.S.cur !== I && !!(A.S.cur.src || A.S.cur.bitmap),
+        open: A.S.imgs.includes(I),
+        rec: !!(await A.dbGet('photos', I.dbid)),
+        hist: !!(await A.dbGet('blobs', I.dbid + '.hist')),
+      };
+    });
+    check(
+      'A photo clicked while it is being deleted stays out of view, and no history is written back',
+      late.tries > 0 && late.cur && !late.open && !late.rec && !late.hist,
+      JSON.stringify(late),
+    );
+    // one photo failing in a zip export: the others are still packed, and the button works again
+    const zip = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib()
+          .filter(i => i !== A.S.cur)
+          .slice(0, 2),
+        bad = L[1],
+        P = bad.P;
+      A.last.zip = null;
+      A.libExportDialog(L);
+      bad.P = { ...P, geo: null }; // rendering it throws
+      const go = document.querySelector('#lib-exp-go');
+      go.click();
+      for (let i = 0; i < 100 && (go.disabled || !A.last.zip); i++) await new Promise(r => setTimeout(r, 100));
+      bad.P = P;
+      return { disabled: go.disabled, files: A.last.zip && A.last.zip.files.length, msg: go.parentElement.textContent };
+    });
+    check(
+      'A photo that fails to render does not lose the rest of the zip',
+      !zip.disabled && zip.files === 1 && /[^.]\. Could not export /.test(zip.msg),
+      JSON.stringify(zip),
+    );
+    await page.keyboard.press('Escape');
+    // Deleting a photo removes its layers' originals, unless another photo, its stored history or the copied edits use
+    // them; not while a second tab is open
+    const second = await page.context().newPage();
+    await second.goto(ORIGIN + '/', { waitUntil: 'load' });
+    const setup = await page.evaluate(async () => {
+      const A = window.__app,
+        blob = await (await fetch('thumb.png')).blob(),
+        [I, J, K] = A.lib().filter(i => i.dbid),
+        add = async () => {
+          await window.__vignetteAgent.addLayer(new File([blob], 'mark.png', { type: 'image/png' }));
+          return A.S.cur.P.layers.at(-1).src;
+        };
+      await A.openImg(K);
+      const spare = await add(); // for the two-tab case
+      await A.openImg(I);
+      const own = await add(),
+        inHist = await add(),
+        copied = await add();
+      A.S.clipP = { layers: [{ src: copied }] };
+      // J had the second one, and removed it: only J's stored history still has it
+      await A.openImg(J);
+      const layer = I.P.layers.find(l => l.src === inHist);
+      A.S.cur.P.layers.push({ ...layer });
+      A.commit('add');
+      A.S.cur.P.layers.pop();
+      A.commit('remove');
+      await A.histSave(J, true);
+      await A.openImg(K);
+      A.libUnload(J);
+      window.__ids = { I, K };
+      return { spare, own, inHist, copied };
+    });
+    const have = keys =>
+      page.evaluate(
+        async keys => Object.fromEntries(await Promise.all(Object.entries(keys).map(async ([n, k]) => [n, !!(await window.__app.dbGet('blobs', k))]))),
+        keys,
+      );
+    const remove = name =>
+      page.evaluate(async n => {
+        const A = window.__app,
+          img = window.__ids[n];
+        A.last.layerClean = null;
+        A.libDeleteDialog([img]);
+        document.querySelector('#lib-del-go').click();
+        // the clean-up runs on after the dialog has closed
+        for (let i = 0; i < 300 && !A.last.layerClean; i++) await new Promise(r => setTimeout(r, 100));
+      }, name);
+    await remove('K');
+    const two = await have(setup);
+    check('With a second tab open, no layer original is deleted', Object.values(two).every(Boolean), JSON.stringify(two));
+    await second.close();
+    await remove('I');
+    const one = await have(setup);
+    check(
+      'An unused layer original goes, and so does the one left while two tabs were open; one in another history or in the copied edits stays',
+      !one.own && !one.spare && one.inHist && one.copied,
+      JSON.stringify(one),
+    );
+    // Deleting the only open photo, and then every photo: something else is shown each time
+    const lone = await page.evaluate(async () => {
+      const A = window.__app,
+        out = [];
+      for (const all of [false, true]) {
+        await A.openImg(A.lib()[0]);
+        const I = A.S.cur;
+        for (const q of [...A.S.imgs]) if (q !== I) q.dbid ? A.libUnload(q) : A.deletePhoto(q);
+        const list = all ? [...A.lib()] : [I];
+        A.openLibrary();
+        A.libDeleteDialog(list);
+        document.querySelector('#lib-del-go').click();
+        for (let i = 0; i < 100 && list.some(x => A.lib().includes(x)); i++) await new Promise(r => setTimeout(r, 100));
+        await new Promise(r => setTimeout(r, 500));
+        A.closeLibrary();
+        await new Promise(r => setTimeout(r, 500));
+        out.push({ gone: !list.includes(A.S.cur), shown: !!(A.S.cur.src || A.S.cur.bitmap), kind: A.S.cur.kind });
+      }
+      return out;
+    });
+    check(
+      'Deleting the only open photo opens another, and the last one of all a sample',
+      lone.every(o => o.gone && o.shown) && lone[0].kind === 'user' && lone[1].kind === 'sample',
+      JSON.stringify(lone),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

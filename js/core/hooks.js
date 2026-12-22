@@ -12,6 +12,7 @@ const SLOTS = [
   'baseFor freeBase', // app/stacking.js
   'openDialog closeDialog renderCanvas', // ui/actions.js
   'sourcePixels pickFile registerClaudeLooks statsOfBlob zoneStats claudeJSON clMsg objectAt ghostClear pointDone pointNote syncClaudeUI selectByDescription ghostArm openReference suggestPresetName claudeOK writeAlt CL claudeLooks critique', // ui/assist.js
+  'LIBU', // ui/batch.js
   'showAsk', // ui/claude.js
   'syncModDots', // ui/components.js
   'syncCullBadge setCull', // ui/cull.js
@@ -22,7 +23,7 @@ const SLOTS = [
   'hPanNote hHeld setSplit setBefore setClip setPanels rateCur', // ui/keyboard.js
   'cropTab setMobileTab layout setRightTab rtabIs setDrawer setTheme LTABS MTABS RTABS showMasksPanel', // ui/layout.js
   'deliver withPhoto renderLibFoot SYNC_GROUPS libExportDialog libMatchDialog libSyncDialog libDeleteDialog applySync libStats', // ui/library-bar.js
-  'syncLibNote libTile syncLibButton libVisible renderLibrary libTrimOpen closeLibrary libUnload LV libSelAll libSelBy libSelInvert libSelNone openLibrary LIB_SEL_BY libOpen libFiltered', // ui/library.js
+  'syncLibNote libTile syncLibButton libVisible renderLibrary libTrimOpen closeLibrary libUnload libLeave LV libSelAll libSelBy libSelInvert libSelNone openLibrary LIB_SEL_BY libOpen libFiltered', // ui/library.js
   'setTool', // ui/masks.js
   'cap ctaChips developShow showTools syncCta blurBackground autoLevel canReplay exportReplay sceneGuess subjectLift', // ui/onboarding.js
   'lookCanvas renderSnaps renderHistory renderStrip applyDevelop openImg', // ui/panels.js

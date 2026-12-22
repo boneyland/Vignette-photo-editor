@@ -214,6 +214,25 @@ try {
     list.status === 200 && lj.photos && lj.photos.some(p => p.path === 'ok.jpg') && lj.photos.every(p => !/^\.|\/\.|link|secret|hidden/i.test(p.path)),
     list.body.slice(0, 200),
   );
+  {
+    // a folder that cannot be read just now: the listing names it, so the page does not take its photos for gone
+    const shut = path.join(photos, 'shut');
+    fs.mkdirSync(shut);
+    fs.chmodSync(shut, 0);
+    let readable = true;
+    try {
+      fs.readdirSync(shut);
+    } catch (e) {
+      readable = false;
+    }
+    if (!readable) {
+      const r = await req('GET', '/api/photos');
+      const names = b => JSON.stringify(JSON.parse(b).unread);
+      check('the listing names a folder that cannot be read', names(list.body) === '[]' && names(r.body) === '["shut"]', r.body.slice(-200));
+    }
+    fs.chmodSync(shut, 0o755);
+    fs.rmdirSync(shut);
+  }
 
   // ---- export names ----------------------------------------------------------------------------------------------
   const before = tree(root),

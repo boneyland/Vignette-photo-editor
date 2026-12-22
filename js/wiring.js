@@ -50,6 +50,7 @@ import { setPanels, hPanNote, hHeld, setSplit, setBefore, setClip, rateCur } fro
 import { setCull, syncCullBadge } from './ui/cull.js';
 import {
   libUnload,
+  libLeave,
   libTrimOpen,
   libOpen,
   LV,
@@ -79,7 +80,7 @@ import {
   libExportDialog,
   deliver,
 } from './ui/library-bar.js';
-import './ui/batch.js';
+import { LIBU } from './ui/batch.js';
 import { makeTools, vecState } from './ui/tools.js';
 import './ui/agent-hooks.js';
 import { lookCanvas, applyDevelop, renderHistory, renderSnaps, openImg, renderStrip } from './ui/panels.js';
@@ -170,6 +171,7 @@ const filled = {
   setCull,
   syncCullBadge,
   libUnload,
+  libLeave,
   libTrimOpen,
   libOpen,
   LV,
@@ -196,6 +198,7 @@ const filled = {
   withPhoto,
   libExportDialog,
   deliver,
+  LIBU,
   makeTools,
   vecState,
   lookCanvas,

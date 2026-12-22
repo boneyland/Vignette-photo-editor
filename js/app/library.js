@@ -189,6 +189,29 @@ export async function dbDel(store, key) {
     await libTx(store, 'readwrite', st => st.delete(key));
   } catch (e) {}
 }
+// each(value) for these keys, or for every record until it returns false: one transaction, one value in memory at a time
+export function dbEach(store, each, keys) {
+  return libTx(store, 'readonly', st => {
+    if (!keys) {
+      const rq = st.openCursor();
+      rq.onsuccess = () => {
+        const c = rq.result;
+        if (c && each(c.value) !== false) c.continue();
+      };
+      return;
+    }
+    let i = 0;
+    const next = () => {
+      if (i >= keys.length) return;
+      const rq = st.get(keys[i++]);
+      rq.onsuccess = () => {
+        each(rq.result);
+        next();
+      };
+    };
+    next();
+  });
+}
 export async function dbAll() {
   if (!LIB.db) return [];
   try {
