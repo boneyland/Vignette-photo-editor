@@ -598,7 +598,7 @@ export async function loadFolders() {
 // ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
 // Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its
 // own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear, and
-// photos removed from it leave the library on the next scan (other folders keep them, marked missing).
+// photos removed from it leave the library on the next scan, unless none are left (other folders keep them, marked missing).
 // Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
 export const SERVER_ROOT = 'fserver';
 export const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
@@ -656,7 +656,8 @@ export async function linkServer() {
     const list = j.photos
       .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
       .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
-    return syncRoot(root, list, { unread: Array.isArray(j.unread) ? j.unread : [] });
+    // An empty folder may be a drive that is not mounted: it counts as unread, so its photos are kept, marked missing, with their edits
+    return syncRoot(root, list, { unread: !list.length ? [''] : Array.isArray(j.unread) ? j.unread : [] });
   })();
   FOLD.serverScan = run;
   try {

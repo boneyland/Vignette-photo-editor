@@ -127,6 +127,35 @@ async function run(name) {
       JSON.stringify({ three, ...kept }),
     );
     await page.evaluate(() => window.__app.linkServer());
+
+    // an empty folder may be a drive that is not mounted: everything is kept, marked missing, until it is back
+    const state = () =>
+      page.evaluate(async () => {
+        const A = window.__app,
+          { id, key } = window.__gone;
+        await A.linkServer();
+        return {
+          missing: A.lib().map(i => !!i.lib.missing),
+          kept: !!((await A.dbGet('photos', id)) && (await A.dbGet('blobs', key)) && (await A.dbGet('blobs', id + '.hist'))),
+          layers: A.lib().find(i => i.dbid === id)?.P.layers.length,
+        };
+      });
+    const away = fs.mkdtempSync(PHOTOS + '-away-'),
+      names = fs.readdirSync(PHOTOS);
+    let empty;
+    try {
+      for (const n of names) fs.renameSync(PHOTOS + '/' + n, away + '/' + n);
+      empty = await state();
+    } finally {
+      for (const n of fs.readdirSync(away)) fs.renameSync(away + '/' + n, PHOTOS + '/' + n);
+      fs.rmdirSync(away);
+    }
+    const back = await state();
+    check(
+      'an empty photos folder keeps its photos as missing, and they come back with their edits',
+      empty.missing.join() === 'true,true' && empty.kept && back.missing.join() === 'false,false' && back.kept && back.layers === 1,
+      JSON.stringify({ empty, back }),
+    );
     await page.evaluate(() => window.__app.openLibrary());
 
     fs.unlinkSync(PHOTOS + '/trip/field.png');
