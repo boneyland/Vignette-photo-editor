@@ -41,7 +41,7 @@ import {
 } from '../../js/ui/onboarding.js';
 import { focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey } from '../../js/ui/cull.js';
 import { libOpen, libUnload, LV, openLibrary, closeLibrary, libVisible, renderLibrary, setLibSelecting, libSetMeta } from '../../js/ui/library.js';
-import { renderLibFoot, applySync, matchLook, libDeleteDialog } from '../../js/ui/library-bar.js';
+import { renderLibFoot, applySync, matchLook, libDeleteDialog, libExportDialog } from '../../js/ui/library-bar.js';
 import { LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, batchUndo, openBatch } from '../../js/ui/batch.js';
 import { agentHooks } from '../../js/ui/agent-hooks.js';
 import { presetCode, importPresetCode, renderStrip, applyDevelop, openImg } from '../../js/ui/panels.js';
@@ -61,6 +61,7 @@ import {
   loadFolders,
   writeSidecar,
   listEntries,
+  linkServer,
   libOriginal,
 } from '../../js/app/folders.js';
 import { syncFolders, sidecarDialog, removeRoot } from '../../js/ui/folders.js';
@@ -71,6 +72,9 @@ import { compareBase } from '../../js/ui/view.js';
 
 // ---- test hooks: inert unless a test calls them -----------------------------------------------------------------
 export const app = {
+  libExportDialog,
+  linkServer,
+  histSave,
   openInfo,
   fileFacts,
   exifSegment,

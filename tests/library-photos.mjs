@@ -83,6 +83,32 @@ async function run(name) {
     t = await until(async () => (await tiles()).includes('new photo') && (await tiles()));
     check('a photo added to the folder appears when the tab comes back into view', t === 'field,new photo', t);
 
+    // the photo about to vanish gets a history and an image layer of its own; they go with it
+    await page.evaluate(() => [...document.querySelectorAll('.ltile')].find(t => t.getAttribute('aria-label') === 'field').click());
+    await until(() => page.evaluate(() => window.__app.S.cur && window.__app.S.cur.name === 'field'));
+    const own = await page.evaluate(async () => {
+      const A = window.__app,
+        I = A.S.cur,
+        f = new File([await (await fetch('thumb.png')).blob()], 'mark.png', { type: 'image/png' });
+      await window.__vignetteAgent.addLayer(f);
+      await A.histSave(I, true);
+      const key = I.P.layers[0] && I.P.layers[0].src;
+      window.__gone = { id: I.dbid, key };
+      return { key, blob: !!(await A.dbGet('blobs', key)), hist: !!(await A.dbGet('blobs', I.dbid + '.hist')) };
+    });
+    check('a folder photo has a stored layer and history', !!own.key && own.blob && own.hist, JSON.stringify(own));
+    // a folder the server cannot read just now takes nothing out (as root it stays readable, and nothing changes)
+    fs.chmodSync(PHOTOS + '/trip', 0);
+    await page.evaluate(() => window.__app.linkServer());
+    const kept = await page.evaluate(async () => {
+      const A = window.__app;
+      return { n: A.lib().length, rec: !!(await A.dbGet('photos', window.__gone.id)), blob: !!(await A.dbGet('blobs', window.__gone.key)) };
+    });
+    check('a partial listing keeps the photos and their edits', kept.n === 2 && kept.rec && kept.blob, JSON.stringify(kept));
+    fs.chmodSync(PHOTOS + '/trip', 0o755);
+    await page.evaluate(() => window.__app.linkServer());
+    await page.evaluate(() => window.__app.openLibrary());
+
     fs.unlinkSync(PHOTOS + '/trip/field.png');
     await page.evaluate(() => document.querySelector('[id^="folder-rescan-"]').click());
     t =
@@ -91,6 +117,15 @@ async function run(name) {
         return v === 'new photo' && v;
       })) || (await tiles());
     check('Rescan takes a removed photo out of the library', t === 'new photo', t);
+    const left = await until(() =>
+      page.evaluate(async () => {
+        const A = window.__app,
+          { id, key } = window.__gone;
+        if ((await A.dbGet('blobs', key)) || (await A.dbGet('blobs', id + '.hist'))) return null;
+        return { cur: !!A.S.cur && A.S.cur.dbid !== id && !!(A.S.cur.src || A.S.cur.bitmap) };
+      }),
+    );
+    check('its history and layer go too, and another photo is shown', !!left && left.cur, JSON.stringify(left));
 
     await page.reload({ waitUntil: 'load' });
     await page.evaluate(() => document.querySelector('#b-lib').click());

@@ -6,12 +6,12 @@ import { $, el, icon, clamp } from '../core/util.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, isPhone, invalidate, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
+import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts } from '../app/formats.js';
-import { SRC_MAX, setProxy, selectImage } from '../app/photos.js';
+import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
 import { ibtn } from './components.js';
 import { hideInvite } from './simple.js';
 import { loadSavedLooks } from './vibe.js';
@@ -90,6 +90,24 @@ export function libUnload(img) {
   img.bitmap = null;
   img.proxy = null;
   histFree(img); // saves what is waiting, then lets go of the loaded steps; the next open reads them again
+}
+// Photos are about to leave the library: if the one in view is among them, show another first, one already open, else
+// another of yours (a few tries: an original may be out of reach), else a sample, as at the start.
+export async function libLeave(gone) {
+  if (!gone.has(S.cur)) return;
+  settleAnims(); // running animations land on the photo they began on, while it is still in the library
+  let next = S.imgs.find(q => !gone.has(q));
+  if (!next) {
+    for (const img of S.lib.filter(i => !gone.has(i) && !i.lib.missing && !i.lib.bad).slice(0, 3))
+      if (await libLoad(img)) {
+        await histReady(img);
+        next = img;
+        break;
+      }
+    next = next || (await addSample(isPhone() ? 'portrait' : 'skyline').catch(e => console.warn(e))) || addDemo('ridge', false);
+    if (S.imgs.indexOf(next) < 0) S.imgs.push(next);
+  }
+  selectImage(next);
 }
 // keep at most five of your photos decoded at once (the filmstrip); the rest wait in the library
 export function libTrimOpen(keep) {

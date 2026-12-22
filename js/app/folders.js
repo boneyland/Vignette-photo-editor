@@ -4,9 +4,11 @@
 import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
-import { makeImage, curP, selectImage } from './photos.js';
+import { makeImage, curP } from './photos.js';
 import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
 import { pushStep } from './history.js';
+import { histDrop } from './hist-store.js';
+import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
@@ -182,12 +184,13 @@ export async function syncRoot(root, list, o) {
     }
     if (++k % 400 === 0) await yieldNow();
   }
-  // a photo gone from the server's photos folder leaves the library; elsewhere it is kept, marked missing, in case the folder comes back
+  // a photo gone from the server's photos folder leaves the library; elsewhere, and when the server could not list all of
+  // it, the photo is kept, marked missing, in case it comes back
   let missing = 0;
   const gone = new Set();
   for (const [p, img] of byPath)
     if (!seen.has(p)) {
-      if (root.mode === 'server') gone.add(img);
+      if (root.mode === 'server' && !o.partial) gone.add(img);
       else {
         img.lib.missing = true;
         missing++;
@@ -533,6 +536,8 @@ export async function writeSidecar(img, root) {
 }
 // take photos out of the library (not the files): their records, thumbnails and open tabs
 export async function dropImages(gone) {
+  await hooks.libLeave(gone); // the photo in view first, while it is still in the library
+  const layers = await layerRefs(gone);
   for (const img of gone) {
     clearTimeout(LIB.saveT.get(img.dbid));
     clearTimeout(FOLD.sideT.get(img.dbid));
@@ -552,14 +557,9 @@ export async function dropImages(gone) {
       });
     } catch (e) {}
   }
-  for (const img of [...S.imgs])
-    if (gone.has(img)) {
-      if (S.cur === img) {
-        const o = S.imgs.find(q => !gone.has(q));
-        hooks.libUnload(img);
-        if (o) selectImage(o);
-      } else hooks.libUnload(img);
-    }
+  await Promise.all([...gone].map(histDrop)); // before libUnload, which would write a waiting history back
+  for (const img of [...S.imgs]) if (gone.has(img)) hooks.libUnload(img);
+  await dropLayerBlobs(layers, gone);
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
 export async function loadFolders() {
@@ -656,7 +656,7 @@ export async function linkServer() {
     const list = j.photos
       .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
       .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
-    return syncRoot(root, list);
+    return syncRoot(root, list, { partial: !!j.partial });
   })();
   FOLD.serverScan = run;
   try {

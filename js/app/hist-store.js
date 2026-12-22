@@ -86,6 +86,12 @@ export function histReady(img) {
     });
   return s.ready;
 }
+// a stored history's steps as their JSON; '' for none, and it throws for one this version cannot read (app/layer-blobs.js)
+export async function histText(v) {
+  if (!v) return '';
+  if (!Z || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) throw new Error('unreadable history');
+  return new TextDecoder().decode(await inflate(v.steps));
+}
 async function histLoad(img) {
   const v = await dbGet('blobs', keyOf(img));
   if (!Z || !v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;

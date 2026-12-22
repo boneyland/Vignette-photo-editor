@@ -10,10 +10,11 @@ import { GL } from '../app/gl.js';
 import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { histDrop } from '../app/hist-store.js';
+import { layerRefs, dropLayerBlobs } from '../app/layer-blobs.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport, safeBase } from '../app/export.js';
 import { sendZips } from '../app/zip.js';
-import { makeImage, selectImage } from '../app/photos.js';
+import { makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
 import { openDialog, closeDialog, fmtBytes, copySettings } from './actions.js';
@@ -25,6 +26,7 @@ import {
   libAlbums,
   libFiltered,
   libLoad,
+  libLeave,
   libUnload,
   libSetMeta,
   libSelAll,
@@ -891,14 +893,12 @@ export function libDeleteDialog(list) {
   openDialog('Delete ' + (list.length === 1 ? list[0].name : list.length + ' photos') + '?', b, ft);
 }
 async function libDelete(list) {
+  const gone = new Set(list);
+  // Leave the photo in view first: selectImage settles the running animations, which commit (and save) on the photo they
+  // began on, so that must happen while it is still in the library, before its records go.
+  await libLeave(gone);
+  const layers = await layerRefs(gone);
   for (const img of list) {
-    // Leave the photo first: selectImage settles the running animations, which commit (and save) on the photo they began
-    // on, so that must happen while it is still in the library, before its records go.
-    if (S.cur === img) {
-      const next = S.imgs.find(q => q !== img);
-      if (next) selectImage(next);
-      else settleAnims(); // the last open photo: nothing to select, but its animations still land now
-    }
     const i = S.lib.indexOf(img);
     if (i >= 0) S.lib.splice(i, 1);
     clearTimeout(LIB.saveT.get(img.dbid));
@@ -913,6 +913,7 @@ async function libDelete(list) {
     if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
     if (S.imgs.indexOf(img) >= 0) libUnload(img);
   }
+  await dropLayerBlobs(layers, gone);
   renderStrip();
   syncLibButton();
 }
@@ -986,29 +987,53 @@ export function libExportDialog(list) {
   go.onclick = async () => {
     go.disabled = true;
     const files = [],
-      names = new Set();
-    for (let i = 0; i < list.length; i++) {
-      msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';
-      await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-      const r = await withPhoto(list[i], () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }));
-      if (!r) continue;
-      let base = safeBase(list[i].name),
-        nm = base,
-        k = 2;
-      while (names.has(nm)) nm = base + '-' + k++;
-      names.add(nm);
-      files.push({ name: nm + '.' + r.fmt, data: r.blob });
+      names = new Set(),
+      failed = [];
+    let why = '';
+    try {
+      for (let i = 0; i < list.length; i++) {
+        msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';
+        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+        let r;
+        try {
+          r = await withPhoto(list[i], () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }));
+        } catch (e) {
+          console.warn(e);
+          failed.push(list[i].name);
+          why = e.message;
+          continue; // one photo that fails does not lose the rest
+        }
+        if (!r) continue;
+        let base = safeBase(list[i].name),
+          nm = base,
+          k = 2;
+        while (names.has(nm)) nm = base + '-' + k++;
+        names.add(nm);
+        files.push({ name: nm + '.' + r.fmt, data: r.blob });
+      }
+      const name = APP_SLUG + '-' + files.length + '-photos.zip',
+        bad = failed.length ? 'Could not export ' + failed.join(', ') + ': ' + why : '';
+      if (bad) toast(bad, 5000);
+      if (bad && !files.length) {
+        msg.textContent = bad;
+        return;
+      }
+      msg.textContent = await sendZips(
+        files,
+        name,
+        (zip, n) => deliver(zip, n, b),
+        ({ parts, size }) => {
+          __last.zip = { name, size, files: files.map(f => f.name), ...(parts.length > 1 && { parts }) };
+        },
+      );
+      if (bad) msg.textContent += '. ' + bad;
+    } catch (e) {
+      console.warn(e);
+      msg.textContent = 'Could not export: ' + e.message;
+      toast(msg.textContent, 5000);
+    } finally {
+      go.disabled = false;
     }
-    const name = APP_SLUG + '-' + files.length + '-photos.zip';
-    msg.textContent = await sendZips(
-      files,
-      name,
-      (zip, n) => deliver(zip, n, b),
-      ({ parts, size }) => {
-        __last.zip = { name, size, files: files.map(f => f.name), ...(parts.length > 1 && { parts }) };
-      },
-    );
-    go.disabled = false;
   };
   openDialog('Export ' + list.length + (list.length === 1 ? ' photo' : ' photos'), b, ft);
 }

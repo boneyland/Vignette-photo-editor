@@ -105,13 +105,21 @@ async function sendFile(req, res, file) {
   if (req.method === 'HEAD') return res.end();
   fs.createReadStream(file).pipe(res);
 }
-async function listPhotos(dir, rel = '', depth = 0, out = []) {
-  if (depth > 4 || out.length >= 2000) return out;
-  const ents = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+// state.partial: a folder could not be read just now, or was left out past the limit, so a photo not listed is not known to be gone
+async function listPhotos(dir, state, rel = '', depth = 0, out = []) {
+  if (depth > 4) return out;
+  if (out.length >= 2000) {
+    state.partial = true;
+    return out;
+  }
+  const ents = await fsp.readdir(dir, { withFileTypes: true }).catch(() => {
+    state.partial = true;
+    return [];
+  });
   for (const e of ents.sort((a, b) => a.name.localeCompare(b.name))) {
     if (e.name.startsWith('.')) continue;
     const r = rel ? rel + '/' + e.name : e.name;
-    if (e.isDirectory()) await listPhotos(path.join(dir, e.name), r, depth + 1, out);
+    if (e.isDirectory()) await listPhotos(path.join(dir, e.name), state, r, depth + 1, out);
     else if (e.isFile() && PHOTO_EXT.test(e.name)) {
       const st = await fsp.stat(path.join(dir, e.name));
       out.push({ path: r, bytes: st.size, modified: st.mtime.toISOString() });
@@ -187,7 +195,11 @@ const server = http.createServer(async (req, res) => {
     } catch {
       return send(res, 400, { error: 'bad path' });
     }
-    if (p === '/api/photos' && req.method === 'GET') return send(res, 200, { folder: PHOTOS, photos: await listPhotos(PHOTOS) });
+    if (p === '/api/photos' && req.method === 'GET') {
+      const state = { partial: false },
+        photos = await listPhotos(PHOTOS, state);
+      return send(res, 200, { folder: PHOTOS, photos, partial: state.partial });
+    }
     if (p === '/api/exports' && req.method === 'POST') return await saveExport(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
     if (p.startsWith('/photos/')) {

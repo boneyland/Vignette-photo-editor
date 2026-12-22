@@ -43,6 +43,7 @@ const PRECACHE = [
   'js/app/render.js',
   'js/app/hist-store.js',
   'js/app/history.js',
+  'js/app/layer-blobs.js',
   'js/app/library.js',
   'js/app/folders.js',
   'js/app/stacking.js',

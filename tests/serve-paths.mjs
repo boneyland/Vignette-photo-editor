@@ -210,6 +210,24 @@ try {
     list.status === 200 && lj.photos && lj.photos.some(p => p.path === 'ok.jpg') && lj.photos.every(p => !/^\.|\/\.|link|secret|hidden/i.test(p.path)),
     list.body.slice(0, 200),
   );
+  {
+    // a folder that cannot be read just now: the listing says it is partial, so the page does not take its photos for gone
+    const shut = path.join(photos, 'shut');
+    fs.mkdirSync(shut);
+    fs.chmodSync(shut, 0);
+    let readable = true;
+    try {
+      fs.readdirSync(shut);
+    } catch (e) {
+      readable = false;
+    }
+    if (!readable) {
+      const r = await req('GET', '/api/photos');
+      check('the listing is marked partial when a folder cannot be read', lj.partial === false && JSON.parse(r.body).partial === true, r.body.slice(0, 200));
+    }
+    fs.chmodSync(shut, 0o755);
+    fs.rmdirSync(shut);
+  }
 
   // ---- export names ----------------------------------------------------------------------------------------------
   const before = tree(root),
