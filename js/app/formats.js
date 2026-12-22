@@ -24,9 +24,9 @@ export async function decodeOriginal(file, long, o) {
   }
   return splitAlpha({ bmp, exif: null, preview: false }, long, o, await mayHaveAlpha(file));
 }
-// A transparent picture (PNG, WebP, GIF, AVIF, SVG) is edited as its colours matted on black, which is what the develop
+// A transparent picture (PNG, WebP, GIF, AVIF, SVG, TIFF) is edited as its colours matted on black, which is what the develop
 // passes expect, with its alpha beside it (dec.alpha: one byte a pixel, at the bitmap's size, which is then at most long).
-// The geometry pass carries the alpha, the view shows it over grey checks, and PNG and WebP exports keep it. Layers
+// The geometry pass carries the alpha, the view shows it over grey checks, and PNG, WebP and TIFF exports keep it. Layers
 // (o.alpha) and thumbnails (o.thumb) keep the bitmap as it is.
 export async function mayHaveAlpha(b) {
   if ((b.type && /^image\/(png|webp|gif|avif|svg)/.test(b.type)) || (b.name && /\.(png|webp|gif|avif|svg)$/i.test(b.name))) return true;
@@ -79,7 +79,7 @@ export function freeAlpha(img) {
   }
 }
 // the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
-// straight colours and the alpha (PNG, WebP), 'checks' puts the picture over grey checks as the view does (thumbnails,
+// straight colours and the alpha (PNG, WebP, TIFF), 'checks' puts the picture over grey checks as the view does (thumbnails,
 // Look previews), anything else over white
 export function applyCov(px, pipe, img, mode) {
   if (!img.alphaTex) {
@@ -298,16 +298,45 @@ async function fmtDecode(kind, file, o) {
   r.exif = exif;
   return r;
 }
-// same shape as decodeRaw's result: an oriented 8-bit bitmap, and for a 16-bit TIFF, `hdr` for the float source
+// an alpha plane in the stored frame's layout (w x h) turned as TIFF orientation o says, like orientBitmap
+function orientPlane(a, w, h, o) {
+  if (!o || o === 1) return { data: a, w, h };
+  const W = o >= 5 ? h : w,
+    H = o >= 5 ? w : h,
+    out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      // the stored pixel that shows at (x, y)
+      const sx = o === 2 || o === 3 ? w - 1 - x : o === 4 ? x : o === 5 || o === 6 ? y : w - 1 - y,
+        sy = o === 2 ? y : o === 3 || o === 4 ? h - 1 - y : o === 5 || o === 8 ? x : h - 1 - x;
+      out[y * W + x] = a[sy * w + sx];
+    }
+  return { data: out, w: W, h: H };
+}
+// same shape as decodeRaw's result: an oriented 8-bit bitmap, and for a 16-bit TIFF, `hdr` for the float source.
+// A transparent TIFF is split like a transparent PNG; its float source has its own alpha plane, at its own size (hdr.alpha)
 export async function decodeFormat(kind, file, long, o) {
   o = o || {};
   const t0 = performance.now();
   const r = await fmtDecode(kind, file, { long: long || 0, maxTex: (GL && E.maxTex) || 4096, hdr: kind === 'tiff' && rawFloatOK() && !o.eightBit && !o.thumb });
+  // a float source has no alpha of its own, so a transparent layer is read again at 8 bits, which also keeps its full size
+  if (o.alpha && r.transparent && r.lin) return decodeFormat(kind, file, long, { ...o, eightBit: true });
   const bmp = await orientBitmap(await createImageBitmap(new ImageData(r.rgba, r.w8, r.h8)), r.orient);
   const sw = r.orient >= 5,
     size = sw ? [r.size[1], r.size[0]] : r.size;
   const hdr = r.lin
-    ? { data: r.lin, w: r.w, h: r.h, orient: r.orient, ow: sw ? r.h : r.w, oh: sw ? r.w : r.h, curve: IDENT_CURVE, range: RAW_CR, fmt: kind }
+    ? {
+        data: r.lin,
+        w: r.w,
+        h: r.h,
+        orient: r.orient,
+        ow: sw ? r.h : r.w,
+        oh: sw ? r.w : r.h,
+        curve: IDENT_CURVE,
+        range: RAW_CR,
+        fmt: kind,
+        alpha: r.alpha ? orientPlane(r.alpha, r.w, r.h, r.orient) : null,
+      }
     : null;
   const x = r.exif || {};
   delete x.orientation;
@@ -324,5 +353,5 @@ export async function decodeFormat(kind, file, long, o) {
     how: FMT.how,
     ms: Math.round(performance.now() - t0),
   };
-  return { bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null };
+  return splitAlpha({ bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null }, long, o, !!r.transparent);
 }

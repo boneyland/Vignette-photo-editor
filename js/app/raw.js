@@ -468,6 +468,7 @@ export function sourceOfDecoded(dec, lim) {
       const src = E.sourceFromRaw(H.data, H.w, H.h, H.curve, H.range, w, h, H.orient);
       if (src) {
         if (H.fmt) src.fmt = H.fmt;
+        if (H.alpha) dec.alpha = H.alpha; // at this frame's size, finer than the alpha split from the 8-bit bitmap
         dec.hdr = null;
         return { src, w, h, scaled: k < 1 };
       }

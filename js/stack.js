@@ -7,7 +7,7 @@
 //   const r = job.run({ method, ref }, progress)
 //   r.px                                 Uint16Array, w x h x 3, the merged picture (0..65535, sRGB-encoded)
 //   r.report                             per frame: how it was lined up, how well, whether it was used; the noise before and after
-//   await VignetteStack.tiff16(r.px, r.w, r.h)   a 16-bit RGB TIFF (Deflate with a predictor where CompressionStream exists)
+//   await VignetteStack.tiff16(r.px, r.w, r.h)   a 16-bit RGB or RGBA TIFF (Deflate with a predictor where CompressionStream exists)
 //
 // Lining up: each frame is matched to the reference by an affine transform (shift, rotation, scale, shear: enough for a
 // handheld burst), found coarse to fine on a luminance pyramid no bigger than 1024 px: a search for the best shift at the
@@ -710,9 +710,9 @@ export const VignetteStack = (function () {
     const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
     return new Uint8Array(await new Response(s).arrayBuffer());
   }
-  // A 16-bit RGB TIFF written a band of rows at a time, so a big picture never has to be held whole: little-endian,
+  // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big picture never has to be held whole: little-endian,
   // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
-  // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x 3 Uint16 each); t.finish()
+  // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x spp Uint16 each); t.finish()
   const LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function TiffWriter(w, h, o) {
     o = o || {};
@@ -724,7 +724,8 @@ export const VignetteStack = (function () {
     // in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes ending in 0), 3, 4, 5 and 10 (values as [num, den] pairs).
     this.ifd0 = o.ifd0 || [];
     this.exif = o.exif || [];
-    this.rowB = w * 6;
+    this.spp = o.spp || 3; // samples a pixel
+    this.rowB = w * this.spp * 2;
     this.rps = Math.max(1, Math.min(h, Math.floor((1 << 20) / this.rowB)));
     this.strips = [];
     this.y = 0;
@@ -733,6 +734,7 @@ export const VignetteStack = (function () {
   }
   TiffWriter.prototype.add = async function (px, n) {
     const w = this.w,
+      spp = this.spp,
       rowB = this.rowB,
       zip = this.zip;
     for (let r = 0; r < n; r++) {
@@ -744,20 +746,18 @@ export const VignetteStack = (function () {
         this.u16 = LE ? new Uint16Array(this.cur.buffer) : null;
       }
       const ro = this.cy * rowB,
-        po = r * w * 3,
+        po = r * w * spp,
         dv = this.dv,
-        n = w * 3;
+        n = w * spp;
       if (this.u16) {
         // little-endian, as TIFF's "II": straight into the strip
         const o = ro >> 1,
           u = this.u16;
         if (zip) {
-          u[o] = px[po];
-          u[o + 1] = px[po + 1];
-          u[o + 2] = px[po + 2];
-          for (let i = 3; i < n; i++) u[o + i] = px[po + i] - px[po + i - 3];
+          for (let i = 0; i < spp; i++) u[o + i] = px[po + i];
+          for (let i = spp; i < n; i++) u[o + i] = px[po + i] - px[po + i - spp];
         } else for (let i = 0; i < n; i++) u[o + i] = px[po + i];
-      } else for (let i = 0; i < n; i++) dv.setUint16(ro + i * 2, zip && i >= 3 ? (px[po + i] - px[po + i - 3]) & 0xffff : px[po + i], true);
+      } else for (let i = 0; i < n; i++) dv.setUint16(ro + i * 2, zip && i >= spp ? (px[po + i] - px[po + i - spp]) & 0xffff : px[po + i], true);
       this.y++;
       this.cy++;
       if (this.cy * rowB === this.cur.length) {
@@ -773,24 +773,26 @@ export const VignetteStack = (function () {
       h = this.h,
       zip = this.zip,
       rps = this.rps,
+      spp = this.spp,
       strips = this.strips;
     this.strips = [];
     const so = strips.map(() => 0); // the strip offsets, filled in below
     const E = [
       [256, 4, [w]],
       [257, 4, [h]],
-      [258, 3, [16, 16, 16]],
+      [258, 3, Array(spp).fill(16)],
       [259, 3, [zip ? 8 : 1]],
       [262, 3, [2]],
       [273, 4, so],
       [274, 3, [1]],
-      [277, 3, [3]],
+      [277, 3, [spp]],
       [278, 4, [rps]],
       [279, 4, strips.map(b => b.length)],
       [284, 3, [1]],
       [305, 2, this.sw],
       ...(zip ? [[317, 3, [2]]] : []),
-      [339, 3, [1, 1, 1]],
+      ...(spp === 4 ? [[338, 3, [2]]] : []), // the fourth sample is unassociated alpha
+      [339, 3, Array(spp).fill(1)],
     ];
     const own = new Set(E.map(e => e[0]));
     for (const e of this.ifd0) if (!own.has(e[0]) && e[0] !== 34665) E.push(e);
@@ -869,7 +871,7 @@ export const VignetteStack = (function () {
     return buf;
   };
   K.TiffWriter = TiffWriter;
-  // px: Uint16Array of RGB, w x h
+  // px: Uint16Array of RGB (RGBA with o.spp 4), w x h
   K.tiff16 = async function (px, w, h, o) {
     const t = new TiffWriter(w, h, o);
     await t.add(px, h);

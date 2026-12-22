@@ -7,7 +7,7 @@ import { cloneP, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js'
 import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith } from './render.js';
 import { cpuRender } from './fallback2d.js';
-import { applyCov } from './formats.js';
+import { applyCov, splitAlpha } from './formats.js';
 import { hooks } from '../core/hooks.js';
 
 export const LABELS = [
@@ -324,21 +324,50 @@ export const smallCanvas = (src, sw, sh, long) => {
   x.drawImage(src, 0, 0, c.width, c.height);
   return c;
 };
-export const blobOf = (cv, q) =>
+export const blobOf = (cv, q, type) =>
   new Promise(res => {
     try {
-      cv.toBlob(b => res(b), 'image/jpeg', q || 0.86);
+      cv.toBlob(b => res(b), type || 'image/jpeg', q || 0.86);
     } catch (e) {
       res(null);
     }
   });
 
+// thumb0, the stored small copy of the picture before any edit: a JPEG, or for a transparent one a format that keeps
+// its alpha (WebP; a browser that cannot write it gives a PNG)
+export function thumb0Of(cv) {
+  const d = ctx2d(cv).getImageData(0, 0, cv.width, cv.height).data;
+  let type = 'image/jpeg';
+  for (let i = 3; i < d.length && type === 'image/jpeg'; i += 4) if (d[i] < 255) type = 'image/webp';
+  return blobOf(cv, 0.84, type);
+}
+// give cv, holding a transparent picture's colours matted on black, its transparency back: al is its alpha, at any size
+function unmatte(cv, al) {
+  const c = document.createElement('canvas');
+  c.width = al.w;
+  c.height = al.h;
+  const im = ctx2d(c).createImageData(al.w, al.h);
+  for (let i = 0; i < al.data.length; i++) im.data[i * 4 + 3] = al.data[i];
+  ctx2d(c).putImageData(im, 0, 0);
+  const s = smallCanvas(c, al.w, al.h, Math.max(cv.width, cv.height)), // the same downscale as the colours had
+    a = ctx2d(s).getImageData(0, 0, s.width, s.height).data,
+    x = ctx2d(cv),
+    px = x.getImageData(0, 0, cv.width, cv.height);
+  c.width = c.height = 0;
+  for (let i = 0; i < px.data.length; i += 4) {
+    const v = a[i + 3];
+    for (let k = 0; k < 3; k++) px.data[i + k] = v ? (px.data[i + k] * 255) / v : 0;
+    px.data[i + 3] = v;
+  }
+  x.putImageData(px, 0, 0);
+}
 // called by openFiles for every new photo: store the original and make it a library record
-export async function libAdd(img, file) {
+export async function libAdd(img, file, alpha) {
   img.dbid = uid();
   img.lib = libMeta({ blob: img.dbid });
   const t0 = smallCanvas(img.bitmap, img.w, img.h, 360);
-  img.lib.thumb0 = await blobOf(t0, 0.84);
+  if (alpha) unmatte(t0, alpha);
+  img.lib.thumb0 = await thumb0Of(t0);
   await dbPut('blobs', file, img.dbid);
   S.lib.unshift(img);
   await libSave(img, true);
@@ -384,14 +413,19 @@ export async function libCanvas(img, p, long) {
     /** @type {any} */
     tmp = null;
   if (GL) {
-    let src = img.src;
+    let src = img.src,
+      /** @type {any} a transparent thumb0's alpha */
+      tmpA = null;
     if (!src) {
       if (!img.lib.thumb0) return null;
       const b = await createImageBitmap(img.lib.thumb0);
-      src = tmp = E.sourceFrom(b, b.width, b.height);
-      b.close && b.close();
+      // one that kept its transparency is matted on black with its alpha beside it, as an open photo is
+      const d = await splitAlpha({ bmp: b }, Infinity, null, img.lib.thumb0.type !== 'image/jpeg');
+      src = tmp = E.sourceFrom(d.bmp, d.bmp.width, d.bmp.height);
+      if (d.alpha) tmpA = E.alphaFrom(d.alpha);
+      d.bmp.close && d.bmp.close();
     }
-    const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : null };
+    const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : tmpA };
     renderWith(thumbPipe, img === S.cur ? img : proxy, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1, seed: 0 });
     const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img === S.cur ? img : proxy, 'checks');
     cv = document.createElement('canvas');
@@ -399,6 +433,7 @@ export async function libCanvas(img, p, long) {
     cv.height = h;
     ctx2d(cv).putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
     if (tmp) E.freeTex(tmp.tex);
+    if (tmpA) E.freeTex(tmpA.tex);
     state.lutKey = '';
     invalidate(1);
   } else if (img.bitmap) {

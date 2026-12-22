@@ -54,7 +54,7 @@ It can be installed as an app and works offline.
   The browser draws it, so scripts and outside images or fonts in the file are ignored.
   A layer is drawn again at the export's size, so its edges stay sharp.
 - **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
-- **Transparency**: a transparent SVG, PNG, WebP, GIF or AVIF stays transparent: the view shows it over grey checks, PNG and WebP exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts.
+- **Transparency**: a transparent SVG, PNG, WebP, GIF, AVIF or TIFF stays transparent: the view and library tiles show it over grey checks, PNG, WebP and TIFF exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts.
 - **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
   A PNG can be 16-bit (More > Bit depth) and TIFF is always 16-bit (agents: `format` `tif`, `bit_depth` 16): the finished frame is read back from the GPU as floats, so a stack, a super-resolution or a 16-bit TIFF leaves at full precision.
   A 16-bit file has no frame, date or text, no Post, Story or before/after layout (those are 8-bit pictures), and is limited to 100 MP.

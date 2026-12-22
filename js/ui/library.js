@@ -46,6 +46,7 @@ export async function libLoad(img) {
       img.h = fsrc.h;
       img.bitmap = bmp;
       img.src = fsrc.src;
+      setAlpha(img, dec);
       img.trans = null;
       setProxy(img);
       return true;

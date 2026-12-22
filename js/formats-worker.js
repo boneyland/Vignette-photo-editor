@@ -8,7 +8,10 @@ self.onmessage = async e => {
   try {
     await VignetteFormats.load(kind, BASE);
     const r = kind === 'tiff' ? VignetteFormats.tiff(buf, o) : await VignetteFormats.heif(buf, { ...o, base: BASE });
-    self.postMessage({ id, ok: true, r }, [r.rgba.buffer].concat(r.lin ? [r.lin.buffer] : []));
+    self.postMessage(
+      { id, ok: true, r },
+      [r.rgba, r.lin, r.alpha].flatMap(a => (a ? [a.buffer] : [])),
+    );
   } catch (err) {
     self.postMessage({ id, ok: false, err: String((err && err.message) || err), load: !!(err && /load/i.test(err.message || '')) });
   }
