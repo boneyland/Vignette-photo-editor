@@ -322,6 +322,85 @@ async function run(name) {
       };
       out.huge = tryTiff(40000, 40000); // 4.8 GB of RGB
       out.edge = tryTiff(40000, 9000); // 1.08 GB: over the 1 GiB cap
+      // a 5 x 5 RGB TIFF in strips of 2 rows (the last strip is 1 row), stored last strip first so that the strips are not
+      // read where they lie; fix(offs, cnts) may lie about them, cut drops bytes off the end of the file
+      const stripTiff = (fix, cut) => {
+        const w = 5,
+          h = 5,
+          rps = 2,
+          ns = Math.ceil(h / rps),
+          px = (x, y, c) => (x * 40 + y * 23 + c * 70 + 9) & 255,
+          rowB = w * 3,
+          tags = [
+            [256, 4, 1, w],
+            [257, 4, 1, h],
+            [258, 3, 1, 8],
+            [259, 3, 1, 1],
+            [262, 3, 1, 2],
+            [273, 4, ns, 0],
+            [277, 3, 1, 3],
+            [278, 4, 1, rps],
+            [279, 4, ns, 0],
+          ],
+          ifdEnd = 8 + 2 + tags.length * 12 + 4,
+          arrOff = ifdEnd,
+          arrCnt = ifdEnd + ns * 4,
+          dataAt = arrCnt + ns * 4,
+          lens = [...Array(ns)].map((_, i) => Math.min(rps, h - i * rps) * rowB),
+          offs = [],
+          cnts = lens.slice();
+        let at = dataAt;
+        for (let i = ns - 1; i >= 0; i--) {
+          offs[i] = at;
+          at += lens[i];
+        }
+        const b = new Uint8Array(at),
+          v = new DataView(b.buffer);
+        for (let i = 0; i < ns; i++)
+          for (let r = 0; r < lens[i] / rowB; r++)
+            for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) b[offs[i] + r * rowB + x * 3 + c] = px(x, i * rps + r, c);
+        if (fix) fix(offs, cnts);
+        b.set([0x49, 0x49, 42, 0]);
+        v.setUint32(4, 8, true);
+        v.setUint16(8, tags.length, true);
+        tags.forEach(([t, ty, n, x], i) => {
+          const e = 10 + i * 12;
+          v.setUint16(e, t, true);
+          v.setUint16(e + 2, ty, true);
+          v.setUint32(e + 4, n, true);
+          if (t === 273 || t === 279) v.setUint32(e + 8, t === 273 ? arrOff : arrCnt, true);
+          else if (ty === 3) v.setUint16(e + 8, x, true);
+          else v.setUint32(e + 8, x, true);
+        });
+        for (let i = 0; i < ns; i++) {
+          v.setUint32(arrOff + i * 4, offs[i], true);
+          v.setUint32(arrCnt + i * 4, cnts[i], true);
+        }
+        let r;
+        try {
+          r = V.tiff((cut ? b.slice(0, b.length - cut) : b).buffer, {});
+        } catch (e) {
+          return { error: String(e.message) };
+        }
+        // per row: 'ok' when every sample matches, 'zero' when all are 0, else 'bad'
+        const rows = [];
+        for (let y = 0; y < h; y++) {
+          let ok = true,
+            zero = true;
+          for (let x = 0; x < w; x++)
+            for (let c = 0; c < 3; c++) {
+              const got = r.rgba[(y * r.w8 + x) * 4 + c];
+              if (got !== px(x, y, c)) ok = false;
+              if (got !== 0) zero = false;
+            }
+          rows.push(ok ? 'ok' : zero ? 'zero' : 'bad');
+        }
+        return { w: r.w8, h: r.h8, rows: rows.join(' ') };
+      };
+      out.strips = stripTiff();
+      out.longCount = stripTiff((o, c) => (c[2] = 1e6)); // a byte count past the end of the file
+      out.farOffset = stripTiff(o => (o[1] = 1e6)); // the middle strip's offset past the end
+      out.truncated = stripTiff(null, 10); // the file ends 10 bytes into the strip stored last (rows 0 and 1)
       // a gray ICC profile whose 'curv' claims more entries than the profile has bytes
       const icc = n => {
         const b = new Uint8Array(132 + 12 + 12 + 4),
@@ -388,6 +467,18 @@ async function run(name) {
     });
     check('a TIFF declaring 4.8 GB of pixels is refused from its header', /too large/.test(r.huge), r.huge);
     check('a TIFF just over the 1 GiB byte cap is refused, though under 4e8 pixels', /too large/.test(r.edge), r.edge);
+    check('a TIFF in strips, the last one short, decodes strip by strip to the right rows', r.strips.rows === 'ok ok ok ok ok', JSON.stringify(r.strips));
+    check('a TIFF strip whose byte count runs past the file still decodes', r.longCount.rows === 'ok ok ok ok ok', JSON.stringify(r.longCount));
+    check(
+      'a TIFF strip whose offset is past the file comes out empty, the rest intact',
+      r.farOffset.rows === 'ok ok zero zero ok',
+      JSON.stringify(r.farOffset),
+    );
+    check(
+      'a truncated TIFF keeps the rows it has and decodes without an error',
+      r.truncated.w === 5 && /^ok \w+ ok ok ok$/.test(r.truncated.rows || '') && r.truncated.rows !== 'ok ok ok ok ok',
+      JSON.stringify(r.truncated),
+    );
     check('an ICC curve claiming more entries than the profile holds is refused at once', r.lyingCurve && r.lyingMs < 500, r.lyingMs + ' ms');
     check('an ICC curve that fits is still read', r.goodCurve === true);
     check('a file of 400 JPEG starts and no end is scanned in a blink', r.none === 0 && r.scanMs < 500, r.none + ' found, ' + Math.round(r.scanMs) + ' ms');
