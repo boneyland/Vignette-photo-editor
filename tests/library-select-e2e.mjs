@@ -815,6 +815,26 @@ async function run(name) {
       JSON.stringify(meanwhile),
     );
     check('An export made from the working copy, as the original cannot be read, says so', meanwhile.fromCopy === 'true,true,false', meanwhile.fromCopy);
+    // a brush dab while an export has its own mask in the same slot stays out of the export's mask
+    const dab = await page.evaluate(async () => {
+      const [{ state }, { E }, { stamp }] = await Promise.all(['core/state', 'app/gl', 'ui/masks'].map(m => import('/js/' + m + '.js'))),
+        real = E.setMaskLayer,
+        own = new Uint8Array(768 * 768),
+        sent = [];
+      E.setMaskLayer = (...a) => sent.push(a.length);
+      try {
+        state.uploaded[0] = new Uint8Array(1); // the export's
+        stamp({ raster: own }, 0, [0.5, 0.5]);
+        const other = sent.length;
+        state.uploaded[0] = own;
+        stamp({ raster: own }, 0, [0.5, 0.5]);
+        return [other, sent.length, own.some(v => v > 0)].join();
+      } finally {
+        E.setMaskLayer = real;
+        state.uploaded = [];
+      }
+    });
+    check("A brush dab during an export stays out of the export's mask", dab === '0,1,true', dab);
     // Deleting a photo removes its layers' originals, unless another photo, its stored history or the copied edits use
     // them; not while a second tab is open
     const second = await page.context().newPage();

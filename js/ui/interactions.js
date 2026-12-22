@@ -22,6 +22,7 @@ import {
   viewRect,
   clampPan,
   syncMasks,
+  syncDab,
   renderWith,
   showOverlayNow,
   tweenTo,
@@ -934,7 +935,7 @@ function paintStamp(m, layer, s, pr) {
       const i = y * MASK_RES + x;
       d[i] = er ? d[i] * (1 - a) : d[i] + (255 - d[i]) * a;
     }
-  E.setMaskLayer(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  syncDab(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 const pressureOf = e =>
   e.pointerType === 'pen' ? (e.pressure || 0.5) * 1.2 : e.pointerType === 'touch' && e.pressure > 0 && e.pressure < 1 ? e.pressure * 1.3 : 0.75;

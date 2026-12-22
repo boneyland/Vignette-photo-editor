@@ -20,7 +20,7 @@ import {
   turnGeo,
 } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
-import { E, GL } from '../app/gl.js';
+import { GL } from '../app/gl.js';
 import {
   appEl,
   viewEl,
@@ -31,6 +31,7 @@ import {
   viewSize,
   fitZoom,
   clampPan,
+  syncDab,
   syncers,
   syncAll,
   invalidate,
@@ -900,7 +901,7 @@ export function stamp(m, layer, s) {
       const i = y * MASK_RES + x;
       d[i] = er ? d[i] * (1 - a) : d[i] + (255 - d[i]) * a;
     }
-  E.setMaskLayer(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  syncDab(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
 export function gizmoHit(x, y) {
