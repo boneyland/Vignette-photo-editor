@@ -2,12 +2,12 @@
 // imports it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
 // lib/utif (UTIF.js with pako) for TIFF, lib/libheif (libheif compiled to WebAssembly) for HEIF/HEIC.
 //
-// tiff(buffer, o) and heif(buffer, o) resolve { w, h, rgba, lin, orient, size, bits, binned }, tiff also { transparent, alpha }:
+// tiff(buffer, o) and heif(buffer, o) resolve { w, h, rgba, lin, orient, size, bits, binned, transparent }, tiff also { alpha }:
 //   rgba    Uint8ClampedArray, w x h, unpremultiplied (what an ImageData takes)
 //   lin     for a 16-bit TIFF when o.hdr: Uint16Array of half floats, 3 per pixel, w x h, scene-linear (sRGB primaries),
 //           so the editor keeps the precision that 8 bits would throw away; otherwise null. A transparent TIFF's are
 //           matted on black in sRGB-encoded space (colour x alpha, then linearised), as the editor's 8-bit path mats them
-//   transparent  a TIFF with an alpha sample that is not 255 everywhere. rgba then carries it, with straight colours
+//   transparent  a TIFF or HEIF with an alpha sample that is not 255 everywhere. rgba then carries it, with straight colours
 //   alpha   for a transparent TIFF with lin: Uint8Array of w x h, the float frame's alpha; otherwise null
 //   orient  TIFF orientation code still to apply (1 = none). libheif applies HEIF's own rotation and mirroring itself
 //   size    the stored image's own width and height, before any binning
@@ -116,6 +116,44 @@ export const VignetteFormats = (function (G) {
     while (Math.floor(big / f) > lim) f++;
     return f;
   }
+
+  // box averages of libheif's RGBA by f, colours weighted by alpha so that hidden ones do not bleed into edges.
+  // premultiplied: the colours arrive multiplied by their alpha, and leave straight. A side shorter than f becomes 1 px
+  F.binRGBA = function (rgba, w, h, f, premultiplied) {
+    const fx = Math.min(f, w),
+      fy = Math.min(f, h),
+      ow = Math.floor(w / fx),
+      oh = Math.floor(h / fy);
+    let out = rgba;
+    if (f > 1 || premultiplied) {
+      out = new Uint8ClampedArray(ow * oh * 4);
+      for (let y = 0; y < oh; y++)
+        for (let x = 0; x < ow; x++) {
+          let r = 0,
+            g = 0,
+            b = 0,
+            sum = 0;
+          for (let j = 0; j < fy; j++)
+            for (let i = 0, q = ((y * fy + j) * w + x * fx) * 4; i < fx; i++, q += 4) {
+              const a = rgba[q + 3];
+              r += premultiplied ? Math.min(rgba[q], a) * 255 : rgba[q] * a;
+              g += premultiplied ? Math.min(rgba[q + 1], a) * 255 : rgba[q + 1] * a;
+              b += premultiplied ? Math.min(rgba[q + 2], a) * 255 : rgba[q + 2] * a;
+              sum += a;
+            }
+          const d = (y * ow + x) * 4;
+          if (sum) {
+            out[d] = Math.round(r / sum);
+            out[d + 1] = Math.round(g / sum);
+            out[d + 2] = Math.round(b / sum);
+          }
+          out[d + 3] = Math.round(sum / (fx * fy));
+        }
+    }
+    let transparent = false;
+    for (let i = 3; i < out.length && !transparent; i += 4) transparent = out[i] < 255;
+    return { rgba: out, w: ow, h: oh, transparent };
+  };
 
   // ---- colour profiles -------------------------------------------------------------------------------------------
   // The app works in sRGB. A file in another colour space is converted on load: a tone curve per channel (65536-entry
@@ -374,7 +412,9 @@ export const VignetteFormats = (function (G) {
       planes = planar === 2 ? spp : 1;
     const tiled = !!page.t322,
       cw = tiled ? page.t322[0] : w,
-      ch = tiled ? page.t323[0] : Math.min(h, tag(page, 278, h) || h);
+      ch = tiled ? tag(page, 323, 0) : Math.min(h, tag(page, 278, h) || h);
+    if (!(Number.isInteger(cw) && Number.isInteger(ch) && cw > 0 && ch > 0))
+      throw new Error('This TIFF has an invalid ' + (tiled ? 'tile' : 'strip') + ' size (' + cw + ' x ' + ch + ')');
     const offs = page.t273 || page.t324,
       cnts = page.t279 || page.t325;
     if (!offs) throw new Error('This TIFF has no image data');
@@ -385,6 +425,9 @@ export const VignetteFormats = (function (G) {
       per = across * down;
     const isLE = data[0] === 0x49,
       total = rowB * h * planes;
+    // planes round their rows up to whole bytes one by one, and a tile may be far larger than its image
+    if (total > MAX_TIFF_BYTES) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
+    if (tiled && cRowB * ch > MAX_TIFF_BYTES) throw new Error("This TIFF's tiles are too large (" + cw + ' x ' + ch + ')');
     // uncompressed strips stored one after another are read where they lie, with no copy
     if (cmpr === 1 && !tiled && tag(page, 317, 1) === 1 && offs[0] + total <= data.length && offs.every((v, i) => v === offs[0] + i * rowB * ch))
       return { px: data.subarray(offs[0], offs[0] + total), le: isLE };
@@ -462,7 +505,9 @@ export const VignetteFormats = (function (G) {
       // alpha is the first extra sample marked associated (1) or unassociated (2); 0 is data of no stated meaning
       extras = Array.from(page.t338 || []),
       ei = extras.findIndex(v => v === 1 || v === 2);
-    if (!(w > 0 && h > 0) || Math.ceil((w * spp * bps) / 8) * h > MAX_TIFF_BYTES) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
+    // (a row is also held as floats, 4 bytes a sample, however few rows there are)
+    if (!(w > 0 && h > 0 && spp > 0) || Math.ceil((w * spp * bps) / 8) * h > MAX_TIFF_BYTES || w * spp * 4 > MAX_TIFF_BYTES)
+      throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
     if (sfmt === 3 || tag(page, 317, 1) === 3) throw new Error('Floating-point TIFFs are not supported');
     if (![1, 2, 4, 8, 16].includes(bps)) throw new Error(bps + '-bit TIFFs are not supported');
     if (![1, 2, 3, 4, 5, 8, 32773, 32946].includes(cmpr))
@@ -485,6 +530,11 @@ export const VignetteFormats = (function (G) {
       oh = Math.max(1, Math.floor(h / f)),
       w8 = Math.max(1, Math.floor(w / g)),
       h8 = Math.max(1, Math.floor(h / g));
+    // a bin takes only the columns and rows there are, for an image narrower or lower than the factor
+    const fx = Math.min(f, w),
+      fy = Math.min(f, h),
+      gx = Math.min(g, w),
+      gy = Math.min(g, h);
     const rgba = new Uint8ClampedArray(w8 * h8 * 4),
       lin = hdr ? new Uint16Array(ow * oh * 3) : null;
     const rowB = Math.ceil((w * (planar === 2 ? 1 : spp) * bps) / 8),
@@ -563,19 +613,19 @@ export const VignetteFormats = (function (G) {
       AE = hdr && hasA ? new Float64Array(ow * 3) : null,
       AA = AE ? new Float64Array(ow) : null,
       alpha = AE ? new Uint8Array(ow * oh) : null,
-      n8 = 1 / (g * g),
-      nL = 1 / (f * f);
-    const yEnd = Math.max(oh * f, h8 * g),
-      xL = ow * f,
-      x8 = w8 * g;
+      n8 = 1 / (gx * gy),
+      nL = 1 / (fx * fy);
+    const yEnd = Math.max(oh * fy, h8 * gy),
+      xL = ow * fx,
+      x8 = w8 * gx;
     for (let y = 0; y < yEnd; y++) {
       readRow(y);
-      const in8 = y < h8 * g,
-        inL = AL !== null && lin !== null && y < oh * f; // both are there for hdr only
+      const in8 = y < h8 * gy,
+        inL = AL !== null && lin !== null && y < oh * fy; // both are there for hdr only
       for (let x = 0, xe = Math.max(inL ? xL : 0, in8 ? x8 : 0); x < xe; x++) {
         color(x);
         if (in8 && x < x8) {
-          const q = Math.floor(x / g) * 4;
+          const q = Math.floor(x / gx) * 4;
           const a = C[3];
           A8[q] += C[0] * a;
           A8[q + 1] += C[1] * a;
@@ -583,7 +633,7 @@ export const VignetteFormats = (function (G) {
           A8[q + 3] += a;
         }
         if (inL && x < xL) {
-          const q = Math.floor(x / f) * 3;
+          const q = Math.floor(x / fx) * 3;
           AL[q] += CL[0];
           AL[q + 1] += CL[1];
           AL[q + 2] += CL[2];
@@ -595,23 +645,23 @@ export const VignetteFormats = (function (G) {
           }
         }
       }
-      if (in8 && (y + 1) % g === 0) {
-        const d = (y + 1) / g - 1;
+      if (in8 && (y + 1) % gy === 0) {
+        const d = (y + 1) / gy - 1;
         for (let i = 0, o = d * w8 * 4; i < w8 * 4; i += 4) {
           const sum = A8[i + 3],
-            k = sum === g * g ? n8 : sum ? 1 / sum : 0;
+            k = sum === gx * gy ? n8 : sum ? 1 / sum : 0;
           for (let c = 0; c < 3; c++) rgba[o + i + c] = Math.round(A8[i + c] * k * 255);
           rgba[o + i + 3] = Math.round(sum * n8 * 255);
         }
         A8.fill(0);
       }
-      if (inL && (y + 1) % f === 0) {
-        const d = ((y + 1) / f - 1) * ow * 3;
+      if (inL && (y + 1) % fy === 0) {
+        const d = ((y + 1) / fy - 1) * ow * 3;
         for (let i = 0; i < ow * 3; i++) lin[d + i] = half(AL[i] * nL);
         if (AE && AA && alpha) {
           for (let x = 0; x < ow; x++) {
             alpha[d / 3 + x] = Math.round(AA[x] * nL * 255);
-            if (AA[x] !== f * f) for (let c = 0; c < 3; c++) lin[d + x * 3 + c] = half(srgbDecode(AE[x * 3 + c] * nL));
+            if (AA[x] !== fx * fy) for (let c = 0; c < 3; c++) lin[d + x * 3 + c] = half(srgbDecode(AE[x * 3 + c] * nL));
           }
           AE.fill(0);
           AA.fill(0);
@@ -711,22 +761,13 @@ export const VignetteFormats = (function (G) {
         )
       );
       // binned to the size asked for (o.long: a thumbnail or the working size) here in the worker, so that a thumbnail
-      // does not carry the whole frame over to the page and into a bitmap
+      // does not carry the whole frame over to the page and into a bitmap. libheif writes the alpha as stored, and the
+      // colours of a file that says they are premultiplied are divided by it
       const f = binning(w, h, o),
-        ow = Math.max(1, Math.floor(w / f)),
-        oh = Math.max(1, Math.floor(h / f));
-      if (f > 1) {
-        const out = new Uint8ClampedArray(ow * oh * 4),
-          n = 1 / (f * f);
-        for (let y = 0; y < oh; y++)
-          for (let x = 0; x < ow; x++)
-            for (let c = 0; c < 4; c++) {
-              let t = 0;
-              for (let j = 0; j < f; j++) for (let i = 0, q = ((y * f + j) * w + x * f) * 4 + c; i < f; i++, q += 4) t += rgba[q];
-              out[(y * ow + x) * 4 + c] = Math.round(t * n);
-            }
-        rgba = out;
-      }
+        ptr = im.handle && im.handle.$$ && im.handle.$$.ptr,
+        premultiplied = !!(ptr && lh._heif_image_handle_is_premultiplied_alpha && lh._heif_image_handle_is_premultiplied_alpha(ptr));
+      const { rgba: px, w: ow, h: oh, transparent } = F.binRGBA(rgba, w, h, f, premultiplied);
+      rgba = px;
       // libheif hands back the stored RGB; its colour profile is applied here
       const X = heifProfile(lh, im.handle);
       if (X) {
@@ -742,7 +783,8 @@ export const VignetteFormats = (function (G) {
           rgba[i + 2] = Math.round(C[2] * 255);
         }
       }
-      return { w: ow, h: oh, rgba, w8: ow, h8: oh, lin: null, orient: 1, size: [w, h], bits: 8, binned: f, profile: X ? X.name || 'embedded' : null };
+      const profile = X ? X.name || 'embedded' : null;
+      return { w: ow, h: oh, rgba, w8: ow, h8: oh, lin: null, transparent, orient: 1, size: [w, h], bits: 8, binned: f, profile };
     } finally {
       for (const i of imgs) {
         try {
