@@ -6,7 +6,7 @@ import { S, state, __last, dlgBox } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
 import { canvasBlob, fileBase, savedMeta, withExif } from '../app/export.js';
-import { makeZip } from '../app/zip.js';
+import { sendZips } from '../app/zip.js';
 import { seg, ibtn } from './components.js';
 import { rrect, loadFonts } from './frames.js';
 import { APP_SLUG } from '../core/constants.js';
@@ -383,11 +383,23 @@ export async function openCarousel() {
     for (let i = 0; i < sl.length; i++) {
       // the same Camera details, Author and Copyright as the Export dialog saved
       const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), S.cur, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
-      files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: new Uint8Array(await bl.arrayBuffer()) });
+      files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: bl });
     }
-    const zip = makeZip(files);
-    __last.carousel = { n: files.length, w: sl[0].width, h: sl[0].height, size: zip.size, names: files.map(f => f.name) };
-    msg.textContent = await hooks.deliver(zip, fileBase() + '-carousel.zip', b);
+    msg.textContent = await sendZips(
+      files,
+      fileBase() + '-carousel.zip',
+      (zip, n) => hooks.deliver(zip, n, b),
+      ({ parts, size }) => {
+        __last.carousel = {
+          n: files.length,
+          w: sl[0].width,
+          h: sl[0].height,
+          size,
+          names: files.map(f => f.name),
+          ...(parts.length > 1 && { parts }),
+        };
+      },
+    );
     go.disabled = false;
   };
   redraw();

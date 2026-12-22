@@ -8,7 +8,7 @@ import { clamp, el, ctx2d } from '../core/util.js';
 import { sharpExpo, claudeJSON, clMsg } from './assist.js';
 import { renderExport, safeBase } from '../app/export.js';
 import { invalidate } from '../app/render.js';
-import { makeZip } from '../app/zip.js';
+import { sendZips } from '../app/zip.js';
 import { __last, S, state, dlgBox } from '../core/state.js';
 import { APP_SLUG } from '../core/constants.js';
 import { openDialog, closeDialog } from './actions.js';
@@ -274,16 +274,23 @@ export async function setExport(plan, which, host) {
     }
     if (!r) continue;
     const base = safeBase(o.img.name);
-    files.push({ name: String(i + 1).padStart(2, '0') + '-' + base + '.jpg', data: new Uint8Array(await r.blob.arrayBuffer()), w: r.w, h: r.h });
+    files.push({ name: String(i + 1).padStart(2, '0') + '-' + base + '.jpg', data: r.blob, w: r.w, h: r.h });
   }
-  const zip = makeZip(files);
-  __last.setZip = {
-    name: APP_SLUG + '-carousel-' + files.length + '.zip',
-    size: zip.size,
-    files: files.map(f => f.name),
-    dims: files.map(f => f.w + 'x' + f.h),
-  };
-  return deliver(zip, __last.setZip.name, host);
+  const name = APP_SLUG + '-carousel-' + files.length + '.zip';
+  return sendZips(
+    files,
+    name,
+    (zip, n) => deliver(zip, n, host),
+    ({ parts, size }) => {
+      __last.setZip = {
+        name,
+        size,
+        files: files.map(f => f.name),
+        dims: files.map(f => f.w + 'x' + f.h),
+        ...(parts.length > 1 && { parts }),
+      };
+    },
+  );
 }
 // the dialog: pick a reference, see every slide before and after, keep what works
 export async function openSet(list) {
