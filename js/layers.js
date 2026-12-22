@@ -25,6 +25,7 @@ export const VL = (() => {
     ['add', 'Add'],
     ['color', 'Colour'],
     ['luminosity', 'Luminosity'],
+    ['behind', 'Behind'], // under the picture, showing only where that is transparent; js/layers.js's shader knows it by its place, 12
   ];
   const MAX = 12; // layers per photo, of every kind
   const MAX_IMAGE = 6; // image layers per photo (each keeps a decoded picture on the GPU)
@@ -253,7 +254,7 @@ export const VL = (() => {
   // the same uniforms (uMA, uMB, uMC) and the same group arithmetic, over the group [uMH, uME)
   const fs = MAXM => `
 uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex; uniform mat3 uH; uniform float uSrcAspect;
-uniform vec2 uLC,uLS,uLR; uniform float uFlip; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
+uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
 uniform int uMH,uME; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 vec3 oklab(vec3 c){
@@ -296,7 +297,12 @@ void main(){
   vec3 B=toSRGB(c);
   vec3 r=toLin(clamp(blend(uMode,B,S),0.,1.));
   r=mix(toLin(S),r,b0.a);   // where the photo is transparent the layer shows as it is, as over nothing
-  o=vec4(ST(mix(c,r,a)),b0.a+a*(1.-b0.a));
+  float ao=b0.a+a*(1.-b0.a);
+  if(uMode==12){   // Behind: the picture over the layer. The colours count whole, so a picture matted on black is divided out first and matted again
+    bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(min(B/b0.a,1.)):c;
+    p=(p*b0.a+toLin(S)*a*(1.-b0.a))/max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao); return; }
+  // uStraight: a mask made the photo transparent and its colours are whole there, not matted on black, so they count only by its alpha
+  o=vec4(ST(uStraight>.5?(c*b0.a*(1.-a)+r*a)/max(ao,1e-5):mix(c,r,a)),ao);
 }`;
   // run the layer passes of u.layers over src (the geometry pass's target) into the pipe's own targets; returns the result
   function passes(E, p, u, src, MAXM) {
@@ -322,6 +328,7 @@ void main(){
       U.v2('uLS', L.size[0], L.size[1]);
       U.v2('uLR', L.cs[0], L.cs[1]);
       U.f('uFlip', L.flip ? 1 : 0);
+      U.f('uStraight', u.cut ? 1 : 0);
       U.i('uMode', L.mode);
       U.f('uOpac', L.opac);
       U.v3('uAdj', L.adj);

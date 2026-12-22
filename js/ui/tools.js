@@ -25,7 +25,7 @@ import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
 import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
 import { commit } from '../app/history.js';
-import { dropMask, manualCrop, refitCrop } from './masks.js';
+import { cutEdge, uncutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, setLayerMask } from './layers-panel.js';
 import { stateForClaude, ADJ_DOC } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
@@ -416,7 +416,7 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'add_mask',
       description:
-        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
+        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it). make_transparent: true erases the photo to transparency where the mask selects it: background removal is type subject with invert true, and sky replacement is type sky plus a layer (add_layer) with blend behind, which shows only where the picture is transparent. A PNG, WebP or TIFF export keeps the transparency, a JPEG puts it on white.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -432,6 +432,7 @@ export function makeTools(log, who = 'Claude') {
           color: { type: 'string' },
           tolerance: { type: 'number' },
           invert: { type: 'boolean' },
+          make_transparent: { type: 'boolean' },
           adjustments: { type: 'object', additionalProperties: { type: 'number' } },
         },
         required: ['type'],
@@ -453,6 +454,7 @@ export function makeTools(log, who = 'Claude') {
           lo: i.range_from,
           hi: i.range_to,
           tol: i.tolerance,
+          cut: i.make_transparent,
           adj: adjIn(i.adjustments || {}, madj),
         };
         if (type === 'color') {
@@ -468,6 +470,7 @@ export function makeTools(log, who = 'Claude') {
           const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
           if (r.cover < 0.01) throw new Error('no ' + type + ' found in this photo');
           m.raster = r.raster;
+          if (m.cut) cutEdge(m);
           cover = Math.round(r.cover * 100);
         }
         const adj = m.adj;
@@ -483,7 +486,7 @@ export function makeTools(log, who = 'Claude') {
         cancelTweens(true);
         await tweenMask(m, items, 520);
         commit(who + ': mask ' + m.name);
-        return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj };
+        return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj, ...(m.cut ? { make_transparent: true } : {}) };
       }),
     },
     {
@@ -537,7 +540,7 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'update_mask',
       description:
-        'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true (which also removes the masks combined with it, listed after it).',
+        'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, make_transparent (true erases the photo to transparency where the mask and the masks combined with it select it, amount sets how much; false brings it back; not for a mask that shapes a layer or is combined with another), or remove: true (which also removes the masks combined with it, listed after it).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -545,6 +548,7 @@ export function makeTools(log, who = 'Claude') {
           adjustments: { type: 'object', additionalProperties: { type: 'number' } },
           amount: { type: 'number' },
           invert: { type: 'boolean' },
+          make_transparent: { type: 'boolean' },
           remove: { type: 'boolean' },
         },
         required: ['index'],
@@ -558,15 +562,25 @@ export function makeTools(log, who = 'Claude') {
           await done('Remove mask ' + m.name);
           return { removed: true };
         }
+        const cut = i.make_transparent;
+        if (cut === true && m.layer != null) throw new Error('this mask shapes a layer; make_transparent is for masks of the photo');
+        if (cut === true && ix > 0 && m.op) throw new Error('this mask is combined with the one above it; set make_transparent on the first mask of its group');
         if (typeof i.invert === 'boolean') m.invert = i.invert;
+        if (cut === true && !m.cut) {
+          m.cut = true;
+          cutEdge(m);
+        } else if (cut === false && m.cut) {
+          delete m.cut;
+          uncutEdge(m);
+        }
         if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity);
         S.sel = ix;
         const a = adjIn(i.adjustments || {}, madj);
         log('Mask ' + m.name + ': ' + (short(a) || 'updated'));
         await tweenMask(m, a, 480);
         syncAll();
-        commit(who + ': mask ' + m.name);
-        return { applied: a };
+        commit(who + ': mask ' + m.name + (cut === true ? ' made transparent' : cut === false ? ' no longer transparent' : ''));
+        return { applied: a, ...(typeof cut === 'boolean' ? { make_transparent: cut } : {}) };
       }),
     },
     {
@@ -673,7 +687,7 @@ export function makeTools(log, who = 'Claude') {
       description:
         'Changes a layer (a picture, text or shape over the photo; get_photo_state lists them, bottom first) by index. Text layers also take the drawing fields of add_text_layer (text, font, size, color, align, letter_spacing, line_height, outline, outline_width) and shape layers those of add_shape_layer (shape, width, height, from, to, fill, stroke, stroke_width, corner_radius). blend: ' +
         VL.BLENDS.map(b => b[0]).join(', ') +
-        '. opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
+        ' (behind puts it under the picture: it shows only where that is transparent). opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
         VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') +
         '. order: up, down, top, bottom. remove: true deletes it.',
       inputSchema: {

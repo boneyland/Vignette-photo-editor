@@ -10,19 +10,18 @@ The selection gaps were added on 20 December 2026.
 ## Selections and cutouts
 
 Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine.js`): brush (with an edge-snapping brush), linear, radial, Subject, Sky, Skin, luminance and colour range, tap an object (region growing, like a magic wand), select by description (needs an AI provider), invert, feather and edge shift.
-A mask limits its own adjustments, or a layer's visibility.
-It cannot be cut, copied, filled or deleted as a GIMP or Photoshop selection can.
+A mask limits its own adjustments, or a layer's visibility, or erases the photo to transparency (Make transparent).
+It cannot be cut, copied or filled as a GIMP or Photoshop selection can.
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |
-| **Make transparent** (delete to alpha) | None for a real cutout. A mask with exposure pulled right down turns the area black. | Most of the plumbing exists: the geometry pass already carries a transparent original's alpha (`uAlpha` in `js/gpu/shaders.js`), the view draws checks, PNG and WebP exports keep it, and layers already show through transparent areas. A mask option that multiplies into that alpha would give background removal (Subject, inverted) and replace the sky or background with a layer. |
-| **New layer from selection** (copy or cut to a layer) | Layers > Add image…, pick the same photo file, mask it, then move it. Clone mode in the heal tool for small areas. | Layers can only be added from a file (`addLayer()` in `js/ui/layers-panel.js`). The command would copy the masked part of the photo into a new image layer and give it the mask. With "make transparent" it also gives a real cut. |
+| **New layer from selection** (copy or cut to a layer) | Layers > Add image…, pick the same photo file, mask it, then move it. Clone mode in the heal tool for small areas. | Layers can only be added from a file (`addLayer()` in `js/ui/layers-panel.js`). The command would copy the masked part of the photo into a new image layer and give it the mask. With Make transparent on the same mask it also gives a real cut. |
 | **Rectangle and ellipse select** (hard-edged) | Radial mask with feather at 0; no rectangle. | |
 | **Free and polygon lasso** | Brush mask. | Could fill the existing brush raster, so the mask model would not change. |
 | **Paths** (pen tool) | None. | |
 | **Fill a selection** with a colour, gradient or pattern | A shape layer covering the area, with a mask; a Linear mask gives a gradient. | Solid colour only, no patterns. |
 | **Content-aware fill** for large areas | Heal: round spots, its source found automatically or dragged. | Heal and clone suit dust, blemishes and small objects only. |
-| **Sharp mask edges at full size** | Refine (guided filter against a 1280 px copy). | Mask rasters are 768 × 768 over the whole photo (`MASK_RES` in `js/core/constants.js`): fine for adjustments, but a hard transparent edge would look soft or stepped on a large photo. A clean cutout needs the mask to follow edges at export size. |
+| **Sharp mask edges at full size** | Refine (guided filter against a 1280 px copy); Make transparent does it by itself for Sky and Subject. | Mask rasters are 768 × 768 over the whole photo (`MASK_RES` in `js/core/constants.js`): fine for adjustments, but a cutout's edge is several pixels wide at 24 MP, and thin things (hair, palm fronds, a mast) keep a rim of the old background or go. A clean cutout needs the mask solved again along its edge at export size (a matte), and the old background's colour taken out of the part-transparent pixels. |
 
 ## Layers and transforms
 

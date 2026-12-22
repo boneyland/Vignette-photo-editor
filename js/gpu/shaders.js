@@ -414,8 +414,49 @@ export const FS_UP = `
 uniform sampler2D uT; uniform sampler2D uAdd; uniform vec2 uPx; uniform float uMix;
 void main(){ vec3 a=tent(uT,vUv,uPx); vec3 b=rd(uAdd,vUv).rgb; o=vec4(ST(mix(b,a,uMix)),1.); }`;
 
+// shared by the develop pass and the cut-out pass: a colour in OKLab, and one mask's weight at a source position
+// (uniforms uMaskTex, uSrcAspect, uMA, uMB, uMC)
+const GLSL_OKLAB = `vec3 oklab(vec3 c){
+  float l=0.4122214708*c.r+0.5363325363*c.g+0.0514459929*c.b;
+  float m=0.2119034982*c.r+0.6806995451*c.g+0.1073969566*c.b;
+  float s=0.0883024619*c.r+0.2817188376*c.g+0.6299787005*c.b;
+  l=pow(max(l,0.),1./3.);m=pow(max(m,0.),1./3.);s=pow(max(s,0.),1./3.);
+  return vec3(0.2104542553*l+0.7936177850*m-0.0040720468*s,1.9779984951*l-2.4285922050*m+0.4505937099*s,0.0259040371*l+0.7827717662*m-0.8086757660*s);
+}
+`;
+const GLSL_MASKW = `float maskW(int i,vec2 s,vec3 lab,float lg){
+  vec4 a=uMA[i],b=uMB[i],c=uMC[i]; int ty=int(a.x+.5); float w=0.; vec2 asp=vec2(uSrcAspect,1.); vec2 p=s*asp;
+  if(ty==1){ w=texture(uMaskTex,vec3(s,a.y)).r; w*=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.); }
+  else if(ty==2){ vec2 p0=b.xy*asp,p1=b.zw*asp; vec2 d=p1-p0; float t=dot(p-p0,d)/max(dot(d,d),1e-7); w=1.-smoothstep(0.,1.,t); }
+  else if(ty==3){ vec2 q=p-b.xy*asp; float cs=cos(c.x),sn=sin(c.x); q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/max(b.zw,vec2(1e-4)); w=1.-smoothstep(1.-clamp(c.y,0.01,1.),1.,length(q)); }
+  else if(ty==4){ w=smoothstep(b.x-b.z-1e-4,b.x,lg)*(1.-smoothstep(b.y,b.y+b.z+1e-4,lg)); }
+  else if(ty==5){ float d=length((lab-b.xyz)*vec3(.6,1.,1.)); w=1.-smoothstep(c.x*.55,c.x,d); }
+  if(a.z>.5) w=1.-w;
+  return w*a.w;
+}
+`;
+
+// "Make transparent": the geometry pass again, its alpha less what the mask groups marked for it (uM5.y of a group's first
+// mask) select. The colours stay whole, straight rather than matted on black: the layers and the develop see the photo as
+// it was, so no dark or light rim forms along the cut, and the finish pass mats the finished colours by this alpha
+export const FS_CUT = `
+uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA;
+uniform int uNM; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM5[${MAXM}];
+vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
+${GLSL_OKLAB}${GLSL_MASKW}void main(){
+  vec4 b=texture(uBase,vUv); vec3 bf=tent(uBf,vUv,uPxF); vec2 s=suv(vUv);
+  vec3 lab=oklab(bf); float lg=pow(max(luma(bf),0.),1./2.2);
+  float keep=1.,gw=0.,on=0.;   // the groups as in the develop pass; each one cuts from what the ones before it left
+  for(int i=0;i<${MAXM};i++){ if(i>=uNM)break; float w=maskW(i,s,lab,lg); int op=int(uMC[i].w+.5);
+    if(op==0||i==0){ keep*=1.-gw*on; gw=w; on=uM5[i].y; }
+    else if(op==1) gw=max(gw,w); else if(op==2) gw*=1.-w; else gw*=w; }
+  keep*=1.-gw*on;
+  if(uHasA>.5&&b.a>0.&&b.a<1.) b.rgb=ST(toLin(min(toSRGB(LD(b.rgb))/b.a,1.)));   // a transparent original comes matted on black; at most white, as a lens or heal shift can put a bright colour on a nearly clear pixel
+  o=vec4(b.rgb,b.a*clamp(keep,0.,1.));
+}`;
+
 export const FS_DEV = `
-uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans,uMoT; uniform sampler2DArray uMaskTex; uniform vec2 uSharpD; uniform float uHasT;
+uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans,uMoT; uniform sampler2DArray uMaskTex; uniform vec2 uSharpD; uniform float uHasT,uCut;
 uniform vec2 uPxF,uPxM,uPxC;
 uniform mat3 uH; uniform float uSrcAspect; uniform float uHi;
 uniform vec4 uLight; uniform vec3 uWB; uniform vec4 uDetail; uniform float uSharpMask; uniform vec3 uAir;
@@ -426,14 +467,7 @@ uniform int uNM; uniform int uSel; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${
 const float W2=${(FILM_W * FILM_W).toFixed(1)}; const float PIV=${PIVOT};
 vec3 film(vec3 s){return s*(1.+s/W2)/(1.+s);}
 vec3 invFilm(vec3 d){vec3 b=1.-d;return .5*W2*(-b+sqrt(b*b+4.*d/W2));}
-vec3 oklab(vec3 c){
-  float l=0.4122214708*c.r+0.5363325363*c.g+0.0514459929*c.b;
-  float m=0.2119034982*c.r+0.6806995451*c.g+0.1073969566*c.b;
-  float s=0.0883024619*c.r+0.2817188376*c.g+0.6299787005*c.b;
-  l=pow(max(l,0.),1./3.);m=pow(max(m,0.),1./3.);s=pow(max(s,0.),1./3.);
-  return vec3(0.2104542553*l+0.7936177850*m-0.0040720468*s,1.9779984951*l-2.4285922050*m+0.4505937099*s,0.0259040371*l+0.7827717662*m-0.8086757660*s);
-}
-vec3 unoklab(vec3 c){
+${GLSL_OKLAB}vec3 unoklab(vec3 c){
   float l=c.x+0.3963377774*c.y+0.2158037573*c.z;
   float m=c.x-0.1055613458*c.y-0.0638541728*c.z;
   float s=c.x-0.0894841775*c.y-1.2914855480*c.z;
@@ -442,20 +476,10 @@ vec3 unoklab(vec3 c){
 }
 vec3 wbGain(float t,float ti){vec3 g=vec3(exp2(.5*t),exp2(-.5*ti),exp2(-.7*t));return g/dot(g,LW);}
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
-float maskW(int i,vec2 s,vec3 lab,float lg){
-  vec4 a=uMA[i],b=uMB[i],c=uMC[i]; int ty=int(a.x+.5); float w=0.; vec2 asp=vec2(uSrcAspect,1.); vec2 p=s*asp;
-  if(ty==1){ w=texture(uMaskTex,vec3(s,a.y)).r; w*=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.); }
-  else if(ty==2){ vec2 p0=b.xy*asp,p1=b.zw*asp; vec2 d=p1-p0; float t=dot(p-p0,d)/max(dot(d,d),1e-7); w=1.-smoothstep(0.,1.,t); }
-  else if(ty==3){ vec2 q=p-b.xy*asp; float cs=cos(c.x),sn=sin(c.x); q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/max(b.zw,vec2(1e-4)); w=1.-smoothstep(1.-clamp(c.y,0.01,1.),1.,length(q)); }
-  else if(ty==4){ w=smoothstep(b.x-b.z-1e-4,b.x,lg)*(1.-smoothstep(b.y,b.y+b.z+1e-4,lg)); }
-  else if(ty==5){ float d=length((lab-b.xyz)*vec3(.6,1.,1.)); w=1.-smoothstep(c.x*.55,c.x,d); }
-  if(a.z>.5) w=1.-w;
-  return w*a.w;
-}
-const float HC[8]=float[8](28.,58.,100.,142.,196.,256.,304.,340.);
+${GLSL_MASKW}const float HC[8]=float[8](28.,58.,100.,142.,196.,256.,304.,340.);
 void main(){
   vec4 base=rd(uBase,vUv); vec3 c=base.rgb;
-  if(base.a<=0.){o=vec4(0.);return;}   // outside the picture, or fully transparent; a faint pixel is developed like any other
+  if(base.a<=0.&&uCut<.5){o=vec4(0.);return;}   // outside the picture, or fully transparent; a faint pixel is developed like any other, and so is one a mask made transparent (its neighbours may blur or sharpen against it)
   vec3 bf=tent(uBf,vUv,uPxF),bm=tent(uBm,vUv,uPxM),bc=tent(uBc,vUv,uPxC);
   vec2 s=suv(vUv);
   // ---- local masks: every mask adds its own deltas to the per-pixel parameters
@@ -574,7 +598,7 @@ export const FS_FIN = `
 uniform sampler2D uDev,uBloom,uHal,uG0,uG1,uG2,uG3,uG4; uniform vec2 uPxD,uPxH; uniform vec2 uPG[5];
 uniform vec4 uVig; uniform float uAspect; uniform vec3 uGrain; uniform vec2 uFull; uniform float uScale;
 uniform vec2 uGlow; uniform float uOutSharp; uniform float uSeed; uniform float uDither; uniform vec4 uTile;
-uniform vec4 uDust; uniform vec4 uLeak; uniform vec2 uDiff; uniform vec4 uTilt; uniform vec2 uMotion; uniform float uFxSeed;
+uniform sampler2D uCov; uniform float uCut; uniform vec4 uDust; uniform vec4 uLeak; uniform vec2 uDiff; uniform vec4 uTilt; uniform vec2 uMotion; uniform float uFxSeed;
 float vn(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
   return mix(mix(hash12(i),hash12(i+vec2(1,0)),f.x),mix(hash12(i+vec2(0,1)),hash12(i+vec2(1,1)),f.x),f.y);}
 float gn(vec2 p){ // near-gaussian grain: three decorrelated value-noise taps
@@ -660,26 +684,31 @@ void main(){
     g+=nc*amp*resp;
   }
   g+=(hash12(gl_FragCoord.xy+uSeed)-.5)*uDither/255.;
+  if(uCut>.5) g=clamp(g,0.,1.)*texture(uCov,vUv).a;   // a mask made part of it transparent: matted on black here, as a transparent original already is
   o=vec4(clamp(g,0.,1.),dv.a);
 }`;
 
 export const FS_VIEW = `
 uniform sampler2D uAfter,uBefore,uAfter2,uLeft; uniform float uSplit; uniform float uClip; uniform float uOverlay; uniform float uDim; uniform float uProof;
 uniform float uMixB; uniform vec4 uWipe; uniform float uAsp; uniform vec2 uDevIn; uniform float uShim; uniform vec3 uOvCol; uniform float uOvMode; uniform float uOvT;
-uniform sampler2D uCov; uniform float uHasA;
+uniform sampler2D uCovA,uCovB,uCovL; uniform vec3 uHasA;   // the coverage of After, Before and the left of the split; uHasA: which of them are transparent
+// a transparent picture over grey checks, as image editors show it; its colours are matted on black, so they are divided back out
+vec3 checks(vec3 c,float a){ vec3 k=vec3(mod(floor(gl_FragCoord.x/8.)+floor(gl_FragCoord.y/8.),2.)<1.?.8:.6);
+  return mix(k,clamp(c/max(a,.004),0.,1.),a); }
 void main(){
   vec2 uv=vUv; float dt=uDevIn.x;
   if(dt<1.){ float k=1.-dt; uv=.5+(uv-.5)*(1.-.012*k*k); }   // a slight settle of scale as the light comes up
   vec4 a=texture(uAfter,uv); vec3 c=a.rgb;
   if(uMixB>0.) c=mix(c,texture(uAfter2,uv).rgb,uMixB);
+  if(uHasA.x>.5) c=checks(c,texture(uCovA,uv).a);
   bool isB=uv.x<uSplit;
   float wb=0., rim=0.; vec2 wn=vec2(0.);
   if(uWipe.z>0.){ vec2 d=(uv-uWipe.xy)*vec2(uAsp,1.); float r=length(d), an=atan(d.y,d.x);
     float e=uWipe.z*(1.+.055*sin(an*5.+uWipe.w*2.6)+.035*sin(an*9.-uWipe.w*3.9)+.02*sin(an*14.+uWipe.w*5.3));
     wb=1.-smoothstep(e-.003,e+.003,r); rim=exp(-pow((r-e)/.02,2.)); wn=r>0.?d/r:vec2(0.); }
-  if(isB){ c=texture(uLeft,uv).rgb; }   // the left of the split: the Before frame, or a snapshot being compared
+  if(isB){ c=texture(uLeft,uv).rgb; if(uHasA.z>.5) c=checks(c,texture(uCovL,uv).a); }   // the left of the split: the Before frame, or a snapshot being compared
   else {
-    if(wb>0.||rim>.01){ vec3 bc=texture(uBefore,uv-wn*rim*.012/vec2(uAsp,1.)).rgb; c=mix(c,bc,wb); c*=1.-rim*.07; }   // a faint darkening at the edge of the pool, not a bright line across a face
+    if(wb>0.||rim>.01){ vec2 bu=uv-wn*rim*.012/vec2(uAsp,1.); vec3 bc=texture(uBefore,bu).rgb; if(uHasA.y>.5) bc=checks(bc,texture(uCovB,bu).a); c=mix(c,bc,wb); c*=1.-rim*.07; }   // a faint darkening at the edge of the pool, not a bright line across a face
     if(uOverlay>0.){ if(uOvMode<.5) c=mix(c,uOvCol,a.a*.6*uOverlay);
       else if(uOvMode<1.5) c=mix(c,vec3(a.a),uOverlay);
       else { float ed=clamp(length(vec2(dFdx(a.a),dFdy(a.a)))*9.,0.,1.); float d=step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)/12.+uOvT)); c=mix(c,c*.55,(1.-a.a)*.4*uOverlay); c=mix(c,vec3(d),ed*uOverlay); } }
@@ -695,9 +724,6 @@ void main(){
       if(oog&&mod(gl_FragCoord.x+gl_FragCoord.y,6.)<3.) c=vec3(.5);
     }
   }
-  if(uHasA>.5){   // a transparent picture over grey checks, as image editors show it; its colours are matted on black, so they are divided back out
-    float a=texture(uCov,uv).a; vec3 k=vec3(mod(floor(gl_FragCoord.x/8.)+floor(gl_FragCoord.y/8.),2.)<1.?.8:.6);
-    c=mix(k,clamp(c/max(a,.004),0.,1.),a); }
   if(uShim>-1.){ float s=uv.x*.8+uv.y*.45-uShim; float k=exp(-s*s/.024); c+=k*.2*(1.-c)*vec3(1.,.9,.74); }
   if(dt<1.){ float Y=dot(c,vec3(.2126,.7152,.0722)); float e=smoothstep(0.,1.,dt*1.5-(1.-Y)*.5);   // light comes up: highlights first, the shadows last
     c*=e*(1.+.18*(1.-e)*Y); }
@@ -726,5 +752,7 @@ export const FS_COVA = `
 uniform sampler2D uT;
 void main(){ float a=texelFetch(uT,ivec2(gl_FragCoord.xy),0).a; o=vec4(a,a,a,1.); }`;
 export const FS_COPY = `
-uniform sampler2D uT; uniform float uEnc;
-void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb)); o=vec4(c.rgb,1.); }`;
+uniform sampler2D uT; uniform float uEnc; uniform sampler2D uCov; uniform float uHasA;
+void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb));
+  float a=1.; if(uHasA>.5){ a=texture(uCov,vUv).a; c.rgb=min(c.rgb/max(a,.004),1.); }   // the scopes: straight colours and the coverage
+  o=vec4(c.rgb,a); }`;

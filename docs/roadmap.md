@@ -10,9 +10,7 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 
 ## Now
 
-- **Make transparent**: a mask option that erases to alpha, which the pipeline already carries, gives background removal and sky replacement from the Subject and Sky masks.
-  Mask rasters are 768 × 768, so check the cutout's edges at export size first.
-- **New layer from selection** (its own pull request, after Make transparent): copying the masked part into a new image layer completes cut, copy and paste.
+- **New layer from selection**: Make transparent has shipped, so copying the masked part into a new image layer completes cut, copy and paste.
   See [Selections and cutouts](missing-features.md#selections-and-cutouts).
 
 ## Next
@@ -22,6 +20,7 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 - **Free Transform for layers**: corner handles for skew, four-corner distort and perspective, plus Transform Again, for image, text and shape layers. Large, and mostly for compositing.
 - **Vertical flip for layers**: layers only flip horizontally (`flipH` in `js/layers.js`); small, and fits in the Free Transform work. The photo itself already has `flipV`.
 - **Transform a selection or mask on its own**: move, scale, rotate or distort a mask without its layer, with the Free Transform handles.
+- **Cleaner cutout edges**: a matte along the mask's edge at export size, with the old background's colour taken out; see Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts).
 - **Lasso and rectangle masks**: fill the brush raster, so the mask model does not change.
 - **Right-click context menu**: layer, mask, photo and Library actions where the pointer is.
 

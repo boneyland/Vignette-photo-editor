@@ -7,6 +7,7 @@ import {
   GLSL_COMMON,
   VS,
   VS_VIEW,
+  FS_CUT,
   FS_GEOM,
   FS_NR,
   FS_DEBAND,
@@ -210,6 +211,7 @@ export function Engine(canvas, force) {
     E.mode = E.float ? 'gl16' : 'gl8';
     cur = null;
     progs.geom = prog(FS_GEOM);
+    progs.cut = prog(FS_CUT);
     progs.nr = prog(FS_NR);
     progs.deband = prog(FS_DEBAND);
     progs.cnr = prog(FS_CNR);
@@ -456,9 +458,10 @@ export function Engine(canvas, force) {
     return { w: 0, h: 0, D: [], B: [], Uc: [] };
   };
   E.freePipe = function (p) {
-    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LY0, p.LY1].forEach(freeTarget);
+    if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LC, p.LY0, p.LY1].forEach(freeTarget);
     freeTarget(p.LMl);
-    p.LY0 = p.LY1 = null;
+    p.LC = p.LY0 = p.LY1 = p.cov = null;
+    p.cut = p.clear = p.clearB = false;
     [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget);
     p.S1 = p.S2 = null;
     if (!p.shared) p.D.forEach(freeTarget);
@@ -504,8 +507,42 @@ export function Engine(canvas, force) {
       p.shared = true;
     }
     p.L0 = sh.L0;
+    p.cov = sh.cov;
+    p.clear = sh.clear;
     p.base = sh.base;
     p.D = sh.D;
+  }
+  // the framed photo with what its "Make transparent" masks select taken out of its alpha (FS_CUT), into p.LC
+  function cutPass(p, u) {
+    if (!p.LC) p.LC = target(p.w, p.h, 'f');
+    // luminance and colour range masks measure a slightly blurred picture, as in the develop pass at its default radius;
+    // the pyramid is made again from the finished composite after this
+    const n = Math.max(0, Math.min(p.D.length - 1, Math.round(Math.log2(Math.max(1.6, 1.5 * u.scale))) - 1));
+    use(progs.down);
+    let prev = p.L0;
+    for (let i = 0; i <= n; i++) {
+      bind(p.D[i]);
+      U.t('uT', 0, prev.tex);
+      U.v2('uPx', 1 / prev.w, 1 / prev.h);
+      draw();
+      prev = p.D[i];
+    }
+    use(progs.cut);
+    bind(p.LC);
+    U.t('uBase', 0, p.L0.tex);
+    U.t('uBf', 1, prev.tex);
+    U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
+    U.v2('uPxF', 1 / prev.w, 1 / prev.h);
+    U.m3('uH', u.H);
+    U.f('uSrcAspect', u.srcAspect);
+    U.f('uHasA', u.alphaTex ? 1 : 0);
+    U.i('uNM', u.nm);
+    U.a4('uMA[0]', u.MA);
+    U.a4('uMB[0]', u.MB);
+    U.a4('uMC[0]', u.MC);
+    U.a4('uM5[0]', u.M5);
+    draw();
+    return p.LC;
   }
   function ensureBloom(p) {
     if (p.B.length) return;
@@ -852,6 +889,8 @@ export function Engine(canvas, force) {
   // ---- the pipeline -------------------------------------------------------
   // u: uniform bundle from buildUniforms(); stage: 0 = everything, 1 = develop onward, 2 = finish only
   // share: render the develop and finish passes on top of another pipe's geometry pass (same size)
+  // it leaves on the pipe what every reader of the frame goes by: p.clear, the finished frame is transparent somewhere
+  // (a transparent original, or a mask that makes the photo transparent), and p.clearB, the Before frame is
   E.render = function (p, src, u, w, h, stage, share) {
     if (E.lost) return;
     if (share) {
@@ -859,11 +898,16 @@ export function Engine(canvas, force) {
       ensureShared(p, share);
       stage = Math.max(1, stage);
       if (!p.devOk) stage = 1;
-    } else if (ensure(p, w, h)) stage = 0;
+    } else if (ensure(p, w, h) || !!u.cut !== !!p.cut) stage = 0;
     w = p.w;
     h = p.h;
     const long = Math.max(w, h);
     if (stage <= 0) p.hdr = !!(src && src.hdr);
+    if (!share) {
+      p.cut = !!u.cut;
+      p.clearB = !!u.alphaTex;
+      p.clear = p.cut || p.clearB;
+    }
     if (share) p.hdr = !!share.hdr;
     if (stage <= 0) {
       use(progs.geom);
@@ -910,8 +954,9 @@ export function Engine(canvas, force) {
         p.bmip = false;
         use(progs.geom);
       }
+      const l0 = u.cut && !share ? cutPass(p, u) : p.L0;
       // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
-      const g0 = u.layers && u.layers.length && !share ? VL.passes(E, p, u, p.L0, MAXM) : p.L0;
+      const g0 = u.layers && u.layers.length && !share ? VL.passes(E, p, u, l0, MAXM) : l0;
       p.cov = g0; // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
       const nrOn = u.nr[0] > 0 || u.nr[1] > 0;
       if (nrOn) {
@@ -1050,6 +1095,7 @@ export function Engine(canvas, force) {
       U.m3('uH', u.H);
       U.f('uSrcAspect', u.srcAspect);
       U.f('uHi', p.hdr ? 64 : 1);
+      U.f('uCut', u.cut ? 1 : 0);
       U.v4('uLight', u.light);
       U.v3('uWB', u.wb);
       U.v4('uDetail', u.detail);
@@ -1156,6 +1202,8 @@ export function Engine(canvas, force) {
     U.v4('uTilt', G ? u.tilt : [0, 0, 0, 0]);
     U.v2('uMotion', G ? u.motion[0] : 0, u.motion[1]);
     U.f('uFxSeed', u.fxSeed);
+    U.t('uCov', 3, (u.cut && p.cov ? p.cov : p.dev).tex);
+    U.f('uCut', u.cut && p.cov ? 1 : 0);
     draw();
     p.mip = false;
   };
@@ -1205,7 +1253,7 @@ export function Engine(canvas, force) {
     if (gl.getError()) throw new Error('this graphics driver cannot read the frame back as floats'); // the export says so instead of writing zeros
     return px;
   };
-  // downsampled copy of the finished frame for the scopes
+  // downsampled copy of the finished frame for the scopes, a transparent one with straight colours and its coverage as alpha
   E.readSmall = function (p) {
     const T = E.small;
     use(progs.copy);
@@ -1220,7 +1268,13 @@ export function Engine(canvas, force) {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, p.mip ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
     U.t('uT', 0, p.fin.tex);
     U.f('uEnc', 0);
+    U.t('uCov', 1, (p.clear ? p.cov || p.L0 : p.fin).tex);
+    U.f('uHasA', p.clear ? 1 : 0);
     draw();
+    // the other uses of this program copy opaque pictures. Its coverage sampler goes back to uT's unit: left on unit 1, where
+    // the view puts p.bfin, the next draw into p.bfin with this program would be a feedback loop, and Before stayed as it was
+    U.f('uHasA', 0);
+    U.i('uCov', 0);
     if (!E.smallPx) E.smallPx = new Uint8Array(T.w * T.h * 4);
     gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, E.smallPx);
     return { px: E.smallPx, w: T.w, h: T.h };
@@ -1288,9 +1342,14 @@ export function Engine(canvas, force) {
     U.v3('uOvCol', v.ovCol || [0.93, 0.16, 0.13]);
     U.f('uOvMode', v.ovMode || 0);
     U.f('uOvT', v.ovT || 0);
-    const cov = v.alpha && p.cov ? p.cov : null;
-    U.t('uCov', 4, (cov || p.fin).tex);
-    U.f('uHasA', cov ? 1 : 0);
+    // what is transparent of each side: After what the edit left, Before the photo's own alpha (or the snapshot's edit)
+    const ca = p.clear ? p.cov || p.L0 : null,
+      cb = p.clearB ? p.before || p.L0 : null,
+      cl = lp ? (lp.clear ? lp.cov || lp.L0 : null) : cb;
+    U.t('uCovA', 4, (ca || p.fin).tex);
+    U.t('uCovB', 5, (cb || p.fin).tex);
+    U.t('uCovL', 6, (cl || p.fin).tex);
+    U.v3('uHasA', [ca ? 1 : 0, cb ? 1 : 0, cl ? 1 : 0]);
     draw();
     // the develop passes read the same texture pixel for pixel: give it back its plain linear filtering
     gl.activeTexture(gl.TEXTURE1);

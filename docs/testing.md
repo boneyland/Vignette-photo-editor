@@ -36,6 +36,9 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:export16-e2e` exports 16-bit PNG and TIFF in the browser, and opens the TIFF again to check that its sRGB profile changes no pixels.
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
+`test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
+It also checks Before, thumbnails and library tiles, groups, hidden and layer masks, layers over and behind the gap, a transparent original, undo, a recipe code, a reload, and the agent's `make_transparent`.
+The rest covers framed PNGs, balancing a set, the Before side after a histogram read, the soft edge coming back when it is turned off, and masks made by pointing.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
@@ -53,6 +56,7 @@ Each fixture is the editor's `img.proxy` for that sample (width and height as tw
 `test:curve-edit` checks the tone curve's point editing in `js/core/curve-edit.js` (no browser): a click left of a moved black point keeps the points in order, a drag cannot pass a neighbour, and an empty or invalid typed value is ignored.
 `test:mask-geo` checks the mask group and quarter-turn rules in `js/core/model.js` (no browser): a hidden mask leaves its group as if it were not there, a hidden first mask switches the group off, a deleted first mask takes its group along, the selection stays on its mask, and a turn goes the way it says with any flips.
 It also checks the mask rule of Paste and Library Sync (`mergeMasks()`): whole groups are copied or kept, never a part of one, and the limit on masks leaves out whole copied groups.
+It also checks which masks make the photo transparent (`isCut()`).
 `test:frame-no` checks the film frame's number in `js/core/util.js` (no browser): the screen and the export use the one rule, and a photo that is not open gets 12.
 `test:frame-size` checks the size a framed photo is exported at (`fitFramed()` in `js/core/frame-layout.js`, no browser): the paper stays inside the browser's canvas limits in every style and shape, and a frame that fits changes nothing.
 `test:colour` pins the colour maths in `js/core/model.js` (no browser): `splineEval`, `paramCurve`, `effective`, white balance, OKLab, `computeStats` on degenerate images and `buildLut` (its black-protection and look inputs and its cache).

@@ -3,7 +3,7 @@
 import { APP_NAME } from '../core/constants.js';
 import { $, el, icon, ctx2d } from '../core/util.js';
 import { S, store, __last, state, curPhoto } from '../core/state.js';
-import { outSize, recipeDiff } from '../core/model.js';
+import { isCut, outSize, recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, coarse, isPhone, invalidate, impulseReady, renderWith, syncMasks } from '../app/render.js';
 import { canvasBlob } from '../app/export.js';
@@ -261,7 +261,7 @@ export async function renditionBlob(long) {
   const pipe = E.pipe();
   syncMasks(img, state.P);
   renderWith(pipe, img, state.P, w, h, 0, { scale: s, sel: -1 });
-  const px = applyCov(E.readFinal(pipe), pipe, img, false); // a transparent picture goes on white
+  const px = applyCov(E.readFinal(pipe), pipe, false); // a transparent picture goes on white
   E.freePipe(pipe);
   const cv = document.createElement('canvas');
   cv.width = w;
@@ -287,6 +287,7 @@ function renderedStats() {
     ch = 0,
     cl = 0;
   for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) continue; // transparent: not a tone of the picture
     const y = (px[i] * 54 + px[i + 1] * 183 + px[i + 2] * 19) >> 8;
     h[y]++;
     n++;
@@ -296,6 +297,7 @@ function renderedStats() {
     if (px[i] >= 254 || px[i + 1] >= 254 || px[i + 2] >= 254) ch++;
     if (px[i] <= 1 && px[i + 1] <= 1 && px[i + 2] <= 1) cl++;
   }
+  if (!n) return null; // all of it is transparent
   const pct = p => {
     let a = 0;
     for (let i = 0; i < 256; i++) {
@@ -325,6 +327,7 @@ export function stateForClaude() {
       name: m.name,
       on: m.on,
       invert: m.invert,
+      ...(isCut(state.P.masks, i) ? { make_transparent: true } : {}),
       ...(m.layer != null
         ? { shapes_layer: state.P.layers.findIndex(l => l.id === m.layer) }
         : { adjustments: Object.fromEntries(Object.entries(m.adj).filter(([k, v]) => v !== 0)) }),

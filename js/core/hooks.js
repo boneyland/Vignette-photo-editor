@@ -27,7 +27,7 @@ const SLOTS = [
   'setTool', // ui/masks.js
   'cap ctaChips developShow showTools syncCta blurBackground autoLevel canReplay exportReplay sceneGuess subjectLift', // ui/onboarding.js
   'lookCanvas renderSnaps renderHistory renderStrip applyDevelop openImg', // ui/panels.js
-  'addDetected buildMaskEdge', // ui/refine.js
+  'addDetected buildMaskEdge refineRaster', // ui/refine.js
   'SET_MAX openSet setSheet warmOf cloneV', // ui/set.js
   'buildCells layoutStrip dial hideInvite sfx', // ui/simple.js
   'svgSizeDialog', // ui/svg-size.js

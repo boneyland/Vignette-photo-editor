@@ -2,7 +2,7 @@
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el, ctx2d } from '../core/util.js';
 import { S, state } from '../core/state.js';
-import { cloneP, newP, outSize } from '../core/model.js';
+import { cloneP, cutsOut, newP, outSize } from '../core/model.js';
 import { glc, E, GL } from '../app/gl.js';
 import {
   ovc,
@@ -195,7 +195,6 @@ export function drawView() {
     ovMode,
     ovT: ovMode === 2 ? (Math.round(performance.now() / 50) % 1000) / 20 : 0,
     proof: S.proof,
-    alpha: !!(S.cur && S.cur.alphaTex),
     nearest: z / pz > 2.5,
     minify: z / pz < 0.6,
     bg: appEl.dataset.theme === 'light' ? 0.42 : 0.062,
@@ -256,9 +255,11 @@ export function runThumbJob() {
     ctx2d(cv).drawImage(r.after, 0, 0);
     return;
   }
-  if (img === S.cur) syncMasks(img, p);
-  renderWith(thumbPipe, img, p, w, h, 0, { scale: s, noRaster: img !== S.cur, sel: -1 });
-  const px = applyCov(E.readFinal(thumbPipe), thumbPipe, img, 'checks');
+  // another photo's painted, sky and subject masks are sent only when one makes it transparent: that must show
+  const ras = img === S.cur || cutsOut(p);
+  if (ras) syncMasks(img, p);
+  renderWith(thumbPipe, img, p, w, h, 0, { scale: s, noRaster: !ras, sel: -1 });
+  const px = applyCov(E.readFinal(thumbPipe), thumbPipe, 'checks');
   if (cv.width !== w || cv.height !== h) {
     cv.width = w;
     cv.height = h;
@@ -334,6 +335,7 @@ export function updateScope() {
     chh = 0,
     n = 0;
   for (let i = 0; i < px.length; i += 4) {
+    if (px[i + 3] < 128) continue; // transparent: not a tone of the picture
     const r = px[i],
       g = px[i + 1],
       b = px[i + 2];

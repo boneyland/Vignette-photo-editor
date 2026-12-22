@@ -2,7 +2,7 @@
 import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { LOOKS, buildLut, darkKeep, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
+import { LOOKS, buildLut, darkKeep, buildUniforms, cpuReadable, cutsOut, guided, isCut, lookById, maskGroupEnd, outSize, toLin } from '../core/model.js';
 import { frameLayout } from '../core/frame-layout.js';
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
@@ -441,15 +441,19 @@ export function renderWith(pipe, img, p, w, h, stage, o) {
   if (!img.id && src !== base) E.freeTex(src.tex);
   return u;
 }
-// what the image layers' masks look like now (their shapes, which raster, and every brush dab), so a change re-runs stage 0
+// what the masks of the first stage look like now, those of layers and those that make the photo transparent (their shapes,
+// which raster, and every brush dab), so a change re-runs it
 const rasterIds = new WeakMap();
 state.stampGen = 0;
 let rasterSeq = 0,
-  layerMaskKey = '';
+  firstMaskKey = '',
+  lastCut = false;
 const rasterId = r => (r ? rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq) : 0);
-function layerMaskState(p) {
-  if (!p.layers || !p.layers.some(l => l.on)) return '';
-  const ix = VL.maskIndices(p.masks);
+function firstMaskState(p) {
+  const ix = p.layers && p.layers.some(l => l.on) ? VL.maskIndices(p.masks) : new Set();
+  p.masks.forEach((m, i) => {
+    if (isCut(p.masks, i)) for (let k = i, e = maskGroupEnd(p.masks, i); k < e; k++) ix.add(k);
+  });
   if (!ix.size) return '';
   return JSON.stringify([
     [...ix].map(i => {
@@ -482,6 +486,13 @@ export function renderMain(stage) {
     stage = 0;
     state.lastPipeKey = key;
   }
+  const mk = firstMaskState(state.P);
+  if (mk !== firstMaskKey) {
+    firstMaskKey = mk;
+    stage = 0;
+    if (cutsOut(state.P) !== lastCut) queueLooks(); // the Look previews show the photo transparent too
+    lastCut = cutsOut(state.P);
+  }
   // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
   // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
   if (S.cmpSnap && S.cmpSnap.base && S.splitOn) hooks.baseFor(img);
@@ -507,13 +518,6 @@ export function renderMain(stage) {
     }
   }
   syncMasks(img, state.P);
-  {
-    const lk = layerMaskState(state.P);
-    if (lk !== layerMaskKey) {
-      layerMaskKey = lk;
-      stage = 0;
-    }
-  } // a layer's mask is applied in the first stage
   const sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub,
     pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;

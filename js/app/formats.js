@@ -88,12 +88,12 @@ export function freeAlpha(img) {
     img.alphaTex = null;
   }
 }
-// coverPixels() on a finished frame read back from pipe
+// coverPixels() on a finished frame read back from pipe, which knows whether it is transparent (pipe.clear, from E.render)
 // the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
 // straight colours and the alpha (PNG, WebP, TIFF), 'checks' puts the picture over grey checks as the view does (thumbnails,
 // Look previews), anything else over white
-export function applyCov(px, pipe, img, mode) {
-  return coverPixels(px, img.alphaTex ? E.readCov(pipe) : null, pipe.w, pipe.h, mode);
+export function applyCov(px, pipe, mode) {
+  return coverPixels(px, pipe.clear ? E.readCov(pipe) : null, pipe.w, pipe.h, mode);
 }
 // ============================================================================
 // TIFF and HEIF/HEIC (with their colour profiles, see js/formats.js). TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,

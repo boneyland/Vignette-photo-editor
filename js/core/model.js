@@ -1505,6 +1505,18 @@ export function removeMask(masks, i, sel) {
   return sel < i ? sel : Math.min(sel < i + n ? i : sel - n, masks.length - 1);
 }
 
+// "Make transparent": does mask i make what its group selects transparent. The first mask of a group that belongs to no
+// layer carries it (cut), and it stops with the mask hidden
+export const isCut = (masks, i) => {
+  const m = masks[i];
+  return !!(m && m.cut && m.on && m.layer == null && !(i > 0 && m.op) && i < MAXM);
+};
+// does the recipe make part of the photo transparent (it needs the GPU: without WebGL2 there are no masks)
+export const cutsOut = P => !!hooks.GL && P.masks.some((m, i) => isCut(P.masks, i));
+// will the photo with this recipe be transparent anywhere: a transparent original, or a mask that makes it so. A frame
+// that is already rendered says so itself (pipe.clear)
+export const isClear = (img, P) => !!img.alphaTex || cutsOut(P);
+
 const isRaster = m => m && (m.type === 'brush' || m.type === 'sky' || m.type === 'subject');
 // a mask that fits one photo only: its pixels, or the layer it shapes, belong to that photo
 const isOwnMask = m => isRaster(m) || m.layer != null;
@@ -1553,6 +1565,7 @@ export function buildUniforms(img, P, o) {
   u.deband = (e.deband || 0) / 100;
   u.mot = (e.mottle || 0) / 100;
   u.moire = (e.moire || 0) / 100;
+  u.cut = cutsOut(P);
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
   u.light = [e.exposure, e.contrast / 100, e.highlights / 100, e.shadows / 100];
   u.wb = wbGain(e.temp / 100, e.tint / 100);
@@ -1649,7 +1662,7 @@ export function buildUniforms(img, P, o) {
     u.M2.set([A.temp / 100, A.tint / 100, A.saturation / 100, (A.clarity / 100) * 0.8], k);
     u.M3.set([A.dehaze / 100, (A.sharpen / 100) * 1.5, Math.max(0, A.blur || 0) / 100, (A.texture || 0) / 100], k);
     u.M4.set([(A.whites || 0) / 100, (A.blacks || 0) / 100, (A.hue || 0) / 100, Math.max(0, A.noise || 0) / 100], k);
-    u.M5.set([Math.max(0, A.moire || 0) / 100, 0, 0, 0], k);
+    u.M5.set([Math.max(0, A.moire || 0) / 100, isCut(P.masks, i) ? 1 : 0, 0, 0], k);
     u.MC[k + 3] = op && !m.on ? 1 : op; // a hidden mask adds nothing; as an intersection its 0 would empty the group
   }
   const sp = P.spots || [];
@@ -3119,6 +3132,7 @@ export function sanitizeMask(s, brush) {
   m.invert = !!s.invert;
   m.opacity = num(s.opacity, 0, 100, 100);
   if (s.touch) m.touch = true;
+  if (s.cut === true && m.layer == null) m.cut = true; // Make transparent
   if (['add', 'sub', 'int'].includes(s.op)) m.op = s.op;
   if (m.type === 'linear') {
     m.p0 = pt(s.p0, m.p0);
@@ -3130,7 +3144,10 @@ export function sanitizeMask(s, brush) {
     m.rot = num(s.rot, -180, 180, 0);
     m.feather = num(s.feather, 0, 100, 55);
   }
-  if (m.type === 'sky' || m.type === 'subject') m.feather = num(s.feather, 0, 100, 15);
+  if (m.type === 'sky' || m.type === 'subject') {
+    m.feather = num(s.feather, 0, 100, 15);
+    if (m.cut && s.softFeather != null) m.softFeather = num(s.softFeather, 0, 100, 15); // the feather it had before it was made transparent
+  }
   if (m.type === 'lum') {
     m.lo = num(s.lo, 0, 100, 60);
     m.hi = num(s.hi, 0, 100, 100);
