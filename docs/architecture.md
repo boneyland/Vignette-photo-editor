@@ -160,7 +160,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/core/state.js`: `store`, `S`, `LIB`, `RAW`, `FMT`, `__last`, `curPhoto()` (`S.cur` for code that runs only with a photo open; it throws when none is), `dlgBox()` (the box of the dialog just opened), and `state`: the bindings that get replaced, such as the recipe `state.P`, `state.lutKey` and `state.uploaded`;
     always read them through `state`, never keep a copy
   - `js/core/model.js`: the recipe, looks, colour maths, geometry, curves, image statistics, automatic masks and share links;
-    it reads `hooks.E`, `hooks.GL`, `hooks.layerTex` and `hooks.screenFor` from `core/hooks.js`) and `js/core/analysis.js` (picture analysis on the 320 px proxy: the sky mask, horizon, heal sources and EXIF
+    it reads `hooks.E`, `hooks.GL`, `hooks.layerTex` and `hooks.screenFor` from `core/hooks.js`
+  - `js/core/analysis.js`: picture analysis on the 320 px proxy: the sky mask, horizon, heal sources and EXIF
 - The editing tools (shared by the in-app Claude panel and agents) are in `makeTools()` in `js/ui/tools.js`.
 - `agent/vignette-webmcp.js` (a module, imported by `main.js` after the editor's modules) registers those tools over WebMCP, taking the editor's hooks from `js/ui/agent-hooks.js` (`agentHooks`: the tools, the current photo, open, stack, add a layer, preview, render, instant mode, and two frame readers for tests; the tests read the same object through `tests/hooks.mjs`), plus the file tools `list_photos`, `open_photo`, `add_layer`, `stack_photos`, `get_preview`, `export_photo`.
   The tools switch on when the page is served from localhost;
