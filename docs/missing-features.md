@@ -11,11 +11,12 @@ The selection gaps were added on 20 December 2026.
 
 Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine.js`): brush (with an edge-snapping brush), linear, radial, Subject, Sky, Skin, luminance and colour range, tap an object (region growing, like a magic wand), select by description (needs an AI provider), invert, feather and edge shift.
 A mask limits its own adjustments, or a layer's visibility, or erases the photo to transparency (Make transparent).
-It cannot be cut, copied or filled as a GIMP or Photoshop selection can.
+Copy to layer and Cut to layer make an image layer of what it selects.
+It cannot be copied to another photo or filled as a GIMP or Photoshop selection can.
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |
-| **New layer from selection** (copy or cut to a layer) | Layers > Add image…, pick the same photo file, mask it, then move it. Clone mode in the heal tool for small areas. | Layers can only be added from a file (`addLayer()` in `js/ui/layers-panel.js`). The command would copy the masked part of the photo into a new image layer and give it the mask. With Make transparent on the same mask it also gives a real cut. |
+| **Copy a selection to another photo** | Copy to layer or Cut to layer (Masks panel) on the photo itself. For another photo: Make transparent on the inverted mask, export a PNG, and add it there with Layers > Add image…. | The copy is made of the photo alone, without the layers over it, at 8 bits a channel: highlights a RAW keeps above white are clipped in it, and pulling the exposure down does not bring them back there. |
 | **Rectangle and ellipse select** (hard-edged) | Radial mask with feather at 0; no rectangle. | |
 | **Free and polygon lasso** | Brush mask. | Could fill the existing brush raster, so the mask model would not change. |
 | **Paths** (pen tool) | None. | |

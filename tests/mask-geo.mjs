@@ -1,9 +1,25 @@
 // Mask groups and quarter turns in js/core/model.js, without a browser: what the shader is told about a hidden mask and one
 // that makes the photo transparent,
-// what a delete takes along and where the selection goes, which masks Paste and Sync copy and keep, and which way a turn goes on a flipped photo.
+// where a piece copied to a layer goes, what a delete takes along and where the selection goes, which masks Paste and Sync copy and keep, and which way a turn goes on a flipped photo.
 // usage: npm run test:mask-geo   (node only)
-import { buildUniforms, cutsOut, geoMatrix, isClear, isCut, m3ap, maskGroupEnd, mergeMasks, newMask, newP, removeMask, turnGeo } from '../js/core/model.js';
+import {
+  buildUniforms,
+  cutsOut,
+  frameOverPhoto,
+  geoMatrix,
+  isClear,
+  isCut,
+  m3ap,
+  maskGroupEnd,
+  mergeMasks,
+  newMask,
+  newP,
+  outSize,
+  removeMask,
+  turnGeo,
+} from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
+import { VL } from '../js/layers.js';
 
 Object.defineProperty(hooks, 'GL', { value: false }); // js/wiring.js fills it in the page; the masks do not depend on it
 
@@ -67,6 +83,65 @@ for (const [op, shown] of [
   check('make transparent: nothing without WebGL2, but a transparent original still is', !cutsOut(P) && !isClear({}, P) && isClear({ alphaTex: {} }, newP()));
   const c = mergeMasks([], [cut(), mk('sub')]);
   check('make transparent: Paste and Sync copy it', c[0].cut === true && !('cut' in c[1]) && !('cut' in mk()));
+}
+
+// Copy to layer: the placement puts the piece's pixels back where they were, survives validation, and is never too small to keep
+{
+  let off = 0,
+    kept = true;
+  for (const [W, H, w, h] of [
+    [6000, 4000, 4096, 2731],
+    [3000, 4001, 3000, 4001],
+    [900, 900, 900, 900],
+  ])
+    for (const box of [
+      [0, 0, W, H],
+      [100, 200, 300, 50],
+      [W - 40, 3, 40, 500],
+      [W - 1, H - 1, 1, 1],
+      [0, 0, 1, 1],
+      [17, 33, W - 60, 9],
+    ]) {
+      const A = w / h,
+        { box: b, place } = VL.pieceAt(box, W, H, A),
+        L = VL.sanitize([{ ...place, id: 1, src: 'layer:x', piece: true }])[0];
+      kept &&= L.piece === true && ['x', 'y', 'scale', 'w', 'h'].every(k => L[k] === place[k]);
+      kept &&= b[0] >= 0 && b[1] >= 0 && b[0] + b[2] <= W && b[1] + b[3] <= H && b.every(Number.isInteger);
+      kept &&= b[0] <= box[0] && b[1] <= box[1] && b[0] + b[2] >= box[0] + box[2] && b[1] + b[3] >= box[1] + box[3];
+      for (const [u, v] of [
+        [0, 0],
+        [1, 1],
+      ]) {
+        const p = VL.toSrc(L, A, u, v);
+        off = Math.max(off, Math.abs(p[0] * W - b[0] - u * b[2]), Math.abs(p[1] * H - b[1] - v * b[3]));
+      }
+    }
+  check('a piece keeps its place through validation, inside the photo and around the selection', kept);
+  check('a piece goes back to the pixel', off < 0.02, off);
+  // the lens correction of the framed photo, worked out on the whole photo: the same distance from the frame's middle
+  let worst = 0;
+  for (const geo of [
+    {},
+    { angle: 7, crop: [0.1, 0.2, 0.5, 0.6] },
+    { rot: 1, flipH: true, crop: [0, 0.1, 0.7, 0.4] },
+    { rot: 2, angle: -12, crop: [0.3, 0.3, 0.4, 0.4] },
+  ]) {
+    const g = { ...newP().geo, ...geo },
+      I = { w: 3000, h: 2000 },
+      { tile, size } = frameOverPhoto(I, g, false),
+      A = size[0] / size[1];
+    check('the frame over the photo has the size of the output', size.join() === outSize(I, g).join());
+    for (const [u, v] of [
+      [0.5, 0.5],
+      [0, 0],
+      [0.9, 0.2],
+      [0.3, 1],
+    ]) {
+      const [x, y] = m3ap(geoMatrix(I, g), u, v);
+      worst = Math.max(worst, Math.abs(Math.hypot((tile[0] + x * tile[2] - 0.5) * A, tile[1] + y * tile[3] - 0.5) - Math.hypot((u - 0.5) * A, v - 0.5)));
+    }
+  }
+  check('the lens correction is centred on the frame, however it is turned', worst < 1e-3, worst);
 }
 
 // deletes: A, B with C added and D cut out, E

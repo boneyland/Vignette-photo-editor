@@ -34,6 +34,7 @@ import {
   FS_SRCDELTA,
   FS_COVA,
   FS_COPY,
+  FS_PREMUL,
 } from './shaders.js';
 // ============================================================================
 // GPU engine: non-destructive develop pipeline on half-float render targets.
@@ -225,6 +226,7 @@ export function Engine(canvas, force) {
     progs.view = prog(FS_VIEW, VS_VIEW);
     progs.copy = prog(FS_COPY);
     progs.cova = prog(FS_COVA);
+    progs.premul = prog(FS_PREMUL);
     progs.rawdev = prog(FS_RAWDEV);
     progs.gauss = prog(FS_GAUSS);
     progs.srcdelta = prog(FS_SRCDELTA);
@@ -270,6 +272,20 @@ export function Engine(canvas, force) {
     srcParams();
     return { tex: t, w, h };
   };
+  // a transparent layer picture made ready for filtering: colours times alpha, so what is clear adds nothing to its
+  // neighbours, where straight colours let the black of a clear pixel into the edge beside it. src is freed
+  E.premul = function (src) {
+    const T = target(src.w, src.h, 's');
+    use(progs.premul);
+    bind(T);
+    U.t('uT', 0, src.tex);
+    draw();
+    gl.deleteTexture(src.tex);
+    gl.bindTexture(gl.TEXTURE_2D, T.tex);
+    srcParams();
+    gl.deleteFramebuffer(T.fbo);
+    return { tex: T.tex, w: src.w, h: src.h, premul: true };
+  };
   // RAW: rgb = Uint16Array of half floats (3 per pixel, scene-linear), sw x sh; curve = Float32Array(256) of log2
   // display values over log2 of each channel value in [range[0], range[1]]; developed into a w x h float source
   E.sourceFromRaw = function (rgb, sw, sh, curve, range, w, h, orient) {
@@ -311,6 +327,8 @@ export function Engine(canvas, force) {
     const af = gl.getExtension('EXT_texture_filter_anisotropic');
     if (af) gl.texParameterf(gl.TEXTURE_2D, af.TEXTURE_MAX_ANISOTROPY_EXT, n);
   }
+  // for the texture just bound, drawn at so many of its pixels per output pixel: near 1:1, anisotropic filtering only blurs (Mesa)
+  E.sharpAt = ratio => aniso(ratio > 1.25 ? ANISO : 1);
   // a cleaned copy of a source texture: JPEG blocks (across vertical, then horizontal block edges), then ringing and halos
   // o: { block, B (block size in px), ring, halo, k (ring scale) }, amounts 0..1
   E.cleanSrc = function (src, o) {
@@ -915,7 +933,7 @@ export function Engine(canvas, force) {
       U.t('uSrc', 0, src.tex);
       U.t('uAlpha', 5, (u.alphaTex || src).tex);
       U.f('uHasA', u.alphaTex ? 1 : 0);
-      aniso((u.fullW * (u.tile ? u.tile[2] : 1)) / w > 1.25 ? ANISO : 1); // near 1:1, anisotropic filtering only blurs (Mesa)
+      E.sharpAt((u.fullW * (u.tile ? u.tile[2] : 1)) / w);
       U.m3('uH', u.H);
       U.f('uCA', u.ca);
       U.v4('uTile', u.tile || [0, 0, 1, 1]);
@@ -955,6 +973,10 @@ export function Engine(canvas, force) {
         use(progs.geom);
       }
       const l0 = u.cut && !share ? cutPass(p, u) : p.L0;
+      if (u.lift) {
+        p.cov = l0;
+        return;
+      }
       // image layers over the framed photo (js/layers.js): everything after this develops the composite; Before stays the photo
       const g0 = u.layers && u.layers.length && !share ? VL.passes(E, p, u, l0, MAXM) : l0;
       p.cov = g0; // its alpha: the coverage of a transparent picture (and its layers), for the view and exports
@@ -1233,6 +1255,24 @@ export function Engine(canvas, force) {
     const a = new Uint8Array(p.w * p.h);
     for (let i = 0; i < a.length; i++) a[i] = px[i * 4];
     return a;
+  };
+  // The part of the photo one mask group selects, as straight sRGB RGBA bytes (rows as readFinal gives them): the undeveloped
+  // photo of u's geometry pass, whole colours, its alpha the group's weight (FS_CUT; u.M5 marks the group with 2)
+  E.lift = function (p, src, u, w, h) {
+    E.render(p, src, Object.assign({}, u, { cut: true, lift: true }), w, h, 0);
+    if (E.lost || p.w !== w || p.h !== h) throw new Error('the graphics context was lost');
+    const T = target(w, h, '8');
+    use(progs.copy);
+    bind(T);
+    U.t('uT', 0, p.cov.tex);
+    U.f('uEnc', -1);
+    draw();
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    freeTarget(T);
+    const a = E.readCov(p);
+    for (let i = 0; i < a.length; i++) px[i * 4 + 3] = a[i];
+    return px;
   };
   // a transparent original's alpha ({ data: one byte a pixel, w, h }) as a one-channel texture
   E.alphaFrom = function (al) {

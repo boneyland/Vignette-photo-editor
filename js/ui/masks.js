@@ -432,7 +432,26 @@ export function buildMasks() {
   );
   cCut.id = 'mask-cut';
   cCut.title = 'Erase the photo where the mask selects it. PNG, WebP and TIFF keep the transparency, a JPEG puts it on white, and layers show through.';
-  row.appendChild(cCut);
+  const toLayer = (cut, id, label, ic, title) => {
+    const c = chip(
+      label,
+      ic,
+      () => false,
+      () => hooks.selectionToLayer(S.sel, { cut }),
+    );
+    c.id = id;
+    c.title = title;
+    return c;
+  };
+  const cCopyL = toLayer(
+      false,
+      'mask-copy',
+      'Copy to layer',
+      'copy',
+      'Copy what the mask selects to a new layer, in the same place. Drag the layer to move it.',
+    ),
+    cCutL = toLayer(true, 'mask-cut-layer', 'Cut to layer', 'layers', 'Move what the mask selects to a new layer: the photo becomes transparent there.');
+  row.append(cCut, cCopyL, cCutL);
   const tsp = el('span', 'row');
   row.appendChild(tsp);
   const cPaint = chip(
@@ -698,7 +717,7 @@ export function buildMasks() {
       compNote.hidden = false;
       compNote.textContent = 'This mask shapes the layer “' + (L ? L.name : 'gone') + '”: the layer shows where the mask is. Set the layer itself in Layers.';
     }
-    cCut.hidden = comp || m.layer != null;
+    cCut.hidden = cCopyL.hidden = cCutL.hidden = comp || m.layer != null;
     cCut.setAttribute('aria-pressed', String(!!m.cut));
     bw.hidden = m.type !== 'brush';
     cPaint.hidden = cErase.hidden = m.type !== 'brush';

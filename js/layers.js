@@ -60,7 +60,8 @@ export const VL = (() => {
   // scale limits: an image's 1 covers the photo; a text's is its type size; a shape's multiplies its box
   const scaleRange = L => (L && L.kind === 'text' ? [0.005, 1.5] : [0.05, 8]);
 
-  // a layer as the recipe keeps it; src is the key of its original in the library's blob store (image layers)
+  // a layer as the recipe keeps it; src is the key of its original in the library's blob store (image layers).
+  // piece: it was copied out of the photo itself, so an export draws it at the photo's own resolution (sharpLayersAt)
   function make(o) {
     const base = {
       id: 1,
@@ -139,7 +140,8 @@ export const VL = (() => {
       if (vec) out.push(make(Object.assign({ kind: s.kind }, common, vecProps(s))));
       else {
         images++;
-        out.push(make(Object.assign(common, { src: s.src, w: Math.round(num(s.w, 1, 1e5, 1)), h: Math.round(num(s.h, 1, 1e5, 1)) })));
+        const image = { src: s.src, w: Math.round(num(s.w, 1, 1e5, 1)), h: Math.round(num(s.h, 1, 1e5, 1)) };
+        out.push(make(Object.assign(common, image, s.piece === true ? { piece: true } : {})));
       }
     }
     return out;
@@ -191,6 +193,36 @@ export const VL = (() => {
     }
     const la = L.w / L.h;
     return la > A ? A / la : la / A;
+  }
+  // Where a piece cut from the photo goes. box: [x, y, w, h], what the selection covers in a render of the whole photo at
+  // W x H; A: the photo's aspect. Returns the box to keep, with a clear margin and wide enough for the smallest scale a layer
+  // can have, and the placement that puts it exactly back: w and h only give the layer its shape, so they are the whole
+  // numbers whose ratio comes nearest, as W / H can be a little off A and a large piece shows a hundredth of a pixel.
+  function pieceAt(box, W, H, A) {
+    const min = scaleRange(null)[0] * 1.02,
+      // on a grid of 16, so the smaller copies a view is drawn from fall on the photo's own
+      grow = (at, n, all) => {
+        const more = Math.max(2, (Math.ceil(all * min) - n) / 2),
+          to = clamp(Math.ceil((at + n + more) / 16) * 16, Math.ceil(all * min), all),
+          from = Math.max(0, Math.floor(Math.min(at - more, to - all * min) / 16) * 16);
+        return [from, to - from];
+      },
+      [x, w] = grow(box[0], box[2], W),
+      [y, h] = grow(box[1], box[3], H),
+      pw = (w / W) * A,
+      ph = h / H,
+      L = { w: 1, h: 1, x: (x + w / 2) / W, y: (y + h / 2) / H, scale: 1 };
+    for (let n = 1, off = Infinity, top = 1e5 * Math.min(1, ph / pw); n < top && off > 0; n++) {
+      const m = Math.max(1, Math.round((n * pw) / ph)),
+        e = Math.abs(m / n - pw / ph);
+      if (e < off) {
+        off = e;
+        L.w = m;
+        L.h = n;
+      }
+    }
+    L.scale = L.w / L.h > A ? ph : w / W;
+    return { box: [x, y, w, h], place: L };
   }
   // a point in the layer (u, v in 0..1, v down) -> source uv of the photo
   function toSrc(L, A, u, v) {
@@ -254,7 +286,7 @@ export const VL = (() => {
   // the same uniforms (uMA, uMB, uMC) and the same group arithmetic, over the group [uMH, uME)
   const fs = MAXM => `
 uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex; uniform mat3 uH; uniform float uSrcAspect;
-uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
+uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight,uPremul; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
 uniform int uMH,uME; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 vec3 oklab(vec3 c){
@@ -289,7 +321,8 @@ void main(){
   vec2 q=(s-uLC)*vec2(uSrcAspect,1.); q=vec2(uLR.x*q.x+uLR.y*q.y,-uLR.y*q.x+uLR.x*q.y); vec2 lu=q/uLS+.5; if(uFlip>.5) lu.x=1.-lu.x;
   float ins=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.);   // inside the frame; b0.a is also less where a transparent photo is
   float a=uOpac*ins*step(0.,lu.x)*step(lu.x,1.)*step(0.,lu.y)*step(lu.y,1.);
-  vec4 L=a>0.?texture(uLay,clamp(lu,0.,1.)):vec4(0.); a*=L.a;
+  vec4 L=texture(uLay,clamp(lu,0.,1.)); a*=L.a;   // read outside the layer too: a read some pixels skip has no sure level of detail beside its edge
+  if(uPremul>.5) L.rgb/=max(L.a,1e-4);
   if(a>0.&&uMH>=0) a*=clamp(groupW(s,c),0.,1.);
   if(a<=0.){ o=vec4(ST(c),b0.a); return; }
   vec3 l=L.rgb*exp2(uAdj.x);
@@ -298,11 +331,12 @@ void main(){
   vec3 r=toLin(clamp(blend(uMode,B,S),0.,1.));
   r=mix(toLin(S),r,b0.a);   // where the photo is transparent the layer shows as it is, as over nothing
   float ao=b0.a+a*(1.-b0.a);
-  if(uMode==12){   // Behind: the picture over the layer. The colours count whole, so a picture matted on black is divided out first and matted again
-    bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(B/b0.a):c;
-    p=(p*b0.a+toLin(S)*a*(1.-b0.a))/max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao); return; }
-  // uStraight: a mask made the photo transparent and its colours are whole there, not matted on black, so they count only by its alpha
-  o=vec4(ST(uStraight>.5?(c*b0.a*(1.-a)+r*a)/max(ao,1e-5):mix(c,r,a)),ao);
+  // the colours count whole, each by its alpha, so a picture matted on black is divided out first and matted again. uStraight: a
+  // mask made the photo transparent and its colours are whole there, not matted
+  bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(B/b0.a):c;
+  if(uMode==12) p=p*b0.a+toLin(S)*a*(1.-b0.a);   // Behind: the picture over the layer
+  else p=p*b0.a*(1.-a)+r*a;
+  p/=max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao);
 }`;
   // run the layer passes of u.layers over src (the geometry pass's target) into the pipe's own targets; returns the result
   function passes(E, p, u, src, MAXM) {
@@ -321,6 +355,7 @@ void main(){
       E.bind(p[key]);
       U.t('uBase', 0, cur.tex);
       U.t('uLay', 1, L.tex);
+      E.sharpAt(L.texW / (L.size[0] * u.srcH * u.scale));
       U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
       U.m3('uH', u.H);
       U.f('uSrcAspect', u.srcAspect);
@@ -329,6 +364,7 @@ void main(){
       U.v2('uLR', L.cs[0], L.cs[1]);
       U.f('uFlip', L.flip ? 1 : 0);
       U.f('uStraight', u.cut ? 1 : 0);
+      U.f('uPremul', L.premul ? 1 : 0);
       U.i('uMode', L.mode);
       U.f('uOpac', L.opac);
       U.v3('uAdj', L.adj);
@@ -361,6 +397,8 @@ void main(){
       }
       out.push({
         tex: t.tex,
+        texW: t.w,
+        premul: !!t.premul,
         c: [L.x, L.y],
         size: size(L, A),
         cs: [Math.cos(r), Math.sin(r)],
@@ -528,6 +566,7 @@ void main(){
     sanitize,
     size,
     fitScale,
+    pieceAt,
     toSrc,
     fromSrc,
     passes,

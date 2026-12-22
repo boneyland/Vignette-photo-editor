@@ -24,6 +24,7 @@ const SLOTS = [
   'cropTab setMobileTab layout setRightTab rtabIs setDrawer setTheme LTABS MTABS RTABS showMasksPanel', // ui/layout.js
   'deliver withPhoto renderLibFoot SYNC_GROUPS libExportDialog libMatchDialog libSyncDialog libDeleteDialog applySync libStats', // ui/library-bar.js
   'syncLibNote libTile syncLibButton libVisible renderLibrary libTrimOpen closeLibrary libUnload libLeave LV libSelAll libSelBy libSelInvert libSelNone openLibrary LIB_SEL_BY libOpen libFiltered', // ui/library.js
+  'selectionToLayer', // ui/layers-panel.js
   'setTool', // ui/masks.js
   'cap ctaChips developShow showTools syncCta blurBackground autoLevel canReplay exportReplay sceneGuess subjectLift', // ui/onboarding.js
   'lookCanvas renderSnaps renderHistory renderStrip applyDevelop openImg', // ui/panels.js

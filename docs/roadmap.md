@@ -11,8 +11,6 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 ## Now
 
 - **Links and presets keep mask groups whole**: a small bug fix; see `recipeDiff()` in [backlog.md](backlog.md#bugs-and-tests).
-- **New layer from selection**: Make transparent has shipped, so copying the masked part into a new image layer completes cut, copy and paste.
-  See [Selections and cutouts](missing-features.md#selections-and-cutouts).
 
 ## Next
 
