@@ -352,6 +352,104 @@ async function run(name) {
       val: document.querySelector('#layer-text').value,
     }));
     check('selecting the text layer shows its text to edit', vis.text && vis.val === 'Hi', JSON.stringify(vis));
+    // while it is typed the view draws a smaller draft, and the full one when typing pauses; an export never uses the draft
+    const typed = await page.evaluate(async () => {
+      const A = window.__app,
+        { E } = await import('/js/app/gl.js'),
+        { renderExport } = await import('/js/app/export.js'),
+        { invalidate } = await import('/js/app/render.js'),
+        tx = document.querySelector('#layer-text'),
+        real = E.sourceFrom,
+        wait = ms => new Promise(r => setTimeout(r, ms)),
+        pixels = async () => {
+          const c = (await renderExport({ fmt: 'png', keepCanvas: true })).canvas;
+          return c.getContext('2d').getImageData(0, 0, c.width, c.height).data.join();
+        },
+        put = v => {
+          tx.value = v;
+          tx.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+      let drawn = [];
+      await A.idle();
+      E.sourceFrom = (b, w, h) => {
+        drawn.push(h);
+        return real(b, w, h);
+      };
+      try {
+        for (const v of ['Hip', 'Hipp', 'Hippo']) {
+          put(v);
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }
+        const during = drawn;
+        drawn = [];
+        await wait(700);
+        const after = drawn;
+        put('Hippos');
+        const early = await pixels();
+        await wait(700);
+        const late = await pixels();
+        // an export that fails half-way frees what it drew
+        await A.idle();
+        const made = [],
+          freed = [],
+          free = E.freeTex,
+          pipe = E.pipe;
+        E.sourceFrom = (b, w, h) => {
+          const t = real(b, w, h);
+          made.push(t.tex);
+          return t;
+        };
+        E.freeTex = t => {
+          freed.push(t);
+          free(t);
+        };
+        E.pipe = () => {
+          throw new Error('no pipe');
+        };
+        let threw = false;
+        try {
+          await renderExport({ fmt: 'png' });
+        } catch (e) {
+          threw = /no pipe/.test(e.message);
+        } finally {
+          E.freeTex = free;
+          E.pipe = pipe;
+        }
+        put('Hi');
+        await wait(700);
+        // moved, not changed: nothing is drawn again
+        await A.idle();
+        drawn = [];
+        E.sourceFrom = (b, w, h) => {
+          drawn.push(h);
+          return real(b, w, h);
+        };
+        const L = A.S.cur.P.layers[2],
+          x0 = L.x;
+        for (const x of [0.4, 0.45, x0]) {
+          L.x = x;
+          invalidate(0);
+          await A.idle();
+        }
+        return {
+          during,
+          after,
+          same: early === late,
+          leak: { threw, made: made.length, left: made.filter(t => !freed.includes(t)).length },
+          moved: drawn.length,
+        };
+      } finally {
+        E.sourceFrom = real;
+      }
+    });
+    check(
+      'typing draws a smaller text at once and the full one when it pauses',
+      typed.during.length >= 1 && typed.during[0] < Math.max(...typed.during, ...typed.after) * 0.8, // thumbnails and looks draw their own sizes too, and a slow machine may pause long enough to draw in full between two letters
+      JSON.stringify([typed.during, typed.after]),
+    );
+    check('an export made while typing is the same as one made after', typed.same);
+    check('an export that fails frees the layers it drew', typed.leak.threw && typed.leak.made >= 1 && typed.leak.left === 0, JSON.stringify(typed.leak));
+    check('moving a text layer does not draw it again', typed.moved === 0, String(typed.moved));
     // typed, not fill(): over WebDriver BiDi a stock Firefox does not count fill() as an edit, so blur fires no change event
     await page.click('#layer-text');
     await page.keyboard.press('ControlOrMeta+a');

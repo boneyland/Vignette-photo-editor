@@ -15,10 +15,18 @@ const LAYER_MAX = Math.min(SRC_MAX, 3072); // a layer's working size (long edge)
 export const layerTexes = new Map(); // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
 // vector layers (text, shapes): drawn at the resolution they cover in the working copy (twice it, so zooming in past
 // 100% stays sharp), and drawn again at an export's size by sharpLayersAt
-const vecTexes = new Map(); // vecKey + size -> { src: {tex, w, h}, t }
+const vecTexes = new Map(); // vecKey + size -> { src: {tex, w, h}, t, by: the layer, when drawn after an edit of it }
 const VEC_KEEP = 16;
 function vecMax() {
   return Math.min(E.maxTex || 4096, 4096);
+}
+function drawVec(L, w, h) {
+  try {
+    return E.sourceFrom(VL.draw(L, w, h), w, h);
+  } catch (e) {
+    console.warn('vector layer', e);
+    return null;
+  }
 }
 function vecTexAt(L, ppu, maxPx, cache) {
   const [w, h] = VL.texSize(L, ppu, maxPx, !cache),
@@ -30,15 +38,9 @@ function vecTexAt(L, ppu, maxPx, cache) {
       return e.src;
     }
   }
-  let src;
-  try {
-    src = E.sourceFrom(VL.draw(L, w, h), w, h);
-  } catch (e) {
-    console.warn('vector layer', e);
-    return null;
-  }
-  if (!cache) return src;
-  vecTexes.set(key, { src, t: performance.now() });
+  const src = drawVec(L, w, h);
+  if (!src || !cache) return src;
+  vecTexes.set(key, { src, t: performance.now(), by: edit.last === L ? L : null });
   if (vecTexes.size > VEC_KEEP) {
     const old = [...vecTexes].sort((a, b) => a[1].t - b[1].t);
     for (const [k, e] of old.slice(0, vecTexes.size - VEC_KEEP)) {
@@ -48,12 +50,54 @@ function vecTexAt(L, ppu, maxPx, cache) {
   }
   return src;
 }
+// While a slider, a colour or typing changes a text or shape layer, the view draws it at the size it is shown at (one draft at
+// a time, never in the cache), and in full once the changes pause. Only renderMain() asks for drafts: thumbnails, previews
+// and exports always draw in full.
+const DRAFT_MAX = 2048, // a draft's long edge: zoomed in, a large layer is a little soft until the changes pause
+  SETTLE_MS = 250;
+/** @type {{ L: any, last: any, key: string, src: any, timer: any }} L: the layer being changed; last: the one changed last */
+const edit = { L: null, last: null, key: '', src: null, timer: 0 };
+function dropDraft() {
+  if (edit.src) E.freeTex(edit.src.tex);
+  edit.src = null;
+  edit.key = '';
+}
+// call after each change of a layer's drawing that more changes may follow
+export function vecEditing(L) {
+  if (!GL) return;
+  clearTimeout(edit.timer);
+  edit.L = edit.last = L;
+  // what an earlier pause drew in full is out of date
+  const now = VL.vecKey(L) + '@';
+  for (const [k, e] of vecTexes)
+    if (e.by === L && !k.startsWith(now)) {
+      E.freeTex(e.src.tex);
+      vecTexes.delete(k);
+    }
+  edit.timer = setTimeout(() => {
+    edit.L = null;
+    dropDraft();
+    invalidate(0);
+  }, SETTLE_MS);
+}
+function draftTex(L, ppu) {
+  const [w, h] = VL.texSize(L, ppu, Math.min(DRAFT_MAX, vecMax())),
+    key = VL.vecKey(L) + '@' + w + 'x' + h;
+  if (edit.key === key) return edit.src;
+  const src = drawVec(L, w, h);
+  dropDraft();
+  if (src) Object.assign(edit, { src, key });
+  return src;
+}
 // after a lost context is restored: every texture here belonged to the dead one, so forget them without freeing; they load again on demand
 export function resetLayerTexes() {
   layerTexes.clear();
   vecTexes.clear();
+  edit.src = null;
+  edit.key = '';
 }
 function dropVecTexes() {
+  dropDraft();
   for (const e of vecTexes.values()) E.freeTex(e.src.tex);
   vecTexes.clear();
 }
@@ -68,11 +112,17 @@ if (document.fonts && document.fonts.addEventListener)
       syncAll();
     }
   });
-export function layerTex(L, img) {
+// shown: the photo's height in the pixels of the view being drawn, when a draft will do
+export function layerTex(L, img, shown) {
   if (VL.isVec(L)) {
     if (!GL) return null;
     const I = img || S.cur;
-    return I ? vecTexAt(L, I.h * 2, vecMax(), true) : null;
+    if (!I) return null;
+    if (shown && edit.L === L) {
+      const [w, h] = VL.texSize(L, I.h * 2, vecMax());
+      if (!vecTexes.has(VL.vecKey(L) + '@' + w + 'x' + h)) return draftTex(L, Math.min(shown, I.h * 2));
+    }
+    return vecTexAt(L, I.h * 2, vecMax(), true);
   }
   const e = layerTexes.get(L.src);
   if (e && e.src) {
@@ -146,34 +196,41 @@ export function trimLayerTex() {
 }
 // An export draws each SVG layer again at the size it covers there (layers otherwise stop at LAYER_MAX), so a logo or
 // watermark stays sharp. s: output px per working-copy px. Gives blob key -> texture, for renderWith's o.layerTex.
-// Vector layers are drawn again too, at the export's own resolution. Gives layer -> texture, all to be freed after.
+// Vector layers are drawn again too, at the export's own resolution. Gives layer -> texture, all to be freed after; when it
+// throws, it has freed them itself. They are all held at once, as each of the export's tiles draws every layer.
 export async function sharpLayersAt(img, p, s) {
   const want = new Map(),
     out = new Map();
   if (!GL) return out;
-  for (const L of p.layers || []) {
-    if (!L.on || L.opacity <= 0) continue;
-    if (VL.isVec(L)) {
-      await VL.fontsReady(L);
-      const t = vecTexAt(L, img.h * s, svgMax(), false);
-      if (t) out.set(L, t);
-      continue;
-    }
-    const e = layerTexes.get(L.src);
-    if (!e || !e.src) continue;
-    const px = Math.ceil(Math.max(...VL.size(L, img.w / img.h)) * img.h * s);
-    if (px > Math.max(e.src.w, e.src.h) * 1.05) want.set(L.src, Math.max(want.get(L.src) || 0, Math.min(svgMax(), px)));
-  }
-  for (const [key, px] of want) {
-    try {
-      const blob = await dbGet('blobs', key);
-      if (blob && (await isSvgFile(blob))) {
-        const t = await layerSource(blob, px);
-        for (const L of p.layers) if (L.src === key && !out.has(L)) out.set(L, t);
+  try {
+    for (const L of p.layers || []) {
+      if (!L.on || L.opacity <= 0) continue;
+      if (VL.isVec(L)) {
+        await VL.fontsReady(L);
+        const t = vecTexAt(L, img.h * s, svgMax(), false);
+        if (t) out.set(L, t);
+        continue;
       }
-    } catch (e) {
-      console.warn('svg layer', e);
+      const e = layerTexes.get(L.src);
+      if (!e || !e.src) continue;
+      const px = Math.ceil(Math.max(...VL.size(L, img.w / img.h)) * img.h * s);
+      if (px > Math.max(e.src.w, e.src.h) * 1.05) want.set(L.src, Math.max(want.get(L.src) || 0, Math.min(svgMax(), px)));
     }
+    for (const [key, px] of want) {
+      try {
+        const blob = await dbGet('blobs', key),
+          users = p.layers.filter(L => L.src === key);
+        if (blob && users.length && (await isSvgFile(blob))) {
+          const t = await layerSource(blob, px);
+          for (const L of users) out.set(L, t);
+        }
+      } catch (e) {
+        console.warn('svg layer', e);
+      }
+    }
+  } catch (e) {
+    for (const t of new Set(out.values())) E.freeTex(t.tex);
+    throw e;
   }
   return out;
 }

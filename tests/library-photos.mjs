@@ -397,6 +397,87 @@ async function run(name) {
       return { key, rec: !!(await A.dbGet('photos', I.dbid)), blob: !!(await A.dbGet('blobs', key)), hist: !!(await A.dbGet('blobs', I.dbid + '.hist')) };
     });
     check('a folder photo has a stored record, layer and history', !!own.key && own.rec && own.blob && own.hist, JSON.stringify(own));
+    // a layer whose photo is left while its picture is decoded, or while it is stored, lands on neither photo and leaves nothing behind
+    const moved = await page.evaluate(async () => {
+      const A = window.__app,
+        I = A.S.cur,
+        L = await import('/js/app/library.js'),
+        { LIB } = await import('/js/core/state.js'),
+        keys = async () => (await L.libTx('blobs', 'readonly', st => st.getAllKeys())).filter(k => String(k).startsWith('layer:')).join(),
+        other = A.S.imgs.findIndex(i => i !== I),
+        O = A.S.imgs[other],
+        f = new File([await (await fetch('thumb.png')).blob()], 'late.png', { type: 'image/png' }),
+        shape = () => [I, O].map(i => i.P.layers.length + '/' + i.hist.length).join(),
+        out = [];
+      for (const when of ['decode', 'store']) {
+        const was = { keys: await keys(), shape: shape() };
+        const real = LIB.db.transaction;
+        if (when === 'store')
+          LIB.db.transaction = function (name, mode, ...rest) {
+            if (name === 'blobs' && mode === 'readwrite') {
+              delete LIB.db.transaction;
+              A.selectImage(other);
+            }
+            return real.call(LIB.db, name, mode, ...rest);
+          };
+        const adding = window.__vignetteAgent.addLayer(f);
+        if (when === 'decode') A.selectImage(other);
+        const got = await adding;
+        delete LIB.db.transaction;
+        out.push({
+          when,
+          left: A.S.cur === O,
+          none: got === null,
+          same: was.shape === shape(),
+          clean: was.keys === (await keys()),
+          idle: document.querySelector('#busy').hidden,
+          said: /another photo was opened/.test(document.querySelector('#toast').textContent),
+        });
+        A.selectImage(A.S.imgs.indexOf(I));
+      }
+      return out;
+    });
+    check(
+      'a layer added while another photo is opened is dropped cleanly, with a message',
+      moved.every(m => m.left && m.none && m.same && m.clean && m.idle && m.said),
+      JSON.stringify(moved),
+    );
+    // several added at once stop at the image layer limit; undone, their originals stay for redo, and once the redo steps
+    // are cut the sweep deletes those and only those
+    const swept = await page.evaluate(async () => {
+      const A = window.__app,
+        I = A.S.cur,
+        B = await import('/js/app/layer-blobs.js'),
+        L = await import('/js/app/library.js'),
+        keys = async () => (await L.libTx('blobs', 'readonly', st => st.getAllKeys())).filter(k => String(k).startsWith('layer:')),
+        f = new File([await (await fetch('thumb.png')).blob()], 'more.png', { type: 'image/png' }),
+        n0 = I.P.layers.length,
+        during = B.sweepLayerBlobs(true),
+        got = await Promise.all(Array.from({ length: 7 }, () => window.__vignetteAgent.addLayer(f)));
+      await during;
+      const srcs = I.P.layers.map(l => l.src),
+        full = { n0, n: srcs.length, added: got.filter(Boolean).length, stored: (await keys()).length, all: true };
+      for (const k of srcs) full.all = full.all && !!(await A.dbGet('blobs', k));
+      for (let i = 0; i < full.added; i++) A.undo();
+      await A.histSave(I, true);
+      const redo = { gone: await B.sweepLayerBlobs(true), stored: (await keys()).length };
+      A.commit('Redo steps cut');
+      await A.histSave(I, true);
+      const daily = await B.sweepLayerBlobs(), // the last one was moments ago
+        cut = { gone: await B.sweepLayerBlobs(true), stored: await keys() };
+      return { full, redo, daily, cut, kept: srcs[0] };
+    });
+    check(
+      'image layers added at once stop at six, each with its original stored',
+      swept.full.n0 === 1 && swept.full.n === 6 && swept.full.added === 5 && swept.full.stored === 6 && swept.full.all,
+      JSON.stringify(swept.full),
+    );
+    check('the sweep keeps originals that redo can bring back', swept.redo.gone === 0 && swept.redo.stored === 6, JSON.stringify(swept.redo));
+    check(
+      'and deletes them once nothing refers to them, at most once a day by itself',
+      swept.daily === null && swept.cut.gone === 5 && swept.cut.stored.join() === swept.kept,
+      JSON.stringify([swept.daily, swept.cut]),
+    );
     // a folder the server cannot read just now takes none of its photos out (as root it stays readable, and nothing changes),
     // while a photo removed elsewhere still leaves
     fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/brief.png');

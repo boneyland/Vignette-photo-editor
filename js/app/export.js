@@ -3,6 +3,7 @@
 import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, newP, outSize } from '../core/model.js';
+import { frameLayout, fitFramed } from '../core/frame-layout.js';
 import { syncMasks, settleAnims, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
@@ -165,28 +166,35 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
   const srcImg = big
     ? Object.assign({}, img, { src: big, alphaTex: big.alpha || img.alphaTex, trans: img.trans, dbk: null, stp: null, imp: null, impQ: null, tmo: null })
     : img;
-  await impulseReady(srcImg, p);
-  await layersReady(p);
-  const sharpL = await sharpLayersAt(img, p, s),
-    lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;
-  const cv = D ? null : document.createElement('canvas');
-  if (cv) {
-    cv.width = w;
-    cv.height = h;
-  }
-  const x = cv ? ctx2d(cv) : null;
-  if (!D && !x) throw new Error('canvas');
-  // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
-  const db = (p.deband || 0) / 100,
-    T = state.EXPORT_TILE,
-    M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0),
-    pipe = E.pipe();
-  pipe.deep = !!D;
-  const one = w <= T + 2 * M && h <= T + 2 * M;
-  const nx = one ? 1 : Math.ceil(w / T),
-    ny = one ? 1 : Math.ceil(h / T);
-  let done = 0;
+  /** @type {HTMLCanvasElement | null} */
+  let cv = null,
+    /** @type {any} */
+    pipe = null,
+    /** @type {Map<any, any>} */
+    sharpL = new Map();
+  // from here on everything made for this export is freed, whatever fails
   try {
+    await impulseReady(srcImg, p);
+    await layersReady(p);
+    sharpL = await sharpLayersAt(img, p, s);
+    const lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;
+    if (!D) {
+      cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = h;
+    }
+    const x = cv ? ctx2d(cv) : null;
+    if (!D && !x) throw new Error('canvas');
+    // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
+    const db = (p.deband || 0) / 100,
+      T = state.EXPORT_TILE,
+      M = Math.max(Math.min(512, Math.max(48, Math.round(long * 0.06))), db > 0 ? Math.ceil(long * (0.01 + 0.03 * db)) + 8 : 0);
+    pipe = E.pipe();
+    pipe.deep = !!D;
+    const one = w <= T + 2 * M && h <= T + 2 * M;
+    const nx = one ? 1 : Math.ceil(w / T),
+      ny = one ? 1 : Math.ceil(h / T);
+    let done = 0;
     for (let ty = 0; ty < ny; ty++)
       for (let tx = 0; tx < nx; tx++) {
         const x0 = one ? 0 : tx * T,
@@ -223,7 +231,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
         if (nx * ny > 1) await new Promise(r => setTimeout(r, 0)); // keep the page responsive between tiles
       }
   } finally {
-    E.freePipe(pipe);
+    if (pipe) E.freePipe(pipe);
     for (const t of new Set(sharpL.values())) E.freeTex(t.tex);
     if (big) {
       freeDeblock(srcImg);
@@ -294,7 +302,9 @@ export function renderTiledSync(img, p, w, h) {
   return cv;
 }
 // ---- sizing ------------------------------------------------------------------------------------------
-// EXP.size: {mode: 'full' | 'long' | 'mp' | 'bytes', long, mp, mb}
+// the photo comes out in its frame: not in a before/after pair or split, nor in a 16-bit file (a Post or Story has its own size)
+const inFrame = o => o.frame !== false && !o.target && o.layout !== 'pair' && o.layout !== 'split' && !deep16(o);
+// EXP.size: {mode: 'full' | 'long' | 'mp' | 'bytes', long, mp, mb}. The photo's own size, without its frame, but small enough that both fit on a canvas
 export function exportDims(img, p, o) {
   const [fw, fh] = fullOutSize(img, p),
     full = Math.max(fw, fh);
@@ -303,18 +313,18 @@ export function exportDims(img, p, o) {
   if (sz.mode === 'long' && sz.long) long = Math.min(full, sz.long);
   if (sz.mode === 'mp' && sz.mp) long = Math.min(full, Math.round(Math.sqrt((sz.mp * 1e6 * Math.max(fw, fh)) / Math.min(fw, fh))));
   long = Math.min(long, GL ? 16384 : 4096);
-  const s = long / full;
-  return [Math.max(8, Math.round(fw * s)), Math.max(8, Math.round(fh * s))];
+  const s = long / full,
+    w = Math.max(8, Math.round(fw * s)),
+    h = Math.max(8, Math.round(fh * s));
+  return inFrame(o) ? fitFramed(w, h, p.frame) : [w, h];
 }
 // the size of the file that comes out, frame and destination included
 export function exportOutDims(img, p, o) {
   if (o.target === 'post') return [1080, 1350];
   if (o.target === 'story') return [1080, 1920];
   const [w, h] = exportDims(img, p, o);
-  if (deep16(o) && o.layout !== 'pair' && o.layout !== 'split') return [w, h]; // a 16-bit file has no frame
   if (o.layout === 'pair') return [w * 2 + Math.max(2, Math.round(w * 0.012)), h];
-  if (o.frame === false || o.layout === 'split') return [w, h];
-  const L = hooks.frameLayout(w, h, p.frame);
+  const L = inFrame(o) ? frameLayout(w, h, p.frame) : null;
   return L ? [Math.round(L.W), Math.round(L.H)] : [w, h];
 }
 // Encode the canvas as JPEG or WebP. With maxBytes: bisect the quality between 0.35 and the asked-for one; if even the lowest is
@@ -411,6 +421,8 @@ export function coverInto(src, W, H, fill) {
 }
 // 16 bits a channel: a PNG with o.depth 16, or a TIFF (always 16)
 export const deep16 = o => o.fmt === 'tif' || o.fmt === 'tiff' || (o.fmt === 'png' && o.depth === 16);
+// a Post or Story puts a framed photo on paper of its own shape
+const targetFrame = (F, target) => (F.style === 'none' ? F : Object.assign({}, F, { aspect: target === 'post' ? '4:5' : '9:16' }));
 // o: {size | long, fmt, depth, q, sharp, layout, mark, frame, target, fill, exif, maxBytes, onProgress} -> {blob, w, h, fmt}
 export async function renderExport(o) {
   o = o || {};
@@ -435,6 +447,7 @@ export async function renderExport(o) {
       s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
     w = Math.max(8, Math.round(fw * s));
     h = Math.max(8, Math.round(fh * s));
+    if (o.frame !== false) [w, h] = fitFramed(w, h, targetFrame(P.frame, o.target)); // a long panorama, on paper of the destination's shape
   }
   if (pair) {
     const lim = Math.min(E.maxTex || 4096, 4096) / Math.max(w, h);
@@ -486,8 +499,7 @@ export async function renderExport(o) {
     const W = 1080,
       H = o.target === 'post' ? 1350 : 1920;
     if (P.frame.style !== 'none' && o.frame !== false) {
-      const F = Object.assign({}, P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' });
-      cv = await hooks.composeFrame(cv, Object.assign({}, P, { frame: F }), img);
+      cv = await hooks.composeFrame(cv, Object.assign({}, P, { frame: targetFrame(P.frame, o.target) }), img);
       cv = coverInto(cv, W, H, null);
     } else {
       if (o.frame !== false && (P.frame.date || P.text.length)) cv = await hooks.composeFrame(cv, P, img);

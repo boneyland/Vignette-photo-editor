@@ -88,7 +88,9 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/app/export-data.js` (export's pixel conversion and metadata writers) | `test:export-data`, then `test:export16-e2e`, `test:photo-info`, `test:svg` |
 | `serve.mjs` | `test:serve-paths`, then `test:chromium` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
-| `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers` |
+| `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers`, `test:vector-layers` |
+| `js/app/layer-blobs.js` (deleting unused layer originals) | `test:library`, `test:library-select` |
+| `js/core/frame-layout.js`, `js/ui/frames.js` | `test:frame-size`, `test:frame-no`, then `test:chromium` |
 | `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()`, `js/app/raw.js`, `lib/flashraw` | `test:formats` (also opens the generated `tests/fixtures/mini.dng`) |
 | `js/app/library.js`, `js/app/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder | `test:library`, `test:library-select` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
