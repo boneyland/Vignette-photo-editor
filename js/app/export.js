@@ -321,14 +321,16 @@ export function exportOutDims(img, p, o) {
 // Encode the canvas as JPEG or WebP. With maxBytes: bisect the quality between 0.35 and the asked-for one; if even the lowest is
 // too big, shrink the picture (always encoded at that lowest quality, which is where the size estimate comes from) until it fits,
 // in at most 5 rounds. PNG has no quality to trade, so the cap does not apply to it (capHonoured says which formats it applies to).
+// -> {blob, w, h}: the size of the picture in the file, smaller than the canvas's when it had to shrink.
 export async function encodeTo(cv, fmt, q, maxBytes) {
   const type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
-  if (!maxBytes || fmt === 'png') return canvasBlob(cv, type, fmt === 'png' ? undefined : (q || 90) / 100);
+  const whole = blob => ({ blob, w: cv.width, h: cv.height });
+  if (!maxBytes || fmt === 'png') return whole(await canvasBlob(cv, type, fmt === 'png' ? undefined : (q || 90) / 100));
   let lo = 0.35,
     hi = Math.min(0.98, (q || 92) / 100),
     best = null; // a few rounds of bisection on quality
   let b = await canvasBlob(cv, type, hi);
-  if (!b || b.type !== type || b.size <= maxBytes) return b; // (a browser without the encoder gives a PNG: nothing to search)
+  if (!b || b.type !== type || b.size <= maxBytes) return whole(b); // (a browser without the encoder gives a PNG: nothing to search)
   for (let i = 0; i < 6; i++) {
     const m = (lo + hi) / 2;
     b = await canvasBlob(cv, type, m);
@@ -338,11 +340,13 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
       lo = m;
     } else hi = m;
   }
-  if (best) return best;
+  if (best) return whole(best);
   // nothing fitted down to the lowest quality: scale the picture down, at that quality, until the file fits
   const q0 = 0.35;
   b = await canvasBlob(cv, type, q0);
-  let scale = 1;
+  let scale = 1,
+    w = cv.width,
+    h = cv.height;
   for (let i = 0; i < 5 && b && b.size > maxBytes; i++) {
     const k = Math.sqrt(maxBytes / b.size) * 0.95,
       s2 = Math.max(scale * k, 64 / Math.min(cv.width, cv.height));
@@ -355,8 +359,10 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
     x.imageSmoothingQuality = 'high';
     x.drawImage(cv, 0, 0, c2.width, c2.height);
     b = await canvasBlob(c2, type, q0);
+    w = c2.width;
+    h = c2.height;
   }
-  return b;
+  return { blob: b, w, h };
 }
 // the formats the "File size" limit applies to: those with a quality to trade (not PNG, nor the 16-bit PNG and TIFF)
 export const capHonoured = o => !deep16(o) && (o.fmt === 'jpg' || o.fmt === 'jpeg' || o.fmt === 'webp');
@@ -489,8 +495,9 @@ export async function renderExport(o) {
   const meta = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height };
   let fmt = o.fmt || 'jpg',
     cap = o.maxBytes && capHonoured({ fmt }) ? Math.max(2048, o.maxBytes - metaReserve(img, meta)) : 0, // the EXIF is added after the search
-    blob = await encodeTo(cv, fmt, o.q, cap);
-  let type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
+    out = await encodeTo(cv, fmt, o.q, cap);
+  let blob = out.blob,
+    type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
   if (cap && fmt === 'webp' && blob && blob.type !== type) {
     // this browser has no WebP encoder (it gave a PNG): a JPEG keeps the size limit. The canvas kept its alpha for the
     // WebP, so it goes on white first, as in any other JPEG
@@ -504,14 +511,18 @@ export async function renderExport(o) {
     x.restore();
     fmt = 'jpg';
     type = 'image/jpeg';
-    blob = await encodeTo(cv, fmt, o.q, cap);
+    out = await encodeTo(cv, fmt, o.q, cap);
+    blob = out.blob;
   }
   if (!blob || (blob.type && blob.type !== type)) {
-    blob = await canvasBlob(cv, 'image/png');
+    out = { blob: await canvasBlob(cv, 'image/png'), w: cv.width, h: cv.height };
+    blob = out.blob;
     fmt = 'png';
   }
+  meta.w = out.w; // a size limit may have scaled the picture down
+  meta.h = out.h;
   blob = await withExif(blob, img, meta);
-  return { blob, w: cv.width, h: cv.height, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
+  return { blob, w: out.w, h: out.h, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
 state.expSeq = store.get('expSeq', 0);

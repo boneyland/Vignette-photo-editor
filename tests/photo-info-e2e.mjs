@@ -1,5 +1,6 @@
 // Photo info: format and extension, original size with megapixels and bytes on disk, cropped, export (with its cap and an
 // estimated file size), working size only when smaller, print size at 300 dpi, stored DPI, bit depth and size in memory.
+// Also export metadata, size limits and the export dialogs' messages (story, carousel, format fallback).
 // usage: node tests/photo-info-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { spawnSync } from 'node:child_process';
 import { startServer, tmpDir } from './serve-helper.mjs';
@@ -342,6 +343,125 @@ async function run(name) {
     );
     check('the TIFF: two bytes a channel in memory', /× 3 channels × 2 bytes\)$/.test(o['In memory'] || ''), o['In memory']);
     check('the TIFF: bytes on disk', /[\d.]+ [KM]B on disk$/.test(o['Original'] || ''), o['Original']);
+    // a size limit that shrinks the picture: the result, the {w}x{h} name and the EXIF carry the size in the file
+    const shrunk = await page.evaluate(async () => {
+      const X = await import('/js/app/export.js'),
+        o = await window.__app.renderExport({ fmt: 'jpg', q: 90, size: { mode: 'long', long: 1000 }, layout: 'edit', maxBytes: 3000 }),
+        bm = await createImageBitmap(o.blob),
+        u = new Uint8Array(await o.blob.arrayBuffer()),
+        v = new DataView(u.buffer),
+        // a one-value LONG tag in our little-endian EXIF
+        tag = id => {
+          const want = [id & 255, id >> 8, 4, 0, 1, 0, 0, 0];
+          const at = u.findIndex((_, i) => want.every((x, k) => u[i + k] === x));
+          return at < 0 ? null : v.getUint32(at + 8, true);
+        };
+      return { w: o.w, h: o.h, real: [bm.width, bm.height], exif: [tag(0xa002), tag(0xa003)], name: X.exportName('{w}x{h}', o, { name: 'a' }) };
+    });
+    check(
+      'a shrunk export reports, names and tags its real size',
+      Math.max(shrunk.w, shrunk.h) < 1000 &&
+        shrunk.real.join() === shrunk.w + ',' + shrunk.h &&
+        shrunk.exif.join() === shrunk.real.join() &&
+        shrunk.name === shrunk.w + 'x' + shrunk.h + '.jpg',
+      JSON.stringify(shrunk),
+    );
+    // a story from several photos carries the saved copyright, and no camera fields
+    await page.evaluate(async () => {
+      const { store } = await import('/js/core/state.js'),
+        a = window.__app;
+      a.S.cur.exif = { make: 'TestCam', model: 'X1' };
+      store.set('export2', { exif: true, copyright: 'Story Owner', artist: 'Story Owner' });
+      await a.openStory();
+    });
+    await until(() => page.evaluate(() => / photos$/.test(document.querySelector('#story-go').parentElement.querySelector('.msg').textContent)), 60000); // the preview is done
+    await page.click('#story-go');
+    const link = '.story a[download$="-story.jpg"]';
+    await page.waitForSelector(link, { timeout: 60000 });
+    const story = await page.evaluate(async sel => new TextDecoder('latin1').decode(await (await fetch(document.querySelector(sel).href)).arrayBuffer()), link);
+    check('a story has the saved copyright and no camera fields', story.includes('Story Owner') && !story.includes('TestCam'));
+    await page.evaluate(() => document.querySelector('.dlg button').click());
+
+    // the carousel: a failed render is reported and the button works again
+    await page.evaluate(() => window.__app.openCarousel());
+    await until(() => page.evaluate(() => / slides, /.test(document.querySelector('#car-go').parentElement.querySelector('.msg').textContent)), 60000); // the preview is done
+    await page.evaluate(() => {
+      const p = HTMLCanvasElement.prototype,
+        real = p.toBlob;
+      p.toBlob = () => {
+        p.toBlob = real;
+        throw new Error('test: no blob');
+      };
+    });
+    await page.click('#car-go');
+    const car = await until(
+      () =>
+        page.evaluate(() => {
+          const g = document.querySelector('#car-go'),
+            m = g.parentElement.querySelector('.msg').textContent;
+          return !g.disabled && /^Export failed/.test(m) && m;
+        }),
+      30000,
+    );
+    check('a failed carousel export says so and enables its button', !!car, String(car));
+    await page.evaluate(() => document.querySelector('.dlg button').click());
+
+    // the Export dialog's frame note follows the format and layout, not a bit depth left over from PNG
+    const press = label => page.click(`#exp-more .seg button:text-is("${label}")`),
+      dimsText = () => page.evaluate(() => document.querySelector('#exp-dims').textContent),
+      openCustom = async () => {
+        await page.evaluate(() => window.__app.openExport());
+        await page.click('#exp-t-file');
+        await page.evaluate(() => {
+          document.querySelector('#exp-more').open = true;
+        });
+      };
+    await page.evaluate(() => {
+      window.__app.P.frame.style = 'color';
+    });
+    await openCustom();
+    await press('Edited');
+    await press('PNG');
+    await press('16-bit');
+    const d16 = await dimsText();
+    await press('JPEG');
+    const d8 = await dimsText();
+    await press('Before + after');
+    const dPair = await dimsText();
+    check(
+      'the frame note: left out of 16-bit, included in a JPEG, none for before + after',
+      d16.endsWith(', frame left out of a 16-bit file') && d8.endsWith(', frame included') && !dPair.includes('frame'),
+      JSON.stringify([d16, d8, dPair]),
+    );
+    // before + after and split are written as 8-bit PNGs, whatever was asked
+    for (const [layout, fmt] of [
+      ['Before + after', 'TIFF'],
+      ['Split', 'PNG'],
+    ]) {
+      await press(layout);
+      await press(fmt); // PNG: the depth is still 16
+      await page.evaluate(() => document.querySelector('.dlg button').click());
+      o = await info();
+      check('Photo info: ' + layout + ' from ' + fmt + ' is an 8-bit PNG', /px PNG, about /.test(o['Export size'] || ''), o['Export size']);
+      await openCustom();
+    }
+    // a browser without WebP falls back to JPEG under a size limit, and the message says which
+    await press('Edited');
+    await press('WebP');
+    await press('File size');
+    await page.evaluate(() => {
+      const p = HTMLCanvasElement.prototype,
+        real = p.toBlob;
+      p.toBlob = function (cb, type, q) {
+        return real.call(this, cb, type === 'image/webp' ? 'image/png' : type, q);
+      };
+    });
+    await page.click('#exp-go');
+    const said = await until(
+      () => page.evaluate(() => [...document.querySelectorAll('.dlg .msg')].map(m => m.textContent).find(t => t.includes('cannot encode'))),
+      30000,
+    );
+    check('the message names the format written', /\(JPEG: this browser cannot encode WEBP\)/.test(said || ''), String(said));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

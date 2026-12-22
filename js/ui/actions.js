@@ -24,7 +24,7 @@ import { E, GL } from '../app/gl.js';
 import { appEl, cancelTweens, coarse, invalidate, renderWith, syncAll, syncMasks, tweenTo, viewRect } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
 import { cpuRender } from '../app/fallback2d.js';
-import { capHonoured, exportName, exportOutDims, renderExport } from '../app/export.js';
+import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '../app/export.js';
 import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
@@ -887,8 +887,8 @@ export function openExport() {
       h +
       ' px' +
       (opts().maxBytes ? ', at most ' + EXP.size.mb + ' MB' : '') +
-      (EXP.target === 'file' && state.P.frame.style !== 'none'
-        ? opts().fmt === 'tif' || opts().depth === 16
+      (EXP.target === 'file' && state.P.frame.style !== 'none' && o.layout !== 'pair' && o.layout !== 'split' // those never draw a frame
+        ? deep16(o)
           ? ', frame left out of a 16-bit file'
           : ', frame included'
         : '');
@@ -954,7 +954,7 @@ export function openExport() {
         (r.depth8
           ? ' (a Post, Story or before/after is 8-bit: saved as ' + (EXP.fmt === 'tif' ? 'an 8-bit PNG instead of a TIFF' : 'an 8-bit PNG') + ')'
           : r.fmt !== EXP.fmt
-            ? ' (PNG: this browser cannot encode ' + EXP.fmt.toUpperCase() + ')'
+            ? ' (' + (r.fmt === 'jpg' ? 'JPEG' : r.fmt.toUpperCase()) + ': this browser cannot encode ' + EXP.fmt.toUpperCase() + ')'
             : '');
       __last.export = { name, w: r.w, h: r.h, size: r.blob.size, type: r.blob.type, target: EXP.target };
       const showInline = why => {

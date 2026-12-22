@@ -1086,14 +1086,16 @@ export async function openInfo() {
   };
   const [ew, eh] = exportOutDims(I, state.P, eo),
     cap = EXP.target === 'file' && EXP.size.mode === 'bytes' && capHonoured(EXP) ? EXP.size.mb * 1048576 : 0,
-    est = EXP.target !== 'file' ? estExportBytes(ew, eh, EXP.fmt === 'tif' ? 'png' : EXP.fmt, EXP.q, 8) : estExportBytes(ew, eh, EXP.fmt, EXP.q, EXP.depth);
+    // a Post, Story or before/after is an 8-bit picture: a TIFF or 16-bit PNG comes out as an 8-bit PNG
+    eight = EXP.target !== 'file' || EXP.layout === 'pair' || EXP.layout === 'split',
+    est = eight ? estExportBytes(ew, eh, EXP.fmt === 'tif' ? 'png' : EXP.fmt, EXP.q, 8) : estExportBytes(ew, eh, EXP.fmt, EXP.q, EXP.depth);
   row(
     'Export size',
     ew +
       ' × ' +
       eh +
       ' px ' +
-      (EXP.target !== 'file' // a Post or Story is an 8-bit picture: a TIFF or 16-bit PNG comes out as an 8-bit PNG
+      (eight
         ? EXP.fmt === 'png' || EXP.fmt === 'tif'
           ? 'PNG'
           : EXP.fmt === 'webp'
