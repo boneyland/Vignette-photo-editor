@@ -391,11 +391,12 @@ async function run(name) {
         f = new File([await (await fetch('thumb.png')).blob()], 'mark.png', { type: 'image/png' });
       await window.__vignetteAgent.addLayer(f);
       await A.histSave(I, true);
+      await A.libSave(I, true); // its record is otherwise stored 0.6 s after the last edit, which the checks below may not wait for
       const key = I.P.layers[0] && I.P.layers[0].src;
       window.__gone = { id: I.dbid, key };
-      return { key, blob: !!(await A.dbGet('blobs', key)), hist: !!(await A.dbGet('blobs', I.dbid + '.hist')) };
+      return { key, rec: !!(await A.dbGet('photos', I.dbid)), blob: !!(await A.dbGet('blobs', key)), hist: !!(await A.dbGet('blobs', I.dbid + '.hist')) };
     });
-    check('a folder photo has a stored layer and history', !!own.key && own.blob && own.hist, JSON.stringify(own));
+    check('a folder photo has a stored record, layer and history', !!own.key && own.rec && own.blob && own.hist, JSON.stringify(own));
     // a folder the server cannot read just now takes none of its photos out (as root it stays readable, and nothing changes),
     // while a photo removed elsewhere still leaves
     fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/brief.png');
