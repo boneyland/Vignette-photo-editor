@@ -35,7 +35,7 @@ import { openVibe, wireVibeDrop } from './vibe.js';
 import { moreBtn } from './photo-menu.js';
 import { openDialog } from './actions.js';
 import { openInfo } from './onboarding.js';
-import { libLoad, libTrimOpen } from './library.js';
+import { libLoad, libUnload, libTrimOpen } from './library.js';
 import { toast, busy } from './toast.js';
 import { hint } from './intro.js';
 import { hooks } from '../core/hooks.js';
@@ -1346,7 +1346,7 @@ function stripLibThumb(img) {
 const opening = new Map();
 let openSeq = 0; // the latest open request: an earlier one that finishes later loads its photo but leaves the view alone
 export async function openImg(img) {
-  if (!img) return;
+  if (!img || (img.lib && img.lib.gone)) return;
   const mine = ++openSeq;
   if (S.cur === img) return;
   if (img.dbid && (GL ? !img.src : !img.bitmap)) {
@@ -1363,6 +1363,10 @@ export async function openImg(img) {
     img.thumb = null;
   }
   await histReady(img); // the steps from earlier visits, as libOpen does
+  if (img.lib && img.lib.gone) {
+    libUnload(img); // deleted while it was loading
+    return;
+  }
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
   if (img.dbid) libTrimOpen(img);
   if (mine === openSeq) selectImage(img);

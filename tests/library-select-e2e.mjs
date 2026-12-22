@@ -549,6 +549,37 @@ async function run(name) {
       !!ghosts && ghosts.tweening > 0 && ghosts.jLib && !ghosts.left.length && ghosts.cur && ghosts.kept,
       JSON.stringify(ghosts),
     );
+    // a photo clicked while it is being deleted (its thumbnail is still there for a moment) does not come back into view
+    const late = await page.evaluate(async () => {
+      const A = window.__app,
+        [I, J] = A.lib().filter(i => i.dbid);
+      await A.openImg(J);
+      await A.openImg(I);
+      const thumb = [...document.querySelectorAll('#strip .th-i')].find(t => t.getAttribute('aria-label') === I.name).querySelector('.th-open');
+      A.libDeleteDialog([I]);
+      const go = document.querySelector('#lib-del-go');
+      go.click();
+      let tries = 0;
+      for (; tries < 500 && go.isConnected && go.offsetParent; tries++) {
+        thumb.click();
+        A.openImg(I);
+        await new Promise(r => setTimeout(r, 0));
+      }
+      A.histSave(I, true);
+      await new Promise(r => setTimeout(r, 1000));
+      return {
+        tries,
+        cur: A.S.cur !== I && !!(A.S.cur.src || A.S.cur.bitmap),
+        open: A.S.imgs.includes(I),
+        rec: !!(await A.dbGet('photos', I.dbid)),
+        hist: !!(await A.dbGet('blobs', I.dbid + '.hist')),
+      };
+    });
+    check(
+      'A photo clicked while it is being deleted stays out of view, and no history is written back',
+      late.tries > 0 && late.cur && !late.open && !late.rec && !late.hist,
+      JSON.stringify(late),
+    );
     // one photo failing in a zip export: the others are still packed, and the button works again
     const zip = await page.evaluate(async () => {
       const A = window.__app,
@@ -568,7 +599,7 @@ async function run(name) {
     });
     check(
       'A photo that fails to render does not lose the rest of the zip',
-      !zip.disabled && zip.files === 1 && /Could not export/.test(zip.msg),
+      !zip.disabled && zip.files === 1 && /[^.]\. Could not export /.test(zip.msg),
       JSON.stringify(zip),
     );
     await page.keyboard.press('Escape');
@@ -613,10 +644,11 @@ async function run(name) {
       page.evaluate(async n => {
         const A = window.__app,
           img = window.__ids[n];
+        A.last.layerClean = null;
         A.libDeleteDialog([img]);
         document.querySelector('#lib-del-go').click();
-        for (let i = 0; i < 100 && A.lib().includes(img); i++) await new Promise(r => setTimeout(r, 100));
-        await new Promise(r => setTimeout(r, 1000));
+        // the clean-up runs on after the dialog has closed
+        for (let i = 0; i < 300 && !A.last.layerClean; i++) await new Promise(r => setTimeout(r, 100));
       }, name);
     await remove('K');
     const two = await have(setup);
@@ -625,8 +657,8 @@ async function run(name) {
     await remove('I');
     const one = await have(setup);
     check(
-      'An unused layer original goes; one in another history or in the copied edits stays',
-      !one.own && one.inHist && one.copied && one.spare,
+      'An unused layer original goes, and so does the one left while two tabs were open; one in another history or in the copied edits stays',
+      !one.own && !one.spare && one.inHist && one.copied,
       JSON.stringify(one),
     );
     // Deleting the only open photo, and then every photo: something else is shown each time

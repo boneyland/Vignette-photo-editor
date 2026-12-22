@@ -184,13 +184,15 @@ export async function syncRoot(root, list, o) {
     }
     if (++k % 400 === 0) await yieldNow();
   }
-  // a photo gone from the server's photos folder leaves the library; elsewhere, and when the server could not list all of
-  // it, the photo is kept, marked missing, in case it comes back
+  // a photo gone from the server's photos folder leaves the library; elsewhere, and under a folder the server could not
+  // read (o.unread, '' for all of it), the photo is kept, marked missing, in case it comes back
+  const unread = new Set(o.unread),
+    unlisted = p => p.split('/').some((_, i, a) => unread.has(a.slice(0, i).join('/')));
   let missing = 0;
   const gone = new Set();
   for (const [p, img] of byPath)
     if (!seen.has(p)) {
-      if (root.mode === 'server' && !o.partial) gone.add(img);
+      if (root.mode === 'server' && !unlisted(p)) gone.add(img);
       else {
         img.lib.missing = true;
         missing++;
@@ -391,10 +393,11 @@ export async function folderFile(fs, quiet) {
     return null;
   }
 }
-export async function libOriginal(img) {
+// quiet: no permission prompt and no message, for a photo the user did not ask to open
+export async function libOriginal(img, quiet) {
   if (img.lib.fsrc) {
-    const f = await folderFile(img.lib.fsrc);
-    if (!f) {
+    const f = await folderFile(img.lib.fsrc, quiet);
+    if (!f && !quiet) {
       const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root);
       hooks.toast(
         r && r.mode === 'snapshot'
@@ -536,7 +539,7 @@ export async function writeSidecar(img, root) {
 }
 // take photos out of the library (not the files): their records, thumbnails and open tabs
 export async function dropImages(gone) {
-  await hooks.libLeave(gone); // the photo in view first, while it is still in the library
+  await hooks.libLeave(gone); // out of view, S.lib and S.imgs first: nothing can open or save them during the reads below
   const layers = await layerRefs(gone);
   for (const img of gone) {
     clearTimeout(LIB.saveT.get(img.dbid));
@@ -545,9 +548,6 @@ export async function dropImages(gone) {
     if (img.lib.url) URL.revokeObjectURL(img.lib.url);
     if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
   }
-  const keep = S.lib.filter(i => !gone.has(i));
-  S.lib.length = 0;
-  for (const i of keep) S.lib.push(i);
   FOLD.q = FOLD.q.filter(i => !gone.has(i));
   LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
   if (LIB.db) {
@@ -557,9 +557,9 @@ export async function dropImages(gone) {
       });
     } catch (e) {}
   }
-  await Promise.all([...gone].map(histDrop)); // before libUnload, which would write a waiting history back
-  for (const img of [...S.imgs]) if (gone.has(img)) hooks.libUnload(img);
-  await dropLayerBlobs(layers, gone);
+  await histDrop(gone); // before libUnload, which would write a waiting history back
+  for (const img of gone) if (img.src || img.bitmap) hooks.libUnload(img);
+  dropLayerBlobs(layers, gone); // not awaited: it may read the whole library
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
 export async function loadFolders() {
@@ -656,7 +656,7 @@ export async function linkServer() {
     const list = j.photos
       .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
       .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
-    return syncRoot(root, list, { partial: !!j.partial });
+    return syncRoot(root, list, { unread: Array.isArray(j.unread) ? j.unread : [] });
   })();
   FOLD.serverScan = run;
   try {

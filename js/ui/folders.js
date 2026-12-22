@@ -110,7 +110,7 @@ export function unlinkDialog(root) {
   openDialog('Unlink ' + root.name + '?', b, ft);
 }
 export async function removeRoot(root) {
-  // one pass and one transaction, so unlinking thousands of photos is quick
+  // one pass and a few transactions, not some per photo, so unlinking thousands of photos is quick
   await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);

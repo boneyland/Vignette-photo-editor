@@ -97,15 +97,35 @@ async function run(name) {
       return { key, blob: !!(await A.dbGet('blobs', key)), hist: !!(await A.dbGet('blobs', I.dbid + '.hist')) };
     });
     check('a folder photo has a stored layer and history', !!own.key && own.blob && own.hist, JSON.stringify(own));
-    // a folder the server cannot read just now takes nothing out (as root it stays readable, and nothing changes)
-    fs.chmodSync(PHOTOS + '/trip', 0);
+    // a folder the server cannot read just now takes none of its photos out (as root it stays readable, and nothing changes),
+    // while a photo removed elsewhere still leaves
+    fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/brief.png');
     await page.evaluate(() => window.__app.linkServer());
-    const kept = await page.evaluate(async () => {
-      const A = window.__app;
-      return { n: A.lib().length, rec: !!(await A.dbGet('photos', window.__gone.id)), blob: !!(await A.dbGet('blobs', window.__gone.key)) };
-    });
-    check('a partial listing keeps the photos and their edits', kept.n === 2 && kept.rec && kept.blob, JSON.stringify(kept));
-    fs.chmodSync(PHOTOS + '/trip', 0o755);
+    const three = await page.evaluate(() => window.__app.lib().length);
+    fs.unlinkSync(PHOTOS + '/brief.png');
+    let kept;
+    fs.chmodSync(PHOTOS + '/trip', 0);
+    try {
+      await page.evaluate(() => window.__app.linkServer());
+      kept = await page.evaluate(async () => {
+        const A = window.__app;
+        return {
+          names: A.lib()
+            .map(i => i.name)
+            .sort()
+            .join(','),
+          rec: !!(await A.dbGet('photos', window.__gone.id)),
+          blob: !!(await A.dbGet('blobs', window.__gone.key)),
+        };
+      });
+    } finally {
+      fs.chmodSync(PHOTOS + '/trip', 0o755); // or the clean-up below could not remove it
+    }
+    check(
+      'an unreadable folder keeps its photos and their edits, and a photo removed elsewhere still leaves',
+      three === 3 && kept.names === 'field,new photo' && kept.rec && kept.blob,
+      JSON.stringify({ three, ...kept }),
+    );
     await page.evaluate(() => window.__app.linkServer());
     await page.evaluate(() => window.__app.openLibrary());
 

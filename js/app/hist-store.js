@@ -8,7 +8,7 @@ import { clamp } from '../core/util.js';
 import { MASK_RES } from '../core/constants.js';
 import { S, LIB } from '../core/state.js';
 import { DEF, cloneP } from '../core/model.js';
-import { dbGet, dbDel, libTx, restoreP } from './library.js';
+import { dbGet, libTx, restoreP } from './library.js';
 import { hooks } from '../core/hooks.js';
 
 export const HIST_MAX = 80;
@@ -144,7 +144,7 @@ function mergeInto(img, stored, hi) {
 
 // write the history a moment after the last change (now: at once); one write at a time, and one more if it changed meanwhile
 export function histSave(img, now) {
-  if (!img || !img.dbid) return;
+  if (!img || !img.dbid || (img.lib && img.lib.gone)) return; // a deleted photo's history is not written back
   const s = stOf(img);
   clearTimeout(s.t);
   s.t = null;
@@ -212,18 +212,27 @@ export async function histFree(img) {
   img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
   img.hi = 0;
 }
-// a deleted photo's history goes with it
-export async function histDrop(img) {
-  if (!img || !img.dbid) return;
-  const s = states.get(img);
-  if (s) {
+// deleted photos' histories go with them, in one transaction
+export async function histDrop(gone) {
+  const busy = [];
+  for (const img of gone) {
+    const s = states.get(img);
+    if (!s) continue;
     clearTimeout(s.t);
     s.t = null;
     s.dropped = true; // a write in flight is the last one; wait for it, or it would put the history back after the delete
     states.delete(img);
-    if (s.busy) await s.busy;
+    if (s.busy) busy.push(s.busy);
   }
-  await dbDel('blobs', keyOf(img));
+  await Promise.all(busy);
+  if (!LIB.db) return; // histories are only ever on disk
+  try {
+    await libTx('blobs', 'readwrite', st => {
+      for (const img of gone) st.delete(keyOf(img));
+    });
+  } catch (e) {
+    console.warn('history delete', e);
+  }
 }
 // a hidden page may be closed: write what is waiting now
 if (typeof document !== 'undefined')
