@@ -307,6 +307,7 @@ export function libSave(img, now) {
   clearTimeout(LIB.saveT.get(img.dbid));
   const go = () => {
     LIB.saveT.delete(img.dbid);
+    if (!S.lib.includes(img)) return; // deleted since: a late save would write a ghost record back
     if (img.lib.fsrc) hooks.sidecarQueue(img);
     return dbPut('photos', recOf(img));
   };

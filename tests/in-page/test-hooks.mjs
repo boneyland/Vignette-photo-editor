@@ -40,7 +40,7 @@ import {
 } from '../../js/ui/onboarding.js';
 import { focusSharp, sharpBadges, claudeCull, closeCmp, openCompare, openSurvey } from '../../js/ui/cull.js';
 import { libOpen, libUnload, LV, openLibrary, closeLibrary, libVisible, renderLibrary, setLibSelecting, libSetMeta } from '../../js/ui/library.js';
-import { renderLibFoot, applySync, matchLook } from '../../js/ui/library-bar.js';
+import { renderLibFoot, applySync, matchLook, libDeleteDialog } from '../../js/ui/library-bar.js';
 import { LIBU, batchScope, batchValidate, batchRules, batchPreview, batchApply, batchUndo, openBatch } from '../../js/ui/batch.js';
 import { agentHooks } from '../../js/ui/agent-hooks.js';
 import { presetCode, importPresetCode, renderStrip, applyDevelop, openImg } from '../../js/ui/panels.js';
@@ -105,6 +105,8 @@ export const app = {
   refineRaster,
   MASK_RES,
   lib: () => S.lib,
+  dbGet,
+  tweening: () => state.tweens.length,
   // the open photo's history as stored: the steps' and the masks' sizes in bytes, after any pending write
   async histStored() {
     const I = S.cur;
@@ -123,6 +125,7 @@ export const app = {
   libUnload,
   libSetMeta,
   applySync,
+  libDeleteDialog,
   matchLook,
   makeZip,
   crc32,
