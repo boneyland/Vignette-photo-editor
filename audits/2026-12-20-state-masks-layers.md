@@ -84,6 +84,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
 - [ ] 7. **Subject mask** (covers M10, L-M10, L-M11) · branch `fix/masks-subject` · PR: (none yet)
   - Sample the side colours only above 0.6 h, and refuse a weak Otsu split.
   - Add `tests/subject-mask.mjs` (node) on the sky fixtures to measure it.
+- [x] 8. **Library renders do not borrow the open photo** (covers L-S9, and the mixed recipes in L-S3) · branch `fix/audit-lows` · PR: #145
 
 The rest can ride along with a branch that touches the same code, or wait for the next audit.
 
@@ -296,6 +297,7 @@ State:
   - After Escape, the inline image's object URL is not revoked until the next dialog closes.
   - Nothing stops a second export from starting.
   - ([js/app/export.js:613-693](../js/app/export.js#L613), [js/ui/actions.js:913-979](../js/ui/actions.js#L913))
+  - Mixed recipes fixed in #145: an export works on its own copy of the recipe. The other two are open.
 - **L-S4.** `slim` and `recipeDiff` store only the values that differ from `DEF`, and `VERSION` is not tied to `DEF`.
   - If a default changes in a later version, old steps and links get the new value.
 - **L-S5.** `pack` caches a failed deflate for good ([js/app/hist-store.js:26-30](../js/app/hist-store.js#L26)).
@@ -304,6 +306,7 @@ State:
 - **L-S8.** Two tabs on one photo: the last write wins. A quota failure is silent, and old `.hist` blobs are never trimmed.
 - **L-S9 [bug].** `withPhoto` lends `S.cur` and `state.P` to another photo across an `await` ([js/ui/library-bar.js:921-941](../js/ui/library-bar.js#L921)).
   - An edit made meanwhile lands on the borrowed photo, or is thrown away by the `finally`.
+  - Fixed in #145: a render gets the photo and recipe, and `S.cur` and `state.P` stay with the open photo.
 
 Masks and geometry:
 

@@ -6,6 +6,10 @@ import { decodeRaw, isRawFile, orientBitmap, rawFloatOK, RAW_CR, headBytes, plai
 import { ctx2d } from '../core/util.js';
 import { coverPixels } from './export-data.js';
 
+// a decoder's error whose message is for the person; whyNot() gives it to put after "Could not decode x", or '' for any other error
+const told = m => Object.assign(new Error(m), { told: true });
+export const whyNot = e => (e && e.told ? ': ' + e.message : '');
+
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
 // TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
 export async function decodeOriginal(file, long, o) {
@@ -120,7 +124,7 @@ export async function isSvgFile(b) {
 export async function svgDoc(file) {
   const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml'),
     root = doc.documentElement;
-  if (!root || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw new Error('not a readable SVG');
+  if (!root || root.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) throw told('This is not a readable SVG');
   const vb = (root.getAttribute('viewBox') || '')
       .trim()
       .split(/[\s,]+/)
@@ -216,7 +220,7 @@ function fmtWorker() {
       if (!p) return;
       FMT.wait.delete(m.id);
       if (m.ok) p.res(m.r);
-      else p.rej(Object.assign(new Error(m.err), { load: m.load }));
+      else p.rej(Object.assign(new Error(m.err), { load: m.load, told: m.told }));
     };
     w.onerror = e => {
       if (e.preventDefault) e.preventDefault();
@@ -259,9 +263,9 @@ async function fmtDecode(kind, file, o) {
             w.terminate();
           } catch (e) {}
           if (FMT.worker === w) FMT.worker = null;
-          for (const p of FMT.wait.values()) p.rej(new Error('the decoder was restarted'));
+          for (const p of FMT.wait.values()) p.rej(told('Another file stopped the decoder; try this one again'));
           FMT.wait.clear();
-          rej(new Error('Decoding took too long; the file may be damaged'));
+          rej(told('Decoding took too long; the file may be damaged'));
         }, ms);
       });
       FMT.how = 'worker';

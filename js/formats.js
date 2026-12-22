@@ -16,6 +16,8 @@
 export const VignetteFormats = (function (G) {
   'use strict';
   const F = {};
+  // an error whose message is for the person (whyNot() in js/app/formats.js shows it); any other is only logged
+  const told = m => Object.assign(new Error(m), { told: true });
 
   // ---- loading ---------------------------------------------------------------------------------------------------
   const loaded = {};
@@ -414,10 +416,10 @@ export const VignetteFormats = (function (G) {
       cw = tiled ? page.t322[0] : w,
       ch = tiled ? tag(page, 323, 0) : Math.min(h, tag(page, 278, h) || h);
     if (!(Number.isInteger(cw) && Number.isInteger(ch) && cw > 0 && ch > 0))
-      throw new Error('This TIFF has an invalid ' + (tiled ? 'tile' : 'strip') + ' size (' + cw + ' x ' + ch + ')');
+      throw told('This TIFF has an invalid ' + (tiled ? 'tile' : 'strip') + ' size (' + cw + ' x ' + ch + ')');
     const offs = page.t273 || page.t324,
       cnts = page.t279 || page.t325;
-    if (!offs) throw new Error('This TIFF has no image data');
+    if (!offs) throw told('This TIFF has no image data');
     const rowB = Math.ceil((w * cs * bps) / 8),
       cRowB = Math.ceil((cw * cs * bps) / 8),
       across = Math.ceil(w / cw),
@@ -426,8 +428,8 @@ export const VignetteFormats = (function (G) {
     const isLE = data[0] === 0x49,
       total = rowB * h * planes;
     // planes round their rows up to whole bytes one by one, and a tile may be far larger than its image
-    if (total > MAX_TIFF_BYTES) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
-    if (tiled && cRowB * ch > MAX_TIFF_BYTES) throw new Error("This TIFF's tiles are too large (" + cw + ' x ' + ch + ')');
+    if (total > MAX_TIFF_BYTES) throw told('This TIFF is too large (' + w + ' x ' + h + ')');
+    if (tiled && cRowB * ch > MAX_TIFF_BYTES) throw told("This TIFF's tiles are too large (" + cw + ' x ' + ch + ')');
     // uncompressed strips stored one after another are read where they lie, with no copy
     if (cmpr === 1 && !tiled && tag(page, 317, 1) === 1 && offs[0] + total <= data.length && offs.every((v, i) => v === offs[0] + i * rowB * ch))
       return { px: data.subarray(offs[0], offs[0] + total), le: isLE };
@@ -489,11 +491,11 @@ export const VignetteFormats = (function (G) {
     if (!U) throw new Error('The TIFF decoder is not loaded');
     const data = new Uint8Array(buf);
     if (!(data[0] === 0x49 && data[1] === 0x49 && data[2] === 42) && !(data[0] === 0x4d && data[1] === 0x4d && data[3] === 42))
-      throw new Error(data[2] === 43 || data[3] === 43 ? 'BigTIFF files are not supported' : 'This is not a TIFF file');
+      throw told(data[2] === 43 || data[3] === 43 ? 'BigTIFF files are not supported' : 'This is not a TIFF file');
     const ifds = U.decode(buf);
     // the image: the first full-resolution page (some writers put a reduced-size preview first)
     const page = ifds.find(d => d.t256 && d.t257 && !(tag(d, 254, 0) & 1)) || ifds.find(d => d.t256 && d.t257);
-    if (!page) throw new Error('This TIFF holds no image');
+    if (!page) throw told('This TIFF holds no image');
     const w = page.t256[0],
       h = page.t257[0],
       bps = tag(page, 258, 1),
@@ -507,17 +509,17 @@ export const VignetteFormats = (function (G) {
       ei = extras.findIndex(v => v === 1 || v === 2);
     // (a row is also held as floats, 4 bytes a sample, however few rows there are)
     if (!(w > 0 && h > 0 && spp > 0) || Math.ceil((w * spp * bps) / 8) * h > MAX_TIFF_BYTES || w * spp * 4 > MAX_TIFF_BYTES)
-      throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
-    if (sfmt === 3 || tag(page, 317, 1) === 3) throw new Error('Floating-point TIFFs are not supported');
-    if (![1, 2, 4, 8, 16].includes(bps)) throw new Error(bps + '-bit TIFFs are not supported');
+      throw told('This TIFF is too large (' + w + ' x ' + h + ')');
+    if (sfmt === 3 || tag(page, 317, 1) === 3) throw told('Floating-point TIFFs are not supported');
+    if (![1, 2, 4, 8, 16].includes(bps)) throw told(bps + '-bit TIFFs are not supported');
     if (![1, 2, 3, 4, 5, 8, 32773, 32946].includes(cmpr))
-      throw new Error(
+      throw told(
         "This TIFF's compression (" +
           ({ 6: 'old JPEG', 7: 'JPEG', 34712: 'JPEG 2000', 34925: 'LZMA', 50000: 'Zstandard', 50001: 'WebP' }[cmpr] || 'code ' + cmpr) +
           ') is not supported',
       );
     if (![0, 1, 2, 3, 5].includes(photo) || (photo === 2 && spp < 3) || (photo === 5 && spp < 4) || (photo === 3 && (bps > 8 || !page.t320)))
-      throw new Error("This TIFF's colour model is not supported");
+      throw told("This TIFF's colour model is not supported");
     const { px, le, rows } = chunks(U, data, page, ifds, w, h, spp, bps, planar);
 
     // f: the float frame's binning. When there is one, the 8-bit frame beside it is only for thumbnails and statistics
@@ -747,11 +749,11 @@ export const VignetteFormats = (function (G) {
     let imgs = [];
     try {
       imgs = d.decode(new Uint8Array(buf));
-      if (!imgs.length) throw new Error('This HEIF file holds no image libheif can read');
+      if (!imgs.length) throw told('This HEIF file holds no image libheif can read');
       const im = imgs.find(i => i.is_primary()) || imgs[0],
         w = im.get_width(),
         h = im.get_height();
-      if (!(w > 0 && h > 0) || w * h * 4 > MAX_HEIF_BYTES) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
+      if (!(w > 0 && h > 0) || w * h * 4 > MAX_HEIF_BYTES) throw told('This HEIF image is too large (' + w + ' x ' + h + ')');
       let rgba = new Uint8ClampedArray(w * h * 4);
       await /** @type {Promise<void>} */ (
         new Promise((res, rej) =>

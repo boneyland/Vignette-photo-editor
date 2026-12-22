@@ -255,18 +255,10 @@ export async function setExport(plan, which, host) {
     list.map((o, i) => ({
       img: o.img,
       name: String(i + 1).padStart(2, '0') + '-' + safeBase(o.img.name),
-      render: async () => {
-        const q = curP(o.img),
-          keep = {};
-        for (const k of DEVELOP_KEYS) {
-          keep[k] = cloneV(q[k]);
-          q[k] = cloneV(o.p[k]);
-        }
-        try {
-          return await renderExport({ target: 'post', fmt: 'jpg', q: 90, sharp: 1 });
-        } finally {
-          for (const k of DEVELOP_KEYS) q[k] = keep[k];
-        }
+      render: (img, own) => {
+        const P = cloneP(own); // the plan's develop settings on a copy: the photo's own recipe is not touched
+        for (const k of DEVELOP_KEYS) P[k] = cloneV(o.p[k]);
+        return renderExport({ img, P, target: 'post', fmt: 'jpg', q: 90, sharp: 1 });
       },
     })),
     {

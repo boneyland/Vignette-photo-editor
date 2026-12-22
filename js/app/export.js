@@ -2,8 +2,8 @@
 // conversion and the metadata writers are in export-data.js.
 import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
-import { newP, outSize } from '../core/model.js';
-import { syncMasks, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
+import { cloneP, newP, outSize } from '../core/model.js';
+import { syncMasks, settleAnims, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
@@ -118,6 +118,7 @@ export async function originalSource(img) {
     dec = await decodeOriginal(blob, E.maxTex || 4096, svgOpts(img));
     bmp = dec.bmp;
   } catch (e) {
+    console.warn('original', e);
     return null;
   }
   const fsrc = sourceOfDecoded(dec, E.maxTex || 4096);
@@ -175,7 +176,6 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
   }
   const x = cv ? ctx2d(cv) : null;
   if (!D && !x) throw new Error('canvas');
-  syncMasks(img, p);
   // the margin covers what the passes reach; debanding reaches 1% to 4% of the long edge, past 512 px on a very large export
   const db = (p.deband || 0) / 100,
     T = state.EXPORT_TILE,
@@ -197,6 +197,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
           ry = Math.max(0, y0 - M),
           rw = Math.min(w, x0 + tw + M) - rx,
           rh = Math.min(h, y0 + th + M) - ry;
+        syncMasks(img, p); // the view may have put the open photo's masks there between two tiles
         renderWith(pipe, srcImg, p, rw, rh, 0, {
           scale: s,
           sel: -1,
@@ -235,7 +236,10 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
     state.lastPipeKey = '';
     state.lutKey = '';
   }
-  return D || cv;
+  // the original has more pixels but could not be read: the caller says so
+  const out = /** @type {any} */ (D || cv);
+  if (!big && s > 1.001 && img.origW > img.w) out.fromCopy = true;
+  return out;
 }
 // the finished frame of a deep pipe as 16-bit samples, RGB or RGBA; without float targets it is the 8-bit frame widened
 function tile16(pipe, img, alpha, rw, rh) {
@@ -417,14 +421,17 @@ export async function renderExport(o) {
     artist: o.artist === undefined ? sv.artist : o.artist,
     copyright: o.copyright === undefined ? sv.copyright : o.copyright,
   });
-  const img = S.cur,
+  // the photo and recipe: the open ones, or those withPhoto() hands over. A copy, so an edit made meanwhile does not show in half the tiles
+  if (!o.img) settleAnims();
+  const img = o.img || S.cur,
+    P = cloneP(o.P || state.P),
     pair = o.layout === 'pair' || o.layout === 'split';
-  let [w, h] = exportDims(img, state.P, o);
+  let [w, h] = exportDims(img, P, o);
   if (o.target) {
     // just enough pixels to fill the destination
     const W = 1080,
       H = o.target === 'post' ? 1350 : 1920,
-      [fw, fh] = fullOutSize(img, state.P),
+      [fw, fh] = fullOutSize(img, P),
       s = Math.min(1, Math.max(W / fw, H / fh) * 1.02);
     w = Math.max(8, Math.round(fw * s));
     h = Math.max(8, Math.round(fh * s));
@@ -439,8 +446,8 @@ export async function renderExport(o) {
   if (deep16(o) && !o.target && !pair) {
     // 16-bit PNG or TIFF: no canvas on the way (a canvas holds 8 bits), so no frame, date or text either
     const tif = o.fmt === 'tif' || o.fmt === 'tiff',
-      framed = o.frame !== false && (state.P.frame.style !== 'none' || state.P.frame.date || state.P.text.length > 0),
-      D = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, true, true);
+      framed = o.frame !== false && (P.frame.style !== 'none' || P.frame.date || P.text.length > 0),
+      D = await renderTiled(img, P, w, h, o.sharp, o.onProgress, true, true);
     let blob;
     if (tif) {
       // the same tags as the other formats' EXIF: the copyright and author always, the camera fields when kept
@@ -467,25 +474,27 @@ export async function renderExport(o) {
       depth: 16,
       precision: !GL || !E.float ? 8 : E.float32 ? 16 : 11,
       frameSkipped: framed,
+      fromCopy: !!D.fromCopy,
       canvas: o.keepCanvas ? preview16(D, 640) : null,
     };
   }
   const wanted16 = deep16(o); // here only for a Post, Story or before/after, which are 8-bit pictures: a TIFF becomes a PNG, and the result says so
   if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
-  let cv = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair); // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
+  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair); // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
+  const fromCopy = !!cv.fromCopy;
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
       H = o.target === 'post' ? 1350 : 1920;
-    if (state.P.frame.style !== 'none' && o.frame !== false) {
-      const F = Object.assign({}, state.P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' });
-      cv = await hooks.composeFrame(cv, Object.assign({}, state.P, { frame: F }), img);
+    if (P.frame.style !== 'none' && o.frame !== false) {
+      const F = Object.assign({}, P.frame, { aspect: o.target === 'post' ? '4:5' : '9:16' });
+      cv = await hooks.composeFrame(cv, Object.assign({}, P, { frame: F }), img);
       cv = coverInto(cv, W, H, null);
     } else {
-      if (o.frame !== false && (state.P.frame.date || state.P.text.length)) cv = await hooks.composeFrame(cv, state.P, img);
+      if (o.frame !== false && (P.frame.date || P.text.length)) cv = await hooks.composeFrame(cv, P, img);
       cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null));
     }
-  } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, state.P, img);
-  if (pair) cv = composePair(cv, await renderTiled(img, rawOf(state.P), w, h, 0), o.layout, o.mark === true);
+  } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, P, img);
+  if (pair) cv = composePair(cv, await renderTiled(img, rawOf(P), w, h, 0), o.layout, o.mark === true);
   else if (o.mark === true) cornerMark(ctx2d(cv), cv.width, cv.height);
   const meta = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height };
   let fmt = o.fmt || 'jpg',
@@ -517,7 +526,7 @@ export async function renderExport(o) {
   meta.w = out.w; // a size limit may have scaled the picture down
   meta.h = out.h;
   blob = await withExif(blob, img, meta);
-  return { blob, w: out.w, h: out.h, fmt, depth8: wanted16, canvas: o.keepCanvas ? cv : null };
+  return { blob, w: out.w, h: out.h, fmt, depth8: wanted16, fromCopy, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
 state.expSeq = store.get('expSeq', 0);
@@ -553,14 +562,15 @@ export function exportName(tpl, r, img, extra) {
   );
 }
 // Renders library photos one after another and hands them on as a zip. jobs: [{ img, render, name }], name the file's
-// without its ending (the photo's own by default). A photo that fails, or whose original cannot be opened, does not lose
-// the rest; with none left there is no zip. before(i) is awaited before each photo, zipName(n) names the zip of n files,
+// without its ending (the photo's own by default); render gets the photo and its recipe (withPhoto). A photo that fails, or
+// whose original cannot be opened, does not lose the rest; with none left there is no zip. before(i) is awaited before each photo, zipName(n) names the zip of n files,
 // send and made are sendZips()'s, made with the files and the zip's name in front.
 // Resolves { msg, bad }: what to tell the user, and the part of it about photos that failed ('' for none).
 export async function exportZip(jobs, { before = /** @type {(i: number) => any} */ (() => {}), zipName, send, made }) {
   const files = /** @type {{ name: string, data: Blob, w: number, h: number }[]} */ ([]),
     names = new Set(),
-    failed = new Map(); // the names, by what went wrong
+    failed = new Map(), // the names, by what went wrong
+    soft = /** @type {string[]} */ ([]); // made from the working copy
   for (let i = 0; i < jobs.length; i++) {
     const { img, render, name } = jobs[i];
     let r = /** @type {Awaited<ReturnType<typeof renderExport>> | null} */ (null),
@@ -582,9 +592,15 @@ export async function exportZip(jobs, { before = /** @type {(i: number) => any} 
       k = 2;
     while (names.has(nm)) nm = base + '-' + k++;
     names.add(nm);
+    if (r.fromCopy) soft.push(img.name);
     files.push({ name: nm + '.' + r.fmt, data: r.blob, w: r.w, h: r.h });
   }
-  const bad = failed.size ? 'Could not export ' + [...failed].map(([why, n]) => n.join(', ') + ': ' + why).join('; ') : '';
+  const bad = [
+    failed.size && 'Could not export ' + [...failed].map(([why, n]) => n.join(', ') + ': ' + why).join('; '),
+    soft.length && 'Enlarged from the working copy, as the original could not be read: ' + soft.join(', '),
+  ]
+    .filter(Boolean)
+    .join('. ');
   if (!files.length) return { msg: bad || 'Nothing to export', bad };
   const zip = zipName(files.length),
     said = await sendZips(files, zip, send, o => made(files, zip, o));

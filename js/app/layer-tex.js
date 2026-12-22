@@ -132,9 +132,9 @@ export async function layerSource(blob, long) {
   if (bmp.close) bmp.close();
   return t;
 }
-// at most eight decoded layers stay on the GPU; the least recently drawn that the open photo does not use go first
+// at most eight decoded layers stay on the GPU; the least recently drawn that neither the open photo nor one being rendered uses go first
 export function trimLayerTex() {
-  const used = new Set(S.cur ? S.cur.P.layers.map(l => l.src) : []),
+  const used = new Set([S.cur, S.rendering].flatMap(i => (i ? i.P.layers.map(l => l.src) : []))),
     ready = [...layerTexes].filter(([k, e]) => e.src && !used.has(k)).sort((a, b) => a[1].t - b[1].t);
   let n = [...layerTexes.values()].filter(e => e.src).length;
   for (const [k, e] of ready) {

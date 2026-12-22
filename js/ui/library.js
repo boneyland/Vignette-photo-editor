@@ -11,7 +11,7 @@ import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, l
 import { histReady, histFree } from '../app/hist-store.js';
 import { dropLayerBlobs } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
-import { decodeOriginal, setAlpha, freeAlpha, svgOpts } from '../app/formats.js';
+import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
 import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
 import { ibtn } from './components.js';
 import { hideInvite } from './simple.js';
@@ -74,13 +74,14 @@ export async function libLoad(img, quiet) {
     return true;
   } catch (e) {
     console.warn(e);
-    if (!quiet) toast('Could not decode ' + img.name);
+    if (!quiet) toast('Could not decode ' + img.name + whyNot(e), 4200);
     return false;
   }
 }
 export function libUnload(img) {
   const i = S.imgs.indexOf(img);
   if (i >= 0) S.imgs.splice(i, 1);
+  if (S.rendering === img) return; // withPhoto() unloads it after the render
   freeDeblock(img);
   freeStripes(img);
   freeImpulse(img);
@@ -150,8 +151,9 @@ export async function libOpen(img) {
     return;
   }
   busy(true, 'Opening ' + img.name, 0.4);
-  const ok = await libLoad(img);
+  let ok = await libLoad(img);
   if (ok) await histReady(img);
+  while (ok && !img.src && !img.bitmap) ok = await libLoad(img); // an export that had it loaded has just let go of it
   busy(false);
   if (!ok) return;
   if (img.lib.gone) {

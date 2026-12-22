@@ -187,7 +187,7 @@ export function exifSegment(x, o) {
   seg.set(u8, 10);
   return seg;
 }
-// the chunks of a PNG's metadata: eXIf, then tEXt for the copyright and author. They go straight after IHDR.
+// the chunks of a PNG's metadata: eXIf, then the copyright and author, as tEXt when Latin-1 can hold them, else as iTXt (UTF-8). They go straight after IHDR.
 export function pngMeta(tiff, o) {
   const latin = s =>
     Uint8Array.from(String(s).slice(0, 200), c => {
@@ -195,6 +195,16 @@ export function pngMeta(tiff, o) {
       return n >= 32 && n < 256 && n !== 127 ? n : 63;
     });
   const text = (k, val) => {
+    const v = [...String(val)].slice(0, 200).join('');
+    if (/[^\x00-\xff]/.test(v)) {
+      // keyword, 0, not compressed (two bytes), no language, no translated keyword, the text
+      const kw = latin(k),
+        u = new TextEncoder().encode(v.replace(/[\x00-\x1f\x7f]/g, '?')),
+        d = new Uint8Array(kw.length + 5 + u.length);
+      d.set(kw);
+      d.set(u, kw.length + 5);
+      return pngChunk('iTXt', d);
+    }
     const kk = latin(k),
       vv = latin(val),
       d = new Uint8Array(kk.length + 1 + vv.length);
@@ -208,7 +218,7 @@ export function pngMeta(tiff, o) {
   parts.push(text('Software', APP_NAME));
   return parts;
 }
-// metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus tEXt for the copyright and author) and WebP
+// metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus text chunks for the copyright and author) and WebP
 // (an EXIF chunk in a VP8X container). o: {camera, artist, copyright, w, h}; without camera, only the copyright, author
 // and software are written, never the camera, lens, exposure or date.
 export async function withExif(blob, img, o) {

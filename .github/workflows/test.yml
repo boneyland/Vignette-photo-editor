@@ -51,6 +51,7 @@ jobs:
       - run: npm run test:exif
       - run: npm run test:serve-paths
       - run: npm run test:relay
+      - run: npm run test:relay-install
       - run: npm run test:render-build
 
   browser:

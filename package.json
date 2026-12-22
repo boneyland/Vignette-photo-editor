@@ -53,6 +53,7 @@
     "test:serve-paths": "node tests/serve-paths.mjs",
     "test:relay": "node tests/relay.mjs",
     "test:relay-e2e": "node tests/relay-e2e.mjs",
+    "test:relay-install": "node tests/relay-install.mjs",
     "test:render-build": "node tests/render-build.mjs",
     "test:webmcp-native": "node tests/webmcp-native-e2e.mjs",
     "test:apikey": "node tests/apikey-e2e.mjs",

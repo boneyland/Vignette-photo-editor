@@ -117,7 +117,7 @@ function sharpBadge(b) {
 async function cmpRender(img, long) {
   const key = long + ':' + JSON.stringify(recipeDiff(curP(img))).length + ':' + (img.hi || 0);
   if (img._cmp && img._cmp.key === key) return img._cmp.cv;
-  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await hooks.withPhoto(img, () => libCanvas(img, img.P, long));
+  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await hooks.withPhoto(img, (img, P) => libCanvas(img, P, long, true));
   if (cv) img._cmp = { key, cv };
   return cv;
 }

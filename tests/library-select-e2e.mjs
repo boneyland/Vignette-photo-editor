@@ -708,14 +708,15 @@ async function run(name) {
         { X, Y, Z, order } = window.__leave,
         wait = ms => new Promise(r => setTimeout(r, ms)),
         ok = () => !!(A.S.cur.src || A.S.cur.bitmap) && !A.S.cur.lib?.gone;
-      // resolves whether S.cur stayed put while the photo was lent to it
+      // resolves whether the photo stayed loaded, and S.cur was left alone, while it was rendered
       const slow = (img, name) =>
         A.withPhoto(img, async () => {
+          const cur = A.S.cur;
           const mark = at => order.push(name + ' ' + at + (X.lib.gone ? ', X gone' : ''));
           mark('starts');
           for (let i = 0; i < 15; i++) {
             await wait(100);
-            if (A.S.cur !== img || !(img.src || img.bitmap)) return false;
+            if (A.S.cur !== cur || !(img.src || img.bitmap)) return false;
           }
           mark('ends');
           return true;
@@ -755,6 +756,65 @@ async function run(name) {
       left.second.steady && left.second.ok && left.second.gone && left.second.again === null && left.second.freed,
       JSON.stringify(left.second),
     );
+    // while a library photo is rendered, the person goes on: an edit lands on the open photo, another photo can be opened
+    // (the one being rendered too), and what the render makes does not change
+    const meanwhile = await page.evaluate(async () => {
+      const A = window.__app,
+        wait = ms => new Promise(r => setTimeout(r, ms)),
+        [I, J, K] = A.lib().filter(i => i.dbid && !i.lib.gone),
+        bytes = async r => [...new Uint8Array(await crypto.subtle.digest('SHA-1', await r.blob.arrayBuffer()))].join(),
+        out = {};
+      await A.openImg(I);
+      if (A.S.imgs.includes(J)) A.libUnload(J);
+      const opts = { long: 600, fmt: 'png', layout: 'edit' },
+        alone = await bytes(await A.withPhoto(J, (img, P) => A.renderExport({ img, P, ...opts }))),
+        hist = J.hist.length,
+        own = JSON.stringify(J.P),
+        at = I.hist.length;
+      const busy = A.withPhoto(J, async (img, P) => {
+        A.P.exposure = 1.5;
+        A.commit('test: edit during a render');
+        await wait(100);
+        const r = await bytes(await A.renderExport({ img, P, ...opts }));
+        await A.openImg(K);
+        await wait(100);
+        return r;
+      });
+      const r = await busy;
+      out.edit = { onOpen: I.P.exposure === 1.5 && I.hist.length === at + 1, other: J.hist.length === hist && JSON.stringify(J.P) === own, same: r === alone };
+      out.stays = A.S.cur === K && !!(K.src || K.bitmap);
+      out.freed = !J.src && !J.bitmap;
+      await A.withPhoto(J, () => A.openImg(J));
+      out.opened = A.S.cur === J && !!(J.src || J.bitmap);
+      // an original with more pixels than the working copy, that cannot be read
+      const w = J.origW,
+        real = window.createImageBitmap;
+      J.origW = J.w * 2;
+      window.createImageBitmap = () => Promise.reject(new Error('test: not a picture'));
+      let big;
+      try {
+        big = await A.renderExport({ fmt: 'png' });
+      } finally {
+        window.createImageBitmap = real;
+        J.origW = w;
+      }
+      out.fromCopy = [big.w === J.w * 2, big.fromCopy, (await A.renderExport({ fmt: 'png' })).fromCopy].join();
+      await A.openImg(I);
+      A.P.exposure = 0;
+      A.commit('test: back');
+      return out;
+    });
+    check(
+      'An edit made while another photo is rendered stays on the open one, and the render is unchanged',
+      meanwhile.edit.onOpen && meanwhile.edit.other && meanwhile.edit.same,
+      JSON.stringify(meanwhile.edit),
+    );
+    check(
+      'A photo opened during a render stays open, and the rendered one is let go unless it was opened',
+      meanwhile.stays && meanwhile.freed && meanwhile.opened,
+      JSON.stringify(meanwhile),
+    );
+    check('An export made from the working copy, as the original cannot be read, says so', meanwhile.fromCopy === 'true,true,false', meanwhile.fromCopy);
     // Deleting a photo removes its layers' originals, unless another photo, its stored history or the copied edits use
     // them; not while a second tab is open
     const second = await page.context().newPage();

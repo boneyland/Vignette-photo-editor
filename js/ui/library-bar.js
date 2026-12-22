@@ -11,7 +11,7 @@ import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport, exportZip } from '../app/export.js';
-import { makeImage } from '../app/photos.js';
+import { curP, makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
 import { openDialog, closeDialog, fmtBytes, copySettings } from './actions.js';
@@ -911,29 +911,21 @@ async function libDelete(list) {
   syncLibButton();
 }
 // Render any photo of the library through the full pipeline, at a size: used by batch export and templates. Null when its
-// original cannot be opened or it has left the library. S.cur and state.P are lent to it meanwhile, so each call takes a
-// turn (libTurn): fn must not call withPhoto() or remove photos, which would wait for this one for ever.
+// original cannot be opened or it has left the library. fn gets the photo and its recipe, and must render from those: the
+// person goes on editing S.cur and state.P meanwhile, and may open another photo. Each call takes a turn (libTurn): fn must
+// not call withPhoto() or remove photos, which would wait for this one for ever.
+/** @template T @param {any} img @param {(img: any, P: any) => T | Promise<T>} fn @returns {Promise<T | null>} */
 export function withPhoto(img, fn) {
   return libTurn(async () => {
     // it cannot leave during the load either: a removal takes a turn too
     if ((img.lib && img.lib.gone) || !(await libLoad(img))) return null;
-    const keepCur = S.cur,
-      keepP = state.P,
-      opened = S.imgs.indexOf(img) >= 0;
-    if (img !== keepCur) settleAnims(); // a running tween would otherwise commit onto the photo being rendered
-    S.cur = img;
-    state.P = img === keepCur ? keepP : img.P;
-    state.uploaded = [];
+    S.rendering = img; // libUnload() leaves it loaded until the render is over
     try {
-      return await fn(img);
+      if (img === S.cur) settleAnims(); // the edit in full, not half-way through a tween
+      return await fn(img, curP(img));
     } finally {
-      S.cur = keepCur;
-      state.P = keepP;
-      state.uploaded = [];
-      state.lastPipeKey = '';
-      state.lutKey = '';
-      if (!opened && img !== keepCur) libUnload(img);
-      invalidate(0);
+      S.rendering = null;
+      if (S.imgs.indexOf(img) < 0 && S.cur !== img) libUnload(img);
     }
   });
 }
@@ -985,7 +977,7 @@ export function libExportDialog(list) {
     go.disabled = true;
     try {
       const r = await exportZip(
-        list.map(img => ({ img, render: () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }) })),
+        list.map(img => ({ img, render: (img, P) => renderExport({ img, P, long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }) })),
         {
           before: i => {
             msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';

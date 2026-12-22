@@ -5,7 +5,7 @@ import { clamp, el, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
-import { canvasBlob, fileBase, savedMeta } from '../app/export.js';
+import { canvasBlob, safeBase, savedMeta } from '../app/export.js';
 import { withExif } from '../app/export-data.js';
 import { sendZips } from '../app/zip.js';
 import { seg, ibtn } from './components.js';
@@ -69,12 +69,12 @@ function drawCover(x, img, cx, cy, cw, ch, r) {
   x.restore();
 }
 async function renderPhotoCanvas(img, long) {
-  return hooks.withPhoto(img, async () => {
-    const [ow, oh] = outSize(img, state.P.geo),
+  return hooks.withPhoto(img, async (img, P) => {
+    const [ow, oh] = outSize(img, P.geo),
       full = Math.max(ow, oh),
       l = Math.min(long, full),
       s = l / full;
-    return hooks.renderCanvas(state.P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1);
+    return hooks.renderCanvas(P, Math.max(8, Math.round(ow * s)), Math.max(8, Math.round(oh * s)), s, 1, img);
   });
 }
 async function composeStory(canvases, o) {
@@ -312,8 +312,9 @@ function carouselSlices(src, n, aspect) {
   return out;
 }
 export async function openCarousel() {
-  if (!S.cur) return;
-  const [ow, oh] = outSize(S.cur, state.P.geo);
+  const img = S.cur; // the slides are of this one, whatever is opened meanwhile
+  if (!img) return;
+  const [ow, oh] = outSize(img, state.P.geo);
   const o = { n: clamp(Math.round((ow / oh) * 1.25), 3, 10), aspect: '4:5' };
   const b = el('div', 'carousel'),
     strip = el('div', 'car-strip');
@@ -361,12 +362,12 @@ export async function openCarousel() {
   ft.append(msg, go);
   hooks.openDialog('Panorama carousel', b, ft);
   dlgBox().classList.add('wide2');
-  let src = null;
+  let src = /** @type {HTMLCanvasElement | null} */ (null);
   async function redraw() {
     nv.textContent = String(o.n);
     if (!src) {
       msg.textContent = 'Rendering…';
-      src = await renderPhotoCanvas(S.cur, 2400);
+      src = await renderPhotoCanvas(img, 2400);
     }
     const sl = carouselSlices(src, o.n, o.aspect);
     strip.textContent = '';
@@ -386,17 +387,17 @@ export async function openCarousel() {
     go.disabled = true;
     msg.textContent = 'Rendering…';
     try {
-      const big = await renderPhotoCanvas(S.cur, Math.min(E.maxTex || 4096, 1080 * o.n));
+      const big = await renderPhotoCanvas(img, Math.min(E.maxTex || 4096, 1080 * o.n));
       const sl = carouselSlices(big, o.n, o.aspect),
         files = [];
       for (let i = 0; i < sl.length; i++) {
         // the same Camera details, Author and Copyright as the Export dialog saved
-        const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), S.cur, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
-        files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: bl });
+        const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), img, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
+        files.push({ name: safeBase(img.name) + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: bl });
       }
       msg.textContent = await sendZips(
         files,
-        fileBase() + '-carousel.zip',
+        safeBase(img.name) + '-carousel.zip',
         (zip, n) => hooks.deliver(zip, n, b),
         ({ parts, size }) => {
           __last.carousel = {
