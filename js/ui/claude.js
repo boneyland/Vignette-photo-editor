@@ -7,7 +7,8 @@ import { outSize, recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, coarse, isPhone, invalidate, impulseReady, renderWith, syncMasks } from '../app/render.js';
 import { canvasBlob } from '../app/export.js';
-import { cpuRender } from '../app/fallback2d.js';
+import { cpuFlat } from '../app/fallback2d.js';
+import { applyCov } from '../app/formats.js';
 import { goHist } from '../app/history.js';
 import { setTool } from './masks.js';
 import { layerMaskHead } from './layers-panel.js';
@@ -248,8 +249,7 @@ export function placeFix() {
 }
 export async function renditionBlob(long) {
   if (!GL) {
-    const r = cpuRender(S.cur, state.P, ...fitWH(long), false);
-    return canvasBlob(r.after, 'image/jpeg', 0.86);
+    return canvasBlob(cpuFlat(S.cur, state.P, ...fitWH(long)), 'image/jpeg', 0.86);
   }
   const img = S.cur,
     [ow, oh] = outSize(img, state.P.geo),
@@ -261,9 +261,8 @@ export async function renditionBlob(long) {
   const pipe = E.pipe();
   syncMasks(img, state.P);
   renderWith(pipe, img, state.P, w, h, 0, { scale: s, sel: -1 });
-  const px = E.readFinal(pipe);
+  const px = applyCov(E.readFinal(pipe), pipe, img, false); // a transparent picture goes on white
   E.freePipe(pipe);
-  for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;

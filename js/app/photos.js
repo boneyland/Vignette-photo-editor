@@ -26,7 +26,7 @@ let imgSeq = 1;
  * Set later:
  * @property {any} [lib] its library record (app/library.js) @property {string} [dbid] its library id (uid()) @property {string} [key] a built-in photo's DEMO key
  * @property {ImageBitmap | (HTMLCanvasElement & { close?: () => void }) | null} [bitmap] the decoded original (2D fallback; a canvas for a built-in photo) @property {number} [origW] @property {number} [origH] the original's size, when src is smaller
- * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha
+ * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha @property {boolean} [seeThrough] a transparent original without WebGL2
  * @property {any} [imp] @property {any} [dbk] @property {any} [stp] @property {any} [tmo] cached clean-up and tone passes (app/render.js)
  * @property {boolean} [fresh] just opened (app/photos.js) @property {boolean} [upgrading] the full-size source is loading @property {boolean} [ghosted] the idle suggestion ran (ui/assist.js)
  */
@@ -326,6 +326,7 @@ export async function openFiles(files, o) {
       }
       const name = (f.name || 'Pasted photo').replace(/\.[a-z0-9]+$/i, '');
       const img = makeImage({ name, kind: 'user', w, h, bitmap: src, origW: dec.size ? dec.size[0] : bmp.width, origH: dec.size ? dec.size[1] : bmp.height });
+      if (dec.seeThrough) img.seeThrough = true;
       if (dec.exif) img.exif = dec.exif;
       else if (/jpe?g$/i.test(f.type || '') || /\.jpe?g$/i.test(f.name || '')) {
         try {

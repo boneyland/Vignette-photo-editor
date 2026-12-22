@@ -6,7 +6,7 @@ import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
 import { cloneP, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
 import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith } from './render.js';
-import { cpuRender } from './fallback2d.js';
+import { cpuFlat } from './fallback2d.js';
 import { applyCov, splitAlpha } from './formats.js';
 import { hooks } from '../core/hooks.js';
 
@@ -443,7 +443,7 @@ export async function libCanvas(img, p, long) {
     state.lutKey = '';
     invalidate(1);
   } else if (img.bitmap) {
-    cv = cpuRender(img, p, w, h, false).after;
+    cv = cpuFlat(img, p, w, h);
   } else if (img.lib.thumb0) {
     const b = await createImageBitmap(img.lib.thumb0);
     cv = smallCanvas(b, b.width, b.height, long);

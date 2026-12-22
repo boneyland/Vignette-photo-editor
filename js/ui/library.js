@@ -63,6 +63,7 @@ export async function libLoad(img) {
     img.w = w;
     img.h = h;
     img.bitmap = src;
+    img.seeThrough = !!dec.seeThrough;
     if (GL) {
       img.src = E.sourceFrom(src, w, h);
       setAlpha(img, dec);
