@@ -265,6 +265,29 @@ async function alphaChecks(page, gl) {
       ),
       j = offRamp(x => jp.at[XS.indexOf(x)], true);
     check(stem + ': JPEG puts it on white, right at soft edges', jp.w === 256 && j.colour <= 4, JSON.stringify(j));
+    const nw = await page.evaluate(async xs => {
+      // a browser with no WebP encoder gives a PNG when asked for one
+      const P = HTMLCanvasElement.prototype,
+        real = P.toBlob;
+      P.toBlob = function (cb, type, q) {
+        return real.call(this, cb, type === 'image/webp' ? 'image/png' : type, q);
+      };
+      try {
+        const e = await window.__app.renderExport({ layout: 'edit', fmt: 'webp', q: 100, exif: false, maxBytes: 2e6 }),
+          bmp = await createImageBitmap(e.blob),
+          x = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+        x.drawImage(bmp, 0, 0);
+        return { fmt: e.fmt, type: e.blob.type, at: xs.map(px => Array.from(x.getImageData(px, 32, 1, 1).data)) };
+      } finally {
+        P.toBlob = real;
+      }
+    }, XS);
+    const n = offRamp(x => nw.at[XS.indexOf(x)], true);
+    check(
+      stem + ': a size-limited WebP that falls back to JPEG is on white too',
+      nw.fmt === 'jpg' && nw.type === 'image/jpeg' && n.colour <= 5,
+      JSON.stringify({ fmt: nw.fmt, type: nw.type, ...n }),
+    );
     const p8 = await exp(
         { fmt: 'png' },
         XS.map(x => [x, 32]),
@@ -725,6 +748,66 @@ async function run(name) {
       out.longCount = stripTiff((o, c) => (c[2] = 1e6)); // a byte count past the end of the file
       out.farOffset = stripTiff(o => (o[1] = 1e6)); // the middle strip's offset past the end
       out.truncated = stripTiff(null, 10); // the file ends 10 bytes into the strip stored last (rows 0 and 1)
+      // PackBits rows of 15 bytes that pack to exactly 15 bytes (12 literal, then a run of 3), a strip or a tile each:
+      // UTIF copies data as long as its target as if it were uncompressed
+      const sameLength = tiled => {
+        const w = 5,
+          h = 3,
+          sample = (x, y, c) => (x === 4 ? 200 + y : (x * 40 + y * 23 + c * 70 + 9) & 255),
+          tags = [
+            [256, 4, 1, w],
+            [257, 4, 1, h],
+            [258, 3, 1, 8],
+            [259, 3, 1, 32773],
+            [262, 3, 1, 2],
+            ...(tiled ? [] : [[273, 4, h, 0]]),
+            [277, 3, 1, 3],
+            ...(tiled
+              ? []
+              : [
+                  [278, 4, 1, 1],
+                  [279, 4, h, 0],
+                ]),
+            ...(tiled
+              ? [
+                  [322, 4, 1, w],
+                  [323, 4, 1, 1],
+                  [324, 4, h, 0],
+                  [325, 4, h, 0],
+                ]
+              : []),
+          ],
+          arrOff = 8 + 2 + tags.length * 12 + 4,
+          arrCnt = arrOff + h * 4,
+          dataAt = arrCnt + h * 4,
+          b = new Uint8Array(dataAt + h * 15),
+          v = new DataView(b.buffer);
+        b.set([0x49, 0x49, 42, 0]);
+        v.setUint32(4, 8, true);
+        v.setUint16(8, tags.length, true);
+        tags.forEach(([t, ty, n, x], i) => {
+          const e = 10 + i * 12;
+          v.setUint16(e, t, true);
+          v.setUint16(e + 2, ty, true);
+          v.setUint32(e + 4, n, true);
+          v.setUint32(e + 8, t === 273 || t === 324 ? arrOff : t === 279 || t === 325 ? arrCnt : x, true);
+        });
+        for (let y = 0; y < h; y++) {
+          const at = dataAt + y * 15;
+          v.setUint32(arrOff + y * 4, at, true);
+          v.setUint32(arrCnt + y * 4, 15, true);
+          b[at] = 11; // 12 literal bytes
+          for (let i = 0; i < 12; i++) b[at + 1 + i] = sample(Math.floor(i / 3), y, i % 3);
+          b[at + 13] = 254; // the next byte, 3 times
+          b[at + 14] = sample(4, y, 0);
+        }
+        const r = V.tiff(b.buffer, {});
+        let bad = 0;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 3; c++) if (r.rgba[(y * w + x) * 4 + c] !== sample(x, y, c)) bad++;
+        return bad;
+      };
+      out.sameStrip = sameLength(false);
+      out.sameTile = sameLength(true);
       // a gray ICC profile whose 'curv' claims more entries than the profile has bytes
       const icc = n => {
         const b = new Uint8Array(132 + 12 + 12 + 4),
@@ -793,6 +876,8 @@ async function run(name) {
     check('a TIFF just over the 1 GiB byte cap is refused, though under 4e8 pixels', /too large/.test(r.edge), r.edge);
     check('a TIFF in strips, the last one short, decodes strip by strip to the right rows', r.strips.rows === 'ok ok ok ok ok', JSON.stringify(r.strips));
     check('a TIFF strip whose byte count runs past the file still decodes', r.longCount.rows === 'ok ok ok ok ok', JSON.stringify(r.longCount));
+    check('a TIFF strip that packs to exactly its own length is still unpacked', r.sameStrip === 0, r.sameStrip + ' samples wrong');
+    check('a TIFF tile that packs to exactly its own length is still unpacked', r.sameTile === 0, r.sameTile + ' samples wrong');
     check(
       'a TIFF strip whose offset is past the file comes out empty, the rest intact',
       r.farOffset.rows === 'ok ok zero zero ok',
