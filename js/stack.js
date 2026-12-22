@@ -22,6 +22,8 @@
 //   median            the per-pixel median of all frames: removes anything that appears in fewer than half of them
 //                     (passers-by), at about 80 % of the averaging's noise reduction. Best with 5 or more frames.
 //   mean              a plain average of every frame: the most noise reduction, for a tripod and a still scene.
+import { SRGB_ICC } from './srgb-icc.js';
+
 export const VignetteStack = (function () {
   'use strict';
   const K = {};
@@ -713,7 +715,8 @@ export const VignetteStack = (function () {
   // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big
   // picture never has to be held whole: little-endian,
   // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
-  // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x spp Uint16 each); t.finish()
+  // uncompressed. The samples are sRGB-encoded (a stack's, a super-resolution's and an export's all are), and tagged with
+  // the sRGB profile.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x spp Uint16 each); t.finish()
   const LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
   function TiffWriter(w, h, o) {
     o = o || {};
@@ -794,6 +797,7 @@ export const VignetteStack = (function () {
       ...(zip ? [[317, 3, [2]]] : []),
       ...(spp === 4 ? [[338, 3, [2]]] : []), // the fourth sample is unassociated alpha
       [339, 3, Array(spp).fill(1)],
+      [34675, 7, SRGB_ICC],
     ];
     const own = new Set(E.map(e => e[0]));
     for (const e of this.ifd0) if (!own.has(e[0]) && e[0] !== 34665) E.push(e);
@@ -846,7 +850,7 @@ export const VignetteStack = (function () {
         let q = at[k] < 0 ? p + 8 : at[k];
         if (at[k] >= 0) dv.setUint32(p + 8, at[k], true);
         for (const v of e[2]) {
-          if (t === 2) buf[q] = v;
+          if (t === 2 || t === 7) buf[q] = v;
           else if (t === 3) dv.setUint16(q, v, true);
           else if (t === 4) dv.setUint32(q, v, true);
           else if (t === 5) {
