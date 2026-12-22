@@ -30,6 +30,22 @@ const MAX_UPLOAD = 1024 * 1024 * 1024;
 const TOO_LARGE = { error: 'too large: an export may be at most 1 GiB' };
 fs.mkdirSync(PHOTOS, { recursive: true });
 fs.mkdirSync(EXPORTS, { recursive: true });
+// uploads a stopped server left behind: only regular files named as saveExport() names them, and untouched for an hour,
+// as another server on this folder may be writing one now
+const TEMP_NAME = /^\.upload-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
+function removeStaleUploads() {
+  try {
+    for (const n of fs.readdirSync(EXPORTS)) {
+      if (!TEMP_NAME.test(n)) continue;
+      try {
+        const f = path.join(EXPORTS, n),
+          st = fs.lstatSync(f);
+        if (st.isFile() && Date.now() - st.mtimeMs > 3600e3) fs.unlinkSync(f);
+      } catch {} // gone already, or not ours to remove
+    }
+  } catch {} // a folder that cannot be listed must not stop the start
+}
+removeStaleUploads();
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -119,15 +135,30 @@ async function listPhotos(dir, rel = '', depth = 0, out = []) {
   }
   return out;
 }
+// an export keeps letters, marks and digits of any script, as safeBase() in js/app/export.js, and nothing invisible
+// (bidi overrides, zero-width and filler characters)
+const UNSAFE = /(?:[^\p{L}\p{M}\p{N}_ .()-]|\p{Default_Ignorable_Code_Point})+/gu;
+// at most 120 characters and 240 UTF-8 bytes, leaving room in a file name's 255 bytes for " (999)" and the extension;
+// whole code points only
+function cutStem(stem) {
+  let out = '',
+    chars = 0,
+    bytes = 0;
+  for (const c of stem) {
+    bytes += Buffer.byteLength(c);
+    if (++chars > 120 || bytes > 240) break;
+    out += c;
+  }
+  return out;
+}
 async function saveExport(req, res, url) {
   // only the editor page itself may write: same-origin requests from this server's own pages
   const origin = req.headers.origin;
   if (!origin || !hostOk(origin.replace(/^http:\/\//, ''))) return send(res, 403, { error: 'exports are accepted only from the editor page' });
-  let name = path
-    .basename(String(url.searchParams.get('name') || 'export.jpg'))
-    .replace(/[^\w .()-]+/g, '_')
-    .slice(0, 120);
-  if (!/\.(jpe?g|png|webp|tiff?)$/i.test(name)) return send(res, 400, { error: 'name must end in .jpg, .png, .webp, .tif or .tiff' });
+  const name = path.basename(String(url.searchParams.get('name') || 'export.jpg').normalize('NFC')).replace(UNSAFE, '_');
+  const ext = /\.(jpe?g|png|webp|tiff?)$/i.exec(name)?.[0];
+  if (!ext) return send(res, 400, { error: 'name must end in .jpg, .png, .webp, .tif or .tiff' });
+  const stem = cutStem(name.slice(0, -ext.length)); // the stem alone, so a long name keeps its extension
   // Answered before the body is read; Node then reads and drops the rest, so the client gets the answer instead of a reset
   if (Number(req.headers['content-length']) > MAX_UPLOAD) return send(res, 413, TOO_LARGE);
   // streamed to a hidden file of its own, then put under its name: never held in memory, and never half there
@@ -149,7 +180,7 @@ async function saveExport(req, res, url) {
     if (failed) throw failed;
     if (size > MAX_UPLOAD) return send(res, 413, TOO_LARGE);
     await fh.close();
-    const n = await place(tmp, name);
+    const n = await place(tmp, stem, ext);
     return n ? send(res, 200, { path: n, bytes: size }) : send(res, 409, { error: 'too many files with that name' });
   } finally {
     await fh.close().catch(() => {});
@@ -157,11 +188,9 @@ async function saveExport(req, res, url) {
   }
 }
 // gives the finished upload its name in EXPORTS, or "name (1)" and so on, never over anything; null when all are taken
-async function place(tmp, name) {
-  const ext = path.extname(name),
-    stem = name.slice(0, -ext.length);
+async function place(tmp, stem, ext) {
   for (let i = 0; i < 1000; i++) {
-    const n = i ? `${stem} (${i})${ext}` : name,
+    const n = i ? `${stem} (${i})${ext}` : stem + ext,
       dest = path.join(EXPORTS, n);
     try {
       // a hard link appears all at once and fails on a name in use; a filesystem without them gets an exclusive copy
