@@ -356,6 +356,16 @@ export const VignetteFormats = (function (G) {
   // UTIF parses the tags and supplies the codecs (none, LZW, Deflate, PackBits, CCITT); the strips or tiles are walked
   // here so that tiles with a predictor and planar (one plane per channel) files come out right too
   const tag = (d, t, def) => (d['t' + t] ? d['t' + t][0] : def);
+  // UTIF's _decompress takes data exactly as long as its target for uncompressed and copies it, whatever the compression
+  // tag says; compressed data of that length is decoded into a longer copy instead (with a buffer of its own: PackBits
+  // writes from the start of the buffer)
+  function unpack(U, one, ifds, data, off, n, code, tgt, at, fo) {
+    const same = code !== 1 && n === tgt.length,
+      t = same ? new Uint8Array(n + 1) : tgt;
+    if (same) t.set(tgt);
+    U.decode._decompress(one, ifds, data, off, n, code, t, at, fo);
+    if (same) tgt.set(t.subarray(0, n));
+  }
   // returns { px, le }: the samples, plane after plane when planar, rows packed; le: 16-bit samples are little-endian
   function chunks(U, data, page, ifds, w, h, spp, bps, planar) {
     const cmpr = tag(page, 259, 1),
@@ -394,7 +404,7 @@ export const VignetteFormats = (function (G) {
             cur = i;
             buf.fill(0);
             const n = i < offs.length && offs[i] < data.length ? Math.min(cnts ? cnts[i] : rowB * ch, data.length - offs[i]) : 0;
-            if (n > 0) U.decode._decompress(one, ifds, data, offs[i], n, code, buf, 0, fo);
+            if (n > 0) unpack(U, one, ifds, data, offs[i], n, code, buf, 0, fo);
           }
           return (y - i * ch) * rowB;
         },
@@ -418,11 +428,11 @@ export const VignetteFormats = (function (G) {
       const base = p * rowB * h;
       if (!tmp) {
         // strips (tmp is there for tiles only)
-        U.decode._decompress(one, ifds, data, offs[i], n, code, out, base + cy * rowB, fo);
+        unpack(U, one, ifds, data, offs[i], n, code, out, base + cy * rowB, fo);
         continue;
       }
       tmp.fill(0);
-      U.decode._decompress(one, ifds, data, offs[i], n, code, tmp, 0, fo);
+      unpack(U, one, ifds, data, offs[i], n, code, tmp, 0, fo);
       const xb = (cx * cs * bps) / 8,
         nb = Math.min(cRowB, rowB - xb),
         rows = Math.min(ch, h - cy);

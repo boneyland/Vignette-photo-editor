@@ -492,7 +492,16 @@ export async function renderExport(o) {
     blob = await encodeTo(cv, fmt, o.q, cap);
   let type = fmt === 'png' ? 'image/png' : fmt === 'webp' ? 'image/webp' : 'image/jpeg';
   if (cap && fmt === 'webp' && blob && blob.type !== type) {
-    // this browser has no WebP encoder (it gave a PNG): a JPEG keeps the size limit
+    // this browser has no WebP encoder (it gave a PNG): a JPEG keeps the size limit. The canvas kept its alpha for the
+    // WebP, so it goes on white first, as in any other JPEG
+    const x = ctx2d(cv);
+    x.save();
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.globalCompositeOperation = 'destination-over';
+    x.globalAlpha = 1;
+    x.fillStyle = '#fff';
+    x.fillRect(0, 0, cv.width, cv.height);
+    x.restore();
     fmt = 'jpg';
     type = 'image/jpeg';
     blob = await encodeTo(cv, fmt, o.q, cap);
