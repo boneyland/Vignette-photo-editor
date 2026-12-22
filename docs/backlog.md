@@ -11,7 +11,8 @@ Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `ma
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
 | HDR look at full strength and detail steps back on a GPU | Bug | S | `apply_hdr_look at full strength and detail keeps the ramp smooth` fails on a real GPU (Radeon 610M, Chromium 159 and 160): one step back of 2 levels (`230:75>73`). Passes on llvmpipe in CI. Cause not found. |
-| Subject on photos without one | Bug | M | `isGround()` in `js/core/model.js` refuses a level band of ground (Beach, Skyline), but Waterfall's mask rises in the middle like a cropped person's and is still made. On Portrait the mask takes in the sofa. |
+| Subject on photos without one | Bug | M | On Beach, Skyline and Waterfall the mask is everything that is not sky. Two checks were tried and dropped in #148: the strength of the Otsu split does not separate them (Skyline 0.77, the portraits 0.79), and the mask's shape changes its answer on Beach when pixels move by one level, so it depended on the graphics card. |
+| Subject takes in Portrait's sofa | Bug | M | It comes in through the colour vote in `subjectRefine()` (`js/core/model.js`). |
 | Fade check tests the single brightest pixel | Test | S | `set_adjustments accepts fade and lifts the blacks` needs the brightest pixel below 255 after Fade 60; on a GPU 5 of 137,728 pixels stay at 255 and it fails, though the 99.9th percentile drops 252 to 247 (in CI the max is 254.86, a near miss). Test a high percentile instead. Fade itself works. |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
 

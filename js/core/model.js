@@ -2542,8 +2542,8 @@ export function upsampleMask(q, w, h) {
   return out;
 }
 // Sky: grow from the top edge through smooth, similar-coloured, low-texture pixels
-// Subject: colour contrast against the frame's border + centre prior + local sharpness. A photo with no subject gives
-// an empty mask with cover 0, as skyMask() does for no sky; o.redraw skips that check, for a mask that is there already
+// Subject: colour contrast against the frame's border + centre prior + local sharpness. It always finds
+// something: on a photo with no subject, that is whatever is not sky
 export function subjectMask(img, o) {
   const { Y, L, A, B, w, h } = proxyPlanes(img),
     n = w * h;
@@ -2624,7 +2624,6 @@ export function subjectMask(img, o) {
   for (let i = 0; i < n; i++) sm[i] = sm[i] > 0.45 ? 1 : 0;
   keepLargest(sm, w, h);
   if (!(o && o.raw)) subjectRefine(sm, { Y, L, A, B, w, h }, img);
-  if (!(o && o.redraw) && isGround(sm, { L, A, B, w, h }, img)) return { raster: new Uint8Array(MASK_RES * MASK_RES), cover: 0, ym: 0.5 };
   let g = guided(Y, boxBlur(sm, w, h, 1), w, h, Math.max(3, Math.round(w / 56)), 0.0006);
   for (let i = 0; i < n; i++) g[i] = clamp((g[i] - 0.3) / 0.4, 0, 1);
   g = finishMask(Y, g, w, h, o);
@@ -2743,70 +2742,6 @@ function subjectRefine(sm, pl, img) {
   }
   // a refinement that swallows most of the frame has lost the subject: keep the first guess
   if (cover > n * 0.85 || cover < cover0 * 0.4) sm.set(before);
-}
-// The split above always finds two sides, so on a photo with no subject the "subject" is whatever is not sky: ground or a
-// street. Its strength does not tell the two apart (between-class over total variance: 0.79 on Portrait and Camera, 0.76
-// on Skyline), its shape does: ground is a band from side to side with a level top, a person who runs off both sides
-// still rises to a head. All four signs are needed, because refusing a real subject is worse than letting ground through:
-// - it meets both sides, each over a fifth of the height (Beach 0.26, Skyline 0.75)
-// - no part rises above where it meets them by 0.12 of the height (Beach and Skyline 0, one person cropped at both sides
-//   0.26 and up; Waterfall, 0.24, passes for one: a known miss)
-// - its mean colour is not far from the rest's: under 0.37 of all colour variance (Beach 0.17, Skyline 0.30; people
-//   cropped at both sides against a plain wall 0.45 and up)
-// - it holds little skin (Skyline 0.03): a row of people is as level as ground (0.13 and up)
-// sm: 0/1 on the proxy grid
-function isGround(sm, pl, img) {
-  const { L, A, B, w, h } = pl,
-    n = w * h,
-    top = new Float32Array(w); // where the mask begins in each column, 0..1 of the height
-  let left = 0,
-    right = 0;
-  for (let y = 0; y < h; y++) {
-    left += sm[y * w + 1];
-    right += sm[y * w + w - 2];
-  }
-  if (Math.min(left, right) < h * 0.2) return false;
-  for (let x = 0; x < w; x++) {
-    let y = 0;
-    while (y < h && !sm[y * w + x]) y++;
-    top[x] = y / h;
-  }
-  const mean = (a, b) => {
-    let s = 0;
-    for (let x = a; x < b; x++) s += top[x];
-    return s / (b - a);
-  };
-  const e = Math.max(2, Math.round(w * 0.05)),
-    hw = Math.round(w * 0.15); // about a head's width: a mast or a gable does not count as a rise
-  let hi = 1;
-  for (let x = e; x + hw <= w - e; x++) hi = Math.min(hi, mean(x, x + hw));
-  if (Math.min(mean(0, e), mean(w - e, w)) - hi >= 0.12) return false;
-  // [inside, outside] sums of L, a, b and the count
-  const c = [
-    [0, 0, 0, 0],
-    [0, 0, 0, 0],
-  ];
-  for (let i = 0; i < n; i++) {
-    const t = c[sm[i] ? 0 : 1];
-    t[0] += L[i];
-    t[1] += A[i];
-    t[2] += B[i];
-    t[3]++;
-  }
-  if (!c[0][3] || !c[1][3]) return false;
-  const all = [0, 1, 2].map(k => (c[0][k] + c[1][k]) / n),
-    d2 = (l, a, b) => (l - all[0]) ** 2 * 0.6 + (a - all[1]) ** 2 * 4 + (b - all[2]) ** 2 * 4;
-  let total = 0,
-    between = 0;
-  for (let i = 0; i < n; i++) total += d2(L[i], A[i], B[i]);
-  for (const t of c) between += t[3] * d2(t[0] / t[3], t[1] / t[3], t[2] / t[3]);
-  if (between >= total * 0.37) return false;
-  const sk = skinMask(img).raster;
-  let skin = 0;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++)
-      if (sm[y * w + x] && sk[Math.floor(((y + 0.5) / h) * MASK_RES) * MASK_RES + Math.floor(((x + 0.5) / w) * MASK_RES)] > 127) skin++;
-  return skin < c[0][3] * 0.08;
 }
 // ---- skin: warm, low-chroma, smooth tones, soft membership, then refined ----------------------------------------
 export function skinMask(img) {

@@ -83,6 +83,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - Debounce vector redraws while dragging, and cap the framed export size below the canvas limits.
 - [x] 7. **Subject mask** (covers M10, L-M10, L-M11) · branch `fix/masks-subject` · PR: #148
   - Sample the side colours only above 0.6 h, and refuse a weak Otsu split.
+  - Not done in #148: neither the split nor the mask's shape tells reliably whether there is a subject (see `docs/backlog.md`).
   - Add `tests/subject-mask.mjs` (node) on the sky fixtures to measure it.
 - [x] 8. **Library renders do not borrow the open photo** (covers L-S9, and the mixed recipes in L-S3) · branch `fix/audit-lows` · PR: #145
 
