@@ -54,7 +54,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/components.js`: the slider and the shared panel pieces: `slider()`, `pslider()`, `seg()`, `ibtn()`, `section()` with `SEC`, `resetKeys()`, `syncModDots()`, and `lumHist`, the histogram its drag overlay reads
   - `js/ui/frames.js`: frames, borders, the date stamp, text and the designed templates: `paintFrame()`, `composeFrame()`, `drawFrameOverlay()`, `TPL`, the Frame pane and the Pro Frame section;
     it reads `hooks.dial` and `hooks.shimmer` from `core/hooks.js`
-  - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
+  - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
     it reads eight names from `core/hooks.js`, such as `hooks.endIntro`
   - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `moveLayer()`, `removeLayer()`, the Layers panel `buildLayers()` and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
     it reads five names from `core/hooks.js`, such as `hooks.pickFile`;
@@ -204,7 +204,11 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   `decodeOriginal()` in `js/app/formats.js` is the one entry point for every original.
   SVG is drawn there by the browser (`decodeSvg()`, through an image element) at whatever size is asked; an SVG photo's size is its `origW`/`origH` (`svgOpts()`), and `sharpLayersAt()` draws SVG layers (and text and shape layers) again at an export's size.
   A transparent original is edited matted on black with its alpha in its own texture (`splitAlpha()`, `img.alphaTex`):
-  `FS_GEOM` writes it to the alpha of the framed photo, the layer pass adds layers to it (`p.cov`), `FS_VIEW` draws grey checks under it and `applyCov()` (8-bit, through `coverPixels()`) and `samples16()` (16-bit) in `js/app/export-data.js` un-matte exports (PNG, WebP, TIFF) or put them on white.
+  `FS_GEOM` writes it to the alpha of the framed photo, the layer pass adds layers to it (`p.cov`; the blend mode Behind puts a layer under the picture), `FS_VIEW` draws grey checks under it and `applyCov()` (8-bit, through `coverPixels()`) and `samples16()` (16-bit) in `js/app/export-data.js` un-matte exports (PNG, WebP, TIFF) or put them on white.
+  A mask group can make the photo transparent as well (Make transparent: `cut` on the group's first mask; `isCut()`, `cutsOut()` and `isClear()` in `js/core/model.js`).
+  `FS_CUT` takes the group's weight out of that alpha before the layers, and leaves the colours whole until the finish pass mats them, so layers, blurs and the develop leave no rim along the cut.
+  `E.render()` records on the pipe whether its frame is transparent (`p.clear`, and `p.clearB` for Before); every reader goes by that, never by `img.alphaTex`.
+  A Sky or Subject mask that cuts, with its edge feather at 0, is refined against the photo (`cutEdge()` in `js/ui/masks.js`).
   A TIFF takes its alpha from the first extra sample marked associated or unassociated; its float source has an alpha plane of its own from the decoder.
   A HEIF that libheif decodes keeps its alpha too: `F.binRGBA()` weights the binning by it, and divides premultiplied colours by it.
   The library keeps a transparent photo's small original (`thumb0`) as WebP with its alpha (`thumb0Of()`), so an unopened tile shows checks too.

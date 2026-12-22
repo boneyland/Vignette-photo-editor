@@ -558,7 +558,7 @@ export function renderCanvas(p, w, h, s, sharp, img = S.cur) {
   const pipe = E.pipe();
   syncMasks(img, p);
   renderWith(pipe, img, p, w, h, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0 });
-  const px = applyCov(E.readFinal(pipe), pipe, img, false); // a JPEG follows: a transparent picture goes on white
+  const px = applyCov(E.readFinal(pipe), pipe, false); // a JPEG follows: a transparent picture goes on white
   E.freePipe(pipe);
   state.lastPipeKey = '';
   state.lutKey = '';

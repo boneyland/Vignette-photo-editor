@@ -259,6 +259,35 @@ export function addMask(type, quiet) {
   commit('Add mask: ' + m.name);
   return m;
 }
+// a Sky or Subject mask worked out again from the photo. Its soft edge suits an adjustment, but as the edge of a cutout
+// it leaves a glow of the old background: with no feather, a mask that makes the photo transparent follows the picture's own edge
+function autoRaster(m) {
+  const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather });
+  if (r.cover >= 0.01 && m.cut && !m.feather) r.raster = hooks.refineRaster(S.cur, r.raster);
+  return r;
+}
+// a mask that has just been made to cut: a Sky or Subject one still at the default feather loses it, and follows the edge.
+// One whose edge was refined or shifted by hand is left as it is
+export function cutEdge(m) {
+  if (!(m.type === 'sky' || m.type === 'subject') || !m.raster || m.refined || m.base || (m.feather && m.feather !== 15)) return;
+  const was = m.feather;
+  m.feather = 0;
+  const r = autoRaster(m);
+  if (r.cover < 0.01)
+    m.feather = was; // not found again: the mask stays as it was
+  else m.raster = r.raster;
+}
+// erase the photo to transparency where the mask's group selects it, or bring it back
+export function setCut(m, on) {
+  if (on) {
+    m.cut = true;
+    cutEdge(m);
+    S.overlay = false; // the red overlay would cover what was just made transparent
+  } else delete m.cut;
+  syncAll();
+  invalidate(0);
+  commit(m.name + (on ? ' made transparent' : ' no longer transparent'));
+}
 export function buildMasks() {
   const b = section('masks', 'Masks', { home: 'r:masks', plain: true, glOnly: true });
   const add = el('div', 'madd');
@@ -391,6 +420,19 @@ export function buildMasks() {
       },
     ),
   );
+  // a cutout: background removal with Subject inverted, a new sky behind a layer with Sky
+  const cCut = chip(
+    'Make transparent',
+    'cutout',
+    () => selMask() && selMask().cut,
+    () => {
+      const m = selMask();
+      if (m) setCut(m, !m.cut);
+    },
+  );
+  cCut.id = 'mask-cut';
+  cCut.title = 'Erase the photo where the mask selects it. PNG, WebP and TIFF keep the transparency, a JPEG puts it on white, and layers show through.';
+  row.appendChild(cCut);
   const tsp = el('span', 'row');
   row.appendChild(tsp);
   const cPaint = chip(
@@ -417,7 +459,7 @@ export function buildMasks() {
   );
   // false when nothing was found: the mask then stays as it was
   const reMask = m => {
-    const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather });
+    const r = autoRaster(m);
     if (r.cover < 0.01) {
       toast(m.type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo');
       return false;
@@ -656,6 +698,8 @@ export function buildMasks() {
       compNote.hidden = false;
       compNote.textContent = 'This mask shapes the layer “' + (L ? L.name : 'gone') + '”: the layer shows where the mask is. Set the layer itself in Layers.';
     }
+    cCut.hidden = comp || m.layer != null;
+    cCut.setAttribute('aria-pressed', String(!!m.cut));
     bw.hidden = m.type !== 'brush';
     cPaint.hidden = cErase.hidden = m.type !== 'brush';
     cPick.hidden = m.type !== 'color';

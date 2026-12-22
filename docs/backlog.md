@@ -25,7 +25,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
-| Make transparent: a mask option that erases to alpha | Feature | M | See [Selections and cutouts](missing-features.md#selections-and-cutouts). |
+| Cleaner cutout edges at export size | Feature | L | Make transparent erases by the 768 × 768 mask, so thin or hairy edges keep a rim of the old background. See Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts). |
 | New layer from selection | Feature | M | Copies the masked part of the photo into an image layer with the mask. |
 | Lasso and rectangle masks | Feature | M | Fill the brush raster; no new mask model. |
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |

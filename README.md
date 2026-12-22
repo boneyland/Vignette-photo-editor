@@ -36,6 +36,8 @@ It can be installed as an app and works offline.
   It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those.
   Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
+- **Cutouts**: a mask's Make transparent erases the photo where the mask selects it: remove a background with Subject inverted, or a sky with Sky and put a new one under it as a layer with the blend mode Behind.
+  Hair, leaves and other fine edges are approximate.
 - **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools). Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
 - **Before and after**: Space shows the original (a tap toggles it, a hold shows it while held); Y splits the view, with a line to drag between before and after. A snapshot can take Before's place in the split.
@@ -55,7 +57,7 @@ It can be installed as an app and works offline.
   The browser draws it, so scripts and outside images or fonts in the file are ignored.
   A layer is drawn again at the export's size, so its edges stay sharp.
 - **Other formats**: JPEG, PNG, WebP, GIF, AVIF and BMP, as far as the browser reads them.
-- **Transparency**: a transparent SVG, PNG, WebP, GIF, AVIF or TIFF stays transparent: the view and library tiles show it over grey checks, PNG, WebP and TIFF exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts.
+- **Transparency**: a transparent SVG, PNG, WebP, GIF, AVIF or TIFF stays transparent: the view and library tiles show it over grey checks, PNG, WebP and TIFF exports keep the alpha, and JPEG puts it on white. Layers fill the transparent parts, and one with the blend mode Behind shows only there.
 - **Export**: JPEG, PNG or WebP, with an optional size cap, plus social post and story templates and a panorama carousel.
   A PNG can be 16-bit (More > Bit depth) and TIFF is always 16-bit (agents: `format` `tif`, `bit_depth` 16): the finished frame is read back from the GPU as floats, so a stack, a super-resolution or a 16-bit TIFF leaves at full precision.
   A 16-bit file has no frame, date or text, no Post, Story or before/after layout (those are 8-bit pictures), and is limited to 100 MP.
@@ -120,7 +122,7 @@ The ones most often run alone:
 - `test:superres` checks super-resolution without a browser on a synthetic burst with detail past one frame's resolution: alignment, closeness to the true scene against one frame enlarged and against the stack, moiré, ghosts, the TIFF. `test:superres-e2e` checks in the browser that the WebGL2 merge matches the JavaScript one, and runs it through the agent tool and the Library.
 - `test:library` checks the Library picks up added and removed photos.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
-- `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
+- `test:cutout` checks masks that make the photo transparent; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.
 - `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.
 - `test:svg` opens SVG files (the size dialog, default sizes, the photos folder), checks transparency (grey checks in the view, alpha in PNG exports, white in JPEG, a transparent PNG too) and that an SVG layer stays transparent and sharp in a large export.

@@ -2,7 +2,7 @@
 // conversion and the metadata writers are in export-data.js.
 import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
-import { cloneP, newP, outSize } from '../core/model.js';
+import { cloneP, isClear, newP, outSize } from '../core/model.js';
 import { frameLayout, fitFramed } from '../core/frame-layout.js';
 import { syncMasks, settleAnims, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
@@ -156,7 +156,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
     return { w: c.width, h: c.height, ch: alpha ? 4 : 3, px: widen16(d, alpha, c.width * c.height) };
   }
   if (deep && w * h > 100e6) throw new Error('a 16-bit export of more than 100 megapixels does not fit in memory');
-  const dch = keepAlpha && img.alphaTex ? 4 : 3,
+  const dch = keepAlpha && isClear(img, p) ? 4 : 3,
     D = deep ? { w, h, ch: dch, px: new Uint16Array(w * h * dch) } : null;
   const [ow] = outSize(img, p.geo),
     long = Math.max(w, h);
@@ -217,13 +217,13 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
         });
         if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
         if (D) {
-          const t = tile16(pipe, srcImg, D.ch === 4, rw, rh);
+          const t = tile16(pipe, D.ch === 4, rw, rh);
           for (let y = 0; y < th; y++) {
             const so = ((y0 - ry + y) * rw + (x0 - rx)) * D.ch;
             D.px.set(t.subarray(so, so + tw * D.ch), ((y0 + y) * w + x0) * D.ch);
           }
         } else {
-          const px = applyCov(E.readFinal(pipe), pipe, srcImg, keepAlpha);
+          const px = applyCov(E.readFinal(pipe), pipe, keepAlpha);
           x?.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), rw, rh), rx, ry, x0 - rx, y0 - ry, tw, th);
         }
         done++;
@@ -250,11 +250,11 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
   return out;
 }
 // the finished frame of a deep pipe as 16-bit samples, RGB or RGBA; without float targets it is the 8-bit frame widened
-function tile16(pipe, img, alpha, rw, rh) {
+function tile16(pipe, alpha, rw, rh) {
   const n = rw * rh;
-  if (!E.float) return widen16(applyCov(E.readFinal(pipe), pipe, img, alpha), alpha, n);
+  if (!E.float) return widen16(applyCov(E.readFinal(pipe), pipe, alpha), alpha, n);
   const f = E.readFinalF(pipe);
-  return samples16(f, img.alphaTex ? E.readCov(pipe) : null, alpha, n);
+  return samples16(f, pipe.clear ? E.readCov(pipe) : null, alpha, n);
 }
 // a small canvas of a deep render, for the dialog's thumbnail
 function preview16(D, long) {
@@ -292,7 +292,7 @@ export function renderTiledSync(img, p, w, h) {
   syncMasks(img, p);
   try {
     renderWith(pipe, img, p, w, h, 0, { scale: w / ow, sel: -1, outSharp: 0.4, seed: 0, longPx: Math.max(w, h) });
-    const px = applyCov(E.readFinal(pipe), pipe, img, false);
+    const px = applyCov(E.readFinal(pipe), pipe, false);
     x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   } finally {
     E.freePipe(pipe);

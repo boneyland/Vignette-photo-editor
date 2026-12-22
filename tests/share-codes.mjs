@@ -408,6 +408,16 @@ check(
   const r = applyLike('#r1-' + enc({ masks: names.map(type => ({ type })) }));
   check('prototype names as a mask type are dropped', r && r.masks.length === 0, r && JSON.stringify(r.masks.map(m => m.type)));
 }
+// Make transparent goes through a link, only as true and only on a mask of the photo; a mask without it has no trace of it
+{
+  const trip = o => (applyLike('#r1-' + encodeRecipe(sanitizeRecipe({ masks: [{ type: 'radial', ...o }] }))) || { masks: [{}] }).masks[0];
+  check('a mask that makes the photo transparent survives a share-code round trip', trip({ cut: true }).cut === true);
+  check(
+    'any other value, or one on a layer mask, is dropped',
+    ![{}, { cut: false }, { cut: 1 }, { cut: 'yes' }].some(o => 'cut' in trip(o)) &&
+      !('cut' in sanitizeRecipe({ masks: [{ type: 'radial', cut: true, layer: 2 }] }).masks[0]),
+  );
+}
 // text and shape layers go through a link; picture layers do not
 {
   const P = newP();

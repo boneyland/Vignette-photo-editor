@@ -190,7 +190,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           .join('; ') +
         '. Or give blend (' +
         A.layerBlends().join(', ') +
-        '), opacity 0..100 and mask (none, subject, sky, linear, radial, luminance, color). Change it afterwards with update_layer, using the index this returns.',
+        '; behind puts it under the picture, so it shows only where that is transparent), opacity 0..100 and mask (none, subject, sky, linear, radial, luminance, color). Change it afterwards with update_layer, using the index this returns.',
       inputSchema: {
         type: 'object',
         properties: {

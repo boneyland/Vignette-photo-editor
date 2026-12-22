@@ -5,6 +5,7 @@ import { clamp, $, el, ctx2d } from '../core/util.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { HSL_BANDS, HSL_HUES, NAMES, frameSize, lookById, m3ap, moodOf, newMask, oklab, outSize, toLin, wbFromColor } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
+import { applyCov } from '../app/formats.js';
 import {
   ovc,
   viewEl,
@@ -1009,14 +1010,13 @@ function loupeAt(x, y) {
   // longPx: the whole frame's long edge at this scale, so passes that reach a share of the frame (debanding) reach as far as in the view
   syncMasks(S.cur, state.P);
   renderWith(loupePipe, S.cur, Pl, R, R, 0, { scale: 1, sel: -1, seed: 0, longPx: Math.max(fw, fh) });
-  const px = E.readFinal(loupePipe);
+  const px = applyCov(E.readFinal(loupePipe), loupePipe, 'checks');
   state.lastPipeKey = '';
   state.lutKey = '';
   if (!loupeCv) loupeCv = document.createElement('canvas');
   loupeCv.width = R;
   loupeCv.height = R;
   const id = new ImageData(new Uint8ClampedArray(px.buffer), R, R);
-  for (let i = 3; i < px.length; i += 4) px[i] = 255;
   ctx2d(loupeCv).putImageData(id, 0, 0);
   S.loupe = { x, y };
   invalidate(1);

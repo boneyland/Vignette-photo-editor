@@ -1,7 +1,8 @@
-// Mask groups and quarter turns in js/core/model.js, without a browser: what the shader is told about a hidden mask,
+// Mask groups and quarter turns in js/core/model.js, without a browser: what the shader is told about a hidden mask and one
+// that makes the photo transparent,
 // what a delete takes along and where the selection goes, which masks Paste and Sync copy and keep, and which way a turn goes on a flipped photo.
 // usage: npm run test:mask-geo   (node only)
-import { buildUniforms, geoMatrix, m3ap, maskGroupEnd, mergeMasks, newMask, newP, removeMask, turnGeo } from '../js/core/model.js';
+import { buildUniforms, cutsOut, geoMatrix, isClear, isCut, m3ap, maskGroupEnd, mergeMasks, newMask, newP, removeMask, turnGeo } from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
 
 Object.defineProperty(hooks, 'GL', { value: false }); // js/wiring.js fills it in the page; the masks do not depend on it
@@ -42,6 +43,30 @@ for (const [op, shown] of [
 {
   const w = weights([mk(null, false), mk('add'), mk(), mk('add')], [0.5, 0.8, 0.3, 0.6]);
   check('a hidden group leaves the next one alone', w[0] === 0 && near(w[2], 0.6), w);
+}
+
+// Make transparent: the first mask of a group of the photo carries it, and only while it is shown
+{
+  const cut = (o, op) => Object.assign(mk(op), { cut: true }, o),
+    told = masks => {
+      const P = newP();
+      P.masks = masks;
+      const u = buildUniforms(img, P, { scale: 1 });
+      return masks.map((m, i) => (isCut(masks, i) ? 1 : 0) + ':' + u.M5[i * 4 + 1]).join(' ');
+    };
+  for (const [name, masks, want] of [
+    ['a mask of its own', [mk(), cut()], '0:0 1:1'],
+    ['the first mask of a group', [cut(), mk('sub')], '1:1 0:0'],
+    ['not a combined mask', [mk(), cut({}, 'add')], '0:0 0:0'],
+    ['a first mask marked as combined heads its group', [cut({}, 'add')], '1:1'],
+    ['not a hidden mask', [cut({ on: false }), mk('add')], '0:0 0:0'],
+    ["not a layer's mask", [cut({ layer: 1 })], '0:0'],
+  ])
+    check('make transparent: ' + name, told(masks) === want, told(masks));
+  const P = Object.assign(newP(), { masks: [cut()] });
+  check('make transparent: nothing without WebGL2, but a transparent original still is', !cutsOut(P) && !isClear({}, P) && isClear({ alphaTex: {} }, newP()));
+  const c = mergeMasks([], [cut(), mk('sub')]);
+  check('make transparent: Paste and Sync copy it', c[0].cut === true && !('cut' in c[1]) && !('cut' in mk()));
 }
 
 // deletes: A, B with C added and D cut out, E
