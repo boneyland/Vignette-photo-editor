@@ -20,7 +20,7 @@ import './app/zip.js';
 import { makeImage } from './app/photos.js';
 import { render2D } from './app/fallback2d.js';
 import { syncModDots } from './ui/components.js';
-import { frameLayout, composeFrame } from './ui/frames.js';
+import { composeFrame } from './ui/frames.js';
 import { setTool } from './ui/masks.js';
 import './ui/layers-panel.js';
 import { addDetected, buildMaskEdge } from './ui/refine.js';
@@ -132,7 +132,6 @@ const filled = {
   makeImage,
   render2D,
   syncModDots,
-  frameLayout,
   composeFrame,
   setTool,
   addDetected,

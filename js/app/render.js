@@ -3,6 +3,7 @@ import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
 import { LOOKS, buildLut, darkKeep, buildUniforms, cpuReadable, guided, lookById, outSize, toLin } from '../core/model.js';
+import { frameLayout } from '../core/frame-layout.js';
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
 import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
@@ -88,7 +89,7 @@ export function fullOut() {
 function framedLayout() {
   if (cropMode() || !S.cur) return null;
   const [ow, oh] = fullOut();
-  return hooks.frameLayout(ow, oh, state.P.frame);
+  return frameLayout(ow, oh, state.P.frame);
 }
 export function fitZoom() {
   const [vw, vh] = viewSize(),
@@ -474,7 +475,8 @@ export function renderMain(stage) {
     hooks.render2D();
     return;
   }
-  const [w, h, s] = previewSize();
+  const [w, h, s] = previewSize(),
+    lt = I => L => hooks.layerTex(L, I, img.h * s); // the view may show a text or shape layer's draft while it is edited (layer-tex.js)
   const key = img.id + ':' + img.src.w + ':' + cropMode();
   if (key !== state.lastPipeKey) {
     stage = 0;
@@ -491,7 +493,7 @@ export function renderMain(stage) {
     const sk = JSON.stringify(['base', img.id, w, h, s, cropMode(), cs.seq]),
       st = sk === state.snapKey ? stage : 0;
     syncMasks(img, state.P);
-    renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0 });
+    renderWith(snapPipe, S.baseCmp.b, state.P, w, h, st, { full: cropMode(), sel: -1, scale: s, seed: 0, layerTex: lt(S.baseCmp.b) });
     state.snapKey = sk;
     stage = Math.min(stage, st);
   } else if (sp && cs) {
@@ -515,7 +517,7 @@ export function renderMain(stage) {
   const sel = (S.overlay && showOverlayNow()) || S.flash || S.glow || S.touchOv || S.paintOv ? S.sel : -1;
   const sc = S.scrub,
     pa = sc ? Object.assign({}, state.P, { look: sc.a, lookAmt: sc.a === 'none' ? 0 : sc.amt }) : state.P;
-  renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0 });
+  renderWith(mainPipe, img, pa, w, h, stage, { full: cropMode(), sel, scale: s, seed: 0, layerTex: lt(img) });
   if (sc && sc.b !== sc.a)
     renderWith(pipeB, img, Object.assign({}, state.P, { look: sc.b, lookAmt: sc.b === 'none' ? 0 : sc.amt }), w, h, 1, {
       full: cropMode(),
@@ -523,6 +525,7 @@ export function renderMain(stage) {
       scale: s,
       seed: 0,
       share: mainPipe,
+      layerTex: lt(img),
     });
 }
 export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);

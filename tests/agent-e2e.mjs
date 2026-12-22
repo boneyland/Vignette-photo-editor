@@ -1290,6 +1290,60 @@ async function runSuite(name) {
     check('pasting with Masks ticked adds the masks and commits', !pm.err && pm.n0 > pm.n1 && pm.n2 === pm.n0 && pm.hist === 'Paste edits', JSON.stringify(pm));
     await page.evaluate(() => window.__app.undo());
 
+    // Paste and Sync copy mask groups whole, keep the photo's own groups with the selection on its mask, and let a running
+    // paste land and commit first (it used to be dropped, or to go on writing over what was synced)
+    const pg = await page.evaluate(async () => {
+      const a = window.__app,
+        I = a.S.cur,
+        hi0 = I.hi,
+        fill = list => {
+          a.P.masks.length = 0;
+          for (const [type, op] of list) {
+            a.addMask(type, true);
+            if (op) a.P.masks.at(-1).op = op;
+          }
+        },
+        show = () => a.P.masks.map(m => (m.op ? m.op + ' ' : '') + m.type).join(', '),
+        labels = n => I.hist.slice(-n).map(h => h.label);
+      fill([['radial'], ['linear', 'sub'], ['brush'], ['linear', 'int']]);
+      a.P.exposure = 0.7;
+      a.copySettings(['masks', 'light'], I);
+      const from = { P: JSON.parse(JSON.stringify(a.S.clipP)), name: 'copy' };
+      const own = [['linear'], ['brush'], ['linear', 'add']];
+      fill(own);
+      a.S.sel = 1;
+      a.P.exposure = 0;
+      await a.pasteGroups(['masks'], 'Paste masks');
+      const pasted = show(),
+        sel = a.P.masks[a.S.sel].type;
+      a.pasteGroups(['light'], 'First'); // still gliding when the next one starts
+      const gliding = a.tweening() > 0;
+      a.S.clipP.exposure = 0.2;
+      await a.pasteGroups(['light'], 'Second');
+      const two = labels(2),
+        second = a.P.exposure;
+      a.S.clipP.exposure = 1;
+      a.pasteGroups(['light'], 'Third');
+      fill(own);
+      const n = a.applySync(from, [I], ['masks', 'light'], 'Synced');
+      await new Promise(r => setTimeout(r, 600));
+      const r = { pasted, sel, gliding, two, second, n, synced: show(), last: labels(2), exposure: a.P.exposure, left: a.tweening() };
+      while (I.hi > hi0) a.undo();
+      return r;
+    });
+    const merged = 'brush, add linear, radial, sub linear';
+    check('Paste copies whole mask groups and keeps the selection on its mask', pg.pasted === merged && pg.sel === 'brush', JSON.stringify(pg));
+    check(
+      'a paste still gliding lands and commits before the next one',
+      pg.gliding && pg.two.join() === 'First,Second' && pg.second === 0.2,
+      JSON.stringify(pg),
+    );
+    check(
+      'Sync onto the open photo copies whole mask groups and is not written over by a running paste',
+      pg.n === 1 && pg.synced === merged && pg.last.join() === 'Third,Synced' && pg.exposure === 0.7 && !pg.left,
+      JSON.stringify(pg),
+    );
+
     // tapping an object when the photo already has the most masks it can carry used to throw a TypeError after the toast
     // (objectAt() called .then() on the null placeGrown() returns): try points until one finds an object
     const om = await page.evaluate(() => {

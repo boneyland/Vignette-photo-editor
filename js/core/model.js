@@ -1506,6 +1506,29 @@ export function removeMask(masks, i, sel) {
 }
 
 const isRaster = m => m && (m.type === 'brush' || m.type === 'sky' || m.type === 'subject');
+// a mask that fits one photo only: its pixels, or the layer it shapes, belong to that photo
+const isOwnMask = m => isRaster(m) || m.layer != null;
+function maskGroups(masks) {
+  const out = [];
+  for (let i = 0, e; i < masks.length; i = e) out.push(masks.slice(i, (e = maskGroupEnd(masks, i))));
+  return out;
+}
+// Paste and Sync: the masks a photo has after taking those of another. Groups stay whole, as part of one selects something else:
+// the photo keeps each group with a mask of its own in it, the rest give way to copies of the source's groups that have none.
+// A copied group that would pass MAXM is left out. The kept masks are the same objects, so a selection can follow them
+export function mergeMasks(masks, from) {
+  const out = maskGroups(masks)
+    .filter(g => g.some(isOwnMask))
+    .flat();
+  for (const g of maskGroups(from)) {
+    if (g.some(isOwnMask) || out.length + g.length > MAXM) continue;
+    const c = JSON.parse(JSON.stringify(g));
+    delete c[0].op; // a list's first mask starts a group even when marked as combined; here it would join the group above
+    for (const m of c) m.id = state.maskSeq++;
+    out.push(...c);
+  }
+  return out;
+}
 // ---- uniforms for one render ------------------------------------------------------
 // o: {full (ignore crop), sel (mask index for overlay), scale, outSharp, seed}
 export function buildUniforms(img, P, o) {

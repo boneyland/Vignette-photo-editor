@@ -9,7 +9,7 @@ import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
-import { dropLayerBlobs } from '../app/layer-blobs.js';
+import { dropLayerBlobs, sweepSoon } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
 import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
@@ -192,6 +192,7 @@ export async function libBoot() {
     console.warn('folders', e);
   }
   dropLayerBlobs(); // what an earlier clean-up had to leave
+  sweepSoon();
   syncLibNote();
   syncLibButton();
   const last = LAST_PHOTO,
