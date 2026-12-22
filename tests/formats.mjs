@@ -342,6 +342,22 @@ async function alphaChecks(page, gl) {
       JSON.stringify({ o, out: s && [s.w, s.h, s.ch], worst }),
     );
   }
+  // a tall one, scaled to the working size: the small copy's alpha must have exactly the colours' width (14 or 15 px here,
+  // by rounding), or each row is off by one more than the last
+  {
+    const o = await open('tall16', makeTiff({ w: 201, h: 5000, pixel: x => [...RGB, x < 100 ? 1 : 0] })),
+      t = await page.evaluate(async () => {
+        const bmp = await createImageBitmap(window.__app.S.cur.lib.thumb0),
+          c = new OffscreenCanvas(bmp.width, bmp.height),
+          x = c.getContext('2d');
+        x.drawImage(bmp, 0, 0);
+        const d = x.getImageData(0, 0, bmp.width, bmp.height).data;
+        let bad = 0;
+        for (let y = 0; y < bmp.height; y++) if (d[(y * bmp.width + 2) * 4 + 3] < 200 || d[(y * bmp.width + bmp.width - 3) * 4 + 3] > 55) bad++;
+        return { w: bmp.width, h: bmp.height, bad };
+      });
+    check('tall16: the small copy kept for the library has its alpha in place on every row', o && t.h === 360 && !t.bad, JSON.stringify(t));
+  }
   // reopened from the library, the float path sets the alpha again
   const again = await page.evaluate(async () => {
     const a = window.__app,

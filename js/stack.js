@@ -710,7 +710,8 @@ export const VignetteStack = (function () {
     const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
     return new Uint8Array(await new Response(s).arrayBuffer());
   }
-  // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big picture never has to be held whole: little-endian,
+  // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big
+  // picture never has to be held whole: little-endian,
   // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
   // uncompressed.  const t = new TiffWriter(w, h); await t.add(rows, n) ... (n rows of w x spp Uint16 each); t.finish()
   const LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;

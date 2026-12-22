@@ -349,8 +349,14 @@ function unmatte(cv, al) {
   const im = ctx2d(c).createImageData(al.w, al.h);
   for (let i = 0; i < al.data.length; i++) im.data[i * 4 + 3] = al.data[i];
   ctx2d(c).putImageData(im, 0, 0);
-  const s = smallCanvas(c, al.w, al.h, Math.max(cv.width, cv.height)), // the same downscale as the colours had
-    a = ctx2d(s).getImageData(0, 0, s.width, s.height).data,
+  // drawn at exactly cv's size: smallCanvas would round its own from al's, and a pixel's difference would skew every row
+  const s = document.createElement('canvas');
+  s.width = cv.width;
+  s.height = cv.height;
+  const sx = ctx2d(s);
+  sx.imageSmoothingQuality = 'high';
+  sx.drawImage(c, 0, 0, s.width, s.height);
+  const a = sx.getImageData(0, 0, s.width, s.height).data,
     x = ctx2d(cv),
     px = x.getImageData(0, 0, cv.width, cv.height);
   c.width = c.height = 0;
