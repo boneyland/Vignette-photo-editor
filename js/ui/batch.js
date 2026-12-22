@@ -9,7 +9,7 @@ import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
 import { histReady, histSave } from '../app/hist-store.js';
 import { renderExport, safeBase } from '../app/export.js';
-import { makeZip } from '../app/zip.js';
+import { sendZips } from '../app/zip.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK, CMD_EXTRA } from './palette.js';
 import { curP } from '../app/photos.js';
@@ -415,11 +415,17 @@ export async function batchApply(rows, label) {
         k = 2;
       while (names.has(nm)) nm = base + '-' + k++;
       names.add(nm);
-      files.push({ name: nm + '.' + r.fmt, data: new Uint8Array(await r.blob.arrayBuffer()), w: r.w, h: r.h });
+      files.push({ name: nm + '.' + r.fmt, data: r.blob, w: r.w, h: r.h });
     }
-    const zip = makeZip(files);
-    __last.batchZip = { name: APP_SLUG + '-' + files.length + '-photos.zip', files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h) };
-    msg = await hooks.deliver(zip, __last.batchZip.name, null);
+    const name = APP_SLUG + '-' + files.length + '-photos.zip';
+    msg = await sendZips(
+      files,
+      name,
+      (zip, n) => hooks.deliver(zip, n, null),
+      ({ parts }) => {
+        __last.batchZip = { name, files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h), ...(parts.length > 1 && { parts }) };
+      },
+    );
   }
   hooks.renderLibrary();
   return msg;

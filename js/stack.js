@@ -708,7 +708,7 @@ export const VignetteStack = (function () {
   // ---- 16-bit TIFF -------------------------------------------------------------------------------------------------
   async function deflate(u8) {
     const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
-    return new Uint8Array(await new Response(s).arrayBuffer());
+    return new Response(s).blob();
   }
   // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big
   // picture never has to be held whole: little-endian,
@@ -764,7 +764,7 @@ export const VignetteStack = (function () {
       if (this.cy * rowB === this.cur.length) {
         const raw = this.cur;
         this.cur = null;
-        this.strips.push(zip ? await deflate(raw) : raw);
+        this.strips.push(zip ? await deflate(raw) : new Blob([raw])); // Blobs: not held in the heap, nor copied by finish()
       }
     }
   };
@@ -788,7 +788,7 @@ export const VignetteStack = (function () {
       [274, 3, [1]],
       [277, 3, [spp]],
       [278, 4, [rps]],
-      [279, 4, strips.map(b => b.length)],
+      [279, 4, strips.map(b => b.size)],
       [284, 3, [1]],
       [305, 2, this.sw],
       ...(zip ? [[317, 3, [2]]] : []),
@@ -828,9 +828,9 @@ export const VignetteStack = (function () {
     let data = off;
     for (let i = 0; i < strips.length; i++) {
       so[i] = data;
-      data += strips[i].length;
+      data += strips[i].size;
     }
-    const buf = new Uint8Array(data),
+    const buf = new Uint8Array(off), // the header: everything before the first strip
       dv = new DataView(buf.buffer);
     buf.set([0x49, 0x49, 42, 0]);
     dv.setUint32(4, 8, true);
@@ -863,13 +863,7 @@ export const VignetteStack = (function () {
     };
     write(E, L0);
     if (L1) write(X, L1);
-    let q = off;
-    for (let i = 0; i < strips.length; i++) {
-      buf.set(strips[i], q);
-      q += strips[i].length;
-      strips[i] = null;
-    }
-    return buf;
+    return new Blob([buf, ...strips], { type: 'image/tiff' });
   };
   K.TiffWriter = TiffWriter;
   // px: Uint16Array of RGB (RGBA with o.spp 4), w x h

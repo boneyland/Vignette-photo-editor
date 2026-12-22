@@ -36,6 +36,7 @@ jobs:
       - run: npm run test:auto
       - run: npm run test:stack
       - run: npm run test:png16
+      - run: npm run test:zip
       - run: npm run test:descreen
       - run: npm run test:superres
       - run: npm run test:share-codes

@@ -13,7 +13,7 @@ import { histSave } from '../../js/app/hist-store.js';
 import { decodeRaw, embeddedJpegs, fitRawCurve } from '../../js/app/raw.js';
 import { decodeOriginal } from '../../js/app/formats.js';
 import { composePair, exifSegment, renderExport } from '../../js/app/export.js';
-import { crc32, makeZip } from '../../js/app/zip.js';
+import { crc32, makeZips } from '../../js/app/zip.js';
 import { SAMPLE_SWAP, addSample, addDemo, openFiles, selectImage } from '../../js/app/photos.js';
 import { frameLayout, composeFrame, addText, TPL, applyTemplate } from '../../js/ui/frames.js';
 import { selMask, setTool, addMask, setZoom, zoomFit, zoom100 } from '../../js/ui/masks.js';
@@ -127,7 +127,7 @@ export const app = {
   applySync,
   libDeleteDialog,
   matchLook,
-  makeZip,
+  makeZips,
   crc32,
   libVisible,
   LV,

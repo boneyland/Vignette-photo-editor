@@ -327,10 +327,11 @@ async function sr(scale, o) {
         }
     }
   check('2x: no ghost of the subject that moved through one frame', ge / gn < 8, 'mean error there ' + (ge / gn).toFixed(2));
-  const ifd = UTIF.decode(r.tif.buffer)[0];
-  UTIF.decodeImage(r.tif.buffer, ifd);
+  const tif = await r.tif.arrayBuffer(),
+    ifd = UTIF.decode(tif)[0];
+  UTIF.decodeImage(tif, ifd);
   const back = new Uint16Array(ifd.data.buffer, ifd.data.byteOffset, ifd.data.length / 2);
-  check('2x: the 16-bit TIFF reads back exactly', ifd.width === r.w && ifd.height === r.h && back.every((v, i) => v === r.px[i]), r.tif.length + ' bytes');
+  check('2x: the 16-bit TIFF reads back exactly', ifd.width === r.w && ifd.height === r.h && back.every((v, i) => v === r.px[i]), r.tif.size + ' bytes');
 }
 // ---- 1.5x ----------------------------------------------------------------------------------------------------------
 {
@@ -347,7 +348,7 @@ async function sr(scale, o) {
   job.add(FR[0], W, H);
   job.add(FR[1], W, H);
   const r = await job.superres({ scale: 2, gpu: false });
-  check('two frames make a 2x picture', r.w === 2 * W && r.tif.length > 1000);
+  check('two frames make a 2x picture', r.w === 2 * W && r.tif.size > 1000);
 }
 console.log(fails ? fails + ' failed' : 'all passed');
 process.exit(fails ? 1 : 0);

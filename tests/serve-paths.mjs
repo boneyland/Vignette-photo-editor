@@ -1,6 +1,7 @@
 // serve.mjs without a browser, fed hostile paths and export names over raw HTTP (node:http keeps `..` and %2e as sent; fetch would tidy them).
 // Static routes: `..` climbs in every spelling, hidden files, a symlink in the photos folder that points outside it, the folders serve.mjs hides.
 // POST /api/exports: names with `../`, absolute paths, NUL, `..`, very long, leading dot, a symlink or file already in the exports folder.
+// Uploads: streamed to a temporary file that never stays, and refused above the size limit (by header alone here: no huge body is sent).
 // Every case must be refused or confined, and the content of a planted outside file must never come back or change.  usage: node tests/serve-paths.mjs
 import http from 'node:http';
 import net from 'node:net';
@@ -366,6 +367,68 @@ try {
       read(path.join(outside, 'target.jpg')) === SECRET,
   );
   check('serve.mjs is unchanged on disk', read(SERVE) === serveSrc);
+  // ---- uploads: size limit and the temporary file ------------------------------------------------------------------
+  const temps = () => fs.readdirSync(exportsDir).filter(f => f.endsWith('.tmp'));
+  const until = async (ok, ms = 4000) => {
+    for (const t = Date.now(); Date.now() - t < ms; await new Promise(r => setTimeout(r, 20))) if (ok()) return true;
+    return false;
+  };
+  check('no temporary file is left after all those exports', await until(() => !temps().length), temps().join());
+  // the headers of an upload, and only what `send` writes of its body
+  const upload = (name, headers, send) => {
+    let status = 0,
+      body = '';
+    const r = http.request({
+      host: '127.0.0.1',
+      port: PORT,
+      method: 'POST',
+      path: '/api/exports?name=' + name,
+      headers: { host: 'localhost:' + PORT, origin: O, ...headers },
+      agent: false,
+    });
+    r.on('error', () => {});
+    r.on('response', res => {
+      res.on('data', d => (body += d));
+      res.on('end', () => (status = res.statusCode));
+    });
+    r.flushHeaders();
+    if (send) send(r);
+    return { r, answered: ms => until(() => status, ms), get: () => ({ status, body }) };
+  };
+  {
+    const u = upload('huge.png', { 'content-length': String(2 ** 31) });
+    const got = await u.answered(4000),
+      x = u.get();
+    check('a content-length over the limit: 413 before any body, naming the limit', got && x.status === 413 && /1 GiB/.test(x.body), x.status + x.body);
+    u.r.destroy();
+    check('refused by its length: nothing written', !temps().length && !fs.existsSync(path.join(exportsDir, 'huge.png')));
+  }
+  {
+    // a 100 MP RGBA 16-bit PNG: 800 MB of samples and a little more
+    const u = upload('big.png', { 'content-length': String(820e6) }, r => r.write('PARTIAL'));
+    const streaming = await until(() => temps().length === 1 && read(path.join(exportsDir, temps()[0])) === 'PARTIAL');
+    check('820 MB declared is accepted, and streamed to a hidden file as it arrives', streaming && !u.get().status, temps().join() + ' ' + u.get().status);
+    u.r.destroy();
+    check(
+      'the client gives up: the temporary file goes, and no export appears',
+      (await until(() => !temps().length)) && !fs.existsSync(path.join(exportsDir, 'big.png')),
+      temps().join(),
+    );
+  }
+  {
+    const u = upload('chunked.png', { 'transfer-encoding': 'chunked' }, r => {
+      r.write('AB');
+      r.end('CD');
+    });
+    await u.answered(4000);
+    check(
+      'a chunked upload is saved whole, with its size',
+      u.get().status === 200 && /"bytes":4\b/.test(u.get().body) && read(path.join(exportsDir, 'chunked.png')) === 'ABCD',
+      u.get().status + u.get().body,
+    );
+    check('and its temporary file is gone', await until(() => !temps().length), temps().join());
+  }
+
   const alive = await req('GET', '/photos/ok.jpg');
   check('the server is still answering after all of it', alive.status === 200);
 } finally {

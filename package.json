@@ -27,6 +27,7 @@
     "test:formats": "node tests/formats.mjs",
     "test:stack": "node tests/stack.mjs",
     "test:png16": "node tests/png16.mjs",
+    "test:zip": "node tests/zip.mjs",
     "test:export16-e2e": "node tests/export16-e2e.mjs",
     "test:stack-e2e": "node tests/stack-e2e.mjs",
     "test:layers": "node tests/layers-e2e.mjs",
