@@ -375,7 +375,8 @@ export async function encodeTo(cv, fmt, q, maxBytes) {
 }
 // the formats the "File size" limit applies to: those with a quality to trade (not PNG, nor the 16-bit PNG and TIFF)
 export const capHonoured = o => !deep16(o) && (o.fmt === 'jpg' || o.fmt === 'jpeg' || o.fmt === 'webp');
-// an upper bound on what withExif adds to a file, so the size limit can leave room for it
+// an upper bound on what withExif adds to a file, so the size limit can leave room for it. Deliberately generous: ICC_ROOM is
+// always in it, though Chromium's encoder writes a profile of its own and withExif then adds none, which leaves about 1 KB unused
 export function metaReserve(img, o) {
   const seg = exifSegment(o.camera === false || !img ? null : img.exif, o),
     txt = (s, k) => (s ? 12 + k + 1 + Math.min(String(s).length, 200) : 0);

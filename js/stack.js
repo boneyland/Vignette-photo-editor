@@ -724,8 +724,9 @@ export const VignetteStack = (function () {
     this.h = h;
     this.zip = !o.raw && typeof CompressionStream === 'function';
     this.sw = o.software || 'Vignette (stacked)';
-    // more tags, as [tag, type, values]: o.ifd0 beside the image's own (one the writer sets itself is left out), o.exif
-    // in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes ending in 0), 3, 4, 5 and 10 (values as [num, den] pairs).
+    // more tags, as [tag, type, values]: o.ifd0 beside the image's own (one the writer sets itself is left out, so an ICC
+    // profile, 34675, gives way to the sRGB one), o.exif in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes
+    // ending in 0), 3, 4, 5 and 10 (values as [num, den] pairs), and 7 (undefined: bytes, written as they are).
     this.ifd0 = o.ifd0 || [];
     this.exif = o.exif || [];
     this.spp = o.spp || 3; // samples a pixel

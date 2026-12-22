@@ -1,7 +1,7 @@
 // The sRGB colour profile every exported picture carries: a small ICC v2 matrix/TRC display profile, built here from sRGB's
 // published primaries and curve (no other profile's bytes; public domain). Version 2 with a sampled curve rather than
 // version 4 with a parametric one, since some older viewers and print tools read only version 2. The curve has a point for
-// each 8-bit level, so 8-bit pixels meet it exactly, and between points it is within 1e-5 of the formula in linear light.
+// each 8-bit level, so 8-bit pixels meet it exactly, and between points it is within 2e-5 of the formula in linear light.
 // Standalone, so js/stack.js can import it in its worker; js/app/ reaches it too. The reader is F.icc() in js/formats.js.
 
 const fourCC = s => [...s].map(c => c.charCodeAt(0));
