@@ -198,6 +198,124 @@ function samples16(buf) {
   const ch = d.t277[0];
   return { w: d.width, h: d.height, ch, px: new Uint16Array(d.data.buffer, d.data.byteOffset, d.width * d.height * ch), extra: d.t338 ? d.t338[0] : null };
 }
+// sizes a header may lie about, and images narrower or lower than the factor they are binned by
+async function limitChecks(page) {
+  // a tiny file whose header alone says what it is; its one strip or tile lies past the end
+  const header = await page.evaluate(async () => {
+    const V = (await import('/js/formats.js')).VignetteFormats;
+    const tryTiff = tags => {
+      const b = new Uint8Array(8 + 2 + tags.length * 12 + 4),
+        v = new DataView(b.buffer);
+      b.set([0x49, 0x49, 42, 0]);
+      v.setUint32(4, 8, true);
+      v.setUint16(8, tags.length, true);
+      tags.forEach(([t, x], i) => {
+        const e = 10 + i * 12;
+        v.setUint16(e, t, true);
+        v.setUint16(e + 2, 4, true);
+        v.setUint32(e + 4, 1, true);
+        v.setUint32(e + 8, x, true);
+      });
+      try {
+        const r = V.tiff(b.buffer, {});
+        return 'decoded ' + r.w + 'x' + r.h;
+      } catch (e) {
+        return String(e.message);
+      }
+    };
+    const rgb = (w, h, cmpr) => [
+        [256, w],
+        [257, h],
+        [258, 8],
+        [259, cmpr],
+        [262, 2],
+        [277, 3],
+      ],
+      tiled = (tw, th) => tryTiff([...rgb(100, 100, 1), [322, tw], [323, th], [324, 1e6], [325, 100]]);
+    return {
+      huge: tiled(32768, 32768),
+      none: tiled(0, 16),
+      // one very long row; its JPEG compression would be refused next, so nothing is allocated either way
+      wide: tryTiff([...rgb(2 ** 27, 1, 7), [273, 1e6]]),
+    };
+  });
+  check('TIFF tiles far larger than the image are refused from the header', /tiles are too large/.test(header.huge), header.huge);
+  check('a TIFF tile size of zero is refused', /invalid tile size/.test(header.none), header.none);
+  check('a TIFF row too long to hold is refused, however few rows there are', /too large/.test(header.wide), header.wide);
+
+  const files = [];
+  for (const [w, h] of [
+    [9000, 20],
+    [20, 9000],
+  ])
+    for (const bits of [8, 16])
+      files.push([w + 'x' + h + ' ' + bits, makeTiff({ w, h, bits, pixel: (x, y) => [...RGB, (w > h ? x : y) < 4500 ? 1 : 0.5] }).toString('base64')]);
+  const thin = await page.evaluate(async files => {
+    const V = (await import('/js/formats.js')).VignetteFormats;
+    return files.map(([name, b64]) => {
+      const u = Uint8Array.from(atob(b64), c => c.charCodeAt(0)),
+        r = V.tiff(u.buffer, { long: 360, hdr: true }),
+        ends = [0, r.w8 * r.h8 - 1].map(i => Array.from(r.rgba.subarray(i * 4, i * 4 + 4)));
+      return { name, size: r.w8 + 'x' + r.h8, ends, lin: r.lin && [r.lin[0], r.lin[r.lin.length - 3]], alpha: r.alpha && [r.alpha[0], r.alpha.at(-1)] };
+    });
+  }, files);
+  const near = (p, q) => p.every((v, i) => Math.abs(v - q[i]) <= 1);
+  for (const t of thin)
+    check(
+      'a ' + t.name + '-bit TIFF binned past its short side keeps its colour and alpha',
+      t.size === (t.name.startsWith('9000') ? '360x1' : '1x360') &&
+        near(t.ends[0], [200, 100, 50, 255]) &&
+        near(t.ends[1], [200, 100, 50, 128]) &&
+        (!t.lin || (t.lin[0] > 0 && t.lin[1] > 0 && near(t.alpha, [255, 128]))),
+      JSON.stringify(t),
+    );
+}
+
+// alpha.heic (lossless, straight alpha): green hidden under alpha 0 on the left quarter, RGB at half alpha in the middle,
+// solid on the right. alpha-premult.heic stores the middle's colours multiplied, and says so. Made with
+// heif-enc -L [--premultiplied-alpha] from 64 x 64 PNGs
+async function heifAlphaChecks(page, gl) {
+  const r = await page.evaluate(async () => {
+    const V = (await import('/js/formats.js')).VignetteFormats,
+      base = location.origin + '/';
+    await V.load('heif', base);
+    const out = {};
+    for (const name of ['alpha', 'alpha-premult', 'rgb-lossless']) {
+      const b = await (await fetch('/tests/fixtures/' + name + '.heic')).arrayBuffer();
+      for (const long of [0, 16]) {
+        const h = await V.heif(b.slice(0), { long, base }),
+          at = x => Array.from(h.rgba.subarray((Math.floor(h.h / 2) * h.w + Math.floor(x * h.w)) * 4).subarray(0, 4));
+        out[name + ' ' + long] = { w: h.w, transparent: h.transparent, px: [at(0.06), at(0.5), at(0.9)] };
+      }
+    }
+    // a 2 x 2 bin of one solid red pixel and three hidden green ones
+    const q = V.binRGBA(new Uint8ClampedArray([255, 0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0]), 2, 2, 2, false);
+    out.mixed = Array.from(q.rgba);
+    return out;
+  });
+  const near = (p, q) => p.every((v, i) => Math.abs(v - q[i]) <= 2);
+  for (const name of ['alpha', 'alpha-premult'])
+    for (const long of [0, 16]) {
+      const t = r[name + ' ' + long];
+      check(
+        name + '.heic' + (long ? ', binned,' : '') + ' keeps its transparency, with straight colours',
+        t.w === (long || 64) && t.transparent && t.px[0][3] === 0 && near(t.px[1], [200, 100, 50, 128]) && near(t.px[2], [200, 100, 50, 255]),
+        JSON.stringify(t),
+      );
+    }
+  check('an opaque HEIF is not reported as transparent', !r['rgb-lossless 0'].transparent && !r['rgb-lossless 16'].transparent);
+  check('hidden colours do not bleed into a HEIF bin', String(r.mixed) === '255,0,0,64', String(r.mixed));
+  if (!gl) return;
+  // Safari decodes HEIC itself; the browsers tested here go through libheif
+  await page.setInputFiles('#file', pick('alpha.heic'));
+  const opened = await page.evaluate(async () => {
+    if (!(await window.__t.opened('alpha.heic'))) return null;
+    const a = window.__app.S.cur.alphaTex;
+    return a && [a.w, a.h];
+  });
+  check('a transparent HEIC opens with its alpha', !!opened && opened[0] === 64 && opened[1] === 64, JSON.stringify(opened));
+}
+
 async function alphaChecks(page, gl) {
   const open = async (stem, buffer) => {
     await page.setInputFiles('#file', { name: stem + '.tif', mimeType: 'image/tiff', buffer });
@@ -211,8 +329,8 @@ async function alphaChecks(page, gl) {
     );
   };
   // export at full size: 8-bit formats decoded in the page to straight RGBA, 16-bit ones here
-  const exp = async (opts, at) => {
-    const r = await page.evaluate(
+  const exp = async (opts, at, pg = page) => {
+    const r = await pg.evaluate(
       async ([o, at]) => {
         const e = await window.__app.renderExport(Object.assign({ layout: 'edit', q: 100, exif: false }, o));
         if (at) {
@@ -294,6 +412,31 @@ async function alphaChecks(page, gl) {
       ),
       p = offRamp(x => p8.at[XS.indexOf(x)]);
     check(stem + ': an 8-bit PNG keeps straight colour and alpha', p.colour <= 4 && p.alpha <= 1, JSON.stringify(p));
+    // sharpened, so developed and not copied: pixels under half alpha are not dropped
+    const ps = await exp(
+        { fmt: 'png', sharp: 1 },
+        XS.map(x => [x, 32]),
+      ),
+      sp = offRamp(x => ps.at[XS.indexOf(x)]);
+    check(stem + ': a sharpened PNG keeps the colour of faint pixels', sp.colour <= 6 && sp.alpha <= 1, JSON.stringify(sp));
+    // the other JPEG paths: Story and Carousel renders, the hero prints and the agent's preview
+    const other = await page.evaluate(async xs => {
+      const a = window.__app,
+        at = src => {
+          const x = new OffscreenCanvas(256, 64).getContext('2d');
+          x.drawImage(src, 0, 0);
+          return xs.map(px => Array.from(x.getImageData(px, 32, 1, 1).data));
+        };
+      return {
+        story: at(a.renderCanvas(a.P, 256, 64, 1, 0)),
+        tiled: at(a.renderTiledSync(a.S.cur, a.P, 256, 64)),
+        preview: at(await createImageBitmap(await window.__vignetteAgent.preview(256))),
+      };
+    }, XS);
+    for (const [k, v] of Object.entries(other)) {
+      const d = offRamp(x => v[XS.indexOf(x)], true);
+      check(stem + ': the ' + k + ' render puts it on white too', d.colour <= 6 && d.alpha === 0, JSON.stringify(d));
+    }
     for (const fmt of ['png', 'tif']) {
       const s = await exp({ fmt, depth: 16 }),
         d = s.ch === 4 ? offRamp(rowOf(s)) : null;
@@ -304,6 +447,7 @@ async function alphaChecks(page, gl) {
       );
     }
   }
+  await alphaChecks2D(page.context().browser(), exp, offRamp, rowOf, XS);
   // an extra sample of no stated meaning is not alpha, and alpha that is 255 everywhere is no alpha
   for (const [stem, buffer, what] of [
     ['extra0', ramp(16, 0), 'an extra sample marked unspecified'],
@@ -465,6 +609,95 @@ async function alphaChecks(page, gl) {
   }
   const opaque = await page.evaluate(() => window.__app.S.lib.find(i => i.name === 'folder-8').lib.thumb0.type);
   check('an opaque photo keeps a JPEG thumbnail', opaque === 'image/jpeg', opaque);
+}
+// without WebGL2 (the 2-D fallback) a transparent picture keeps its alpha too, through the geometry, and a JPEG is on white
+async function alphaChecks2D(browser, exp, offRamp, rowOf, XS) {
+  const context = await browser.newContext(),
+    page = await context.newPage(),
+    errs = [];
+  page.on('pageerror', e => errs.push(String(e)));
+  try {
+    await exposeHooks(page);
+    await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+    await page.evaluate(() => window.__app.force('2d'));
+    await page.reload({ waitUntil: 'load' });
+    await page.evaluate(() => window.__vignetteAgent.ready());
+    await page.setInputFiles('#file', { name: 'flat2d.tif', mimeType: 'image/tiff', buffer: ramp(8, 2) });
+    await page.waitForFunction(() => window.__app.S.cur && window.__app.S.cur.name === 'flat2d' && window.__app.S.cur.bitmap);
+    check('2d: the page runs without WebGL2', (await page.evaluate(() => window.__app.gl())) === false);
+    const jpg = async label => {
+      const r = await exp(
+          { fmt: 'jpg' },
+          XS.map(x => [x, 32]),
+          page,
+        ),
+        d = offRamp(x => r.at[XS.indexOf(x)], true);
+      check('2d: ' + label + ' is on white, right at soft edges', r.w === 256 && d.colour <= 5, JSON.stringify(d));
+    };
+    await jpg('a JPEG');
+    const other = await page.evaluate(async xs => {
+      const a = window.__app,
+        at = src => {
+          const x = new OffscreenCanvas(256, 64).getContext('2d');
+          x.drawImage(src, 0, 0);
+          return xs.map(px => Array.from(x.getImageData(px, 32, 1, 1).data));
+        };
+      return { story: at(a.renderCanvas(a.P, 256, 64, 1, 0)), preview: at(await createImageBitmap(await window.__vignetteAgent.preview(256))) };
+    }, XS);
+    for (const [k, v] of Object.entries(other)) {
+      const d = offRamp(x => v[XS.indexOf(x)], true);
+      check('2d: the ' + k + ' render is on white too', d.colour <= 6 && d.alpha === 0, JSON.stringify(d));
+    }
+    for (const fmt of ['png', 'webp']) {
+      const r = await exp(
+          { fmt },
+          XS.map(x => [x, 32]),
+          page,
+        ),
+        d = offRamp(x => r.at[XS.indexOf(x)]);
+      // WebP is lossy, so only its alpha is held to the ramp closely
+      check('2d: a ' + fmt + ' export keeps its alpha', d.alpha <= 2 && d.colour <= (fmt === 'png' ? 5 : 12), JSON.stringify(d));
+    }
+    const s = await exp({ fmt: 'tif' }, null, page),
+      d = s.ch === 4 ? offRamp(rowOf(s)) : null;
+    check('2d: a 16-bit TIFF keeps its alpha', !!d && d.colour <= 5 && d.alpha <= 1.5, JSON.stringify({ ch: s.ch, ...d }));
+    // the alpha follows the geometry: mirrored and cropped to the left half, then turned a quarter clockwise
+    for (const [label, geo, pts, want] of [
+      ['mirrored and cropped', { flipH: true, crop: [0, 0, 0.5, 1] }, [0, 64, 127].map(x => [x, 32]), [255, 191, 128]],
+      ['turned', { flipH: false, rot: 1, crop: [0, 0, 1, 1] }, [64, 128, 240].map(y => [32, y]), [64, 128, 240]],
+    ]) {
+      await page.evaluate(geo => {
+        Object.assign(window.__app.P.geo, geo);
+        window.__app.P.exposure = 0.5; // the developed path, not only the unedited one
+      }, geo);
+      const r = await exp({ fmt: 'png' }, pts, page),
+        got = r.at.map(p => p[3]);
+      check(
+        '2d: the alpha is ' + label + ' with the picture',
+        got.every((v, i) => Math.abs(v - want[i]) <= 2),
+        JSON.stringify({ size: [r.w, r.h], got }),
+      );
+    }
+    // decoded again from the library, it is still known to be transparent
+    await page.evaluate(() => {
+      window.__app.P.geo.rot = 0;
+      window.__app.P.exposure = 0;
+    });
+    await page.setInputFiles('#file', { name: 'other2d.tif', mimeType: 'image/tiff', buffer: ramp(8, 0) });
+    await page.waitForFunction(() => window.__app.S.cur.name === 'other2d');
+    await page.evaluate(async () => {
+      const a = window.__app,
+        img = a.S.lib.find(i => i.name === 'flat2d');
+      a.libUnload(img);
+      delete img.seeThrough;
+      await a.libOpen(img);
+    });
+    await page.waitForFunction(() => window.__app.S.cur.name === 'flat2d' && window.__app.S.cur.bitmap);
+    await jpg('a JPEG of the reopened photo');
+    check('2d: no page errors', !errs.length, errs.join(' | '));
+  } finally {
+    await context.close();
+  }
 }
 
 async function run(name) {
@@ -897,6 +1130,8 @@ async function run(name) {
       r.heif.binned === 5 && r.heif.w === 20 && r.heif.h === 14 && r.heif.bytes === 20 * 14 * 4 && r.heif.size[0] === 100,
       JSON.stringify(r.heif),
     );
+    await limitChecks(page);
+    await heifAlphaChecks(page, gl);
     await alphaChecks(page, gl);
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {

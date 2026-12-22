@@ -66,6 +66,19 @@ import { agentLinks } from '../js/core/agent-links.js';
     if (!r.ok) throw new Error(body.error || 'HTTP ' + r.status);
     return body;
   };
+  // a download's file name without its extension, by the rule serve.mjs has for exports: letters and digits of any
+  // script kept, nothing invisible, at most 120 characters and 240 UTF-8 bytes
+  const downloadStem = s => {
+    let out = '',
+      chars = 0,
+      bytes = 0;
+    for (const c of s.normalize('NFC').replace(/(?:[^\p{L}\p{M}\p{N}_ .()-]|\p{Default_Ignorable_Code_Point})+/gu, '_')) {
+      bytes += new TextEncoder().encode(c).length;
+      if (++chars > 120 || bytes > 240) break;
+      out += c;
+    }
+    return out;
+  };
   // the photos and exports folders exist only where serve.mjs serves the page (not on a static host such as Render).
   // serve.mjs answers api/photos in JSON even when listing fails; a static host answers 404 in HTML.
   const hasFolders = async () => {
@@ -340,7 +353,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           const r = await A.render(o);
           const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
           if (!folders) {
-            const file = base.replace(/[^\w .()-]+/g, '_').slice(0, 120) + '.' + r.fmt,
+            const file = downloadStem(base) + '.' + r.fmt,
               a = document.createElement('a'),
               u = URL.createObjectURL(r.blob);
             a.href = u;

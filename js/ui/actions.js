@@ -23,7 +23,8 @@ import { findHorizon } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, cancelTweens, coarse, invalidate, renderWith, syncAll, syncMasks, tweenTo, viewRect } from '../app/render.js';
 import { commit, setP } from '../app/history.js';
-import { cpuRender } from '../app/fallback2d.js';
+import { cpuFlat } from '../app/fallback2d.js';
+import { applyCov } from '../app/formats.js';
 import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '../app/export.js';
 import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
@@ -552,15 +553,14 @@ state.expUrl = null;
 export function renderCanvas(p, w, h, s, sharp) {
   // one recipe, rendered through the pipeline to a 2-D canvas
   const img = S.cur;
-  if (!GL) return cpuRender(img, p, w, h, false).after;
+  if (!GL) return cpuFlat(img, p, w, h);
   const pipe = E.pipe();
   syncMasks(img, p);
   renderWith(pipe, img, p, w, h, 0, { scale: s, sel: -1, outSharp: [0, 0.4, 0.8, 1.3][sharp || 0], seed: 0 });
-  const px = E.readFinal(pipe);
+  const px = applyCov(E.readFinal(pipe), pipe, img, false); // a JPEG follows: a transparent picture goes on white
   E.freePipe(pipe);
   state.lastPipeKey = '';
   state.lutKey = '';
-  for (let i = 3; i < px.length; i += 4) px[i] = 255;
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;

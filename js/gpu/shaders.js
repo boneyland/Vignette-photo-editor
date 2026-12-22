@@ -455,7 +455,7 @@ float maskW(int i,vec2 s,vec3 lab,float lg){
 const float HC[8]=float[8](28.,58.,100.,142.,196.,256.,304.,340.);
 void main(){
   vec4 base=rd(uBase,vUv); vec3 c=base.rgb;
-  if(base.a<.5){o=vec4(0.);return;}
+  if(base.a<=0.){o=vec4(0.);return;}   // outside the picture, or fully transparent; a faint pixel is developed like any other
   vec3 bf=tent(uBf,vUv,uPxF),bm=tent(uBm,vUv,uPxM),bc=tent(uBc,vUv,uPxC);
   vec2 s=suv(vUv);
   // ---- local masks: every mask adds its own deltas to the per-pixel parameters

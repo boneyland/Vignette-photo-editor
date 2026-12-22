@@ -1,7 +1,6 @@
-// The zip writer (js/app/zip.js) without a browser: Blob inputs, the CRCs against node's zlib, a set split by a small limit
+// The zip writer (js/app/zip.js) without a browser: Blob inputs, the CRCs against a bit-by-bit one, a set split by a small limit
 // with every part a whole zip, a file too large for any part refused, and the part names sendZips() hands on.
 // usage: node tests/zip.mjs
-import zlib from 'node:zlib';
 import { crc32, makeZips, sendZips } from '../js/app/zip.js';
 
 let fails = 0;
@@ -9,6 +8,15 @@ const check = (name, ok, extra) => {
   if (!ok) fails++;
   console.log((ok ? 'ok   ' : 'FAIL ') + name + (!ok && extra ? '  (' + extra + ')' : ''));
 };
+// CRC-32 a bit at a time, apart from the table in zip.js (zlib.crc32 needs Node 22.2, package.json allows 22.0)
+function refCrc(u8) {
+  let c = 0xffffffff;
+  for (const b of u8) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
 // reads a stored zip from its end record, as an unzipper does; throws on anything out of place
 async function unzip(blob) {
   const u = Buffer.from(await blob.arrayBuffer()),
@@ -31,7 +39,7 @@ async function unzip(blob) {
     if (off !== local || u.readUInt32LE(off) !== 0x04034b50 || u.readUInt32LE(off + 14) !== crc || u.readUInt32LE(off + 18) !== len)
       throw new Error('local header of ' + name);
     const data = u.subarray(off + 30 + nl, off + 30 + nl + len);
-    if (zlib.crc32(data) !== crc) throw new Error('CRC of ' + name);
+    if (refCrc(data) !== crc) throw new Error('CRC of ' + name);
     files.push({ name, data });
     local = off + 30 + nl + len;
     at += 46 + nl;
@@ -45,7 +53,7 @@ const files = [0, 1, 2, 3, 4].map(i => {
   return { name: 'photo ' + i + ' é.jpg', bytes, data: new Blob([bytes]) };
 });
 const same = got => got.length === files.length && got.every((f, i) => f.name === files[i].name && f.data.equals(files[i].bytes));
-check('crc32 in pieces agrees with zlib', crc32(files[1].bytes.subarray(999), crc32(files[1].bytes.subarray(0, 999))) === zlib.crc32(files[1].bytes));
+check('crc32 in pieces agrees with the reference', crc32(files[1].bytes.subarray(999), crc32(files[1].bytes.subarray(0, 999))) === refCrc(files[1].bytes));
 
 const one = await makeZips(files);
 check('one zip, of type application/zip', one.length === 1 && one[0].type === 'application/zip');

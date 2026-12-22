@@ -12,7 +12,7 @@ import { libSave, libCanvas, dbGet } from '../../js/app/library.js';
 import { histSave } from '../../js/app/hist-store.js';
 import { decodeRaw, embeddedJpegs, fitRawCurve } from '../../js/app/raw.js';
 import { decodeOriginal } from '../../js/app/formats.js';
-import { composePair, renderExport } from '../../js/app/export.js';
+import { composePair, renderExport, renderTiledSync } from '../../js/app/export.js';
 import { exifSegment } from '../../js/app/export-data.js';
 import { crc32, makeZips } from '../../js/app/zip.js';
 import { SAMPLE_SWAP, addSample, addDemo, openFiles, selectImage } from '../../js/app/photos.js';
@@ -25,7 +25,18 @@ import { openStory, openCarousel } from '../../js/ui/templates.js';
 import { dial, stripLooks, glideTo, setSTool, setMode, showInvite, hideInvite } from '../../js/ui/simple.js';
 import { loadSavedLooks, makeVibe, openVibe } from '../../js/ui/vibe.js';
 import { edited, resetEdits, deletePhoto, pasteMany, resetMany, photoMenu } from '../../js/ui/photo-menu.js';
-import { runAuto, recipeCode, applyCode, openExport, copySettings, pasteGroups, pasteSettings, trapFocus, openDialog } from '../../js/ui/actions.js';
+import {
+  runAuto,
+  recipeCode,
+  applyCode,
+  openExport,
+  copySettings,
+  pasteGroups,
+  pasteSettings,
+  trapFocus,
+  openDialog,
+  renderCanvas,
+} from '../../js/ui/actions.js';
 import { commit, undo, redo } from '../../js/app/history.js';
 import {
   developShow,
@@ -140,6 +151,8 @@ export const app = {
   applyDevelop,
   openCarousel,
   openStory,
+  renderCanvas,
+  renderTiledSync,
   syncClaudeUI,
   selectByDescription,
   growRegion,

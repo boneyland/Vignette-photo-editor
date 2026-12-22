@@ -4,7 +4,7 @@ import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { newP, outSize } from '../core/model.js';
 import { syncMasks, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
-import { cpuRender } from './fallback2d.js';
+import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
@@ -146,16 +146,11 @@ export async function originalSource(img) {
 // deep: read the finished frame back as floats and return {w, h, ch, px} (px: Uint16Array, ch 3 or 4 with alpha) instead of a canvas
 export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, deep) {
   if (!GL) {
-    const c = cpuRender(img, p, w, h, false).after;
+    const c = keepAlpha ? cpuRender(img, p, w, h, false).after : cpuFlat(img, p, w, h);
     if (!deep) return c;
     const d = ctx2d(c).getImageData(0, 0, c.width, c.height).data,
-      px = new Uint16Array(c.width * c.height * 3);
-    for (let i = 0, j = 0; i < d.length; i += 4, j += 3) {
-      px[j] = d[i] * 257;
-      px[j + 1] = d[i + 1] * 257;
-      px[j + 2] = d[i + 2] * 257;
-    }
-    return { w: c.width, h: c.height, ch: 3, px };
+      alpha = !!(keepAlpha && img.seeThrough);
+    return { w: c.width, h: c.height, ch: alpha ? 4 : 3, px: widen16(d, alpha, c.width * c.height) };
   }
   if (deep && w * h > 100e6) throw new Error('a 16-bit export of more than 100 megapixels does not fit in memory');
   const dch = keepAlpha && img.alphaTex ? 4 : 3,
@@ -284,8 +279,7 @@ export function renderTiledSync(img, p, w, h) {
   syncMasks(img, p);
   try {
     renderWith(pipe, img, p, w, h, 0, { scale: w / ow, sel: -1, outSharp: 0.4, seed: 0, longPx: Math.max(w, h) });
-    const px = E.readFinal(pipe);
-    for (let i = 3; i < px.length; i += 4) px[i] = 255;
+    const px = applyCov(E.readFinal(pipe), pipe, img, false);
     x.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), w, h), 0, 0);
   } finally {
     E.freePipe(pipe);
