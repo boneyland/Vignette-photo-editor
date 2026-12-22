@@ -7,9 +7,8 @@ import { cpuRender } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
 import { decodeOriginal, applyCov, svgOpts } from './formats.js';
-import { crc32 } from './zip.js';
 import { exifNum } from '../core/analysis.js';
-import { encodePng16 } from './png16.js';
+import { encodePng16, pngChunk } from './png16.js';
 import { APP_NAME, APP_SLUG } from '../core/constants.js';
 import { layerTex, sharpLayersAt, layersReady } from './layer-tex.js';
 import { libOriginal } from './folders.js';
@@ -444,16 +443,37 @@ export function exifSegment(x, o) {
   seg.set(u8, 10);
   return seg;
 }
+// the chunks of a PNG's metadata: eXIf, then tEXt for the copyright and author. They go straight after IHDR.
+function pngMeta(tiff, o) {
+  const latin = s =>
+    Uint8Array.from(String(s).slice(0, 200), c => {
+      const n = c.charCodeAt(0);
+      return n >= 32 && n < 256 && n !== 127 ? n : 63;
+    });
+  const text = (k, val) => {
+    const kk = latin(k),
+      vv = latin(val),
+      d = new Uint8Array(kk.length + 1 + vv.length);
+    d.set(kk);
+    d.set(vv, kk.length + 1);
+    return pngChunk('tEXt', d);
+  };
+  const parts = [pngChunk('eXIf', tiff)];
+  if (o.copyright) parts.push(text('Copyright', o.copyright));
+  if (o.artist) parts.push(text('Author', o.artist));
+  parts.push(text('Software', APP_NAME));
+  return parts;
+}
 // metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus tEXt for the copyright and author) and WebP
 // (an EXIF chunk in a VP8X container). o: {camera, artist, copyright, w, h}; without camera, only the copyright, author
 // and software are written, never the camera, lens, exposure or date.
 export async function withExif(blob, img, o) {
   if (!blob) return blob;
   o = o || {};
-  const a = new Uint8Array(await blob.arrayBuffer()),
-    seg = exifSegment(o.camera === false ? null : img.exif, o),
-    tiff = seg.subarray(10);
+  const a = new Uint8Array(await blob.arrayBuffer());
   try {
+    const seg = exifSegment(o.camera === false ? null : img.exif, o),
+      tiff = seg.subarray(10);
     if (blob.type === 'image/jpeg' && a[0] === 0xff && a[1] === 0xd8) {
       // after the JFIF APP0 where there is one: Firefox's createImageBitmap refuses an APP1 before it
       const at = a[2] === 0xff && a[3] === 0xe0 ? 4 + ((a[4] << 8) | a[5]) : 2;
@@ -461,33 +481,7 @@ export async function withExif(blob, img, o) {
     }
     if (blob.type === 'image/png' && a[1] === 0x50 && a[12] === 0x49 && a[15] === 0x52) {
       // after IHDR, which is always first
-      const latin = s =>
-        Uint8Array.from(String(s).slice(0, 200), c => {
-          const n = c.charCodeAt(0);
-          return n >= 32 && n < 256 && n !== 127 ? n : 63;
-        });
-      const chunk = (type, data) => {
-        const out = new Uint8Array(12 + data.length),
-          v = new DataView(out.buffer);
-        v.setUint32(0, data.length);
-        for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
-        out.set(data, 8);
-        v.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
-        return out;
-      };
-      const text = (k, val) => {
-        const kk = latin(k),
-          vv = latin(val),
-          d = new Uint8Array(kk.length + 1 + vv.length);
-        d.set(kk);
-        d.set(vv, kk.length + 1);
-        return chunk('tEXt', d);
-      };
-      const parts = [a.subarray(0, 33), chunk('eXIf', tiff)];
-      if (o.copyright) parts.push(text('Copyright', o.copyright));
-      if (o.artist) parts.push(text('Author', o.artist));
-      parts.push(text('Software', APP_NAME));
-      return new Blob([...parts, a.subarray(33)], { type: 'image/png' });
+      return new Blob([a.subarray(0, 33), ...pngMeta(tiff, o), a.subarray(33)], { type: 'image/png' });
     }
     if (blob.type === 'image/webp' && String.fromCharCode(...a.subarray(8, 12)) === 'WEBP') {
       const v = new DataView(a.buffer),
@@ -694,17 +688,17 @@ export async function renderExport(o) {
       const { VignetteStack } = await import('../stack.js'),
         t = exifTags(o.exif !== false && img ? img.exif : null, { artist: o.artist, copyright: o.copyright, w: D.w, h: D.h }),
         arr = (/** @type {{tag: number, type: number, val: any[]}[]} */ l) => l.map(e => [e.tag, e.type, e.val]);
-      blob = new Blob([await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME, ifd0: arr(t.ifd0), exif: arr(t.exif) })], {
-        type: 'image/tiff',
-      });
+      blob = await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME, ifd0: arr(t.ifd0), exif: arr(t.exif) });
     } else {
-      blob = await withExif(await encodePng16(D.px, D.w, D.h, D.ch), img, {
-        camera: o.exif !== false,
-        artist: o.artist,
-        copyright: o.copyright,
-        w: D.w,
-        h: D.h,
-      });
+      // the metadata goes in as the file is written, so the finished PNG is not read back
+      const m = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: D.w, h: D.h };
+      let meta;
+      try {
+        meta = pngMeta(exifSegment(m.camera && img ? img.exif : null, m).subarray(10), m);
+      } catch (e) {
+        console.warn('export metadata', e);
+      }
+      blob = await encodePng16(D.px, D.w, D.h, D.ch, { meta });
     }
     return {
       blob,

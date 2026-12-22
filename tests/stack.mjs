@@ -316,19 +316,24 @@ check('median: no ghost', gMed < 8, 'mean error there ' + gMed.toFixed(2));
   check('two identical 16 x 16 frames stack', !err && rr.report.used === 2, err ? err.message : '');
 }
 // ---- 16-bit TIFF round trip -----------------------------------------------------------------------------------------
-for (const raw of [false, true]) {
-  const w = 333,
-    h = 211,
-    px = new Uint16Array(w * h * 3);
+for (const [raw, w, h] of [
+  [false, 333, 211],
+  [true, 333, 211],
+  [false, 500, 500], // 1.5 MB: two strips after the header
+  [true, 500, 500],
+]) {
+  const px = new Uint16Array(w * h * 3);
   for (let i = 0; i < px.length; i++) px[i] = ((i * 2654435761) >>> 7) & 0xffff;
-  const tif = await S.tiff16(px, w, h, { raw });
+  const blob = await S.tiff16(px, w, h, { raw }),
+    tif = new Uint8Array(await blob.arrayBuffer());
+  check('16-bit TIFF is an image/tiff Blob', blob instanceof Blob && blob.type === 'image/tiff', blob.constructor.name);
   const ifds = UTIF.decode(tif.buffer);
   UTIF.decodeImage(tif.buffer, ifds[0]);
   const d = ifds[0];
   const got = new Uint16Array(d.data.buffer, d.data.byteOffset, w * h * 3);
   let same = d.width === w && d.height === h;
   for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
-  check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ') reads back exactly', same, tif.length + ' bytes');
+  check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ', ' + w + ' x ' + h + ') reads back exactly', same, tif.length + ' bytes');
 }
 // ---- 16-bit TIFF with metadata: extra IFD0 tags and an Exif IFD, as the export writes them ----------------------------
 for (const raw of [false, true]) {
@@ -336,7 +341,7 @@ for (const raw of [false, true]) {
     h = 30,
     px = new Uint16Array(w * h * 3).map((_, i) => (i * 977) & 0xffff),
     utf = s => [...new TextEncoder().encode(s), 0];
-  const tif = await S.tiff16(px, w, h, {
+  const blob = await S.tiff16(px, w, h, {
     raw,
     software: 'Test',
     ifd0: [
@@ -353,7 +358,8 @@ for (const raw of [false, true]) {
       [0x9204, 10, [[-70, 100]]],
     ],
   });
-  const ifds = UTIF.decode(tif.buffer),
+  const tif = new Uint8Array(await blob.arrayBuffer()),
+    ifds = UTIF.decode(tif.buffer),
     d = /** @type {any} */ (ifds[0]);
   UTIF.decodeImage(tif.buffer, d);
   const got = new Uint16Array(d.data.buffer, d.data.byteOffset, w * h * 3);

@@ -1,9 +1,10 @@
 // The 16-bit PNG writer (js/app/png16.js) without a browser: encodes noise as RGB and RGBA, with the compressed and the
 // stored (no CompressionStream) paths, decodes it again here with node's zlib and checks every sample, the IHDR and the
-// chunk CRCs, and that the Sub filter and the sRGB chunk are there.
+// chunk CRCs, and that the Sub filter and the sRGB chunk are there. Then the streaming: metadata chunks in place, rows made
+// only as they are written, several IDATs, and a CompressionStream that fails midway, from either end.
 // usage: node tests/png16.mjs
 import zlib from 'node:zlib';
-import { encodePng16 } from '../js/app/png16.js';
+import { encodePng16, pngChunk } from '../js/app/png16.js';
 import { crc32 } from '../js/app/zip.js';
 
 let fails = 0;
@@ -19,6 +20,7 @@ function decode(buf) {
     idat = [],
     types = [],
     crcOk = true;
+  const sizes = [];
   while (at < buf.length) {
     const n = v.getUint32(at),
       type = String.fromCharCode(...buf.subarray(at + 4, at + 8)),
@@ -26,7 +28,10 @@ function decode(buf) {
     if (crc32(buf.subarray(at + 4, at + 8 + n)) !== v.getUint32(at + 8 + n)) crcOk = false;
     types.push(type);
     if (type === 'IHDR') ihdr = { w: v.getUint32(at + 8), h: v.getUint32(at + 12), depth: data[8], color: data[9] };
-    if (type === 'IDAT') idat.push(data);
+    if (type === 'IDAT') {
+      idat.push(data);
+      sizes.push(n);
+    }
     at += 12 + n;
   }
   const raw = zlib.inflateSync(Buffer.concat(idat)),
@@ -41,7 +46,7 @@ function decode(buf) {
     for (let i = bpp; i < rowLen; i++) row[i] = (row[i] + row[i - bpp]) & 255;
     for (let i = 0; i < ihdr.w * ch; i++) out[y * ihdr.w * ch + i] = (row[i * 2] << 8) | row[i * 2 + 1];
   }
-  return { ihdr, out, types, crcOk, filt, rawLen: raw.length };
+  return { ihdr, out, types, crcOk, filt, rawLen: raw.length, sizes };
 }
 for (const ch of [3, 4])
   for (const raw of [false, true]) {
@@ -74,5 +79,116 @@ for (const ch of [3, 4])
     d = decode(new Uint8Array(await blob.arrayBuffer()));
   check('a ramp: Sub filter on every row, smaller than the raw samples', d.filt && blob.size < px.length * 2 * 0.2, blob.size + ' bytes');
 }
+// ---- streaming: noise that does not compress, so about 2 MB of IDAT from 3 bands -------------------------------------
+const noise = (w, h) => {
+  let s = 1;
+  return new Uint16Array(w * h * 3).map(() => (s = (s * 48271) % 2147483647) & 0xffff);
+};
+const samples = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const read = async blob => decode(new Uint8Array(await blob.arrayBuffer()));
+const manyIdats = d => d.sizes.length >= 3 && d.sizes.every(n => n <= 1 << 20) && d.types.join() === 'IHDR,sRGB,' + 'IDAT,'.repeat(d.sizes.length) + 'IEND';
+const W = 600,
+  H = 600;
+for (const raw of [false, true]) {
+  const px = noise(W, H),
+    d = await read(await encodePng16(px, W, H, 3, { raw })),
+    tag = 'several bands, ' + (raw ? 'stored' : 'deflate');
+  check(tag + ': IDATs of at most 1 MB, CRCs right', manyIdats(d) && d.crcOk, d.sizes.join());
+  check(tag + ': every sample reads back exactly', samples(d.out, px));
+}
+{
+  const meta = [pngChunk('eXIf', new Uint8Array([1, 2, 3])), pngChunk('tEXt', new Uint8Array([65, 0, 66]))],
+    d = await read(await encodePng16(noise(8, 8), 8, 8, 3, { meta }));
+  check('metadata chunks go straight after IHDR, in order, CRCs right', d.types.join() === 'IHDR,eXIf,tEXt,sRGB,IDAT,IEND' && d.crcOk, d.types.join());
+}
+// CompressionStream stand-ins around the real one
+const Real = globalThis.CompressionStream;
+const withStream = async (Fake, run) => {
+  globalThis.CompressionStream = Fake;
+  const warn = console.warn;
+  console.warn = () => {};
+  let timer;
+  try {
+    return await Promise.race([run(), new Promise((_, rej) => (timer = setTimeout(rej, 20000, new Error('hung'))))]);
+  } finally {
+    clearTimeout(timer);
+    globalThis.CompressionStream = Real;
+    console.warn = warn;
+  }
+};
+// passes each write on, after before(chunk) has seen it
+const wrap = before =>
+  class {
+    constructor(format) {
+      const real = new Real(format),
+        w = real.writable.getWriter();
+      this.readable = real.readable;
+      this.writable = new WritableStream({
+        async write(c) {
+          before(c);
+          await w.write(c);
+        },
+        close: () => w.close(),
+        abort: e => w.abort(e),
+      });
+    }
+  };
+{
+  const px = noise(W, H),
+    sizes = [];
+  const blob = await withStream(
+    wrap(c => {
+      // the last sample changed during the first write reaches the file only if its row had not been filtered yet
+      if (!sizes.length) px[px.length - 1] ^= 0x5555;
+      sizes.push(c.length);
+    }),
+    () => encodePng16(px, W, H, 3),
+  );
+  check('no more than a band (1 MB) is written at a time', sizes.length === 3 && sizes.every(n => n <= 1 << 20), sizes.join());
+  check('rows are filtered as they are written, not all beforehand', samples((await read(blob)).out, px));
+}
+const unhandled = [];
+process.on('unhandledRejection', e => unhandled.push(e));
+{
+  let n = 0;
+  const px = noise(W, H),
+    d = await withStream(
+      wrap(() => {
+        if (++n === 3) throw new Error('write failed');
+      }),
+      async () => read(await encodePng16(px, W, H, 3)),
+    ).catch(e => e);
+  check('a write that fails midway: a valid file from stored blocks', !(d instanceof Error) && manyIdats(d) && d.crcOk && samples(d.out, px), d.message);
+}
+{
+  // the read side fails after it has given out over 1 MB, so an IDAT of the failed attempt already exists
+  let got = 0;
+  class Fails {
+    constructor(format) {
+      const real = new Real(format);
+      this.writable = real.writable;
+      const r = real.readable.getReader();
+      this.readable = new ReadableStream({
+        async pull(c) {
+          if (got > 1.2e6) throw new Error('read failed');
+          const { done, value } = await r.read();
+          if (done) return c.close();
+          got += value.length;
+          c.enqueue(value);
+        },
+        cancel: e => r.cancel(e),
+      });
+    }
+  }
+  const px = noise(W, H),
+    d = await withStream(Fails, async () => read(await encodePng16(px, W, H, 3))).catch(e => e);
+  check(
+    'a read that fails midway: no hang, its partial IDATs dropped, a valid file',
+    got > 1.2e6 && !(d instanceof Error) && manyIdats(d) && d.crcOk && d.rawLen === H * (W * 6 + 1) && samples(d.out, px),
+    d.message,
+  );
+}
+await new Promise(r => setTimeout(r, 50));
+check('no unhandled rejection from the failed streams', !unhandled.length, String(unhandled[0]));
 console.log(fails ? fails + ' FAILED' : 'all passed');
 process.exit(fails ? 1 : 0);
