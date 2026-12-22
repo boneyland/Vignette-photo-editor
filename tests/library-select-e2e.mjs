@@ -493,6 +493,34 @@ async function run(name) {
       JSON.stringify(opened2),
     );
     check('Opening photo A then B quickly ends on B, and the busy bar clears', !!opened2 && opened2.last && opened2.busyHidden, JSON.stringify(opened2));
+    // Deleting the open photo while a tween runs: the tween lands on it before its records go, so no ghost record or
+    // history is written back afterwards (audit 2026-12-21 io, M9)
+    await page.evaluate(() => window.__app.closeLibrary());
+    const ghost = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib(),
+        other = L.find(i => i !== A.S.cur && i.dbid);
+      if (!other) return null;
+      await A.openImg(other);
+      const I = A.S.cur;
+      A.runAuto();
+      const tweening = A.tweening();
+      A.deletePhoto(I);
+      document.querySelector('#lib-del-go').click();
+      await new Promise(r => setTimeout(r, 1500));
+      return {
+        tweening,
+        gone: !A.lib().includes(I),
+        rec: !!(await A.dbGet('photos', I.dbid)),
+        hist: !!(await A.dbGet('blobs', I.dbid + '.hist')),
+        cur: !!A.S.cur && A.S.cur !== I,
+      };
+    });
+    check(
+      'Deleting the open photo mid-tween writes no record or history back',
+      !!ghost && ghost.tweening > 0 && ghost.gone && !ghost.rec && !ghost.hist && ghost.cur,
+      JSON.stringify(ghost),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

@@ -105,6 +105,8 @@ export const app = {
   refineRaster,
   MASK_RES,
   lib: () => S.lib,
+  dbGet,
+  tweening: () => state.tweens.length,
   // the open photo's history as stored: the steps' and the masks' sizes in bytes, after any pending write
   async histStored() {
     const I = S.cur;
