@@ -4,6 +4,7 @@ import { FMT } from '../core/state.js';
 import { readExif } from '../core/analysis.js';
 import { decodeRaw, isRawFile, orientBitmap, rawFloatOK, RAW_CR, headBytes, plainTiff } from './raw.js';
 import { ctx2d } from '../core/util.js';
+import { coverPixels } from './export-data.js';
 
 // one door for every original the app decodes: RAW through the developer above, everything else through the browser
 // TIFF through UTIF, and HEIF/HEIC through libheif when the browser cannot read it (both below)
@@ -78,31 +79,9 @@ export function freeAlpha(img) {
     img.alphaTex = null;
   }
 }
-// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
-// straight colours and the alpha (PNG, WebP), 'checks' puts the picture over grey checks as the view does (thumbnails,
-// Look previews), anything else over white
+// coverPixels() on a finished frame read back from pipe
 export function applyCov(px, pipe, img, mode) {
-  if (!img.alphaTex) {
-    for (let i = 3; i < px.length; i += 4) px[i] = 255;
-    return px;
-  }
-  const a = E.readCov(pipe),
-    W = pipe.w,
-    sq = Math.max(4, Math.round(Math.max(pipe.w, pipe.h) / 24));
-  for (let i = 0, j = 0; j < a.length; i += 4, j++) {
-    const v = a[j];
-    if (v === 255) {
-      px[i + 3] = 255;
-      continue;
-    }
-    const bg = mode === 'checks' ? ((Math.floor((j % W) / sq) + Math.floor(Math.floor(j / W) / sq)) % 2 ? 153 : 204) : 255;
-    for (let c = 0; c < 3; c++) {
-      const u = v ? Math.min(255, (px[i + c] * 255) / v) : 0;
-      px[i + c] = mode === true ? u : Math.round((u * v + bg * (255 - v)) / 255);
-    }
-    px[i + 3] = mode === true ? v : 255;
-  }
-  return px;
+  return coverPixels(px, img.alphaTex ? E.readCov(pipe) : null, pipe.w, pipe.h, mode);
 }
 // ============================================================================
 // TIFF and HEIF/HEIC (with their colour profiles, see js/formats.js). TIFF is decoded by UTIF.js (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey,

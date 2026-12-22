@@ -29,7 +29,7 @@ Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, 
 - **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly.
   If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots).
   One Remote Control session at a time.
-- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:serve-paths`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
+- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:export-data`, `test:serve-paths`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`).
   Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`.
   It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
@@ -85,6 +85,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
 | `js/app/png16.js` | `test:png16`, then `test:export16-e2e` |
 | `js/app/zip.js` | `test:zip`, then `test:chromium` |
+| `js/app/export-data.js` (export's pixel conversion and metadata writers) | `test:export-data`, then `test:export16-e2e`, `test:photo-info`, `test:svg` |
 | `serve.mjs` | `test:serve-paths`, then `test:chromium` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
 | `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers` |
