@@ -16,7 +16,8 @@ import { composePair, renderExport, renderTiledSync } from '../../js/app/export.
 import { exifSegment } from '../../js/app/export-data.js';
 import { crc32, makeZips } from '../../js/app/zip.js';
 import { SAMPLE_SWAP, addSample, addDemo, openFiles, selectImage } from '../../js/app/photos.js';
-import { frameLayout, composeFrame, addText, TPL, applyTemplate } from '../../js/ui/frames.js';
+import { frameLayout } from '../../js/core/frame-layout.js';
+import { composeFrame, addText, TPL, applyTemplate } from '../../js/ui/frames.js';
 import { selMask, setTool, addMask, setZoom, zoomFit, zoom100 } from '../../js/ui/masks.js';
 import { refineRaster, applyEdge, refineSel, placeRefined, addDetected, maskCover, snapStroke, setOvMode, rasterToGrid } from '../../js/ui/refine.js';
 import { wipeStart, wipeEnd, targetStart, lightUp, shimmer } from '../../js/ui/interactions.js';

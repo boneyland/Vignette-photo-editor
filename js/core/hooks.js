@@ -17,7 +17,7 @@ const SLOTS = [
   'syncModDots', // ui/components.js
   'syncCullBadge setCull', // ui/cull.js
   'syncFolders inFolder buildFolderSide', // ui/folders.js
-  'frameLayout composeFrame', // ui/frames.js
+  'composeFrame', // ui/frames.js
   'shimmer lightUp', // ui/interactions.js
   'endIntro hint openedHint', // ui/intro.js
   'hPanNote hHeld setSplit setBefore setClip setPanels rateCur', // ui/keyboard.js

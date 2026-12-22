@@ -206,11 +206,15 @@ import { agentLinks } from '../js/core/agent-links.js';
         try {
           needPhoto();
           if (typeof path !== 'string' || !path) throw new Error('path is required');
-          const r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root));
+          const on = A.photo(),
+            r = await fetch(new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), root));
           if (!r.ok) throw new Error(r.status === 404 ? 'no such photo: ' + path : 'HTTP ' + r.status);
           const blob = await r.blob(),
-            layer = await A.addLayer(new File([blob], String(path.split('/').pop()), { type: blob.type || '' }), { preset, blend, opacity, mask });
-          if (!layer) throw new Error('the editor could not add ' + path + ' as a layer');
+            layer = await A.addLayer(new File([blob], String(path.split('/').pop()), { type: blob.type || '' }), { preset, blend, opacity, mask, on });
+          if (!layer) {
+            if (A.photo() !== on) throw new Error(path + ' was not added: another photo was opened meanwhile');
+            throw new Error('the editor could not add ' + path + ' as a layer');
+          }
           return text({ added: path, layer });
         } catch (e) {
           return fail(e);

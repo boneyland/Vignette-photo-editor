@@ -5,53 +5,74 @@ import { S, state, curPhoto } from '../core/state.js';
 import { MASK_TYPES, maskGroupEnd, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
-import { GL } from '../app/gl.js';
+import { E, GL } from '../app/gl.js';
 import { coarse, isPhone, syncers, syncAll, invalidate, schedule } from '../app/render.js';
 import { commit } from '../app/history.js';
-import { uid, dbPut } from '../app/library.js';
+import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
-import { layerSource, layerTexes, trimLayerTex } from '../app/layer-tex.js';
+import { layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
+import { addingLayers } from '../app/layer-blobs.js';
 import { hooks } from '../core/hooks.js';
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n =>
   String(n || 'Layer')
     .replace(/\.[a-z0-9]+$/i, '')
     .slice(0, 60) || 'Layer';
-// a picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name }
+// room for another layer on the open photo, or say why not
+function layerRoom(image) {
+  const l = state.P.layers,
+    max = l.length >= VL.MAX ? VL.MAX + ' layers' : image && l.filter(x => !VL.isVec(x)).length >= VL.MAX_IMAGE ? VL.MAX_IMAGE + ' image layers' : '';
+  if (max) toast('A photo can carry ' + max);
+  return !max;
+}
+// A picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name, on: the photo it is for, the
+// open one by default }. Resolves the layer, or null. When another photo is open by the time the picture is decoded and
+// stored, it is dropped: the masks a preset makes need the photo's pixels, which a photo that is not open may not have.
 export async function addLayer(file, o) {
   o = o || {};
   if (!GL) {
     toast('Layers need WebGL2, which this browser does not have');
     return null;
   }
-  if (!S.cur) return null;
-  if (state.P.layers.length >= VL.MAX) {
-    toast('A photo can carry ' + VL.MAX + ' layers');
-    return null;
-  }
-  if (state.P.layers.filter(l => !VL.isVec(l)).length >= VL.MAX_IMAGE) {
-    toast('A photo can carry ' + VL.MAX_IMAGE + ' image layers');
-    return null;
-  }
-  const name = layerName(o.name || file.name);
+  const I = o.on || S.cur;
+  if (!I) return null;
+  const name = layerName(o.name || file.name),
+    key = 'layer:' + uid();
+  const fits = () => {
+    if (S.cur === I) return layerRoom(true);
+    toast(name + ' was not added: another photo was opened meanwhile', 4200);
+    return false;
+  };
+  if (!fits()) return null;
+  let src = /** @type {any} */ (null),
+    stored = false,
+    ok = false;
   busy(true, 'Adding ' + name, 0.4);
-  let src;
+  addingLayers.add(key); // the clean-up of unused originals leaves it alone until the recipe has it
   try {
     src = await layerSource(file);
+    if (!fits()) return null;
+    stored = true;
+    await dbPut('blobs', file, key);
+    ok = fits();
+    if (!ok) return null;
   } catch (e) {
     console.warn(e);
-    busy(false);
-    toast('Could not read ' + (file.name || 'that picture') + whyNot(e), 4200);
+    toast((src ? 'Could not add ' : 'Could not read ') + (file.name || 'that picture') + whyNot(e), 4200);
     return null;
+  } finally {
+    busy(false);
+    if (!ok) {
+      if (src) E.freeTex(src.tex);
+      if (stored) await dbDel('blobs', key);
+    }
+    addingLayers.delete(key);
   }
-  const key = 'layer:' + uid();
-  await dbPut('blobs', file, key);
   layerTexes.set(key, { src, t: performance.now() });
-  busy(false);
   const L = VL.make({ id: Math.max(0, ...state.P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
   state.P.layers.push(L);
   S.layerSel = L.id;
@@ -75,10 +96,7 @@ export function addVectorLayer(o, label) {
     return null;
   }
   if (!S.cur) return null;
-  if (state.P.layers.length >= VL.MAX) {
-    toast('A photo can carry ' + VL.MAX + ' layers');
-    return null;
-  }
+  if (!layerRoom(false)) return null;
   const id = Math.max(0, ...state.P.layers.map(l => l.id)) + 1,
     A = layerAspect();
   const name =
@@ -263,7 +281,7 @@ export function buildLayers() {
     if (label) {
       syncAll();
       commit(label);
-    }
+    } else vecEditing(L); // dragged or typed: more may follow
   };
   const ved = el('div');
   ved.id = 'layer-vec';

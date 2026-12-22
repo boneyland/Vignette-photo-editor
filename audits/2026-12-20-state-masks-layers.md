@@ -76,7 +76,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
 - [x] 5. **Paste and Sync of masks** (covers M2, L-S2; structure S2) · branch `fix/state-paste-masks` · PR: #146
   - One shared `mergeGroups()` used by `pasteGroups` and `applySync`: it copies whole op-chains, skips `layer:` masks and keeps the target's chained masks.
   - `cancelTweens(true)` in paste.
-- [ ] 6. **Layer resources** (covers M15, M16, M17, M18, M19) · branch `fix/layers-resources` · PR: (none yet)
+- [x] 6. **Layer resources** (covers M15, M16, M17, M18, M19) · branch `fix/layers-resources` · PR: #147
   - `addLayer` stays on its photo across the decode and checks the counts again.
   - Free `sharpLayersAt` textures inside the `try`.
   - Sweep `layer:` blobs that no recipe, history or snapshot refers to.

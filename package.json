@@ -48,6 +48,7 @@
     "test:curve-edit": "node tests/curve-edit.mjs",
     "test:mask-geo": "node tests/mask-geo.mjs",
     "test:frame-no": "node tests/frame-no.mjs",
+    "test:frame-size": "node tests/frame-size.mjs",
     "test:colour": "node tests/colour-maths.mjs",
     "test:exif": "node tests/exif.mjs",
     "test:serve-paths": "node tests/serve-paths.mjs",
