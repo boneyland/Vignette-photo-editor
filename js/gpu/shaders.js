@@ -451,7 +451,7 @@ ${GLSL_OKLAB}${GLSL_MASKW}void main(){
     if(op==0||i==0){ keep*=1.-gw*on; gw=w; on=uM5[i].y; }
     else if(op==1) gw=max(gw,w); else if(op==2) gw*=1.-w; else gw*=w; }
   keep*=1.-gw*on;
-  if(uHasA>.5&&b.a>0.&&b.a<1.) b.rgb=ST(toLin(toSRGB(LD(b.rgb))/b.a));   // a transparent original comes matted on black
+  if(uHasA>.5&&b.a>0.&&b.a<1.) b.rgb=ST(toLin(min(toSRGB(LD(b.rgb))/b.a,1.)));   // a transparent original comes matted on black; at most white, as a lens or heal shift can put a bright colour on a nearly clear pixel
   o=vec4(b.rgb,b.a*clamp(keep,0.,1.));
 }`;
 

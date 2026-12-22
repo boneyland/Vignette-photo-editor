@@ -3144,7 +3144,10 @@ export function sanitizeMask(s, brush) {
     m.rot = num(s.rot, -180, 180, 0);
     m.feather = num(s.feather, 0, 100, 55);
   }
-  if (m.type === 'sky' || m.type === 'subject') m.feather = num(s.feather, 0, 100, 15);
+  if (m.type === 'sky' || m.type === 'subject') {
+    m.feather = num(s.feather, 0, 100, 15);
+    if (m.cut && s.softFeather != null) m.softFeather = num(s.softFeather, 0, 100, 15); // the feather it had before it was made transparent
+  }
   if (m.type === 'lum') {
     m.lo = num(s.lo, 0, 100, 60);
     m.hi = num(s.hi, 0, 100, 100);

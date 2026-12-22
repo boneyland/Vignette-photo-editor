@@ -299,7 +299,7 @@ void main(){
   r=mix(toLin(S),r,b0.a);   // where the photo is transparent the layer shows as it is, as over nothing
   float ao=b0.a+a*(1.-b0.a);
   if(uMode==12){   // Behind: the picture over the layer. The colours count whole, so a picture matted on black is divided out first and matted again
-    bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(B/b0.a):c;
+    bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(min(B/b0.a,1.)):c;
     p=(p*b0.a+toLin(S)*a*(1.-b0.a))/max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao); return; }
   // uStraight: a mask made the photo transparent and its colours are whole there, not matted on black, so they count only by its alpha
   o=vec4(ST(uStraight>.5?(c*b0.a*(1.-a)+r*a)/max(ao,1e-5):mix(c,r,a)),ao);

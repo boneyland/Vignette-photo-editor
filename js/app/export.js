@@ -494,7 +494,8 @@ export async function renderExport(o) {
   }
   const wanted16 = deep16(o); // here only for a Post, Story or before/after, which are 8-bit pictures: a TIFF becomes a PNG, and the result says so
   if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
-  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair); // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
+  const keepAlpha = (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair; // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
+  let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, keepAlpha);
   const fromCopy = !!cv.fromCopy;
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
@@ -506,7 +507,7 @@ export async function renderExport(o) {
       if (o.frame !== false && (P.frame.date || P.text.length)) cv = await hooks.composeFrame(cv, P, img);
       cv = coverInto(cv, W, H, o.fill || (o.target === 'story' ? 'blur' : null));
     }
-  } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, P, img);
+  } else if (o.frame !== false && !pair) cv = await hooks.composeFrame(cv, P, img, keepAlpha && isClear(img, P));
   if (pair) cv = composePair(cv, await renderTiled(img, rawOf(P), w, h, 0), o.layout, o.mark === true);
   else if (o.mark === true) cornerMark(ctx2d(cv), cv.width, cv.height);
   const meta = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: cv.width, h: cv.height };

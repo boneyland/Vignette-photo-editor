@@ -275,6 +275,19 @@ export function cutEdge(m) {
   const r = autoRaster(m);
   if (r.cover < 0.01)
     m.feather = was; // not found again: the mask stays as it was
+  else {
+    m.raster = r.raster;
+    m.softFeather = was; // for uncutEdge()
+  }
+}
+// the mask no longer cuts: the soft edge cutEdge() took away comes back, unless the edge was changed by hand since
+export function uncutEdge(m) {
+  const was = m.softFeather;
+  delete m.softFeather;
+  if (was == null || m.feather || m.refined || m.base) return;
+  m.feather = was;
+  const r = autoRaster(m);
+  if (r.cover < 0.01) m.feather = 0;
   else m.raster = r.raster;
 }
 // erase the photo to transparency where the mask's group selects it, or bring it back
@@ -283,7 +296,10 @@ export function setCut(m, on) {
     m.cut = true;
     cutEdge(m);
     S.overlay = false; // the red overlay would cover what was just made transparent
-  } else delete m.cut;
+  } else {
+    delete m.cut;
+    uncutEdge(m);
+  }
   syncAll();
   invalidate(0);
   commit(m.name + (on ? ' made transparent' : ' no longer transparent'));
@@ -535,7 +551,9 @@ export function buildMasks() {
         get: () => (selMask() && selMask().feather != null ? selMask().feather : 15),
         set: v => {
           const m = selMask();
-          if (m) m.feather = v;
+          if (!m) return;
+          m.feather = v;
+          delete m.softFeather; // the edge is the user's own now
         },
         end: () => {
           const m = selMask();

@@ -287,7 +287,8 @@ export function drawFrameOverlay(x) {
   }
 }
 // ---- export: wrap a rendered photo canvas in its frame and text ---------------------------------------
-export async function composeFrame(photo, P, img) {
+// clear: the photo is transparent somewhere, and stays so: the paper is only around it, as in the view
+export async function composeFrame(photo, P, img, clear) {
   const ow = photo.width,
     oh = photo.height,
     F = P.frame,
@@ -301,18 +302,28 @@ export async function composeFrame(photo, P, img) {
   cv.height = H;
   const x = ctx2d(cv);
   const ph = L ? [Math.round(L.x), Math.round(L.y), ow, oh] : [0, 0, ow, oh];
-  if (L) {
+  if (L && clear) {
+    // the photo first, then the paper around it, over its rounded corners: an opaque edge stays opaque to the last level
+    x.drawImage(photo, ph[0], ph[1]);
     x.fillStyle = framePaper(F);
-    x.fillRect(0, 0, W, H);
-  }
-  x.save();
-  if (L && L.r > 0) {
     x.beginPath();
+    x.rect(0, 0, W, H);
     rrect(x, ph[0], ph[1], ow, oh, L.r);
-    x.clip();
+    x.fill('evenodd');
+  } else {
+    if (L) {
+      x.fillStyle = framePaper(F);
+      x.fillRect(0, 0, W, H);
+    }
+    x.save();
+    if (L && L.r > 0) {
+      x.beginPath();
+      rrect(x, ph[0], ph[1], ow, oh, L.r);
+      x.clip();
+    }
+    x.drawImage(photo, ph[0], ph[1]);
+    x.restore();
   }
-  x.drawImage(photo, ph[0], ph[1]);
-  x.restore();
   if (L) {
     x.save();
     if (L.or > 0) {
@@ -332,7 +343,10 @@ export async function composeFrame(photo, P, img) {
     x.save();
     x.globalCompositeOperation = 'destination-over';
     x.fillStyle = '#ffffff';
-    x.fillRect(0, 0, W, H);
+    x.beginPath();
+    x.rect(0, 0, W, H);
+    if (clear) rrect(x, ph[0], ph[1], ow, oh, L.r); // not behind a transparent photo
+    x.fill('evenodd');
     x.restore();
   }
   return cv;
