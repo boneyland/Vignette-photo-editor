@@ -2565,14 +2565,16 @@ export function upsampleMask(q, w, h) {
   return out;
 }
 // Sky: grow from the top edge through smooth, similar-coloured, low-texture pixels
-// Subject: colour contrast against the frame's border + centre prior + local sharpness
+// Subject: colour contrast against the frame's border + centre prior + local sharpness. It always finds
+// something: on a photo with no subject, that is whatever is not sky
 export function subjectMask(img, o) {
   const { Y, L, A, B, w, h } = proxyPlanes(img),
     n = w * h;
   // three border colour clusters (k-means on the outer 8%)
   const bw = Math.max(2, Math.round(Math.min(w, h) * 0.08)),
     bs = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (x < bw || x >= w - bw || y < bw) bs.push(y * w + x); // not the bottom edge: subjects usually run off it
+  // not the bottom edge, nor the sides below 0.6 of the height: a body usually runs off the frame there
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (y < bw || (y < h * 0.6 && (x < bw || x >= w - bw))) bs.push(y * w + x);
   let cen = [bs[0], bs[(bs.length / 3) | 0], bs[((2 * bs.length) / 3) | 0]].map(i => [L[i], A[i], B[i]]);
   for (let it = 0; it < 8; it++) {
     const acc = cen.map(() => [0, 0, 0, 0]);

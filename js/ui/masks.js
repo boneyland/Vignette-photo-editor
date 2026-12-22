@@ -415,10 +415,16 @@ export function buildMasks() {
     () => S.tool === 'pick',
     () => setTool(S.tool === 'pick' ? 'view' : 'pick'),
   );
+  // false when nothing was found: the mask then stays as it was
   const reMask = m => {
     const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather });
+    if (r.cover < 0.01) {
+      toast(m.type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo');
+      return false;
+    }
     m.raster = r.raster;
     invalidate(1);
+    return true;
   };
   const cRe = chip(
     'Recompute',
@@ -426,8 +432,7 @@ export function buildMasks() {
     () => false,
     () => {
       const m = selMask();
-      reMask(m);
-      commit(m.name + ' recomputed');
+      if (reMask(m)) commit(m.name + ' recomputed');
     },
   );
   const cEdit = chip(

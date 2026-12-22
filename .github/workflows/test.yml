@@ -44,6 +44,7 @@ jobs:
       - run: npm run test:sync-groups
       - run: npm run test:hist-steps
       - run: npm run test:sky
+      - run: npm run test:subject
       - run: npm run test:curve-edit
       - run: npm run test:mask-geo
       - run: npm run test:frame-no

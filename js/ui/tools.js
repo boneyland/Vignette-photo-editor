@@ -728,7 +728,13 @@ export function makeTools(log, who = 'Claude') {
         }
         S.layerSel = L.id;
         const notes = [];
-        if (i.preset != null && !applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+        if (i.preset != null) {
+          if (!applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+          const want = (VL.PRESETS.find(p => p.id === i.preset) || { mask: 'none' }).mask,
+            h = layerMaskHead(L);
+          if (want && want !== 'none' && !(h >= 0 && state.P.masks[h].type === want))
+            notes.push('the preset’s ' + want + ' mask could not be made (none found, or no room for another mask); its other settings are applied');
+        }
         if (i.blend != null) {
           if (!VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend');
           L.blend = i.blend;

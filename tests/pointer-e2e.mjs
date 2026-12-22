@@ -584,6 +584,33 @@ async function run(name) {
       sw.cur && sw.newHist === 0 && sw.newSame && sw.oldLabels.join() === 'Preset: test' && sw.oldSat === 37,
       JSON.stringify(sw),
     );
+    // Sky on a photo without one (Portrait): no mask is added, and Recompute keeps a mask that is there, with no History step
+    const ns = await pg.evaluate(async () => {
+      const A = window.__app,
+        toast = () => document.querySelector('#toast').textContent,
+        i = A.S.imgs.findIndex(x => x.key === 'portrait');
+      if (i < 0) return { missing: A.S.imgs.map(x => x.key) };
+      A.selectImage(i);
+      for (let k = 0; k < 100 && !(A.S.cur === A.S.imgs[i] && A.S.cur.proxy); k++) await new Promise(r => setTimeout(r, 50));
+      const I = A.S.cur,
+        none = A.addMask('sky', true),
+        said = toast(),
+        masks = A.P.masks.length;
+      A.addMask('brush', true);
+      const raster = A.P.masks[0].raster.fill(200);
+      Object.assign(A.P.masks[0], { type: 'sky', name: 'Sky', feather: 0 });
+      (await import('/js/app/render.js')).syncAll();
+      const n = I.hist.length,
+        re = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Recompute');
+      if (!re) return { said, noButton: true };
+      re.click();
+      return { none: none === null, said, masks, again: toast(), kept: A.P.masks[0].raster === raster && raster[0] === 200, steps: I.hist.length - n };
+    });
+    check(
+      'a photo with no sky gets no Sky mask, and Recompute keeps the mask it has',
+      ns.none && /No sky found/.test(ns.said) && ns.masks === 0 && /No sky found/.test(ns.again) && ns.kept && ns.steps === 0,
+      JSON.stringify(ns),
+    );
     await pg.context().close();
     clean('animations across a rebind and a photo switch');
   } finally {

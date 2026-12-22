@@ -215,7 +215,15 @@ import { agentLinks } from '../js/core/agent-links.js';
             if (A.photo() !== on) throw new Error(path + ' was not added: another photo was opened meanwhile');
             throw new Error('the editor could not add ' + path + ' as a layer');
           }
-          return text({ added: path, layer });
+          // addLayer keeps the layer when its mask cannot be made: say so, or it looks as if the mask were there
+          const want = mask || (A.layerPresets().find(p => p.id === preset) || {}).mask;
+          return text({
+            added: path,
+            layer,
+            ...(want && want !== 'none' && !layer.mask
+              ? { note: 'the ' + want + ' mask could not be made (none found, or no room for another mask); the layer has no mask' }
+              : {}),
+          });
         } catch (e) {
           return fail(e);
         }
