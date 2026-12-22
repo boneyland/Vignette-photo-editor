@@ -963,6 +963,8 @@ export async function claudeLooks() {
 }
 
 // ---- point and say: tap the photo, then ask ("this, but warmer"); the tapped thing becomes a mask Claude can edit ----
+// a pointed mask that nothing was done with: no adjustment, and it does not make the photo transparent
+const unused = m => !m.cut && !Object.values(m.adj).some(v => v);
 export function armPoint() {
   if (!S.sample || !S.cur || !GL) return;
   S.pointArm = !S.pointArm;
@@ -989,7 +991,7 @@ viewEl.addEventListener(
       return;
     }
     const old = S.pointMask && state.P.masks.indexOf(S.pointMask);
-    if (old >= 0 && maskGroupEnd(state.P.masks, old) === old + 1 && !Object.values(S.pointMask.adj).some(v => v)) {
+    if (old >= 0 && maskGroupEnd(state.P.masks, old) === old + 1 && unused(S.pointMask)) {
       dropMask(old);
     }
     const m = await placeGrown(g, 'Where you pointed');
@@ -1021,7 +1023,7 @@ export function pointDone() {
   $('#ask-in').placeholder = 'Ask ' + AI() + ' to retouch this photo';
   if (!m) return;
   const i = state.P.masks.indexOf(m);
-  if (i >= 0 && maskGroupEnd(state.P.masks, i) === i + 1 && !Object.values(m.adj).some(v => v)) {
+  if (i >= 0 && maskGroupEnd(state.P.masks, i) === i + 1 && unused(m)) {
     dropMask(i);
     syncAll();
     invalidate(1);

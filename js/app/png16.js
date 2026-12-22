@@ -1,8 +1,10 @@
 // A 16-bit PNG writer (docs/roadmap.md: 16-bit export). canvas.toBlob writes 8 bits only, so a 16-bit picture is encoded
 // here: Sub-filtered rows, big-endian samples, zlib from CompressionStream('deflate') (stored blocks where a browser has
-// none), cut into IDAT chunks. Pixels are sRGB-encoded, as the sRGB chunk says. The rows are filtered and compressed a band
-// at a time and each IDAT goes into a Blob of its own, so beside px only about a band is held. Imports only crc32.
+// none), cut into IDAT chunks. Pixels are sRGB-encoded, as the profile in the iCCP chunk says. The rows are filtered and
+// compressed a band at a time and each IDAT goes into a Blob of its own, so beside px only about a band is held. Imports only
+// crc32 and the profile.
 import { crc32 } from './zip.js';
+import { SRGB_ICC } from '../srgb-icc.js';
 
 const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export function pngChunk(type, data) {
@@ -89,6 +91,13 @@ function stored(src, total, emit) {
   new DataView(ad.buffer).setUint32(0, ((b << 16) | a) >>> 0);
   emit(ad);
 }
+// the sRGB profile as an iCCP chunk: its name, 0, the compression method (0), then a zlib stream. Stored blocks do: deflating
+// 1 KB would save a couple of hundred bytes and need the async stream that some browsers lack
+export function iccpChunk() {
+  const d = [0x73, 0x52, 0x47, 0x42, 0, 0]; // 'sRGB'
+  stored([SRGB_ICC], SRGB_ICC.length, p => d.push(...p));
+  return pngChunk('iCCP', new Uint8Array(d));
+}
 async function deflate(src, emit) {
   const cs = new CompressionStream('deflate'),
     w = cs.writable.getWriter(),
@@ -138,8 +147,7 @@ export async function encodePng16(px, w, h, ch, o) {
     stored(bands(px, w, h, ch), h * (w * ch * 2 + 1), out.push);
     idat = out.end();
   }
-  return new Blob(
-    [new Uint8Array(SIG), pngChunk('IHDR', ihdr), ...(o.meta || []), pngChunk('sRGB', new Uint8Array([0])), ...idat, pngChunk('IEND', new Uint8Array(0))],
-    { type: 'image/png' },
-  );
+  return new Blob([new Uint8Array(SIG), pngChunk('IHDR', ihdr), ...(o.meta || []), iccpChunk(), ...idat, pngChunk('IEND', new Uint8Array(0))], {
+    type: 'image/png',
+  });
 }

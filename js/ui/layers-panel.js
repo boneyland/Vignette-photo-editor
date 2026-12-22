@@ -121,7 +121,7 @@ export async function selectionToLayer(i, o = {}) {
     m.cut = true;
     cutEdge(m);
   }
-  const edge = { feather: m.feather, raster: state.P.masks[head].raster === m.raster ? null : m.raster };
+  const edge = { feather: m.feather, raster: state.P.masks[head].raster === m.raster ? null : m.raster, softFeather: m.softFeather };
   lifting = true;
   busy(true, (o.cut ? 'Cutting ' : 'Copying ') + state.P.masks[head].name, 0.2);
   try {
@@ -147,7 +147,7 @@ export async function selectionToLayer(i, o = {}) {
           const at = o.cut && live(state.P.masks);
           if (!at) return;
           at.cut = true;
-          if (edge.raster) Object.assign(at, { feather: edge.feather, raster: edge.raster });
+          if (edge.raster) Object.assign(at, edge); // with the feather it had, for when it no longer cuts
         },
       },
     });

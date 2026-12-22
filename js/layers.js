@@ -333,7 +333,7 @@ void main(){
   float ao=b0.a+a*(1.-b0.a);
   // the colours count whole, each by its alpha, so a picture matted on black is divided out first and matted again. uStraight: a
   // mask made the photo transparent and its colours are whole there, not matted
-  bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(B/b0.a):c;
+  bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(min(B/b0.a,1.)):c;
   if(uMode==12) p=p*b0.a+toLin(S)*a*(1.-b0.a);   // Behind: the picture over the layer
   else p=p*b0.a*(1.-a)+r*a;
   p/=max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao);

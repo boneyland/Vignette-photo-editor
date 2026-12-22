@@ -63,6 +63,7 @@ It can be installed as an app and works offline.
   A PNG can be 16-bit (More > Bit depth) and TIFF is always 16-bit (agents: `format` `tif`, `bit_depth` 16): the finished frame is read back from the GPU as floats, so a stack, a super-resolution or a 16-bit TIFF leaves at full precision.
   A 16-bit file has no frame, date or text, no Post, Story or before/after layout (those are 8-bit pictures), and is limited to 100 MP.
   A TIFF carries the same metadata as the other formats: the copyright, and the camera fields unless Metadata is set to Strip.
+  Every exported picture carries a small sRGB colour profile (about 1 KB), so other apps and print shops know what its colours mean.
 - **Claude**: when the page runs where Claude is available (as a claude.ai artifact), or anywhere with a provider you bring (More > AI provider and key: an Anthropic key, OpenAI, OpenRouter, a Google Gemini key from AI Studio, Ollama on your own computer, or any other OpenAI-compatible API; the key is kept in the tab's memory only and sent only to that provider), a Claude panel adds Fix it, three versions, ideas, critique, select by description and preset naming. Elsewhere the button falls back to the local Fix it and everything else still works.
 - **Agents (MCP/WebMCP)**: the editing tools are exposed to MCP clients such as Claude Code.
   On localhost they go through a local relay; on a hosted copy, through the hosted relay (Claude web, desktop and mobile connect to it with OAuth, and each browser tab gets a private session); in a browser with WebMCP built in, they are registered with it directly.
@@ -125,7 +126,7 @@ The ones most often run alone:
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
 - `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.
-- `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.
+- `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back, one sRGB profile). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.
 - `test:svg` opens SVG files (the size dialog, default sizes, the photos folder), checks transparency (grey checks in the view, alpha in PNG exports, white in JPEG, a transparent PNG too) and that an SVG layer stays transparent and sharp in a large export.
 - `CHROME=/path` or `FIREFOX=/path` uses an installed browser instead.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.

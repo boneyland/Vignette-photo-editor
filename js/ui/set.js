@@ -30,18 +30,19 @@ export const median = a => {
 export const cloneV = v => (typeof v === 'object' ? JSON.parse(JSON.stringify(v)) : v);
 // where a recipe really lands: mean luminance and warmth (r - b) of a small render, in 0..255 sRGB
 export async function setMeasure(img, p) {
-  const c = await libCanvas(img, p, 96);
+  const c = await libCanvas(img, p, 96, false, true);
   if (!c) return [128, 0];
   const d = ctx2d(c).getImageData(0, 0, c.width, c.height).data;
   let y = 0,
     w = 0,
     n = 0;
   for (let k = 0; k < d.length; k += 4) {
-    y += 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
-    w += d[k] - d[k + 2];
-    n++;
+    const a = d[k + 3] / 255; // what is transparent does not count
+    y += a * (0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]);
+    w += a * (d[k] - d[k + 2]);
+    n += a;
   }
-  return [y / n, w / n];
+  return n ? [y / n, w / n] : [128, 0];
 }
 export function setMedoid(feats) {
   let best = 0,

@@ -36,8 +36,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it imports `E`, `GL` and `RAW` directly
   - `js/app/formats.js`: every other original: `decodeOriginal()`, the alpha split and `applyCov()` (which reads the coverage for `coverPixels()`), SVG drawing (`decodeSvg()`, `svgDoc()`, `svgSize()`), and the TIFF and HEIF/HEIC sniffers and decoder with its worker;
     the SVG size dialog is in `js/ui/svg-size.js`
-  - `js/app/png16.js`: `encodePng16()`, the 16-bit PNG writer: Sub-filtered rows, zlib from `CompressionStream`, stored blocks without it;
-    imports `crc32` only;
+  - `js/app/png16.js`: `encodePng16()`, the 16-bit PNG writer: Sub-filtered rows, zlib from `CompressionStream`, stored blocks without it, and `iccpChunk()`, the sRGB profile as a PNG chunk;
+    imports `crc32` and `SRGB_ICC` only;
     export.js reads a deep pipe's float frame back with `E.readFinalF()`, `samples16()` makes 16-bit samples of it, and export.js writes the PNG here or a TIFF with `VignetteStack.tiff16()`
   - `js/app/zip.js`: `makeZip()`, the stored zip writer, and `crc32()`, which export.js also uses for PNG chunks;
     no imports
@@ -49,8 +49,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     the export dialog and `EXP` are in `js/ui/actions.js`
   - `js/app/lift.js`: a mask group's part of the photo as a picture of its own (Copy to layer, Cut to layer): `liftSelection()` draws the undeveloped photo in tiles at the original's size and crops it, with `liftRecipe()`, `liftHead()` and `watchGroup()` (whether the group changed meanwhile);
     `selectionToLayer()` in `js/ui/layers-panel.js` adds it as a layer
-  - `js/app/export-data.js`: export's pixel conversion and metadata writers, pure: `coverPixels()` (the 8-bit rule for a transparent picture), `samples16()` and `widen16()` (16-bit samples from a float or 8-bit frame), `exifTags()`, `exifSegment()`, `pngMeta()` and `withExif()`;
-    it imports only `APP_NAME`, `exifNum()` and `pngChunk()`, so node tests reach it
+  - `js/app/export-data.js`: export's pixel conversion and metadata writers, pure: `coverPixels()` (the 8-bit rule for a transparent picture), `samples16()` and `widen16()` (16-bit samples from a float or 8-bit frame), `exifTags()`, `exifSegment()`, `pngMeta()` and `withExif()`, which finishes a JPEG, PNG or WebP with its metadata and the sRGB profile (a profile the browser's encoder wrote, as Chromium's does in JPEG and WebP, is kept instead);
+    it imports only `APP_NAME`, `exifNum()`, `pngChunk()`, `iccpChunk()` and `SRGB_ICC`, so node tests reach it
   - `js/app/fallback2d.js`: the canvas 2D fallback when WebGL2 is missing: `paintDemo2D()`, `cpuRender()`, `render2D()`, `view2D()`, `small2D()`;
     `render.js` reaches `render2D()` through `hooks.render2D`, since this module imports `render.js`
   - `js/ui/components.js`: the slider and the shared panel pieces: `slider()`, `pslider()`, `seg()`, `ibtn()`, `section()` with `SEC`, `resetKeys()`, `syncModDots()`, and `lumHist`, the histogram its drag overlay reads
@@ -187,6 +187,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   `LV` in `js/ui/library.js`,
   and the hooks, typed as the object `js/wiring.js` fills them with (`Hooks`).
 - `render.yaml` Render Blueprint: the editor as a static site and the relay as a web service.
+- `js/srgb-icc.js` `SRGB_ICC`, the sRGB profile (ICC v2, 968 bytes, built from the published primaries and curve) that every exported picture and stacked TIFF carries; no imports.
 - `js/stack.js` multi-shot stacking (align, merge, write a 16-bit TIFF; a module exporting `VignetteStack`), run in the module worker `js/stack-worker.js`, or imported on the page when workers are unavailable; `stackPhotos()` in `js/app/stacking.js` decodes the originals and opens the result.
 - `js/layers.js` image layers (blend modes, placement, presets, the GPU pass; a module exporting `VL`, with no imports).
   A layer's mask is one of the photo's masks marked `layer: id`; the layer pass runs right after the geometry pass, so develop applies to the composite and Before stays the photo.

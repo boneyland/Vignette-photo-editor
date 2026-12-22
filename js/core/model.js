@@ -3005,17 +3005,19 @@ export function b62dec(str) {
 }
 const rnd = v => Math.round(v * 1000) / 1000;
 export function recipeDiff(P) {
-  // only what differs from the defaults; painted masks, image layers and their masks are left out (a link cannot carry the pictures); text and shape layers stay
-  const d = {},
-    lm = VL.maskIndices(P.masks);
+  // only what differs from the defaults; painted masks, image layers and layers' masks are left out (a link cannot carry the pictures); text and shape
+  // layers stay. A mask group with one of those masks in it goes whole, as its other masks would join the group above. Sky and Subject masks stay,
+  // without their pixels (raster, and base, the refined ones the edge sliders start from): Recompute finds them again
+  const d = {};
   for (const k in DEF) {
     if (k === 'masks' || k === 'layers') continue;
     if (JSON.stringify(P[k]) !== JSON.stringify(DEF[k])) d[k] = P[k];
   }
-  const ms = P.masks
-    .filter((m, i) => m.type !== 'brush' && !lm.has(i))
+  const ms = maskGroups(P.masks)
+    .filter(g => !g.some(m => m.type === 'brush' || m.layer != null))
+    .flat()
     .map(m => {
-      const c = JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' ? undefined : typeof v === 'number' ? rnd(v) : v)));
+      const c = JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' ? undefined : typeof v === 'number' ? rnd(v) : v)));
       delete c.id;
       return c;
     });
@@ -3156,7 +3158,10 @@ export function sanitizeMask(s, brush) {
     m.rot = num(s.rot, -180, 180, 0);
     m.feather = num(s.feather, 0, 100, 55);
   }
-  if (m.type === 'sky' || m.type === 'subject') m.feather = num(s.feather, 0, 100, 15);
+  if (m.type === 'sky' || m.type === 'subject') {
+    m.feather = num(s.feather, 0, 100, 15);
+    if (m.cut && s.softFeather != null) m.softFeather = num(s.softFeather, 0, 100, 15); // the feather it had before it was made transparent
+  }
   if (m.type === 'lum') {
     m.lo = num(s.lo, 0, 100, 60);
     m.hi = num(s.hi, 0, 100, 100);

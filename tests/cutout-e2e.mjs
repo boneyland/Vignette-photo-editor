@@ -459,6 +459,102 @@ async function run(name) {
     });
     check('the library tile of a photo that is not open shows its painted cutout', r.lib && r.cur === 'other' && !r.clear, J(r));
 
+    // ---- a balanced set, a frame, and the Before side ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { setMeasure } = await import('/js/ui/set.js'),
+        o = {};
+      await c.photo('set');
+      // what is kept, measured on its own: from the uncut picture, each column by how much of it the mask leaves
+      await c.set([c.linear()]);
+      const ref = await c.out({ size: { mode: 'long', long: 96 } });
+      let y = 0,
+        w = 0,
+        n = 0;
+      for (let i = 0; i < ref.d.length; i += 4) {
+        const k = 1 - c.w((((i / 4) % ref.w) + 0.5) / ref.w);
+        y += k * (0.2126 * ref.d[i] + 0.7152 * ref.d[i + 1] + 0.0722 * ref.d[i + 2]);
+        w += k * (ref.d[i] - ref.d[i + 2]);
+        n += k;
+      }
+      o.want = [y / n, w / n];
+      await c.set([c.linear({ cut: true })]);
+      o.got = await setMeasure(a.S.cur, a.P);
+      await c.set([c.linear({ cut: true, p0: [2, 0.5], p1: [3, 0.5] })]); // all of it erased
+      o.none = await setMeasure(a.S.cur, a.P);
+      return o;
+    });
+    check('balancing a set measures only what is kept', r.got.every((v, i) => Math.abs(v - r.want[i]) <= 3) && r.none.every(v => Number.isFinite(v)), J(r));
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { frameLayout } = await import('/js/core/frame-layout.js'),
+        o = {};
+      await c.set([c.linear({ cut: true })]);
+      const was = { ...a.P.frame };
+      for (const style of ['white', 'rounded', 'ticket']) {
+        Object.assign(a.P.frame, { style, size: 8 });
+        await c.draw();
+        const L = frameLayout(1200, 900, a.P.frame),
+          png = await c.out({ frame: true }),
+          jpg = await c.out({ frame: true, fmt: 'jpg', q: 100 }),
+          at = (e, u, v) => e.at((L.x + u * L.w) / L.W, (L.y + v * L.h) / L.H);
+        // the kept side's corner: the paper meets the photo there with no see-through line
+        let seam = 255;
+        for (let y = -6; y < 60; y++)
+          for (let x = -60; x < 6; x++) seam = Math.min(seam, png.d[(Math.round(L.y + y) * png.w + Math.round(L.x + L.w + x)) * 4 + 3]);
+        o[style] = { gone: at(png, 0.1, 0.5), kept: at(png, 0.9, 0.5), paper: png.at(0.5, (L.y * 0.5) / L.H), jpg: at(jpg, 0.1, 0.5), seam };
+      }
+      Object.assign(a.P.frame, was);
+      await c.draw();
+      return o;
+    });
+    for (const k in r)
+      check(
+        'a framed PNG is transparent where the photo is, not paper: ' + k,
+        r[k].gone[3] === 0 && r[k].kept[3] === 255 && r[k].paper[3] === 255 && r[k].seam === 255 && r[k].jpg.slice(0, 3).every(v => v >= 254),
+        J(r[k]),
+      );
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { mainPipe: p, invalidate } = await import('/js/app/render.js'),
+        { E } = await import('/js/app/gl.js'),
+        gl = E.gl,
+        before = () => {
+          const px = new Uint8Array(p.w * p.h * 4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, p.bfin.fbo);
+          gl.readPixels(0, 0, p.w, p.h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+          return px;
+        },
+        far = (x, y) => x.reduce((m, v, i) => Math.max(m, Math.abs(v - y[i])), 0);
+      await c.set([]);
+      a.P.exposure = 0.5;
+      // the histogram is read, a frame is shown, then the framing changes: the order a drag of the straighten slider gives.
+      // A few times, as a thumbnail made in between hides the fault (its LUT upload takes the texture unit)
+      const o = { moved: 255, errs: 0 };
+      await new Promise(r => setTimeout(r, 1500));
+      invalidate(0);
+      await a.idle();
+      for (let k = 0; k < 4; k++) {
+        const was = before();
+        while (gl.getError());
+        E.readSmall(p);
+        E.view(p, [0, 0, 1, 1], { split: 0.5, bg: 0 });
+        a.P.geo.flipH = !a.P.geo.flipH;
+        invalidate(0);
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        o.moved = Math.min(o.moved, far(was, before()));
+        if (gl.getError()) o.errs++;
+        await a.idle();
+      }
+      a.P.exposure = 0;
+      await c.draw();
+      return o;
+    });
+    check('Before follows the framing after the histogram was read', r.moved > 20 && !r.errs, J(r));
+
     // ---- a transparent original, cut further ----
     r = await page.evaluate(async () => {
       const c = window.__c;
@@ -476,6 +572,36 @@ async function run(name) {
       J(r),
     );
 
+    // nearly clear pixels beside opaque ones, with the colours shifted by the fringe correction: a bright red lands on an
+    // alpha of 1/255, and dividing by it must not give more than white (a half float overflows, and a blur spreads that)
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { mainPipe: p } = await import('/js/app/render.js'),
+        { E } = await import('/js/app/gl.js'),
+        gl = E.gl,
+        top = t => {
+          const px = new Float32Array(t.w * t.h * 4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo);
+          gl.readPixels(0, 0, t.w, t.h, gl.RGBA, gl.FLOAT, px);
+          let m = 0;
+          for (let i = 0; i < px.length; i++) if (i % 4 < 3 && !(px[i] <= m)) m = Number.isFinite(px[i]) ? px[i] : 1e9;
+          return m;
+        };
+      await c.photo('fringe', u => ((u * 40) & 1 ? 255 : 1));
+      if (!E.float) return { cut: 0, behind: 0, skipped: true };
+      a.P.ca = 100;
+      await c.set([c.linear({ cut: true })]);
+      const cut = top(p.LC);
+      await c.set([], [c.shape({ blend: 'behind' })]);
+      const behind = top(p.LY0);
+      a.P.ca = 0;
+      await c.set([]);
+      return { cut, behind };
+    });
+    check('a nearly clear pixel is never brighter than white under a cut', r.cut <= 1.001, J(r));
+    check('nor over a layer behind the photo', r.behind <= 1.001, J(r));
+
     // ---- Sky and Subject, and the agent's tools ----
     r = await page.evaluate(async () => {
       const a = window.__app;
@@ -489,7 +615,8 @@ async function run(name) {
         part = ras => ras.reduce((n, v) => n + (v > 12 && v < 243 ? 1 : 0), 0),
         o = await window.__c.out(),
         state = (await T.get_photo_state()).masks[0],
-        stats = window.__vignetteAgent.state().rendered_result;
+        stats = window.__vignetteAgent.state().rendered_result,
+        edge = part(m.raster); // while it cuts: turned off, the soft edge comes back
       const off = await T.update_mask({ index: 0, make_transparent: false }),
         whole = (await window.__c.out()).at(0.05, 0.05)[3];
       a.P.masks.push(window.__c.linear({ op: 'add' }), window.__c.linear({ layer: 1 }));
@@ -498,7 +625,7 @@ async function run(name) {
       return {
         added,
         soft: part(soft),
-        edge: part(m.raster),
+        edge,
         face: o.at(0.52, 0.27),
         corner: o.at(0.05, 0.05),
         state: state.make_transparent,
@@ -535,6 +662,79 @@ async function run(name) {
       return { kept, other: n.raster !== was && n.feather === 0 };
     });
     check('an edge refined by hand is left alone, an untouched one is tightened', r.kept && r.other, J(r));
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { setCut } = await import('/js/ui/masks.js'),
+        { refineSel } = await import('/js/ui/refine.js'),
+        { sanitizeMask } = await import('/js/core/model.js'),
+        same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]),
+        T = Object.fromEntries(window.__vignetteAgent.tools().map(t => [t.name, i => t.execute(i)])),
+        ras = a.subjectMask(a.S.cur).raster,
+        fresh = async () => {
+          await c.set([c.newMask('subject', { raster: ras })]);
+          return a.P.masks[0];
+        },
+        back = m => m.feather === 15 && same(m.raster, ras) && !m.cut,
+        o = {};
+      let m = await fresh();
+      setCut(m, true);
+      o.hard = m.feather === 0 && !same(m.raster, ras);
+      o.kept = sanitizeMask(JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' ? undefined : v)))).softFeather;
+      setCut(m, false);
+      o.chip = back(m);
+      m = await fresh();
+      await T.update_mask({ index: 0, make_transparent: true });
+      await T.update_mask({ index: 0, make_transparent: false });
+      o.tool = back(a.P.masks[0]);
+      m = await fresh();
+      await (await import('/js/ui/layers-panel.js')).selectionToLayer(0, { cut: true });
+      o.lifted = m.cut === true && m.feather === 0;
+      setCut(m, false);
+      o.toLayer = back(m);
+      m = await fresh();
+      setCut(m, true);
+      refineSel();
+      const mine = m.raster;
+      setCut(m, false);
+      o.mine = m.raster === mine && m.feather === 0;
+      return o;
+    });
+    check('turned off again, an untouched mask gets its soft edge back', r.hard && r.kept === 15 && r.chip && r.tool && r.lifted && r.toLayer, J(r));
+    check('and one refined while it was transparent keeps the refined edge', r.mine, J(r));
+
+    // ---- pointing at something and asking for it to be erased ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { pointDone } = await import('/js/ui/assist.js'),
+        point = async o => {
+          await c.set([c.newMask('radial', { c: [0.2, 0.2], r: [0.1, 0.1], name: 'Where you pointed', ...o })]);
+          a.S.pointMask = a.P.masks[0];
+          return a.P.masks[0];
+        },
+        o = {};
+      await point();
+      pointDone();
+      o.unused = a.P.masks.length;
+      let m = await point({ cut: true });
+      pointDone();
+      o.cut = a.P.masks.includes(m);
+      m = await point({ cut: true });
+      a.S.pointArm = true;
+      return o;
+    });
+    const face = await page.evaluate(() => {
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        q = window.__app.viewRect();
+      return [v.left + q[0] + 0.52 * q[2], v.top + q[1] + 0.27 * q[3]];
+    });
+    await page.mouse.click(face[0], face[1]);
+    await until(() => page.evaluate(() => window.__app.P.masks.some(m => m.grown && m.refined)), 10000);
+    r.next = await page.evaluate(() => window.__app.P.masks.map(m => !!m.cut));
+    check('a pointed mask made transparent is kept, an unused one is dropped', r.unused === 0 && r.cut, J(r));
+    check('pointing at something else keeps it too', r.next.length === 2 && r.next[0] && !r.next[1], J(r));
+
     // ---- Copy to layer and Cut to layer ----
     await page.evaluate(async () => {
       const a = window.__app,

@@ -432,8 +432,9 @@ function libPump() {
   requestAnimationFrame(step);
 }
 // any library photo through the pipeline with any recipe, at a small size (thumbnails, set previews). Painted, sky and subject
-// masks show for the open photo, and with rasters, for a loaded one whose own recipe p is
-export async function libCanvas(img, p, long, rasters = false) {
+// masks show for the open photo, and with rasters, for a loaded one whose own recipe p is. A transparent picture is put over
+// grey checks, or with alpha, keeps its transparency
+export async function libCanvas(img, p, long, rasters = false, alpha = false) {
   const [ow, oh] = outSize(img, p.geo),
     s = long / Math.max(ow, oh),
     w = Math.max(8, Math.round(ow * s)),
@@ -460,7 +461,7 @@ export async function libCanvas(img, p, long, rasters = false) {
     const ras = own || cutsOut(p); // a mask that makes the photo transparent must show, whichever photo is open
     if (ras) syncMasks(img, p);
     renderWith(thumbPipe, own ? img : proxy, p, w, h, 0, { scale: s, noRaster: !ras, sel: -1, seed: 0 });
-    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, 'checks');
+    const px = applyCov(E.readFinal(thumbPipe), thumbPipe, alpha || 'checks');
     cv = document.createElement('canvas');
     cv.width = w;
     cv.height = h;

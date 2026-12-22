@@ -25,7 +25,7 @@ import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
 import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
 import { commit } from '../app/history.js';
-import { cutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
+import { cutEdge, uncutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
 import { stateForClaude, ADJ_DOC } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
@@ -569,7 +569,10 @@ export function makeTools(log, who = 'Claude') {
         if (cut === true && !m.cut) {
           m.cut = true;
           cutEdge(m);
-        } else if (cut === false) delete m.cut;
+        } else if (cut === false && m.cut) {
+          delete m.cut;
+          uncutEdge(m);
+        }
         if (i.amount != null) m.opacity = num(i.amount, 0, 100, m.opacity);
         S.sel = ix;
         const a = adjIn(i.adjustments || {}, madj);

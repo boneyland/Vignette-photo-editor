@@ -10,11 +10,10 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 
 ## Now
 
-- **Links and presets keep mask groups whole**: a small bug fix; see `recipeDiff()` in [backlog.md](backlog.md#bugs-and-tests).
+Nothing is waiting here: the next items are below.
 
 ## Next
 
-- **sRGB profile in exports**: small, and finishes the 16-bit export for print.
 - **Faster stripe removal**: the slider takes about a second at 12 MP.
   Profile it first: the heavy passes already run on the GPU, so a worker alone may not help.
 - **Free Transform for layers**: corner handles for skew, four-corner distort and perspective, plus Transform Again, for image, text and shape layers. Large, and mostly for compositing.

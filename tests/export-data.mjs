@@ -1,12 +1,15 @@
 // Export's pixel conversion and metadata writers (js/app/export-data.js) without a browser: the 8-bit and 16-bit rules
 // agree on a transparent picture, the EXIF reads back through readExif, and withExif places it in small JPEG, PNG and WebP
-// files built here without touching the picture.
+// files built here, with one sRGB profile, without touching the picture.
 // usage: node tests/export-data.mjs
 import zlib from 'node:zlib';
 import { coverPixels, samples16, widen16, exifTags, exifSegment, pngMeta, withExif } from '../js/app/export-data.js';
 import { readExif } from '../js/core/analysis.js';
 import { pngChunk } from '../js/app/png16.js';
 import { crc32 } from '../js/app/zip.js';
+import { SRGB_ICC } from '../js/srgb-icc.js';
+import { VignetteFormats } from '../js/formats.js';
+import { iccFaults, profilesIn } from './icc-parse.mjs';
 
 let fails = 0;
 const check = (name, ok, extra) => {
@@ -124,6 +127,31 @@ const read = (x, o) => readExif(jpegOf(exifSegment(x, o)).buffer);
   check('string values write no tags, so no NaN', !!tags && tags.exif.length === 0);
 }
 
+// ---- the sRGB profile ----------------------------------------------------------------------------------
+{
+  check('the profile is a valid sRGB one', !iccFaults(SRGB_ICC).length, SRGB_ICC.length + ' bytes ' + iccFaults(SRGB_ICC).join('; '));
+  // null means sRGB, or a profile it cannot read; the same bytes with a changed curve or colorant give a conversion, so they are read
+  const changed = at => {
+    const p = SRGB_ICC.slice();
+    p[at] ^= 0x40;
+    return VignetteFormats.icc(p);
+  };
+  const v = new DataView(SRGB_ICC.buffer),
+    off = i => v.getUint32(132 + i * 12 + 4);
+  const xyz = i => [8, 12, 16].map(k => v.getInt32(off(i) + k)); // wtpt, rXYZ, gXYZ and bXYZ are the 3rd to 6th tags
+  check(
+    'its colorants add up to its white exactly, so neutral stays neutral',
+    xyz(2).every((w, k) => w === xyz(3)[k] + xyz(4)[k] + xyz(5)[k]),
+  );
+  check('our reader takes it as sRGB: no conversion', VignetteFormats.icc(SRGB_ICC) === null);
+  check('our reader does read it', !!changed(off(6) + 12 + 2 * 97) && !!changed(off(3) + 10));
+}
+const hasOne = (a, icc = SRGB_ICC) => {
+  const { profiles, faults } = profilesIn(a);
+  return profiles.length === 1 && same(profiles[0], icc) && !faults.length;
+};
+const other = SRGB_ICC.slice(0, 700); // stands for a profile the browser wrote itself
+
 // ---- withExif ------------------------------------------------------------------------------------------
 const img = { exif: CAMERA },
   meta = { artist: 'Ann', copyright: '(c) Ann', w: 2, h: 2 };
@@ -136,13 +164,21 @@ const wrap = async (file, type, o = meta) => {
   const seg = exifSegment(CAMERA, meta),
     soi = [0xff, 0xd8],
     app0 = cat([0xff, 0xe0, 0, 16], bytes('JFIF\0'), [1, 1, 0, 0, 1, 0, 1, 0, 0]),
-    rest = [0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9];
+    rest = [0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9],
+    app2 = p => cat([0xff, 0xe2, (p.length + 16) >> 8, (p.length + 16) & 255], bytes('ICC_PROFILE\0'), [1, 1], p),
+    icc = app2(SRGB_ICC);
   const a = await wrap(cat(soi, app0, rest), 'image/jpeg');
-  check('JPEG: APP1 after the JFIF APP0', a.type === 'image/jpeg' && same(a.a, cat(soi, app0, seg, rest)));
+  check('JPEG: APP1 after the JFIF APP0, then the profile', a.type === 'image/jpeg' && same(a.a, cat(soi, app0, seg, icc, rest)) && hasOne(a.a));
   check('JPEG: reads back', readExif(a.a.buffer).model === 'EOS R6');
   const b = await wrap(cat(soi, rest), 'image/jpeg');
-  check('JPEG without APP0: APP1 after SOI', same(b.a, cat(soi, seg, rest)));
+  check('JPEG without APP0: APP1 after SOI, then the profile', same(b.a, cat(soi, seg, icc, rest)));
+  const own = await wrap(cat(soi, app0, [0xff, 0xdb, 0, 3, 9], app2(other), rest), 'image/jpeg');
+  check(
+    'JPEG with a profile of its own: kept, no second one',
+    same(own.a, cat(soi, app0, seg, [0xff, 0xdb, 0, 3, 9], app2(other), rest)) && hasOne(own.a, other),
+  );
   const c = await wrap(cat(soi, rest), 'image/jpeg', { ...meta, camera: false });
+  check('JPEG, camera off: the profile is still there', hasOne(c.a));
   check('JPEG, camera off: nothing from the camera', !('make' in readExif(c.a.buffer)) && readExif(c.a.buffer).software === 'Vignette');
 }
 {
@@ -165,8 +201,24 @@ const wrap = async (file, type, o = meta) => {
     chunks.push({ type: str(a, at + 4, 4), data: a.subarray(at + 8, at + 8 + n) });
     at += 12 + n;
   }
-  check('PNG: metadata after IHDR', chunks.map(c => c.type).join() === 'IHDR,eXIf,tEXt,tEXt,tEXt,IDAT,IEND', chunks.map(c => c.type).join());
+  check('PNG: metadata after IHDR', chunks.map(c => c.type).join() === 'IHDR,eXIf,tEXt,tEXt,tEXt,iCCP,IDAT,IEND', chunks.map(c => c.type).join());
   check('PNG: CRCs', crcOk);
+  check('PNG: one profile', hasOne(a));
+  {
+    // what a browser's encoder may write itself
+    const iccp = pngChunk('iCCP', cat(bytes('own'), [0, 0], zlib.deflateSync(other))),
+      srgb = pngChunk('sRGB', new Uint8Array([0])),
+      gama = pngChunk('gAMA', new Uint8Array([0, 0, 0xb1, 0x8f])),
+      types = b => profilesIn(b.a).order.join(),
+      b = await wrap(cat(head, srgb, gama, tail), 'image/png'),
+      c = await wrap(cat(head, iccp, gama, tail), 'image/png');
+    check(
+      'PNG with an sRGB chunk: the profile takes its place, the rest stays',
+      hasOne(b.a) && types(b) === 'IHDR,eXIf,tEXt,tEXt,tEXt,iCCP,gAMA,IDAT,IEND',
+      types(b),
+    );
+    check('PNG with a profile of its own: kept, no second one', hasOne(c.a, other) && types(c) === 'IHDR,eXIf,tEXt,tEXt,tEXt,iCCP,gAMA,IDAT,IEND', types(c));
+  }
   check('PNG: header and pixels untouched', same(a.subarray(0, 33), head) && same(a.subarray(a.length - tail.length), tail));
   check('PNG: eXIf is the TIFF block', same(chunks[1].data, exifSegment(CAMERA, meta).subarray(10)));
   check(
@@ -194,23 +246,32 @@ const webp = (...chunks) => {
 };
 {
   const tiff = exifSegment(CAMERA, meta).subarray(10),
-    exifChunk = chunk('EXIF', tiff);
+    exifChunk = chunk('EXIF', tiff),
+    iccChunk = chunk('ICCP', SRGB_ICC);
   // a VP8 frame header: frame tag, start code, width, height; odd length, so it has a pad byte
   const vp8 = chunk('VP8 ', cat([0, 0, 0, 0x9d, 1, 0x2a], [0x2c, 1], [0xc8, 0], [7]));
   // VP8L: signature, then 14 bits of width - 1, 14 of height - 1 and the alpha flag
   const vp8l = alpha => chunk('VP8L', cat([0x2f], u32((70000 % 16384) - 1 + (199 << 14) + (alpha << 28))));
   const vp8x = (flags, w, h) => chunk('VP8X', cat([flags, 0, 0, 0], u32(w - 1).slice(0, 3), u32(h - 1).slice(0, 3)));
   for (const [name, inner, flags, w, h] of [
-    ['VP8', vp8, 0x08, 300, 200],
-    ['VP8L', vp8l(0), 0x08, 70000 % 16384, 200],
-    ['VP8L with alpha', vp8l(1), 0x18, 70000 % 16384, 200],
+    ['VP8', vp8, 0x28, 300, 200],
+    ['VP8L', vp8l(0), 0x28, 70000 % 16384, 200],
+    ['VP8L with alpha', vp8l(1), 0x38, 70000 % 16384, 200],
   ]) {
     const got = await wrap(webp(inner), 'image/webp');
-    check('WebP ' + name + ': wrapped in VP8X, flags, canvas, picture, EXIF', same(got.a, webp(vp8x(flags, w, h), inner, exifChunk)));
+    check(
+      'WebP ' + name + ': wrapped in VP8X, flags, canvas, profile, picture, EXIF',
+      same(got.a, webp(vp8x(flags, w, h), iccChunk, inner, exifChunk)) && hasOne(got.a),
+    );
     check('WebP ' + name + ': RIFF size and even length', new DataView(got.a.buffer).getUint32(4, true) === got.a.length - 8 && !(got.a.length & 1));
   }
   const got = await wrap(webp(vp8x(0x10, 300, 200), vp8), 'image/webp');
-  check('WebP with VP8X: EXIF flagged and appended', got.type === 'image/webp' && same(got.a, webp(vp8x(0x18, 300, 200), vp8, exifChunk)));
+  check('WebP with VP8X: both flagged, EXIF appended', got.type === 'image/webp' && same(got.a, webp(vp8x(0x38, 300, 200), iccChunk, vp8, exifChunk)));
+  const own = await wrap(webp(vp8x(0x30, 300, 200), chunk('ICCP', other), vp8), 'image/webp');
+  check(
+    'WebP with a profile of its own: kept, no second one',
+    same(own.a, webp(vp8x(0x38, 300, 200), chunk('ICCP', other), vp8, exifChunk)) && hasOne(own.a, other),
+  );
 }
 {
   const warn = console.warn;

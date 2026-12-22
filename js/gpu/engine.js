@@ -1311,7 +1311,10 @@ export function Engine(canvas, force) {
     U.t('uCov', 1, (p.clear ? p.cov || p.L0 : p.fin).tex);
     U.f('uHasA', p.clear ? 1 : 0);
     draw();
-    U.f('uHasA', 0); // the other uses of this program copy opaque pictures
+    // the other uses of this program copy opaque pictures. Its coverage sampler goes back to uT's unit: left on unit 1, where
+    // the view puts p.bfin, the next draw into p.bfin with this program would be a feedback loop, and Before stayed as it was
+    U.f('uHasA', 0);
+    U.i('uCov', 0);
     if (!E.smallPx) E.smallPx = new Uint8Array(T.w * T.h * 4);
     gl.readPixels(0, 0, T.w, T.h, gl.RGBA, gl.UNSIGNED_BYTE, E.smallPx);
     return { px: E.smallPx, w: T.w, h: T.h };
