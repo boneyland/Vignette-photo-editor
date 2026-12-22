@@ -28,7 +28,8 @@ export async function decodeOriginal(file, long, o) {
 // A transparent picture (PNG, WebP, GIF, AVIF, SVG, TIFF) is edited as its colours matted on black, which is what the develop
 // passes expect, with its alpha beside it (dec.alpha: one byte a pixel, at the bitmap's size, which is then at most long).
 // The geometry pass carries the alpha, the view shows it over grey checks, and PNG, WebP and TIFF exports keep it. Layers
-// (o.alpha) and thumbnails (o.thumb) keep the bitmap as it is.
+// (o.alpha) and thumbnails (o.thumb) keep the bitmap as it is. Without WebGL2 there is no alpha pass: the bitmap stays as
+// it is, for the 2-D canvas to carry its alpha, and dec.seeThrough says that it has some.
 export async function mayHaveAlpha(b) {
   if ((b.type && /^image\/(png|webp|gif|avif|svg)/.test(b.type)) || (b.name && /\.(png|webp|gif|avif|svg)$/i.test(b.name))) return true;
   const u = await headBytes(b, 16),
@@ -59,6 +60,10 @@ export async function splitAlpha(dec, long, o, may) {
     c.width = c.height = 0;
     return dec;
   } // opaque after all
+  if (!GL) {
+    c.width = c.height = 0;
+    return Object.assign({}, dec, { seeThrough: true });
+  }
   x.globalCompositeOperation = 'destination-over';
   x.fillStyle = '#000';
   x.fillRect(0, 0, w, h);

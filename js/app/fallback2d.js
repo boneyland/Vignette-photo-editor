@@ -176,6 +176,18 @@ export function cpuRender(img, p, w, h, full) {
   ctx2d(after).putImageData(id, 0, 0);
   return { before: geo2D(img, p.geo, w, h, full), after };
 }
+// cpuRender's picture for a JPEG: one that is transparent goes on white (toBlob alone would put it on black)
+export function cpuFlat(img, p, w, h) {
+  const c = cpuRender(img, p, w, h, false).after;
+  if (img.seeThrough) {
+    const x = ctx2d(c);
+    x.globalCompositeOperation = 'destination-over';
+    x.fillStyle = '#fff';
+    x.fillRect(0, 0, w, h);
+    x.globalCompositeOperation = 'source-over';
+  }
+  return c;
+}
 state.r2d = null;
 /** @type {CanvasRenderingContext2D | null} */
 let x2d = null;
