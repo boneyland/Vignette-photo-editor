@@ -1,12 +1,14 @@
 // serve.mjs without a browser, fed hostile paths and export names over raw HTTP (node:http keeps `..` and %2e as sent; fetch would tidy them).
 // Static routes: `..` climbs in every spelling, hidden files, a symlink in the photos folder that points outside it, the folders serve.mjs hides.
 // POST /api/exports: names with `../`, absolute paths, NUL, `..`, very long, leading dot, a symlink or file already in the exports folder.
+// Names of any script are kept, long ones cut in the stem; temporary files a stopped server left are removed at the next start.
 // Uploads: streamed to a temporary file that never stays, and refused above the size limit (by header alone here: no huge body is sent).
 // Every case must be refused or confined, and the content of a planted outside file must never come back or change.  usage: node tests/serve-paths.mjs
 import http from 'node:http';
 import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { startServer, tmpDir } from './serve-helper.mjs';
 
 let fails = 0;
@@ -65,6 +67,8 @@ const req = (method, rawPath, { headers = {}, body, host = 'localhost:' + PORT }
   });
 const leaks = r =>
   r.body.includes(SECRET) || r.body.includes(SERVE_MARK) || r.body.includes('HIDDEN-PHOTO') || r.body.includes('HIDDEN-GIT') || r.body.includes('NOT-A-PHOTO');
+// bodies are read as latin1, so that leaked bytes compare as they are; a reply's names are UTF-8
+const json = r => JSON.parse(Buffer.from(r.body, 'latin1').toString('utf8'));
 const refused = r => [400, 403, 404, 405, 421, 431].includes(r.status);
 const tree = d =>
   fs
@@ -298,7 +302,7 @@ try {
     results[n] = r;
     let j = {};
     try {
-      j = JSON.parse(r.body);
+      j = json(r);
     } catch (e) {}
     const p = j.path;
     const confined =
@@ -318,12 +322,17 @@ try {
       r.status + ' ' + r.body.slice(0, 120),
     );
   }
-  for (const n of ['name is ..', 'name is .', 'no extension', 'wrong extension', 'double extension', 'very long'])
+  for (const n of ['name is ..', 'name is .', 'no extension', 'wrong extension', 'double extension'])
     check('export name ' + n + ' is refused, not renamed', results[n].status === 400, results[n].status + ' ' + results[n].body.slice(0, 80));
   check(
     'export name empty falls back to export.jpg; only an extension is saved inside exports as a dotfile (harmless: exports are never served)',
     /export/.test(results['name is empty'].body) && results['only an extension'].status === 200,
     results['name is empty'].body + results['only an extension'].body,
+  );
+  check(
+    'export name very long is cut in the stem, extension kept',
+    results['very long'].body.includes('"path":"' + 'a'.repeat(120) + '.jpg"'),
+    results['very long'].body,
   );
   for (const n of ['../x.jpg', '/abs/x.jpg', 'a/../../x.jpg', 'a/b/c.jpg'])
     check(
@@ -351,6 +360,35 @@ try {
     const r = await req('POST', '/api/exports?name=../../e.jpg', { headers: { origin: O } });
     check('an empty body is handled', r.status === 200 || r.status === 400, r.status + r.body);
   }
+  // long and non-ASCII names: what is saved, under the name the reply reports
+  const saved = async (name, want, what) => {
+    const r = await post(name, { body: what });
+    let p;
+    try {
+      p = json(r).path;
+    } catch (e) {}
+    check(
+      'export ' + what + ': saved as ' + JSON.stringify(want).slice(0, 40),
+      r.status === 200 && p === want && fs.readdirSync(exportsDir).includes(want) && read(path.join(exportsDir, want)) === what,
+      r.status + ' ' + JSON.stringify(p),
+    );
+  };
+  const b = 'b'.repeat(120),
+    cjk = '東'.repeat(80), // 240 bytes
+    astral = '𠀋'.repeat(60); // 240 bytes, a surrogate pair each
+  await saved(b + '.jpeg', b + '.jpeg', '120-character stem');
+  await saved(b + 'bbbbbbbbbb.jpeg', b + ' (1).jpeg', 'longer stem');
+  await saved('東京.jpg', '東京.jpg', 'Japanese name');
+  await saved('東京.jpg', '東京 (1).jpg', 'Japanese name again');
+  await saved('Cafe\u0301 हिन्दी ١.png', 'Café हिन्दी ١.png', 'decomposed accent, marks and digits');
+  await saved('東'.repeat(300) + '.tiff', cjk + '.tiff', 'long three-byte name');
+  await saved('東'.repeat(300) + '.tiff', cjk + ' (1).tiff', 'long three-byte name again');
+  await saved('𠀋'.repeat(200) + '.webp', astral + '.webp', 'long four-byte name');
+  await saved('x' + '𠀋'.repeat(200) + '.webp', 'x' + '𠀋'.repeat(59) + '.webp', 'cut before a pair that would not fit');
+  await saved('a\u202eb\u200bc\u3164d\ufe0fe\u2066f\u00a0g.jpg', 'a_b_c_d_e_f_g.jpg', 'bidi, zero-width and filler characters');
+  await saved('h<i>:j|k?*".jpg', 'h_i_j_k_.jpg', 'characters Windows refuses');
+  await saved('.jpg', ' (1).jpg', 'a second bare extension');
+
   const after = tree(root),
     added = after.filter(f => !before.includes(f)),
     outsideAdded = added.filter(f => !f.startsWith(exportsDir + path.sep));
@@ -433,6 +471,44 @@ try {
   check('the server is still answering after all of it', alive.status === 200);
 } finally {
   await srv.stop();
+}
+// ---- temporary files left by a stopped server --------------------------------------------------------------------
+{
+  const dir = path.join(root, 'stale');
+  fs.mkdirSync(dir);
+  const temp = () => '.upload-' + randomUUID() + '.tmp',
+    old = new Date(Date.now() - 2 * 3600e3),
+    plant = (name, time) => {
+      w(path.join(dir, name), 'X');
+      if (time) fs.utimesSync(path.join(dir, name), time, time);
+      return name;
+    };
+  const stale = plant(temp(), old);
+  const kept = [
+    plant(temp()), // fresh: maybe another server's upload
+    plant('.upload-notes.tmp', old),
+    plant(temp() + '.jpg', old),
+    plant(temp().slice(1), old),
+    plant('photo.jpg', old),
+  ];
+  const link = temp(),
+    folder = temp();
+  fs.symlinkSync(path.join(outside, 'target.jpg'), path.join(dir, link));
+  fs.lutimesSync(path.join(dir, link), old, old);
+  fs.mkdirSync(path.join(dir, folder));
+  fs.utimesSync(path.join(dir, folder), old, old);
+  const srv2 = await startServer({ port: PORT, photos, exports: dir });
+  try {
+    const left = fs.readdirSync(dir);
+    check('a stale temporary file is removed at start-up', !left.includes(stale), left.join());
+    check(
+      'a fresh one, look-alikes, a symlink and a folder stay',
+      [...kept, link, folder].every(n => left.includes(n)) && read(path.join(outside, 'target.jpg')) === SECRET,
+      left.join(),
+    );
+  } finally {
+    await srv2.stop();
+  }
 }
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nall checks passed');
 process.exit(fails ? 1 : 0);
