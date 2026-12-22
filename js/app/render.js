@@ -151,6 +151,11 @@ export function syncMasks(img, p) {
     }
   }
 }
+// a brush dab: only the part of the raster it changed goes up, and only over that raster. When an export has put another one
+// there between two tiles, the dab would land in the export's mask; the next syncMasks() for the view sends the whole raster
+export function syncDab(layer, raster, x, y, w, h) {
+  if (state.uploaded[layer] === raster) E.setMaskLayer(layer, raster, x, y, w, h);
+}
 // dehaze transmission: dark channel of the source against its airlight, refined by a guided filter so it
 // follows edges (the land under a hazy sky keeps its own, high transmission), at about 480 px
 function ensureTrans(img) {

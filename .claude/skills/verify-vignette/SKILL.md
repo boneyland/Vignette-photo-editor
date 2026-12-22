@@ -97,6 +97,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | Mask groups, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |
 | `index.html`, `css/vignette.css`, panels, layout | `test:palette`, `test:library-select`, plus screenshots |
+| `relay/package.json`, `relay/package-lock.json` | `test:relay-install`, and the next row |
 | `relay/server.mjs`, `relay/oauth.mjs`, `relay/package.json`, the relay half of `agent/vignette-webmcp.js`, `openRelay()` | `test:relay`, then `test:relay-e2e` |
 | `render.yaml` | `test:relay-e2e`; then, once Render has built the PR preview, load it and check its response headers (`curl -sI <preview URL>`) against `render.yaml` |
 | `.github/workflows/` | The PR's own CI run is the test: read every job (step 6) |

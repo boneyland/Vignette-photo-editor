@@ -455,7 +455,7 @@ export async function decodeRaw(file, long, o) {
     RAW.last = { source: 'embedded-jpeg', how: RAW.how, w: p.bmp.width, h: p.bmp.height, ms: Math.round(performance.now() - t0) };
     return { bmp: p.bmp, exif: null, preview: true };
   }
-  throw new Error('This RAW file could not be read' + (RAW.err ? ': ' + RAW.err : ''));
+  throw Object.assign(new Error('This RAW file could not be read' + (RAW.err ? ': ' + RAW.err : '')), { told: true });
 }
 // the GPU source of a decoded original no bigger than `lim` on its long side: float for a RAW with `hdr`, else from the bitmap
 export function sourceOfDecoded(dec, lim) {

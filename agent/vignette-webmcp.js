@@ -351,6 +351,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: fmt === 'tif' || Number(bit_depth) === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
+          const note = r.fromCopy ? { note: 'the original could not be read, so this was enlarged from the smaller working copy' } : {};
           const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
           if (!folders) {
             const file = downloadStem(base) + '.' + r.fmt,
@@ -363,14 +364,14 @@ import { agentLinks } from '../js/core/agent-links.js';
             a.click();
             a.remove();
             setTimeout(() => URL.revokeObjectURL(u), 60000);
-            return text({ downloaded: file, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size });
+            return text({ downloaded: file, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size, ...note });
           }
           const saved = await api('api/exports?name=' + encodeURIComponent(base + '.' + r.fmt), {
             method: 'POST',
             body: r.blob,
             headers: { 'content-type': r.blob.type || 'application/octet-stream' },
           });
-          return text({ saved: saved.path, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size });
+          return text({ saved: saved.path, width: r.w, height: r.h, format: r.fmt, bytes: r.blob.size, ...note });
         } catch (e) {
           return fail(e);
         }

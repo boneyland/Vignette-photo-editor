@@ -1363,6 +1363,7 @@ export async function openImg(img) {
     img.thumb = null;
   }
   await histReady(img); // the steps from earlier visits, as libOpen does
+  if (img.dbid) while (!img.src && !img.bitmap) if (!(await libLoad(img))) return; // an export that had it loaded has just let go of it
   if (img.lib && img.lib.gone) {
     libUnload(img); // deleted while it was loading
     return;

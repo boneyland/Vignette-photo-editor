@@ -337,6 +337,41 @@ async function run(name) {
     await ptr('pointercancel', 1, cx - 40, cy);
     await sleep(300);
     clean('two fingers held, then cancelled');
+    // a second finger landing in the middle of a crop: what the first one did stays, as a History step
+    {
+      const st = () =>
+        page.evaluate(() => {
+          const A = window.__app,
+            I = A.S.cur;
+          return { crop: A.P.geo.crop.slice(), hist: I.hist.length, label: I.hist[I.hi].label, kept: I.hist[I.hi].P.geo.crop.slice() };
+        });
+      await page.evaluate(() => {
+        const A = window.__app;
+        A.zoomFit();
+        A.P.geo.crop = [0.2, 0.2, 0.5, 0.5];
+        A.setTool('crop', true);
+      });
+      await sleep(200);
+      const c0 = await st();
+      await ptr('pointerdown', 1, cx - 30, cy - 30);
+      await ptr('pointermove', 1, cx + 10, cy);
+      await ptr('pointerdown', 2, cx + 120, cy + 60);
+      await ptr('pointerup', 2, cx + 120, cy + 60);
+      await ptr('pointerup', 1, cx + 10, cy);
+      const c1 = await st();
+      check(
+        'crop: a second finger ends the drag, and its History step holds the crop',
+        c1.hist === c0.hist + 1 && c1.label === 'Crop' && c1.crop.join() !== c0.crop.join() && c1.kept.join() === c1.crop.join(),
+        JSON.stringify([c0, c1]),
+      );
+      await page.evaluate(() => {
+        const A = window.__app;
+        A.P.geo.crop = [0, 0, 1, 1];
+        A.setTool('view', true);
+        A.commit('test: whole picture');
+      });
+      clean('a second finger in the middle of a crop');
+    }
     // heal by touch: a tap places a spot, a pinch zooms and places none, a cancelled drag puts the spot back and lets go of it
     {
       const st = () =>

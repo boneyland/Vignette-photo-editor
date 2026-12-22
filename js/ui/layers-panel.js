@@ -13,6 +13,7 @@ import { section, seg, slider, ibtn } from './components.js';
 import { dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
+import { whyNot } from '../app/formats.js';
 import { layerSource, layerTexes, trimLayerTex } from '../app/layer-tex.js';
 import { hooks } from '../core/hooks.js';
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
@@ -44,7 +45,7 @@ export async function addLayer(file, o) {
   } catch (e) {
     console.warn(e);
     busy(false);
-    toast('Could not read ' + (file.name || 'that picture'));
+    toast('Could not read ' + (file.name || 'that picture') + whyNot(e), 4200);
     return null;
   }
   const key = 'layer:' + uid();

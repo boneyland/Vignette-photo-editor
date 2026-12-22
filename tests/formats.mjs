@@ -1105,6 +1105,17 @@ async function run(name) {
       out.heif = { w: h.w, h: h.h, bytes: h.rgba.length, size: h.size, binned: h.binned };
       return out;
     });
+    // the person is told why, for the reasons written for them, and only those
+    const said = await page.evaluate(async () => {
+      const a = window.__app,
+        say = async (bytes, name, type) => {
+          await a.openFiles([new File([new Uint8Array(bytes)], name, { type })]);
+          return document.querySelector('#toast, .toast')?.textContent || '';
+        };
+      return [await say([0x49, 0x49, 43, 0, 8, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0], 'big.tif', 'image/tiff'), await say([1, 2, 3], 'bad.png', 'image/png')];
+    });
+    check('a file that cannot be decoded says why', said[0].includes('Could not decode big.tif: BigTIFF files are not supported'), said[0]);
+    check('a browser error is not shown as the reason', /Could not decode bad\.png$/.test(said[1].trim()), said[1]);
     check('a TIFF declaring 4.8 GB of pixels is refused from its header', /too large/.test(r.huge), r.huge);
     check('a TIFF just over the 1 GiB byte cap is refused, though under 4e8 pixels', /too large/.test(r.edge), r.edge);
     check('a TIFF in strips, the last one short, decodes strip by strip to the right rows', r.strips.rows === 'ok ok ok ok ok', JSON.stringify(r.strips));

@@ -10,7 +10,7 @@ import { E, GL } from './gl.js';
 import { appEl, isPhone, coarse, syncAll, invalidate, settleAnims, queueThumb, queueLooks, freeImpulse, freeStripes, freeDeblock, freeTone } from './render.js';
 import { smallCanvas, libAdd, libQueue } from './library.js';
 import { isRawName, sourceOfDecoded } from './raw.js';
-import { decodeOriginal, setAlpha, freeAlpha, isSvgFile } from './formats.js';
+import { decodeOriginal, setAlpha, freeAlpha, isSvgFile, whyNot } from './formats.js';
 import { paintDemo2D } from './fallback2d.js';
 import { hooks } from '../core/hooks.js';
 
@@ -380,7 +380,7 @@ export async function openFiles(files, o) {
       else if (scaled && !many) hooks.toast('Opened at ' + w + ' × ' + h + ' (working limit ' + SRC_MAX + ' px)', 3200);
     } catch (e) {
       console.warn(e);
-      hooks.toast('Could not decode ' + (f.name || 'that image'));
+      hooks.toast('Could not decode ' + (f.name || 'that image') + whyNot(e), 4200);
     }
   }
   hooks.busy(false);

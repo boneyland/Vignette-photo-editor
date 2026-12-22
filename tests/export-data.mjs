@@ -176,6 +176,14 @@ const wrap = async (file, type, o = meta) => {
       .map(c => str(c.data, 0, c.data.length))
       .join('|') === 'Copyright\0(c) Ann|Author\0Ann|Software\0Vignette',
   );
+  {
+    // Latin-1 text stays in tEXt; anything else goes in iTXt, as UTF-8 and whole characters
+    const [, c, a] = pngMeta(new Uint8Array(0), { copyright: '© 東京 📷', artist: 'Zoë' }),
+      body = p => p.subarray(8, p.length - 4),
+      z = body(c);
+    check('PNG: other scripts in iTXt as UTF-8', str(c, 4, 4) === 'iTXt' && new TextDecoder().decode(z) === 'Copyright\0\0\0\0\0© 東京 📷');
+    check('PNG: Latin-1 letters in tEXt', str(a, 4, 4) === 'tEXt' && str(body(a), 0, body(a).length) === 'Author\0Zoë');
+  }
   check('PNG: pngMeta leaves out what is not given', pngMeta(new Uint8Array(0), {}).length === 2);
 }
 const u32 = n => [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255];

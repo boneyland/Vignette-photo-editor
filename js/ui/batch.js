@@ -407,7 +407,7 @@ export async function batchApply(rows, label) {
   if (ex.length) {
     try {
       out = await exportZip(
-        ex.map(e => ({ img: e.img, render: () => renderExport({ long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }) })),
+        ex.map(e => ({ img: e.img, render: (img, P) => renderExport({ img, P, long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }) })),
         {
           zipName: n => APP_SLUG + '-' + n + '-photos.zip',
           send: (zip, n) => hooks.deliver(zip, n, null),

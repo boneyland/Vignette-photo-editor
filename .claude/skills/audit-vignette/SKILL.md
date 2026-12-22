@@ -331,7 +331,7 @@ Screenshots stay in `exports/audit/` (git-ignored); attach the ones the findings
 - Use test images of 12 MP or smaller, and don't keep large decoded buffers in Node scripts.
 - Use `nice -n 10` for long test or build commands.
 - Read files in ranges of at most ~400 lines.
-- When checking a finding, prefer the node-only tests (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`, `test:relay`, `test:render-build`, `test:png16`, `test:zip`, `test:export-data`, `test:colour`, `test:exif`, `test:curve-edit`, `test:frame-no`, `test:mask-geo`, `test:sky`, `test:hist-steps`, `test:share-codes`, `test:sync-groups`, `test:serve-paths`, `test:markdown`; `test:formats` and `test:library` launch a browser) or a bounded `node -e` on a sliced function; open a browser only when the finding needs one.
+- When checking a finding, prefer the node-only tests (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`, `test:relay`, `test:relay-install`, `test:render-build`, `test:png16`, `test:zip`, `test:export-data`, `test:colour`, `test:exif`, `test:curve-edit`, `test:frame-no`, `test:mask-geo`, `test:sky`, `test:hist-steps`, `test:share-codes`, `test:sync-groups`, `test:serve-paths`, `test:markdown`; `test:formats` and `test:library` launch a browser) or a bounded `node -e` on a sliced function; open a browser only when the finding needs one.
   New ones appear often: `grep -L chromium tests/*.mjs` against the `test:*` scripts in `package.json` finds them.
 
 ## Fixing (only with `fix`, or when the user approves)

@@ -22,6 +22,7 @@ import {
   viewRect,
   clampPan,
   syncMasks,
+  syncDab,
   renderWith,
   showOverlayNow,
   tweenTo,
@@ -80,9 +81,8 @@ viewEl.addEventListener('pointerdown', e => {
   const p = vpos(e);
   ptrs.set(e.pointerId, p);
   if (ptrs.size === 2) {
-    // pinch: abandon whatever one finger had started
-    if (gest && gest.kind === 'brush' && gest.moved) commit('Brush stroke');
-    if (gest) directUp(gest);
+    // pinch: end what one finger had started, keeping what it already changed as a History step
+    if (gest && !directUp(gest)) endEdit(gest);
     S.panV = null;
     const [a, b] = [...ptrs.values()];
     gest = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), z0: curZoom(), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
@@ -343,6 +343,11 @@ function endPtr(e) {
     S.panV = g.v.slice();
     schedule();
   }
+  endEdit(g);
+  schedule();
+}
+// a gesture that edits, over: its History step
+function endEdit(g) {
   if (g.kind === 'crop' && g.moved) {
     commit('Crop');
     hooks.renderStrip();
@@ -360,7 +365,6 @@ function endPtr(e) {
   }
   if (g.kind === 'draw' && g.moved) commit(selMask().name + ' placed');
   if (g.kind === 'gizmo' && g.moved) commit(selMask().name + ' moved');
-  schedule();
 }
 viewEl.addEventListener('pointerup', endPtr);
 viewEl.addEventListener('pointercancel', endPtr);
@@ -931,7 +935,7 @@ function paintStamp(m, layer, s, pr) {
       const i = y * MASK_RES + x;
       d[i] = er ? d[i] * (1 - a) : d[i] + (255 - d[i]) * a;
     }
-  E.setMaskLayer(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  syncDab(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 const pressureOf = e =>
   e.pointerType === 'pen' ? (e.pressure || 0.5) * 1.2 : e.pointerType === 'touch' && e.pressure > 0 && e.pressure < 1 ? e.pressure * 1.3 : 0.75;
