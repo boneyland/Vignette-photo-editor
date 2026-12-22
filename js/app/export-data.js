@@ -2,7 +2,8 @@
 // node tests reach them (tests/export-data.mjs).
 import { APP_NAME } from '../core/constants.js';
 import { exifNum } from '../core/analysis.js';
-import { pngChunk } from './png16.js';
+import { iccpChunk, pngChunk } from './png16.js';
+import { SRGB_ICC } from '../srgb-icc.js';
 
 // ---- pixels: a finished frame read back holds premultiplied colours (matted on black), its coverage beside it ----
 // The 8-bit rule, in place: px is RGBA bytes, cov one byte a pixel, or null for an opaque picture. mode: true keeps
@@ -218,9 +219,54 @@ export function pngMeta(tiff, o) {
   parts.push(text('Software', APP_NAME));
   return parts;
 }
-// metadata for an export, in JPEG (an APP1 segment), PNG (an eXIf chunk, plus text chunks for the copyright and author) and WebP
-// (an EXIF chunk in a VP8X container). o: {camera, artist, copyright, w, h}; without camera, only the copyright, author
-// and software are written, never the camera, lens, exposure or date.
+// ---- the finished file: metadata and the sRGB profile ----
+const ascii = (a, at, n) => String.fromCharCode(...a.subarray(at, at + n));
+// what SRGB_ICC takes in a JPEG or WebP at most, with its headers
+export const ICC_ROOM = 18 + SRGB_ICC.length;
+// a JPEG's profile: one APP2, numbered 1 of 1
+function iccSegment() {
+  const seg = new Uint8Array(18 + SRGB_ICC.length),
+    L = seg.length - 2;
+  seg.set([0xff, 0xe2, L >> 8, L & 255]);
+  seg.set(new TextEncoder().encode('ICC_PROFILE\0'), 4);
+  seg.set([1, 1], 16);
+  seg.set(SRGB_ICC, 18);
+  return seg;
+}
+// does a JPEG have a profile already? Reads the segments up to the scan
+function jpegHasIcc(a) {
+  for (let at = 2; at + 4 <= a.length && a[at] === 0xff && a[at + 1] !== 0xda; at += 2 + ((a[at + 2] << 8) | a[at + 3]))
+    if (a[at + 1] === 0xe2 && ascii(a, at + 4, 12) === 'ICC_PROFILE\0') return true;
+  return false;
+}
+// a PNG after its IHDR, as parts, with one iCCP before the picture and no sRGB chunk, as a file should not have both
+function pngWithIcc(a) {
+  const v = new DataView(a.buffer),
+    parts = [];
+  let at = 33,
+    has = false;
+  while (at + 12 <= a.length) {
+    const type = ascii(a, at + 4, 4),
+      end = at + 12 + v.getUint32(at);
+    if (type === 'IDAT') break;
+    if (type === 'iCCP') has = true;
+    if (type !== 'sRGB') parts.push(a.subarray(at, end));
+    at = end;
+  }
+  return [...(has ? [] : [iccpChunk()]), ...parts, a.subarray(at)];
+}
+// a RIFF chunk, padded to an even length
+function riffChunk(id, data) {
+  const out = new Uint8Array(8 + data.length + (data.length & 1));
+  out.set(new TextEncoder().encode(id));
+  new DataView(out.buffer).setUint32(4, data.length, true);
+  out.set(data, 8);
+  return out;
+}
+// finishes a picture the browser encoded, in JPEG (APP1 and APP2 segments), PNG (eXIf, text and iCCP chunks) and WebP (ICCP
+// and EXIF chunks in a VP8X container): its metadata, and the sRGB profile unless the encoder wrote one.
+// o: {camera, artist, copyright, w, h}; without camera, only the copyright, author, software and profile are written, never
+// the camera, lens, exposure or date.
 export async function withExif(blob, img, o) {
   if (!blob) return blob;
   o = o || {};
@@ -231,27 +277,23 @@ export async function withExif(blob, img, o) {
     if (blob.type === 'image/jpeg' && a[0] === 0xff && a[1] === 0xd8) {
       // after the JFIF APP0 where there is one: Firefox's createImageBitmap refuses an APP1 before it
       const at = a[2] === 0xff && a[3] === 0xe0 ? 4 + ((a[4] << 8) | a[5]) : 2;
-      return new Blob([a.subarray(0, at), seg, a.subarray(at)], { type: 'image/jpeg' });
+      return new Blob([a.subarray(0, at), seg, ...(jpegHasIcc(a) ? [] : [iccSegment()]), a.subarray(at)], { type: 'image/jpeg' });
     }
     if (blob.type === 'image/png' && a[1] === 0x50 && a[12] === 0x49 && a[15] === 0x52) {
       // after IHDR, which is always first
-      return new Blob([a.subarray(0, 33), ...pngMeta(tiff, o), a.subarray(33)], { type: 'image/png' });
+      return new Blob([a.subarray(0, 33), ...pngMeta(tiff, o), ...pngWithIcc(a)], { type: 'image/png' });
     }
-    if (blob.type === 'image/webp' && String.fromCharCode(...a.subarray(8, 12)) === 'WEBP') {
+    if (blob.type === 'image/webp' && ascii(a, 8, 4) === 'WEBP') {
       const v = new DataView(a.buffer),
-        id = String.fromCharCode(...a.subarray(12, 16)),
-        body = a.subarray(12),
-        pad = tiff.length & 1;
-      const ex = new Uint8Array(8 + tiff.length + pad);
-      ex.set([0x45, 0x58, 0x49, 0x46]);
-      new DataView(ex.buffer).setUint32(4, tiff.length, true);
-      ex.set(tiff, 8);
-      let head;
+        id = ascii(a, 12, 4),
+        ex = riffChunk('EXIF', tiff);
+      let head,
+        body = a.subarray(12);
       if (id === 'VP8X') {
-        head = new Uint8Array(0);
-        a[20] |= 0x08;
-      } // a container already: flag the EXIF chunk
-      else {
+        // a container already
+        head = a.slice(12, 30);
+        body = a.subarray(30);
+      } else {
         // a simple file: wrap it in VP8X, with the canvas size from the bitstream
         let w,
           h,
@@ -266,11 +308,8 @@ export async function withExif(blob, img, o) {
           h = ((bits >>> 14) & 0x3fff) + 1;
           alpha = (bits >>> 28) & 1;
         } else return blob;
-        head = new Uint8Array(18);
-        const hv = new DataView(head.buffer);
-        head.set([0x56, 0x50, 0x38, 0x58]);
-        hv.setUint32(4, 10, true);
-        head[8] = 0x08 | (alpha ? 0x10 : 0);
+        head = riffChunk('VP8X', new Uint8Array(10));
+        head[8] = alpha ? 0x10 : 0;
         head[12] = (w - 1) & 255;
         head[13] = ((w - 1) >> 8) & 255;
         head[14] = (w - 1) >> 16;
@@ -278,11 +317,13 @@ export async function withExif(blob, img, o) {
         head[16] = ((h - 1) >> 8) & 255;
         head[17] = (h - 1) >> 16;
       }
-      const size = 4 + head.length + body.length + ex.length,
-        riff = new Uint8Array(12);
-      riff.set(a.subarray(0, 12));
+      // the profile goes straight after VP8X, where the encoder's own would be; the flags say that both are there
+      const icc = ascii(body, 0, 4) === 'ICCP' ? new Uint8Array(0) : riffChunk('ICCP', SRGB_ICC);
+      head[8] |= 0x28;
+      const size = 4 + head.length + icc.length + body.length + ex.length,
+        riff = a.slice(0, 12);
       new DataView(riff.buffer).setUint32(4, size, true);
-      return new Blob([riff, head, body, ex], { type: 'image/webp' });
+      return new Blob([riff, head, icc, body, ex], { type: 'image/webp' });
     }
   } catch (e) {
     console.warn('export metadata', e);

@@ -7,6 +7,7 @@ import { startServer, tmpDir } from './serve-helper.mjs';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
+import { iccFaults, profilesIn } from './icc-parse.mjs';
 
 const PORT = +process.env.PORT || 8080,
   ORIGIN = `http://localhost:${PORT}`,
@@ -159,6 +160,55 @@ async function run(name) {
         'mean ' + (sum / (n * 3)).toFixed(3) + ', max ' + max.toFixed(2) + (real ? '' : ''),
       );
     }
+    // the sRGB profile: one in each file, and our own reader opens the TIFF to the same pixels with it as without
+    for (const [tag, r] of [
+      ['PNG', rp],
+      ['TIFF', rt],
+    ]) {
+      const { profiles, faults, order } = profilesIn(new Uint8Array(Buffer.from(r.b64, 'base64')));
+      check(tag + ': one sRGB profile, in its place', profiles.length === 1 && !iccFaults(profiles[0]).length && !faults.length, [...order, ...faults].join());
+    }
+    const back = await page.evaluate(async b64 => {
+      const { VignetteFormats } = await import('/js/formats.js'),
+        a = Uint8Array.from(atob(b64), c => c.charCodeAt(0)),
+        b = a.slice(),
+        v = new DataView(b.buffer);
+      // the copy's profile tag becomes one that nothing reads
+      let hid = 0;
+      for (let i = 0, p = v.getUint32(4, true) + 2; i < v.getUint16(v.getUint32(4, true), true); i++, p += 12)
+        if (v.getUint16(p, true) === 34675) hid += +(v.setUint16(p, 65000, true) === undefined);
+      await VignetteFormats.load('tiff', location.origin + '/');
+      const [A, B] = [await VignetteFormats.tiff(a.buffer, { hdr: true }), await VignetteFormats.tiff(b.buffer, { hdr: true })],
+        same = (p, q) => p.length === q.length && p.every((x, i) => x === q[i]);
+      return { hid, rgba: same(A.rgba, B.rgba), lin: !!A.lin && same(A.lin, B.lin), profile: A.profile || '' };
+    }, rt.b64);
+    check('the TIFF opened again: the same 8-bit and float pixels as without the profile', back.hid === 1 && back.rgba && back.lin, JSON.stringify(back));
+    // and through the editor: opened as a photo and exported again, with nothing edited
+    const again = await page.evaluate(async b64 => {
+      const a = window.__app;
+      await a.openFiles([new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'again.tif', { type: 'image/tiff' })]);
+      for (let i = 0; i < 100 && !(a.S.cur && a.S.cur.name === 'again' && a.S.cur.src); i++) await new Promise(r => setTimeout(r, 200));
+      await a.idle();
+      return { name: a.S.cur.name, said: [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' | ') };
+    }, rt.b64);
+    const rr = await exp({ fmt: 'tif' }),
+      rb = Buffer.from(rr.b64, 'base64'),
+      rbuf = rb.buffer.slice(rb.byteOffset, rb.byteOffset + rb.length),
+      rifd = UTIF.decode(rbuf);
+    UTIF.decodeImage(rbuf, rifd[0]);
+    const twice = new Uint16Array(rifd[0].data.buffer, rifd[0].data.byteOffset, rifd[0].data.length >> 1);
+    let far = twice.length === tif.length ? 0 : Infinity,
+      total = 0;
+    for (let i = 0; i < tif.length; i++) {
+      const d = Math.abs(twice[i] - tif[i]) / 257;
+      total += d;
+      if (d > far) far = d;
+    }
+    check(
+      'the TIFF opened and exported again: no colour conversion, within 1 level of 255',
+      again.name === 'again' && !/colour profile/.test(again.said) && far <= 1,
+      'max ' + far.toFixed(3) + ', mean ' + (total / tif.length).toFixed(4),
+    );
     // a transparent picture (alpha 0 to 1 across, one colour) as a 16-bit TIFF keeps its alpha, with straight colours; put on
     // white it matches the 8-bit JPEG: the pipeline's colours are matted on black, so they are divided back once, not twice
     const soft = await page.evaluate(async () => {

@@ -1,6 +1,6 @@
 // Photo info: format and extension, original size with megapixels and bytes on disk, cropped, export (with its cap and an
 // estimated file size), working size only when smaller, print size at 300 dpi, stored DPI, bit depth and size in memory.
-// Also export metadata, size limits and the export dialogs' messages (story, carousel, format fallback).
+// Also export metadata, the sRGB profile, size limits and the export dialogs' messages (story, carousel, format fallback).
 // usage: node tests/photo-info-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { spawnSync } from 'node:child_process';
 import { startServer, tmpDir } from './serve-helper.mjs';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { chromium, firefox } from 'playwright';
 import { CHROME_GL } from './chrome-gl.mjs';
 import { exposeHooks } from './hooks.mjs';
+import { iccFaults, profilesIn } from './icc-parse.mjs';
 
 globalThis.self = globalThis;
 for (const f of ['lib/utif/pako_inflate.min.js', 'lib/utif/UTIF.js']) (0, eval)(fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8'));
@@ -242,10 +243,18 @@ async function run(name) {
           tag + ': ' + (camera ? 'camera fields and copyright' : 'copyright, no camera fields'),
           str.includes('Test Person') && str.includes('TestCam') === camera && str.includes('Lens 35') === camera,
         );
+        const found = profilesIn(buf);
+        check(
+          tag + ': one sRGB profile, in its place',
+          found.profiles.length === 1 && !iccFaults(found.profiles[0]).length && !found.faults.length,
+          [found.order.join(), ...found.faults, ...found.profiles.flatMap(iccFaults)].join('; '),
+        );
         if (exiftool) {
           const f = path.join(PHOTOS, 'meta.' + fmt);
           fs.writeFileSync(f, buf);
-          const j = JSON.parse(spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', f]).stdout.toString())[0];
+          const j = JSON.parse(
+            spawnSync('exiftool', ['-j', '-warning', '-error', '-Copyright', '-Artist', '-Model', '-ISO', '-ProfileDescription', f]).stdout.toString(),
+          )[0];
           if (fmt === 'webp' && webpinfo) {
             const w = spawnSync('webpinfo', [f]);
             check(
@@ -256,11 +265,50 @@ async function run(name) {
           }
           check(
             tag + ': exiftool reads it',
-            j.Copyright === '© Test Person' && (j.Model === 'X1') === camera && (j.ISO === 400) === camera && !j.Error && !j.Warning,
+            j.Copyright === '© Test Person' &&
+              (j.Model === 'X1') === camera &&
+              (j.ISO === 400) === camera &&
+              j.ProfileDescription === 'sRGB' &&
+              !j.Error &&
+              !j.Warning,
             JSON.stringify(j),
           );
         }
       }
+    // the other layouts and destinations carry one too
+    for (const o of [{ layout: 'pair' }, { layout: 'split', fmt: 'png' }, { target: 'post' }, { target: 'story', fmt: 'webp' }, { fmt: 'png', depth: 16 }]) {
+      const bytes = await page.evaluate(
+        async o => [
+          ...new Uint8Array(
+            await (
+              await window.__app.renderExport({ fmt: 'jpg', q: 90, size: { mode: 'long', long: 240 }, layout: 'edit', exif: false, ...o })
+            ).blob.arrayBuffer(),
+          ),
+        ],
+        o,
+      );
+      const { profiles, faults, order } = profilesIn(Uint8Array.from(bytes));
+      check('one sRGB profile: ' + JSON.stringify(o), profiles.length === 1 && !iccFaults(profiles[0]).length && !faults.length, [...order, ...faults].join());
+    }
+    // the tagged file shows the same pixels as the browser's own file of the same canvas, and as the canvas where nothing is lost
+    for (const fmt of ['jpg', 'png', 'webp']) {
+      const d = await page.evaluate(async fmt => {
+        const type = 'image/' + (fmt === 'jpg' ? 'jpeg' : fmt),
+          r = await window.__app.renderExport({ fmt, q: 90, size: { mode: 'long', long: 240 }, layout: 'edit', keepCanvas: true }),
+          plain = await new Promise(res => r.canvas.toBlob(res, type, fmt === 'png' ? undefined : 0.9)),
+          px = async src => {
+            const b = src instanceof Blob ? await createImageBitmap(src) : src,
+              c = new OffscreenCanvas(b.width, b.height),
+              x = c.getContext('2d');
+            x.drawImage(b, 0, 0);
+            return x.getImageData(0, 0, b.width, b.height).data;
+          },
+          off = (a, b) => (a.length === b.length ? a.reduce((m, v, i) => Math.max(m, Math.abs(v - b[i])), 0) : 999),
+          got = await px(r.blob);
+        return { type: plain.type === type && r.blob.type === type, own: off(got, await px(plain)), canvas: off(got, await px(r.canvas)) };
+      }, fmt);
+      check(fmt + ': the profile leaves the pixels as they were', d.type && d.own === 0 && (fmt !== 'png' || d.canvas === 0), JSON.stringify(d));
+    }
     // an export that passes no metadata options (the agent, the library zip, a batch) follows the saved Export settings, and the size limit holds
     const saved = await page.evaluate(async () => {
       const { store } = await import('/js/core/state.js'),
@@ -301,7 +349,7 @@ async function run(name) {
     check('no options: the saved copyright is written', saved.strip.includes('Saved Owner'));
     check('an explicit exif:true overrides the saved Strip', saved.keep.includes('TestCam') && saved.keep.includes('Saved Owner'));
     check(
-      'a File size limit below what bisection reaches still holds, EXIF included',
+      'a File size limit below what bisection reaches still holds, EXIF and profile included',
       saved.cap.type === 'image/jpeg' && saved.cap.size <= saved.cap.cap && saved.exif,
       JSON.stringify(saved.cap),
     );
@@ -356,11 +404,19 @@ async function run(name) {
           const at = u.findIndex((_, i) => want.every((x, k) => u[i + k] === x));
           return at < 0 ? null : v.getUint32(at + 8, true);
         };
-      return { w: o.w, h: o.h, real: [bm.width, bm.height], exif: [tag(0xa002), tag(0xa003)], name: X.exportName('{w}x{h}', o, { name: 'a' }) };
+      return {
+        size: o.blob.size,
+        w: o.w,
+        h: o.h,
+        real: [bm.width, bm.height],
+        exif: [tag(0xa002), tag(0xa003)],
+        name: X.exportName('{w}x{h}', o, { name: 'a' }),
+      };
     });
     check(
       'a shrunk export reports, names and tags its real size',
-      Math.max(shrunk.w, shrunk.h) < 1000 &&
+      shrunk.size <= 3000 &&
+        Math.max(shrunk.w, shrunk.h) < 1000 &&
         shrunk.real.join() === shrunk.w + ',' + shrunk.h &&
         shrunk.exif.join() === shrunk.real.join() &&
         shrunk.name === shrunk.w + 'x' + shrunk.h + '.jpg',
@@ -380,6 +436,7 @@ async function run(name) {
     await page.waitForSelector(link, { timeout: 60000 });
     const story = await page.evaluate(async sel => new TextDecoder('latin1').decode(await (await fetch(document.querySelector(sel).href)).arrayBuffer()), link);
     check('a story has the saved copyright and no camera fields', story.includes('Story Owner') && !story.includes('TestCam'));
+    check('a story has one profile', story.split('ICC_PROFILE\0').length === 2);
     await page.evaluate(() => document.querySelector('.dlg button').click());
 
     // the carousel: a failed render is reported and the button works again

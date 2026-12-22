@@ -87,6 +87,7 @@ const PRECACHE = [
   'js/core/look-transfer.js',
   'js/app/layer-tex.js',
   'js/layers.js',
+  'js/srgb-icc.js',
   'js/stack.js',
   'js/stack-worker.js',
   'js/superres.js',
