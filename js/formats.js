@@ -2,10 +2,13 @@
 // imports it itself when workers are unavailable. The decoders it drives are vendored and loaded on first use:
 // lib/utif (UTIF.js with pako) for TIFF, lib/libheif (libheif compiled to WebAssembly) for HEIF/HEIC.
 //
-// tiff(buffer, o) and heif(buffer, o) resolve { w, h, rgba, lin, orient, size, bits, binned }:
+// tiff(buffer, o) and heif(buffer, o) resolve { w, h, rgba, lin, orient, size, bits, binned }, tiff also { transparent, alpha }:
 //   rgba    Uint8ClampedArray, w x h, unpremultiplied (what an ImageData takes)
 //   lin     for a 16-bit TIFF when o.hdr: Uint16Array of half floats, 3 per pixel, w x h, scene-linear (sRGB primaries),
-//           so the editor keeps the precision that 8 bits would throw away; otherwise null
+//           so the editor keeps the precision that 8 bits would throw away; otherwise null. A transparent TIFF's are
+//           matted on black in sRGB-encoded space (colour x alpha, then linearised), as the editor's 8-bit path mats them
+//   transparent  a TIFF with an alpha sample that is not 255 everywhere. rgba then carries it, with straight colours
+//   alpha   for a transparent TIFF with lin: Uint8Array of w x h, the float frame's alpha; otherwise null
 //   orient  TIFF orientation code still to apply (1 = none). libheif applies HEIF's own rotation and mirroring itself
 //   size    the stored image's own width and height, before any binning
 //   binned  the integer factor the image was box-averaged by: files more than twice o.long, or larger than o.maxTex,
@@ -446,7 +449,9 @@ export const VignetteFormats = (function (G) {
     const photo = tag(page, 262, spp >= 3 ? 2 : 1),
       cmpr = tag(page, 259, 1),
       sfmt = tag(page, 339, 1),
-      extra = page.t338 ? page.t338[0] : -1;
+      // alpha is the first extra sample marked associated (1) or unassociated (2); 0 is data of no stated meaning
+      extras = Array.from(page.t338 || []),
+      ei = extras.findIndex(v => v === 1 || v === 2);
     if (!(w > 0 && h > 0) || Math.ceil((w * spp * bps) / 8) * h > MAX_TIFF_BYTES) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
     if (sfmt === 3 || tag(page, 317, 1) === 3) throw new Error('Floating-point TIFFs are not supported');
     if (![1, 2, 4, 8, 16].includes(bps)) throw new Error(bps + '-bit TIFFs are not supported');
@@ -495,9 +500,9 @@ export const VignetteFormats = (function (G) {
     // a pixel's colour, sRGB-encoded in 0..1, alpha unassociated
     const map = page.t320,
       nmap = 1 << bps,
-      ai = photo === 2 ? 3 : photo === 5 ? 4 : 1,
-      hasA = extra >= 0 && spp > ai,
-      assoc = extra === 1;
+      ai = (photo === 2 ? 3 : photo === 5 ? 4 : 1) + ei,
+      hasA = ei >= 0 && spp > ai,
+      assoc = hasA && extras[ei] === 1;
     const C = new Float32Array(4),
       CL = new Float32Array(3);
     let X = page.t34675 && photo !== 5 ? F.icc(page.t34675) : null;
@@ -540,9 +545,14 @@ export const VignetteFormats = (function (G) {
         CL[2] = L[Math.round(b * 65535)];
       }
     };
-    // box averages, one source row at a time: sRGB-encoded for the 8-bit frame, linear light for the float one
+    // box averages, one source row at a time: sRGB-encoded for the 8-bit frame, linear light for the float one.
+    // Colours are weighted by their alpha, so what is hidden under transparent pixels does not bleed into edges. A float
+    // bin that is not fully opaque is averaged sRGB-encoded instead (AE, with the alpha sums AA): matted as the 8-bit path is
     const A8 = new Float64Array(w8 * 4),
       AL = hdr ? new Float64Array(ow * 3) : null,
+      AE = hdr && hasA ? new Float64Array(ow * 3) : null,
+      AA = AE ? new Float64Array(ow) : null,
+      alpha = AE ? new Uint8Array(ow * oh) : null,
       n8 = 1 / (g * g),
       nL = 1 / (f * f);
     const yEnd = Math.max(oh * f, h8 * g),
@@ -556,30 +566,51 @@ export const VignetteFormats = (function (G) {
         color(x);
         if (in8 && x < x8) {
           const q = Math.floor(x / g) * 4;
-          A8[q] += C[0];
-          A8[q + 1] += C[1];
-          A8[q + 2] += C[2];
-          A8[q + 3] += C[3];
+          const a = C[3];
+          A8[q] += C[0] * a;
+          A8[q + 1] += C[1] * a;
+          A8[q + 2] += C[2] * a;
+          A8[q + 3] += a;
         }
         if (inL && x < xL) {
           const q = Math.floor(x / f) * 3;
           AL[q] += CL[0];
           AL[q + 1] += CL[1];
           AL[q + 2] += CL[2];
+          if (AE && AA) {
+            const a = C[3];
+            // C is clipped at 1 by a colour profile; the float frame keeps what is above it
+            for (let c = 0; c < 3; c++) AE[q + c] += (X && CL[c] > 1 ? 1.055 * Math.pow(CL[c], 1 / 2.4) - 0.055 : C[c]) * a;
+            AA[q / 3] += a;
+          }
         }
       }
       if (in8 && (y + 1) % g === 0) {
         const d = (y + 1) / g - 1;
-        for (let i = 0; i < w8 * 4; i++) rgba[d * w8 * 4 + i] = Math.round(A8[i] * n8 * 255);
+        for (let i = 0, o = d * w8 * 4; i < w8 * 4; i += 4) {
+          const sum = A8[i + 3],
+            k = sum === g * g ? n8 : sum ? 1 / sum : 0;
+          for (let c = 0; c < 3; c++) rgba[o + i + c] = Math.round(A8[i + c] * k * 255);
+          rgba[o + i + 3] = Math.round(sum * n8 * 255);
+        }
         A8.fill(0);
       }
       if (inL && (y + 1) % f === 0) {
         const d = ((y + 1) / f - 1) * ow * 3;
         for (let i = 0; i < ow * 3; i++) lin[d + i] = half(AL[i] * nL);
+        if (AE && AA && alpha) {
+          for (let x = 0; x < ow; x++) {
+            alpha[d / 3 + x] = Math.round(AA[x] * nL * 255);
+            if (AA[x] !== f * f) for (let c = 0; c < 3; c++) lin[d + x * 3 + c] = half(srgbDecode(AE[x * 3 + c] * nL));
+          }
+          AE.fill(0);
+          AA.fill(0);
+        }
         AL.fill(0);
       }
     }
-    const ori = tag(page, 274, 1);
+    const ori = tag(page, 274, 1),
+      transparent = hasA && (alpha ? alpha.some(v => v < 255) : rgba.some((v, i) => i % 4 === 3 && v < 255));
     return {
       w: ow,
       h: oh,
@@ -587,6 +618,8 @@ export const VignetteFormats = (function (G) {
       w8,
       h8,
       lin,
+      transparent,
+      alpha: transparent ? alpha : null,
       profile: X ? X.name || 'embedded' : null,
       orient: ori >= 1 && ori <= 8 ? ori : 1,
       size: [w, h],

@@ -159,8 +159,8 @@ async function run(name) {
         'mean ' + (sum / (n * 3)).toFixed(3) + ', max ' + max.toFixed(2) + (real ? '' : ''),
       );
     }
-    // a transparent picture (alpha 0 to 1 across, one colour) as a 16-bit TIFF is put on white like the 8-bit JPEG: the colours
-    // are already matted on black, so a half-transparent pixel is c·v + 1 − v, not c·v² + 1 − v
+    // a transparent picture (alpha 0 to 1 across, one colour) as a 16-bit TIFF keeps its alpha, with straight colours; put on
+    // white it matches the 8-bit JPEG: the pipeline's colours are matted on black, so they are divided back once, not twice
     const soft = await page.evaluate(async () => {
       const c = new OffscreenCanvas(256, 64),
         x = c.getContext('2d'),
@@ -197,20 +197,30 @@ async function run(name) {
         sch = sifd[0].data.length / (sw * sifd[0].height * 2),
         st = new Uint16Array(sifd[0].data.buffer, sifd[0].data.byteOffset, sw * sifd[0].height * sch),
         row = (sifd[0].height >> 1) * sw;
-      let worst = 0;
+      let worst = 0,
+        off = 0;
       const seen = [];
       for (const xx of [64, 128, 192]) {
-        if (xx >= sw || jp.w !== sw) continue;
+        if (xx >= sw || jp.w !== sw || sch !== 4) continue;
+        const v = st[(row + xx) * sch + 3] / 65535;
+        off = Math.max(off, Math.abs(v * 255 - xx));
         for (let c = 0; c < 3; c++) {
-          const d = Math.abs(st[(row + xx) * sch + c] / 257 - jp.d[xx * 4 + c]);
+          const u = st[(row + xx) * sch + c] / 257;
+          off = Math.max(off, Math.abs(u - [200, 100, 50][c]));
+          const d = Math.abs(u * v + 255 * (1 - v) - jp.d[xx * 4 + c]);
           if (d > worst) worst = d;
         }
-        seen.push([st[(row + xx) * sch] >> 8, jp.d[xx * 4]]);
+        seen.push([st[(row + xx) * sch] >> 8, st[(row + xx) * sch + 3] >> 8, jp.d[xx * 4]]);
       }
       check(
-        'a transparent picture: the 16-bit TIFF on white matches the 8-bit JPEG within 4 levels',
+        'a transparent picture: the 16-bit TIFF keeps straight colours and alpha',
+        seen.length === 3 && sifd[0].t338 && sifd[0].t338[0] === 2 && off <= 4,
+        'worst ' + off.toFixed(1) + ' (red, alpha, jpeg red) ' + JSON.stringify(seen),
+      );
+      check(
+        'a transparent picture: the 16-bit TIFF put on white matches the 8-bit JPEG within 4 levels',
         seen.length === 3 && worst <= 4,
-        'worst ' + worst.toFixed(1) + ' red (tif, jpeg) ' + JSON.stringify(seen),
+        'worst ' + worst.toFixed(1),
       );
     }
     // the dialog: TIFF in the format list, Bit depth row for PNG only

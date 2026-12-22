@@ -6,7 +6,7 @@ import { pngChunk } from './png16.js';
 
 // ---- pixels: a finished frame read back holds premultiplied colours (matted on black), its coverage beside it ----
 // The 8-bit rule, in place: px is RGBA bytes, cov one byte a pixel, or null for an opaque picture. mode: true keeps
-// straight colours and the alpha (PNG, WebP), 'checks' puts the picture over grey checks as the view does (thumbnails,
+// straight colours and the alpha (PNG, WebP, TIFF), 'checks' puts the picture over grey checks as the view does (thumbnails,
 // Look previews), anything else over white
 export function coverPixels(px, cov, w, h, mode) {
   if (!cov) {

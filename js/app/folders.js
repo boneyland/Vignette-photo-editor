@@ -5,7 +5,7 @@ import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP, selectImage } from './photos.js';
-import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, blobOf, libSave, libDirty, LABELS } from './library.js';
+import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
 import { pushStep } from './history.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
@@ -451,7 +451,7 @@ export async function folderThumb(img) {
   img.h = img.origH = big ? big[1] : b.height;
   const c = smallCanvas(b, b.width, b.height, 360);
   if (b.close) b.close();
-  img.lib.thumb0 = await blobOf(c, 0.84);
+  img.lib.thumb0 = await thumb0Of(c);
   img.lib.pending = false;
   img.lib.stale = false;
   if (dec && dec.exif) img.exif = dec.exif;
@@ -465,6 +465,7 @@ export async function folderThumb(img) {
     delete img.lib.sidecar;
   }
   libSave(img);
+  if (img.lib.thumb0?.type !== 'image/jpeg') libDirty(img); // a transparent one is drawn over checks, as an open photo's tile is
   hooks.libTile(img);
 }
 export async function readSidecar(img) {
