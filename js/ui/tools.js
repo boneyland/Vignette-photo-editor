@@ -11,7 +11,6 @@ import {
   MASK_ADJ,
   MASK_TYPES,
   NAMES,
-  fitCrop,
   isIdentCurve,
   newAdj,
   oklab,
@@ -26,7 +25,7 @@ import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
 import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
 import { commit } from '../app/history.js';
-import { maxCrop } from './masks.js';
+import { dropMask, manualCrop, refitCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, setLayerMask } from './layers-panel.js';
 import { stateForClaude, ADJ_DOC } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
@@ -537,7 +536,8 @@ export function makeTools(log, who = 'Claude') {
     },
     {
       name: 'update_mask',
-      description: 'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true.',
+      description:
+        'Changes an existing mask by index: adjustments (same names as add_mask), amount 0..100, invert, or remove: true (which also removes the masks combined with it, listed after it).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -554,9 +554,7 @@ export function makeTools(log, who = 'Claude') {
           m = state.P.masks[ix];
         if (!m) throw new Error('no mask at that index');
         if (i.remove) {
-          state.P.masks.splice(ix, 1);
-          state.uploaded = [];
-          S.sel = Math.min(S.sel, state.P.masks.length - 1);
+          dropMask(ix);
           await done('Remove mask ' + m.name);
           return { removed: true };
         }
@@ -785,13 +783,14 @@ export function makeTools(log, who = 'Claude') {
       inputSchema: { type: 'object', properties: { straighten: { type: 'number' }, aspect: { type: 'string' } } },
       execute: q(async i => {
         const g = state.P.geo;
+        let manual = manualCrop(); // straightening keeps a crop someone placed; an aspect asks for a new one
         if (i.aspect != null) {
           if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect');
           g.aspect = i.aspect;
-          S.cropManual = false;
+          manual = null;
         }
         if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle);
-        g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g));
+        refitCrop(manual);
         await done('Geometry');
         renderStrip();
         return { applied: { straighten: g.angle, aspect: g.aspect } };

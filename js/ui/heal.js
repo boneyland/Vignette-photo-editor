@@ -7,6 +7,7 @@ import { healSource } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { ovc, viewEl, DPR, invalidate, schedule } from '../app/render.js';
 import { setTool, scr2src, src2scr } from './masks.js';
+import { adoptPtr, ptrsDown } from './interactions.js';
 import { commit } from '../app/history.js';
 import { setProof } from './onboarding.js';
 import { libVisible } from './library.js';
@@ -20,7 +21,8 @@ viewEl.addEventListener('pointermove', e => {
   if (S.tool !== 'heal') return;
   const r = viewEl.getBoundingClientRect();
   healHover = [e.clientX - r.left, e.clientY - r.top];
-  if (healDrag) {
+  if (healDrag && healDrag.id === e.pointerId) {
+    healDrag.at = healHover;
     const s = scr2src(healHover[0], healHover[1]),
       o = healDrag.o,
       d = [s[0] - healDrag.s0[0], s[1] - healDrag.s0[1]];
@@ -28,7 +30,7 @@ viewEl.addEventListener('pointermove', e => {
     if (healDrag.what === 'src') {
       o.dx = clamp(healDrag.d0[0] + d[0], -0.5, 0.5);
       o.dy = clamp(healDrag.d0[1] + d[1], -0.5, 0.5);
-    } else {
+    } else if (healDrag.what === 'spot') {
       o.x = clamp(healDrag.p0[0] + d[0], 0, 1);
       o.y = clamp(healDrag.p0[1] + d[1], 0, 1);
     }
@@ -40,10 +42,14 @@ viewEl.addEventListener('pointerleave', () => {
   healHover = null;
   schedule();
 });
-viewEl.addEventListener('pointerup', () => {
-  if (!healDrag) return;
+viewEl.addEventListener('pointerup', e => {
+  if (!healDrag || healDrag.id !== e.pointerId) return;
   const h = healDrag;
   healDrag = null;
+  if (h.what === 'new') {
+    if (S.tool === 'heal') addSpot(h.s0);
+    return;
+  }
   if (!h.moved && h.what === 'spot') {
     state.P.spots.splice(state.P.spots.indexOf(h.o), 1);
     invalidate(0);
@@ -52,49 +58,69 @@ viewEl.addEventListener('pointerup', () => {
   } // a click on a spot, without moving, removes it
   if (h.moved) commit(h.what === 'src' ? 'Heal source moved' : 'Heal spot moved');
 });
+// the press was taken away (the system cancelled it, or a second finger landed): nothing happened
+function healCancel() {
+  const h = healDrag;
+  healDrag = null;
+  if (h.what === 'src') [h.o.dx, h.o.dy] = h.d0;
+  else if (h.what === 'spot') [h.o.x, h.o.y] = h.p0;
+  invalidate(0);
+}
+for (const t of ['pointercancel', 'lostpointercapture'])
+  viewEl.addEventListener(t, e => {
+    if (healDrag && healDrag.id === /** @type {PointerEvent} */ (e).pointerId) healCancel();
+  });
 viewEl.addEventListener(
   'pointerdown',
   e => {
     if (S.tool !== 'heal' || e.button || e.target.closest('#toolbar2,#ask,#cta,#scope')) return;
+    if (healDrag) {
+      const h = healDrag;
+      healCancel();
+      adoptPtr(h.id, h.at);
+    }
+    if (ptrsDown()) return; // a pinch: interactions.js takes it
     e.stopImmediatePropagation();
     e.preventDefault();
     const r = viewEl.getBoundingClientRect(),
-      s = scr2src(e.clientX - r.left, e.clientY - r.top);
-    if (s[0] < -0.2 || s[0] > 1.2 || s[1] < -0.2 || s[1] > 1.2) return;
+      at = [e.clientX - r.left, e.clientY - r.top],
+      s = scr2src(at[0], at[1]),
+      id = e.pointerId;
     try {
-      viewEl.setPointerCapture(e.pointerId);
+      viewEl.setPointerCapture(id);
     } catch (er) {}
     const asp = curPhoto().w / curPhoto().h,
       hs = state.P.spots.findIndex(o => Math.hypot((o.x + o.dx - s[0]) * asp, o.y + o.dy - s[1]) < o.r),
       hit = state.P.spots.findIndex(o => Math.hypot((o.x - s[0]) * asp, o.y - s[1]) < o.r);
     if (hit >= 0) {
       const o = state.P.spots[hit];
-      healDrag = { what: 'spot', o, s0: s, p0: [o.x, o.y] };
-      return;
-    }
-    if (hs >= 0) {
+      healDrag = { what: 'spot', id, at, o, s0: s, p0: [o.x, o.y] };
+    } else if (hs >= 0) {
       const o = state.P.spots[hs];
-      healDrag = { what: 'src', o, s0: s, d0: [o.dx, o.dy] };
-      return;
-    }
-    if (s[0] < 0 || s[0] > 1 || s[1] < 0 || s[1] > 1) return;
-    if (state.P.spots.length >= MAX_SPOTS) {
-      toast('That is ' + MAX_SPOTS + ' spots, the limit. Remove one to add another.');
-      return;
-    }
-    const rr = S.healSize / 100,
-      src = healSource(S.cur, s[0], s[1], rr),
-      o = { x: s[0], y: s[1], r: rr, dx: src.dx, dy: src.dy, g: src.g };
-    if (S.healMode === 'clone') {
-      o.c = 1;
-      o.g = 1;
-    }
-    state.P.spots.push(o);
-    invalidate(0);
-    commit(S.healMode === 'clone' ? 'Clone spot' : 'Heal spot');
+      healDrag = { what: 'src', id, at, o, s0: s, d0: [o.dx, o.dy] };
+    } else if (e.pointerType === 'touch')
+      healDrag = { what: 'new', id, at, s0: s }; // placed when the finger lifts: it may be the first of a pinch
+    else addSpot(s);
   },
   true,
 );
+function addSpot(s) {
+  if (s[0] < 0 || s[0] > 1 || s[1] < 0 || s[1] > 1) return;
+  if (state.P.spots.length >= MAX_SPOTS) {
+    toast('That is ' + MAX_SPOTS + ' spots, the limit. Remove one to add another.');
+    return;
+  }
+  const rr = S.healSize / 100,
+    src = healSource(S.cur, s[0], s[1], rr),
+    o = { x: s[0], y: s[1], r: rr, dx: src.dx, dy: src.dy, g: src.g };
+  if (S.healMode === 'clone') {
+    o.c = 1;
+    o.g = 1;
+  }
+  state.P.spots.push(o);
+  invalidate(0);
+  commit(S.healMode === 'clone' ? 'Clone spot' : 'Heal spot');
+}
 export function drawExtra() {
   // heal circles, drawn over the overlay canvas
   if (S.tool !== 'heal' || !S.cur) return;

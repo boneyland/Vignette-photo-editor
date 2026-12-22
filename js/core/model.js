@@ -1446,6 +1446,13 @@ export function cropInside(img, geo, crop) {
   }
   return true;
 }
+// a quarter turn on the photo as it is seen: d 1 clockwise, -1 the other way. A single flip is applied after the turn
+// (see geoMatrix), so it reverses the direction of geo.rot. A fixed aspect turns with the picture; the crop is the caller's
+export function turnGeo(geo, d) {
+  geo.rot = (geo.rot + (!!geo.flipH !== !!geo.flipV ? -d : d) + 4) % 4;
+  const sw = geo.aspect.split(':').reverse().join(':');
+  if (ASPECTS.some(x => x[0] === sw)) geo.aspect = sw;
+}
 // shrink a crop about its centre until it sits inside the picture
 export function fitCrop(img, geo, base) {
   if (cropInside(img, geo, base)) return base.slice();
@@ -1480,6 +1487,22 @@ export function aspectValue(img, geo) {
   if (a === 'orig') return fw / fh;
   const [x, y] = a.split(':').map(Number);
   return x / y;
+}
+
+// ---- mask groups: a mask, then the masks combined with it (op add, sub or int) -------------------------------------
+// where the group that starts at i ends (the index after its last mask); i + 1 for a mask that is combined with another
+export function maskGroupEnd(masks, i) {
+  let e = i + 1;
+  if (i > 0 && masks[i].op) return e;
+  while (e < masks.length && masks[e].op) e++;
+  return e;
+}
+// take mask i out, and with a group's first mask the masks combined with it, which would otherwise join the group above.
+// Returns where the selection goes: it stays on its mask, or moves to the one that takes a deleted mask's place
+export function removeMask(masks, i, sel) {
+  const n = maskGroupEnd(masks, i) - i;
+  masks.splice(i, n);
+  return sel < i ? sel : Math.min(sel < i + n ? i : sel - n, masks.length - 1);
 }
 
 const isRaster = m => m && (m.type === 'brush' || m.type === 'sky' || m.type === 'subject');
@@ -1575,12 +1598,15 @@ export function buildUniforms(img, P, o) {
   u.M5 = new Float32Array(MAXM * 4);
   u.nm = n;
   u.sel = o.sel == null ? -1 : o.sel;
+  let headOff = false; // the group's first mask is hidden: its adjustments are the group's, so the whole group is off
   for (let i = 0; i < n; i++) {
     const m = P.masks[i],
       k = i * 4,
+      op = i > 0 ? { add: 1, sub: 2, int: 3 }[m.op] || 0 : 0,
       raster = m.type === 'brush' || m.type === 'sky' || m.type === 'subject';
     const ty = raster ? 1 : m.type === 'linear' ? 2 : m.type === 'radial' ? 3 : m.type === 'lum' ? 4 : 5;
-    const dead = !m.on || (raster && (!m.raster || o.noRaster));
+    if (!op) headOff = !m.on;
+    const dead = !m.on || headOff || (raster && (!m.raster || o.noRaster));
     u.MA.set([dead ? 0 : ty, i, m.invert ? 1 : 0, m.opacity / 100], k);
     if (dead) {
       u.MA[k + 2] = 0;
@@ -1601,7 +1627,7 @@ export function buildUniforms(img, P, o) {
     u.M3.set([A.dehaze / 100, (A.sharpen / 100) * 1.5, Math.max(0, A.blur || 0) / 100, (A.texture || 0) / 100], k);
     u.M4.set([(A.whites || 0) / 100, (A.blacks || 0) / 100, (A.hue || 0) / 100, Math.max(0, A.noise || 0) / 100], k);
     u.M5.set([Math.max(0, A.moire || 0) / 100, 0, 0, 0], k);
-    u.MC[k + 3] = i > 0 ? { add: 1, sub: 2, int: 3 }[m.op] || 0 : 0;
+    u.MC[k + 3] = op && !m.on ? 1 : op; // a hidden mask adds nothing; as an intersection its 0 would empty the group
   }
   const sp = P.spots || [];
   u.ns = Math.min(MAX_SPOTS, sp.length);

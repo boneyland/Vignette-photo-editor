@@ -46,6 +46,7 @@
     "test:sync-groups": "node tests/sync-groups.mjs",
     "test:sky": "node tests/sky-mask.mjs",
     "test:curve-edit": "node tests/curve-edit.mjs",
+    "test:mask-geo": "node tests/mask-geo.mjs",
     "test:frame-no": "node tests/frame-no.mjs",
     "test:colour": "node tests/colour-maths.mjs",
     "test:exif": "node tests/exif.mjs",

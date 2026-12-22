@@ -718,6 +718,21 @@ async function runSuite(name) {
         await settle();
         r = await ba();
         check('straightened and cropped, no other edits: Before and After frames are pixel-identical', r && r.differing === 0, JSON.stringify(r));
+        {
+          // straightening keeps a crop someone placed; naming an aspect makes a new one
+          const crop = () => page.evaluate(() => window.__app.P.geo.crop.slice());
+          await call('set_geometry', { straighten: 0, aspect: 'orig' });
+          await page.evaluate(() => (window.__app.P.geo.crop = [0.1, 0.2, 0.3, 0.4]));
+          await call('set_geometry', { straighten: 2 });
+          const c1 = await crop();
+          await call('set_geometry', { aspect: 'orig' });
+          const c2 = await crop();
+          check(
+            'set_geometry straighten keeps a placed crop, and an aspect replaces it',
+            Math.abs(c1[0] - 0.1) < 0.01 && Math.abs(c1[2] - 0.3) < 0.01 && c2[2] > 0.8,
+            JSON.stringify([c1, c2]),
+          );
+        }
         await call('set_geometry', { straighten: 0, aspect: 'orig' });
         await call('set_adjustments', { values: { exposure: 0.01 } });
         await settle();

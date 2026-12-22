@@ -91,7 +91,7 @@ const s0 = {
  * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
  * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
  * @property {string|null} [layerSel] the selected image layer
- * @property {boolean} [cropManual] @property {any} [baseCmp] @property {any} [clipP] @property {any[]} [clipGroups] @property {string} [clipFrom] copy and paste (ui/actions.js)
+ * @property {any} [baseCmp] @property {any} [clipP] @property {any[]} [clipGroups] @property {string} [clipFrom] copy and paste (ui/actions.js)
  * @property {any} [paint] @property {boolean} [paintOn] @property {boolean} [paintOv] @property {any} [paintDial] @property {string} [targetMode] @property {string} [colorTouch]
  * @property {string} [stool] @property {any} [sctl] simple mode (ui/simple.js)
  * @property {boolean} [claudeOpen] @property {any} [pointMask] @property {boolean} [pointArm] the Claude panel (ui/claude.js, ui/assist.js)

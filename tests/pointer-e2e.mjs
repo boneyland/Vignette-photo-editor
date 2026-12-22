@@ -337,6 +337,55 @@ async function run(name) {
     await ptr('pointercancel', 1, cx - 40, cy);
     await sleep(300);
     clean('two fingers held, then cancelled');
+    // heal by touch: a tap places a spot, a pinch zooms and places none, a cancelled drag puts the spot back and lets go of it
+    {
+      const st = () =>
+        page.evaluate(() => {
+          const A = window.__app;
+          return { n: A.P.spots.length, xy: A.P.spots.map(o => [o.x, o.y]), zoom: A.S.zoom, hist: A.S.cur.hist.length, hi: A.S.cur.hi };
+        });
+      await page.evaluate(() => {
+        const A = window.__app;
+        A.zoomFit();
+        A.P.spots.length = 0;
+        A.setTool('heal', true);
+      });
+      await sleep(150);
+      await ptr('pointerdown', 1, cx, cy);
+      const h0 = await st();
+      await ptr('pointerup', 1, cx, cy);
+      const h1 = await st();
+      check('heal: a tap places one spot, when the finger lifts', h0.n === 0 && h1.n === 1, JSON.stringify([h0.n, h1.n]));
+      await ptr('pointerdown', 1, cx, cy);
+      await ptr('pointermove', 1, cx + 50, cy + 30);
+      const moved = await st();
+      await ptr('pointercancel', 1, cx + 50, cy + 30);
+      await ptr('pointermove', 1, cx + 90, cy + 60);
+      const h2 = await st();
+      check(
+        'heal: a cancelled drag puts the spot back and adds no History step',
+        JSON.stringify(moved.xy) !== JSON.stringify(h1.xy) && JSON.stringify(h2.xy) === JSON.stringify(h1.xy) && h2.hi === h1.hi,
+        JSON.stringify([h1, moved, h2]),
+      );
+      await ptr('pointerdown', 1, cx - 120, cy - 60);
+      await ptr('pointerdown', 2, cx - 40, cy - 60);
+      for (let i = 1; i <= 5; i++) {
+        await ptr('pointermove', 1, cx - 120 - i * 20, cy - 60);
+        await ptr('pointermove', 2, cx - 40 + i * 20, cy - 60);
+      }
+      await ptr('pointerup', 2, cx + 60, cy - 60);
+      await ptr('pointerup', 1, cx - 220, cy - 60);
+      await sleep(60);
+      const h3 = await st();
+      check('heal: a pinch zooms and places no spot', h3.n === 1 && h3.hi === h1.hi && h3.zoom !== h1.zoom, JSON.stringify([h1, h3]));
+      await page.evaluate(() => {
+        const A = window.__app;
+        A.P.spots.length = 0;
+        A.zoomFit();
+        A.setTool('view', true);
+      });
+      clean('heal by touch: tap, cancelled drag, pinch');
+    }
     await ptr('pointerdown', 1, cx, cy, 'pen', { pressure: 0.8 });
     await ptr('pointermove', 1, cx + 30, cy + 10, 'pen', { pressure: 0.3 });
     await ptr('pointerup', 1, cx + 30, cy + 10, 'pen');

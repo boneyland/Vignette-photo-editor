@@ -772,7 +772,6 @@ export function applyTemplate(T) {
   state.P.text = T.text.map(t => Object.assign({ x: 0.5, align: 'center', ls: 0, up: false }, t));
   if (T.geo && S.cur) {
     state.P.geo.aspect = T.geo;
-    S.cropManual = false;
     state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo));
     invalidate(0);
   }

@@ -31,7 +31,7 @@ import { RAW_RX, headBytes } from '../app/raw.js';
 import { capHonoured, cornerMark, exportOutDims, fileBase, fullOutSize, rawOf } from '../app/export.js';
 import { sampleCredit, sampleURL } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
-import { maxCrop, refitCrop, setTool } from './masks.js';
+import { manualCrop, maxCrop, refitCrop, setTool } from './masks.js';
 import { bez, edgeGlow, shimmer } from './interactions.js';
 import { ADJ_DOC, askClaude, renditionBlob, showAsk } from './claude.js';
 import { EXP, autoTilt, closeDialog, fmtBytes, openDialog, renderCanvas } from './actions.js';
@@ -889,8 +889,9 @@ export function autoLevel() {
     toast('It already looks level');
     return;
   }
+  const manual = manualCrop();
   g.angle = clamp(Math.round(a * 10) / 10, -45, 45);
-  refitCrop();
+  refitCrop(manual);
   syncAll();
   invalidate(0);
   commit('Auto level ' + (g.angle > 0 ? '+' : '') + g.angle.toFixed(1) + '°');
