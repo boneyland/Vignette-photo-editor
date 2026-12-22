@@ -273,12 +273,19 @@ export async function openStory(preset) {
     go.disabled = true;
     msg.textContent = 'Rendering at full quality…';
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-    const cs = await canvasesFor(1920);
-    const cv = await composeStory(cs, o);
-    const blob = await canvasBlob(cv, 'image/jpeg', 0.92);
-    __last.story = { w: cv.width, h: cv.height, n: chosen.length, size: blob.size };
-    msg.textContent = await hooks.deliver(blob, APP_SLUG + '-story.jpg', b);
-    go.disabled = false;
+    try {
+      const cs = await canvasesFor(1920);
+      const cv = await composeStory(cs, o);
+      // the saved Author and Copyright; no Camera details, as a story mixes photos
+      const blob = await withExif(await canvasBlob(cv, 'image/jpeg', 0.92), null, Object.assign(savedMeta(), { camera: false, w: cv.width, h: cv.height }));
+      __last.story = { w: cv.width, h: cv.height, n: chosen.length, size: blob.size };
+      msg.textContent = await hooks.deliver(blob, APP_SLUG + '-story.jpg', b);
+    } catch (e) {
+      console.warn(e);
+      msg.textContent = 'Export failed. Try fewer photos.';
+    } finally {
+      go.disabled = false;
+    }
   };
   redraw();
 }
@@ -378,30 +385,36 @@ export async function openCarousel() {
   go.onclick = async () => {
     go.disabled = true;
     msg.textContent = 'Rendering…';
-    const big = await renderPhotoCanvas(S.cur, Math.min(E.maxTex || 4096, 1080 * o.n));
-    const sl = carouselSlices(big, o.n, o.aspect),
-      files = [];
-    for (let i = 0; i < sl.length; i++) {
-      // the same Camera details, Author and Copyright as the Export dialog saved
-      const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), S.cur, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
-      files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: bl });
+    try {
+      const big = await renderPhotoCanvas(S.cur, Math.min(E.maxTex || 4096, 1080 * o.n));
+      const sl = carouselSlices(big, o.n, o.aspect),
+        files = [];
+      for (let i = 0; i < sl.length; i++) {
+        // the same Camera details, Author and Copyright as the Export dialog saved
+        const bl = await withExif(await canvasBlob(sl[i], 'image/jpeg', 0.92), S.cur, Object.assign(savedMeta(), { w: sl[i].width, h: sl[i].height }));
+        files.push({ name: fileBase() + '-' + String(i + 1).padStart(2, '0') + '.jpg', data: bl });
+      }
+      msg.textContent = await sendZips(
+        files,
+        fileBase() + '-carousel.zip',
+        (zip, n) => hooks.deliver(zip, n, b),
+        ({ parts, size }) => {
+          __last.carousel = {
+            n: files.length,
+            w: sl[0].width,
+            h: sl[0].height,
+            size,
+            names: files.map(f => f.name),
+            ...(parts.length > 1 && { parts }),
+          };
+        },
+      );
+    } catch (e) {
+      console.warn(e);
+      msg.textContent = 'Export failed. Try fewer slides.';
+    } finally {
+      go.disabled = false;
     }
-    msg.textContent = await sendZips(
-      files,
-      fileBase() + '-carousel.zip',
-      (zip, n) => hooks.deliver(zip, n, b),
-      ({ parts, size }) => {
-        __last.carousel = {
-          n: files.length,
-          w: sl[0].width,
-          h: sl[0].height,
-          size,
-          names: files.map(f => f.name),
-          ...(parts.length > 1 && { parts }),
-        };
-      },
-    );
-    go.disabled = false;
   };
   redraw();
 }
