@@ -1,5 +1,8 @@
 // TIFF and HEIF/HEIC: every way in (file picker, drag and drop, the Library's photos folder) decodes the files in
 // tests/fixtures to the same pixels as their PNG references, and a 16-bit TIFF keeps more than 8 bits of precision.
+// A camera RAW goes through js/app/raw.js and lib/flashraw (tests/fixtures/mini.dng, made by tests/fixtures/make-dng.mjs), and the
+// decoders' limits hold: a header that declares more than the byte cap is refused before anything is allocated, a HEIF is binned in
+// the worker, a colour curve or a JPEG hunt cannot be turned on the page by a lying file.
 // usage: node tests/formats.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
@@ -247,6 +250,153 @@ async function run(name) {
     await page.evaluate(() => [...document.querySelectorAll('.ltile')].find(t => t.getAttribute('aria-label') === 'folder-16').click());
     r = await page.evaluate(async () => (await window.__t.opened('folder-16.tiff')) && window.__t.compare(await window.__t.ref('/tests/fixtures/ref.png')));
     check('a 16-bit TIFF from the photos folder opens in the editor', r && r.max <= 1, JSON.stringify(r));
+
+    // a camera RAW: decoded by lib/flashraw through js/app/raw.js, not by its embedded preview
+    await page.setInputFiles('#file', { name: 'mini.dng', mimeType: 'image/x-adobe-dng', buffer: fs.readFileSync(FIX + '/mini.dng') });
+    const dng = await page.evaluate(async () => {
+      if (!(await window.__t.opened('mini.dng'))) return null;
+      const a = window.__app,
+        I = a.S.cur,
+        W = I.src.w,
+        H = I.src.h,
+        d = a.readSource(I, W, H),
+        at = (fx, fy) => {
+          const i = (Math.floor(fy * H) * W + Math.floor(fx * W)) * 4;
+          return [d[i], d[i + 1], d[i + 2]];
+        };
+      return { last: a.raw().last, w: W, h: H, left: at(0.1, 0.25), right: at(0.6, 0.25), top: at(0.3, 0.2), bottom: at(0.3, 0.8) };
+    });
+    check(
+      'a RAW file (a generated DNG) decodes through flashraw, not its preview',
+      !!dng && dng.last && dng.last.source === 'sensor' && dng.last.camera && /Mini DNG/.test(dng.last.camera) && dng.w === 128 && dng.h === 96,
+      JSON.stringify(dng && { ...dng, left: undefined, right: undefined, top: undefined, bottom: undefined }),
+    );
+    // the scene is a ramp left to right, and its lower half has less green and blue: demosaicing and the colour matrix ran
+    check(
+      'the decoded RAW has the scene in it: a ramp across (green), a colour split down (blue)',
+      !!dng && dng.right[1] > dng.left[1] + 30 && dng.bottom[2] < dng.top[2] - 20,
+      dng && JSON.stringify({ left: dng.left, right: dng.right, top: dng.top, bottom: dng.bottom }),
+    );
+
+    // limits: the page's own modules, handed crafted bytes
+    r = await page.evaluate(async () => {
+      const out = {},
+        { VignetteFormats: V } = await import('/js/formats.js'),
+        { embeddedJpegs } = await import('/js/app/raw.js');
+      await V.load('tiff', location.origin + '/');
+      // a one-strip TIFF whose header declares w x h of 8-bit RGB
+      const tiff = (w, h) => {
+        const tags = [
+            [256, 4, w],
+            [257, 4, h],
+            [258, 3, 8],
+            [259, 3, 1],
+            [262, 3, 2],
+            [273, 4, 8 + 2 + 9 * 12 + 4 + 6],
+            [277, 3, 3],
+            [278, 4, h],
+            [279, 4, 16],
+          ],
+          b = new Uint8Array(8 + 2 + tags.length * 12 + 4 + 6 + 16),
+          v = new DataView(b.buffer);
+        b.set([0x49, 0x49, 42, 0]);
+        v.setUint32(4, 8, true);
+        v.setUint16(8, tags.length, true);
+        tags.forEach(([t, ty, x], i) => {
+          const e = 10 + i * 12;
+          v.setUint16(e, t, true);
+          v.setUint16(e + 2, ty, true);
+          v.setUint32(e + 4, 1, true);
+          if (ty === 3) v.setUint16(e + 8, x, true);
+          else v.setUint32(e + 8, x, true);
+        });
+        return b.buffer;
+      };
+      const tryTiff = (w, h) => {
+        try {
+          const r = V.tiff(tiff(w, h), {});
+          return 'decoded ' + r.w + 'x' + r.h;
+        } catch (e) {
+          return String(e.message);
+        }
+      };
+      out.huge = tryTiff(40000, 40000); // 4.8 GB of RGB
+      out.edge = tryTiff(40000, 9000); // 1.08 GB: over the 1 GiB cap
+      // a gray ICC profile whose 'curv' claims more entries than the profile has bytes
+      const icc = n => {
+        const b = new Uint8Array(132 + 12 + 12 + 4),
+          v = new DataView(b.buffer);
+        b.set(
+          [...'GRAY'].map(c => c.charCodeAt(0)),
+          16,
+        );
+        b.set(
+          [...'XYZ '].map(c => c.charCodeAt(0)),
+          20,
+        );
+        b.set(
+          [...'acsp'].map(c => c.charCodeAt(0)),
+          36,
+        );
+        v.setUint32(128, 1);
+        b.set(
+          [...'kTRC'].map(c => c.charCodeAt(0)),
+          132,
+        );
+        v.setUint32(136, 144);
+        v.setUint32(140, 16);
+        b.set(
+          [...'curv'].map(c => c.charCodeAt(0)),
+          144,
+        );
+        v.setUint32(152, n);
+        v.setUint16(156, 65535);
+        return b;
+      };
+      let t0 = performance.now();
+      out.lyingCurve = V.icc(icc(0x40000000)) === null;
+      out.lyingMs = performance.now() - t0;
+      out.goodCurve = V.icc(icc(1)) !== undefined;
+      // 400 SOIs and no EOI: the hunt for an end must not start over each time
+      const n = 8e6,
+        u = new Uint8Array(n);
+      for (let i = 0; i < 400; i++) {
+        const at = 100 + i * 1000;
+        u.set(
+          [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x04, 0, 0x06, 0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0],
+          at,
+        );
+      }
+      t0 = performance.now();
+      out.none = embeddedJpegs(u).length;
+      out.scanMs = performance.now() - t0;
+      // and a real one is still found, after a dead start
+      const ok = new Uint8Array(4000);
+      ok.set(
+        [0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0x04, 0, 0x06, 0, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0x11, 3, 0x11, 0, 63, 0],
+        0,
+      );
+      ok.set([0xff, 0xd9], 3000);
+      const found = embeddedJpegs(ok);
+      out.found = found.length === 1 && found[0].end === 3002 && found[0].w === 1536;
+      // a binned HEIF: 100 x 70 asked at 20 px long comes out 5 times smaller, as a size and as a frame
+      await V.load('heif', location.origin + '/');
+      const hb = await (await fetch('/tests/fixtures/rgb-lossless.heic')).arrayBuffer(),
+        h = await V.heif(hb, { long: 20, base: location.origin + '/' });
+      out.heif = { w: h.w, h: h.h, bytes: h.rgba.length, size: h.size, binned: h.binned };
+      return out;
+    });
+    check('a TIFF declaring 4.8 GB of pixels is refused from its header', /too large/.test(r.huge), r.huge);
+    check('a TIFF just over the 1 GiB byte cap is refused, though under 4e8 pixels', /too large/.test(r.edge), r.edge);
+    check('an ICC curve claiming more entries than the profile holds is refused at once', r.lyingCurve && r.lyingMs < 500, r.lyingMs + ' ms');
+    check('an ICC curve that fits is still read', r.goodCurve === true);
+    check('a file of 400 JPEG starts and no end is scanned in a blink', r.none === 0 && r.scanMs < 500, r.none + ' found, ' + Math.round(r.scanMs) + ' ms');
+    check('a JPEG with an end is still found', r.found === true);
+    check(
+      'a HEIF is binned to the size asked for in the decoder',
+      r.heif.binned === 5 && r.heif.w === 20 && r.heif.h === 14 && r.heif.bytes === 20 * 14 * 4 && r.heif.size[0] === 100,
+      JSON.stringify(r.heif),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();
