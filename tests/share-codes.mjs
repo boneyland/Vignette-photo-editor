@@ -456,6 +456,15 @@ check(
   plain.masks[3].invert = true;
   check('mask groups: every value of the plain groups comes back', bare(applyLike('#r1-' + encodeRecipe(plain)).masks) === bare(plain.masks));
 }
+// a refined Sky mask holds its pixels twice, 590 KB each: as JSON they were 7.5 MB, more than localStorage takes, so a sample photo's edits were lost
+{
+  const px = () => new Uint8Array(768 * 768).fill(200),
+    m = newMask('sky', { raster: px(), base: px(), refined: true, edgeShift: 10 }),
+    P = Object.assign(newP(), { masks: [m] }),
+    d = recipeDiff(P);
+  check('a refined mask leaves its pixels out of the recipe', JSON.stringify(d).length < 2000, JSON.stringify(d).length + ' characters');
+  check('a refined mask keeps its edge settings, and the photo its pixels', d.masks[0].edgeShift === 10 && m.base.length === 768 * 768);
+}
 // an index past DEMO_ORDER must not name a photo (applyCode returns false before it can match a user photo)
 check(
   'applyCode rejects a recipe index past the built-in photos',

@@ -2980,7 +2980,7 @@ const rnd = v => Math.round(v * 1000) / 1000;
 export function recipeDiff(P) {
   // only what differs from the defaults; painted masks, image layers and layers' masks are left out (a link cannot carry the pictures); text and shape
   // layers stay. A mask group with one of those masks in it goes whole, as its other masks would join the group above. Sky and Subject masks stay,
-  // without their pixels: Recompute finds them again
+  // without their pixels (raster, and base, the refined ones the edge sliders start from): Recompute finds them again
   const d = {};
   for (const k in DEF) {
     if (k === 'masks' || k === 'layers') continue;
@@ -2990,7 +2990,7 @@ export function recipeDiff(P) {
     .filter(g => !g.some(m => m.type === 'brush' || m.layer != null))
     .flat()
     .map(m => {
-      const c = JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' ? undefined : typeof v === 'number' ? rnd(v) : v)));
+      const c = JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' ? undefined : typeof v === 'number' ? rnd(v) : v)));
       delete c.id;
       return c;
     });
