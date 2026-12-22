@@ -1,6 +1,6 @@
 // Library selection: the Select menu (all, none, invert, by flag, rating, label), the quick All / None / Invert in the
 // selection bar, the keys, and dragging a box with the mouse (replace, add with Shift/Ctrl, take away with Alt), which
-// must not open a photo and must leave file drops alone.
+// must not open a photo and must leave file drops alone. Also deleting photos, and zip exports in which a photo fails or leaves.
 // usage: node tests/library-select-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
@@ -603,6 +603,158 @@ async function run(name) {
       JSON.stringify(zip),
     );
     await page.keyboard.press('Escape');
+    // a photo whose original cannot be opened is named, and an export with no photo left makes no zip
+    const lost = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib()
+          .filter(i => i !== A.S.cur && i.lib.fsrc)
+          .slice(0, 2),
+        was = L.map(i => i.lib.fsrc),
+        out = [];
+      L.forEach(i => A.libUnload(i));
+      for (const n of [1, 0]) {
+        L.forEach((i, k) => (i.lib.fsrc = k < n ? was[k] : { ...was[k], path: 'not-there-' + k + '.png' }));
+        A.last.zip = null;
+        A.libExportDialog(L);
+        const go = document.querySelector('#lib-exp-go');
+        go.click();
+        for (let i = 0; i < 100 && go.disabled; i++) await new Promise(r => setTimeout(r, 100));
+        out.push({ disabled: go.disabled, files: A.last.zip && A.last.zip.files, msg: go.parentElement.textContent });
+      }
+      A.last.setZip = null;
+      const set = await A.setExport({ items: L.map(img => ({ img, p: img.P })) }, null, document.createElement('div'));
+      L.forEach((i, k) => (i.lib.fsrc = was[k]));
+      return { names: L.map(i => i.name), out, set, setZip: A.last.setZip };
+    });
+    const why = ': the original could not be opened';
+    check(
+      'An export names the photos whose original cannot be opened, and makes no empty zip',
+      lost.out.every(o => !o.disabled) &&
+        lost.out[0].files?.length === 1 &&
+        lost.out[0].msg.includes('Could not export ' + lost.names[1] + why) &&
+        !lost.out[1].files &&
+        lost.out[1].msg.includes('Could not export ' + lost.names.join(', ') + why),
+      JSON.stringify(lost.out),
+    );
+    check(
+      'So does the export of a set',
+      !lost.setZip && lost.set === 'Could not export ' + lost.names.join(', ') + why,
+      JSON.stringify([lost.set, lost.setZip]),
+    );
+    await page.keyboard.press('Escape');
+    // the same in a batch from the ask box: the edits stay applied and undoable, the rest is packed, the dialog closes
+    const batch = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib()
+          .filter(i => i !== A.S.cur)
+          .slice(0, 3),
+        was = L.map(i => i.lib.rating),
+        undos = A.LIBU.length;
+      A.openLibrary();
+      A.setLibSelecting(true);
+      L.forEach(i => A.LV.sel.add(i));
+      A.last.batchZip = null;
+      await A.openBatch('rate these 2 stars, export at 320');
+      const rows = A.batchScope(), // in the order shown
+        [thrown, lost] = rows,
+        P = thrown.P,
+        src = lost.lib.fsrc,
+        go = document.querySelector('#batch-go');
+      A.libUnload(lost);
+      thrown.P = { ...P, geo: null }; // rendering it throws
+      lost.lib.fsrc = { ...src, path: 'not-there.png' };
+      go.click();
+      const text = () => [...document.querySelectorAll('.toast, #toast')].map(t => t.textContent).join(' ');
+      for (let i = 0; i < 150 && !/Applied to/.test(text()); i++) await new Promise(r => setTimeout(r, 100));
+      const r = {
+        open: !!go.isConnected && !!go.offsetParent,
+        toast: text(),
+        zip: A.last.batchZip,
+        rated: L.map(i => i.lib.rating),
+        undos: A.LIBU.length - undos,
+      };
+      thrown.P = P;
+      lost.lib.fsrc = src;
+      if (A.LIBU.length > undos) A.batchUndo();
+      A.setLibSelecting(false);
+      return { ...r, names: rows.map(i => i.name), undone: L.every((i, k) => i.lib.rating === was[k]) };
+    });
+    check(
+      'A batch with photos that cannot be exported still packs the others, names the failures and closes its dialog',
+      batch.names.length === 3 &&
+        !batch.open &&
+        batch.zip?.files.length === 1 &&
+        batch.zip.dims.length === 1 &&
+        batch.toast.includes('Could not export ' + batch.names[0] + ': ') &&
+        batch.toast.includes(batch.names[1] + why),
+      JSON.stringify(batch),
+    );
+    check('Its edits are one undo', batch.rated.every(r => r === 2) && batch.undos === 1 && batch.undone, JSON.stringify(batch));
+    await page.keyboard.press('Escape');
+    // The open photo's file goes while another photo is being rendered: it leaves once that render is over, before the next
+    // photo's, and something loaded is shown. Then the same for the photo being rendered, which is not loaded again.
+    await page.evaluate(() => window.__app.linkServer());
+    const file = await page.evaluate(async () => {
+      const A = window.__app,
+        [X, Y, Z] = A.lib().filter(i => i.lib.fsrc && i.lib.thumb0);
+      await A.openImg(X);
+      A.libUnload(Y);
+      window.__leave = { X, Y, Z, order: [] };
+      return X.lib.fsrc.path;
+    });
+    fs.unlinkSync(PHOTOS + '/' + file);
+    const left = await page.evaluate(async () => {
+      const A = window.__app,
+        { X, Y, Z, order } = window.__leave,
+        wait = ms => new Promise(r => setTimeout(r, ms)),
+        ok = () => !!(A.S.cur.src || A.S.cur.bitmap) && !A.S.cur.lib?.gone;
+      // resolves whether S.cur stayed put while the photo was lent to it
+      const slow = (img, name) =>
+        A.withPhoto(img, async () => {
+          const mark = at => order.push(name + ' ' + at + (X.lib.gone ? ', X gone' : ''));
+          mark('starts');
+          for (let i = 0; i < 15; i++) {
+            await wait(100);
+            if (A.S.cur !== img || !(img.src || img.bitmap)) return false;
+          }
+          mark('ends');
+          return true;
+        });
+      const out = {};
+      let r = slow(Y, 'Y');
+      while (!order.length) await wait(20);
+      const scan = A.linkServer();
+      await wait(700); // the scan has read the folder and reached the removal
+      const next = slow(Z, 'Z');
+      out.first = { steady: await r, next: await next };
+      await scan;
+      await wait(500); // a frame of the photo now shown
+      out.first = { ...out.first, order: order.join('; '), ok: ok(), gone: !!X.lib.gone && A.S.cur !== X && !A.S.imgs.includes(X) };
+      // the photo being rendered is the open one, and is deleted
+      await A.openImg(Y);
+      order.length = 0;
+      r = slow(Y, 'Y');
+      while (!order.length) await wait(20);
+      A.libDeleteDialog([Y]);
+      const go = document.querySelector('#lib-del-go');
+      go.click();
+      out.second = { steady: await r };
+      for (let i = 0; i < 100 && A.lib().includes(Y); i++) await wait(50);
+      await wait(500);
+      const again = await A.withPhoto(Y, async () => 'rendered');
+      out.second = { ...out.second, ok: ok(), again, freed: !Y.src && !Y.bitmap, gone: A.S.cur !== Y };
+      return out;
+    });
+    check(
+      'The open photo leaves the library between two renders of an export, and a loaded one is shown',
+      left.first.steady && left.first.next && left.first.ok && left.first.gone && left.first.order === 'Y starts; Y ends; Z starts, X gone; Z ends, X gone',
+      JSON.stringify(left.first),
+    );
+    check(
+      'A photo deleted while it is rendered leaves after the render, and is not rendered or loaded again',
+      left.second.steady && left.second.ok && left.second.gone && left.second.again === null && left.second.freed,
+      JSON.stringify(left.second),
+    );
     // Deleting a photo removes its layers' originals, unless another photo, its stored history or the copied edits use
     // them; not while a second tab is open
     const second = await page.context().newPage();

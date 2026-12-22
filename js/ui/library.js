@@ -93,9 +93,23 @@ export function libUnload(img) {
   img.proxy = null;
   histFree(img); // saves what is waiting, then lets go of the loaded steps; the next open reads them again
 }
+// One at a time, in the order asked: a render that lends S.cur to another photo (withPhoto in library-bar.js), or photos
+// leaving, which has to read and change the real S.cur. A removal so waits for the photo being rendered, not for the rest
+// of an export, whose next photo queues behind it.
+let turn = Promise.resolve();
+/** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+export function libTurn(fn) {
+  const p = turn.then(fn);
+  turn = p.then(
+    () => {},
+    () => {},
+  );
+  return p;
+}
 // Photos leave the library: if the one in view is among them, another is shown first. Then they are out of S.lib and S.imgs
 // in one go and marked, so none can be opened or saved while their records are deleted (dropImages in app/folders.js).
-export async function libLeave(gone) {
+export const libLeave = gone => libTurn(() => leaveNow(gone));
+async function leaveNow(gone) {
   if (gone.has(S.cur)) {
     settleAnims(); // running animations land on the photo they began on, while it is still in the library
     const next = S.imgs.find(q => !gone.has(q)) || (await libNext(gone));
