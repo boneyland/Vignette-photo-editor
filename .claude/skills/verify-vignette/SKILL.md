@@ -85,7 +85,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
 | `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers` |
-| `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()` | `test:formats` |
+| `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()`, `js/app/raw.js`, `lib/flashraw` | `test:formats` (also opens the generated `tests/fixtures/mini.dng`) |
 | `js/app/library.js`, `js/app/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder | `test:library`, `test:library-select` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
