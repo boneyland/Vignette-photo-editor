@@ -81,7 +81,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - Free `sharpLayersAt` textures inside the `try`.
   - Sweep `layer:` blobs that no recipe, history or snapshot refers to.
   - Debounce vector redraws while dragging, and cap the framed export size below the canvas limits.
-- [ ] 7. **Subject mask** (covers M10, L-M10, L-M11) · branch `fix/masks-subject` · PR: (none yet)
+- [x] 7. **Subject mask** (covers M10, L-M10, L-M11) · branch `fix/masks-subject` · PR: #148
   - Sample the side colours only above 0.6 h, and refuse a weak Otsu split.
   - Add `tests/subject-mask.mjs` (node) on the sky fixtures to measure it.
 - [x] 8. **Library renders do not borrow the open photo** (covers L-S9, and the mixed recipes in L-S3) · branch `fix/audit-lows` · PR: #145
