@@ -813,6 +813,39 @@ async function run(name) {
       !one.own && !one.spare && one.inHist && one.copied,
       JSON.stringify(one),
     );
+    // A selected photo whose file goes from the folder leaves the selection too, and the bar counts what is left
+    const picked = async names => {
+      await page.evaluate(names => {
+        const A = window.__app;
+        A.openLibrary();
+        A.setLibSelecting(true);
+        for (const i of A.lib()) if (names.includes(i.name)) A.LV.sel.add(i);
+        A.renderLibFoot();
+      }, names);
+    };
+    const bar = async () => {
+      await page.evaluate(() => window.__app.linkServer());
+      return page.evaluate(() => ({
+        n: window.__app.LV.sel.size,
+        text: document.querySelector('.lcount').textContent,
+        none: document.querySelector('#lib-sel-none').disabled,
+        on: document.querySelector('#lib').classList.contains('selecting'),
+      }));
+    };
+    await picked(['p5', 'p6']);
+    fs.unlinkSync(PHOTOS + '/p5.png');
+    const some = await bar();
+    fs.unlinkSync(PHOTOS + '/p6.png');
+    const none = await bar();
+    check(
+      'a photo gone from the folder leaves the selection and its count',
+      some.n === 1 && some.text === '1 selected' && none.n === 0 && !/\d/.test(none.text) && none.none && none.on,
+      JSON.stringify({ some, none }),
+    );
+    await page.evaluate(() => {
+      window.__app.setLibSelecting(false);
+      window.__app.closeLibrary();
+    });
     // Deleting the only open photo, and then every photo: something else is shown each time
     const lone = await page.evaluate(async () => {
       const A = window.__app,

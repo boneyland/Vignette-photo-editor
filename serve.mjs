@@ -122,7 +122,7 @@ async function sendFile(req, res, file) {
   fs.createReadStream(file).pipe(res);
 }
 // unread: the folders that could not be read just now, or were left out past the limit ('' is the photos folder itself): a photo
-// under one of them that is not listed is not known to be gone
+// under one of them that is not listed is not known to be gone. A photo that could not be looked at is named there itself.
 async function listPhotos(dir, unread, rel = '', depth = 0, out = []) {
   if (depth > 4) return out;
   if (out.length >= 2000) {
@@ -138,8 +138,11 @@ async function listPhotos(dir, unread, rel = '', depth = 0, out = []) {
     const r = rel ? rel + '/' + e.name : e.name;
     if (e.isDirectory()) await listPhotos(path.join(dir, e.name), unread, r, depth + 1, out);
     else if (e.isFile() && PHOTO_EXT.test(e.name)) {
-      const st = await fsp.stat(path.join(dir, e.name));
-      out.push({ path: r, bytes: st.size, modified: st.mtime.toISOString() });
+      const st = await fsp.stat(path.join(dir, e.name)).catch(err => {
+        if (err.code !== 'ENOENT') unread.push(r); // ENOENT: deleted since the folder was read
+        return null;
+      });
+      if (st) out.push({ path: r, bytes: st.size, modified: st.mtime.toISOString() });
     }
   }
   return out;
@@ -233,6 +236,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/exports' && req.method === 'POST') return await saveExport(req, res, url);
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
     if (p.startsWith('/photos/')) {
+      // every answer names the folder it came from: after a restart with another --photos, a page still open must not take
+      // a photo there for one of the same name in the folder it knew
+      res.setHeader('x-photos-folder', encodeURIComponent(PHOTOS));
       const f = HIDDEN_PART.test(p.slice(8)) ? null : await inside(PHOTOS, p.slice(8));
       return f && PHOTO_EXT.test(f) ? sendFile(req, res, f) : send(res, 404, { error: 'not found' });
     }
