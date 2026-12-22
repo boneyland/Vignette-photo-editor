@@ -162,7 +162,7 @@ export function skyMask(img, o) {
       }
     }
   }
-  // a sea or plain horizon: a row below which most sky columns turn darker by a clear step; calm water just under it
+  // a sea or plain horizon: a row below which most sky columns turn darker, or change colour, by a clear step; calm water just under it
   // is as smooth as the sky and can be grown into, so cut the sky there
   const grown = m.slice(); // before the cut, for the wall test below
   for (let y = Math.max(3, Math.floor(h * 0.3)); y < h - 3; y++) {
@@ -171,8 +171,11 @@ export function skyMask(img, o) {
     for (let x = 0; x < w; x++) {
       if (!m[(y - 3) * w + x]) continue;
       cols++;
-      // Beach's horizon darkens by 0.04-0.05 in OKLab L over four rows; a sky gradient by under 0.01
-      if (Ls[(y + 2) * w + x] - Ls[(y - 2) * w + x] < -0.025) dark++;
+      const i = (y + 2) * w + x,
+        j = (y - 2) * w + x;
+      // a sky gradient darkens by under 0.01 in OKLab L over four rows. Pale water may not darken at all: at Beach's
+      // horizon the colour (a, b) moves by over 0.01 in 95% of the columns, and in the rows of sky above it in 1%
+      if (Ls[i] - Ls[j] < -0.025 || Math.hypot(As[i] - As[j], Bs[i] - Bs[j]) > 0.01) dark++;
     }
     if (cols > w * 0.3 && dark > cols * 0.5) {
       for (let i = y * w; i < n; i++) m[i] = 0;
@@ -255,7 +258,27 @@ export function skyMask(img, o) {
     return { raster: new Uint8Array(MASK_RES * MASK_RES), cover: 0 };
   let g = guided(Y, boxBlur(m, w, h, 1), w, h, Math.max(3, Math.round(w / 48)), 0.0008);
   for (let i = 0; i < n; i++) g[i] = clamp((g[i] - 0.25) / 0.5, 0, 1);
+  // leaves as light as the sky: filled in as a cloud, or smoothed over, as the edges follow the lightness alone. Leaves
+  // are finely textured, yellower than the sky and yellow in themselves (b), where a white cloud is grey, not red (a), as
+  // clouds at sunset are, and not much lighter than the sky, as a golden cloud is. Beach's fronds: b up to 0.05, 0.03-0.08
+  // above the sky's; a -0.01 to 0.003
+  let ml = 0,
+    mb = 0,
+    c = 0;
+  for (let i = 0; i < n; i++)
+    if (pre[i]) {
+      ml += L[i];
+      mb += B[i];
+      c++;
+    }
+  ml /= c || 1;
+  mb /= c || 1;
+  const ramp = (v, lo, hi) => clamp((v - lo) / (hi - lo), 0, 1),
+    leaf = new Float32Array(n);
+  for (let i = 0; i < n; i++)
+    leaf[i] = ramp(B[i] - mb, 0.02, 0.04) * ramp(B[i], 0.003, 0.015) * ramp(A[i], 0.02, 0.01) * ramp(L[i] - ml, 0.07, 0.04) * ramp(tex[i], tT * 0.5, tT);
   g = finishMask(Y, g, w, h, o);
+  for (let i = 0; i < n; i++) g[i] *= 1 - leaf[i];
   return { raster: upsampleMask(g, w, h), cover: cover / n };
 }
 // Horizon: the tilt (within ±12°) at which horizontal edges line up best. Returns degrees to straighten by, or null.
