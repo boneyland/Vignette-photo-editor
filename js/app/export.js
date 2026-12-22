@@ -121,6 +121,7 @@ export async function originalSource(img) {
   const fsrc = sourceOfDecoded(dec, E.maxTex || 4096);
   if (fsrc) {
     if (bmp.close) bmp.close();
+    if (dec.alpha && img.alphaTex) fsrc.src.alpha = E.alphaFrom(dec.alpha);
     return fsrc.src;
   }
   let w = bmp.width,
@@ -139,7 +140,7 @@ export async function originalSource(img) {
   return t;
 }
 // render p at w x h through the full pipeline, in overlapping tiles; returns a 2-D canvas
-// keepAlpha: a transparent picture keeps its alpha (PNG, WebP); otherwise it is put on white
+// keepAlpha: a transparent picture keeps its alpha (PNG, WebP, TIFF); otherwise it is put on white
 /** @returns {Promise<any>} a canvas, or with deep a {w, h, ch, px} */
 // deep: read the finished frame back as floats and return {w, h, ch, px} (px: Uint16Array, ch 3 or 4 with alpha) instead of a canvas
 export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, deep) {
@@ -681,14 +682,14 @@ export async function renderExport(o) {
     // 16-bit PNG or TIFF: no canvas on the way (a canvas holds 8 bits), so no frame, date or text either
     const tif = o.fmt === 'tif' || o.fmt === 'tiff',
       framed = o.frame !== false && (state.P.frame.style !== 'none' || state.P.frame.date || state.P.text.length > 0),
-      D = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, !tif, true);
+      D = await renderTiled(img, state.P, w, h, o.sharp, o.onProgress, true, true);
     let blob;
     if (tif) {
       // the same tags as the other formats' EXIF: the copyright and author always, the camera fields when kept
       const { VignetteStack } = await import('../stack.js'),
         t = exifTags(o.exif !== false && img ? img.exif : null, { artist: o.artist, copyright: o.copyright, w: D.w, h: D.h }),
         arr = (/** @type {{tag: number, type: number, val: any[]}[]} */ l) => l.map(e => [e.tag, e.type, e.val]);
-      blob = await VignetteStack.tiff16(D.px, D.w, D.h, { software: APP_NAME, ifd0: arr(t.ifd0), exif: arr(t.exif) });
+      blob = await VignetteStack.tiff16(D.px, D.w, D.h, { spp: D.ch, software: APP_NAME, ifd0: arr(t.ifd0), exif: arr(t.exif) });
     } else {
       // the metadata goes in as the file is written, so the finished PNG is not read back
       const m = { camera: o.exif !== false, artist: o.artist, copyright: o.copyright, w: D.w, h: D.h };

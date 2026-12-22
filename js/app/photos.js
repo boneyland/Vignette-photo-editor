@@ -345,7 +345,7 @@ export async function openFiles(files, o) {
       }
       img.hist = [{ label: 'Opened', P: cloneP(img.P), t: Date.now() }];
       img.hi = 0;
-      await libAdd(img, f);
+      await libAdd(img, f, dec.alpha);
       if (!first) {
         first = img;
         img.fresh = true;

@@ -4,6 +4,7 @@
 // picked as the reference, that a frame of another scene is left out, and that the 16-bit TIFF reads back exactly.
 // usage: node tests/stack.mjs
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 const APP = new URL('..', import.meta.url).pathname;
 // evaluated in this realm: typed arrays passed into a vm context from outside run several times slower
@@ -334,6 +335,35 @@ for (const [raw, w, h] of [
   let same = d.width === w && d.height === h;
   for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
   check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ', ' + w + ' x ' + h + ') reads back exactly', same, tif.length + ' bytes');
+}
+// ---- 16-bit TIFF with alpha: four samples, the fourth unassociated alpha; three samples are written as they always were -----
+const bytesOf = async t => new Uint8Array(await new Blob([t]).arrayBuffer());
+for (const raw of [false, true]) {
+  const w = 333,
+    h = 211,
+    px = new Uint16Array(w * h * 4).map((_, i) => ((i * 2654435761) >>> 7) & 0xffff);
+  const tif = await bytesOf(await S.tiff16(px, w, h, { raw, spp: 4 }));
+  const ifds = UTIF.decode(tif.buffer),
+    d = /** @type {any} */ (ifds[0]);
+  UTIF.decodeImage(tif.buffer, d);
+  const got = new Uint16Array(d.data.buffer, d.data.byteOffset, d.data.byteLength / 2),
+    tags = JSON.stringify([d.t258, d.t277, d.t338, d.t339].map(t => t && Array.from(t)));
+  check(
+    '16-bit RGBA TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ') reads back exactly, its alpha marked unassociated',
+    d.width === w && d.height === h && got.length === px.length && px.every((v, i) => got[i] === v) && tags === '[[16,16,16,16],[4],[2],[1,1,1,1]]',
+    tags,
+  );
+}
+{
+  const w = 333,
+    h = 211,
+    px = new Uint16Array(w * h * 3).map((_, i) => ((i * 2654435761) >>> 7) & 0xffff),
+    sha = crypto
+      .createHash('sha256')
+      .update(await bytesOf(await S.tiff16(px, w, h, { raw: true })))
+      .digest('hex');
+  // the bytes the writer gave before it could write alpha
+  check('a 16-bit RGB TIFF is unchanged, byte for byte', sha === 'ab551f363dab34a10f252f6543389b1ee6bebd95e423de45360e4929030cd565', sha);
 }
 // ---- 16-bit TIFF with metadata: extra IFD0 tags and an Exif IFD, as the export writes them ----------------------------
 for (const raw of [false, true]) {
