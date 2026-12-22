@@ -8,3 +8,4 @@
 | state | 2026-12-20 | 4f8ce01 | 2/4/9 | [2026-12-20-state-masks-layers.md](2026-12-20-state-masks-layers.md) |
 | masks-layers | 2026-12-20 | 4f8ce01 | 1/15/18 | [2026-12-20-state-masks-layers.md](2026-12-20-state-masks-layers.md) |
 | io | 2026-12-21 | 2602b29 | 2/11/22 | [2026-12-21-io.md](2026-12-21-io.md) |
+| library | 2026-12-22 | 26a19e5 | 5/21/24 | [2026-12-22-library.md](2026-12-22-library.md) |

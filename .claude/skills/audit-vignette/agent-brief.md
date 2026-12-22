@@ -54,6 +54,8 @@ You are auditing one area of the Vignette photo editor repo at `<repo path>`, co
   Every caller of `renderExport()` (dialog, agent, library zip, batch, set, templates) passes the user's saved metadata and size options, not only the dialog.
 - **library**: IndexedDB upgrades and migrations; quota errors; blobs left behind after delete (`layer:` keys, `<dbid>.base`); performance at thousands of photos.
   Each selection-bar dialog (Sync, Match look, Export, Album, Stack): what the person changed in it, kept when the dialog rebuilds itself (Sync's photo picker calls `libSyncDialog()` again, which reads the ticks back from storage, so unticked groups came back in 2026-12-20).
+  Each bulk action and its undo against what happened in between: a later edit, a photo opened, hidden by the filter, without a thumbnail, or changed in another tab (Undo batch cut later edits in 2026-12-22).
+  Anything written from outside onto a photo that may be open: does it go through `setP()`, or leave `img.P` and `state.P` apart? Anything matched by name only (a folder, a file): what if two share it?
 - **masks-layers**: the automatic masks against the session's mask-gallery sheets: for each miss or false sky, which step of `skyMask()` or `subjectMask()` decides it (the seed, a colour or gradient threshold, the rule that sky touches the top, the blur before upsampling), and what change would fix it without breaking the other samples.
 - **state**: undo across every kind of edit; share-hash parsing of hostile input; what survives a reload.
   Prototype names as values, not only as keys: a `type` or id looked up in a plain object (`MASK_TYPES[s.type]` let `constructor` through in 2026-12-20).
