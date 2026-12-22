@@ -1,10 +1,10 @@
 // Share links (#r<n>-<code> recipes, #p-<code> presets) fed hostile input, without a browser. applyCode() and importPresetCode()
 // themselves need the DOM, so this runs the same steps from js/core/model.js (decodeRecipe, sanitizeRecipe, recipeDiff, b62enc) behind
 // the regexes read out of js/ui/actions.js and js/ui/panels.js. Checks: nothing throws, nothing pollutes Object.prototype, numbers are
-// clamped or ignored, junk is rejected, and a recipe survives the round trip.  usage: node tests/share-codes.mjs
+// clamped or ignored, junk is rejected, a recipe survives the round trip, and mask groups go whole or not at all.  usage: node tests/share-codes.mjs
 import fs from 'node:fs';
 globalThis.self = globalThis;
-const { newP, DEF, b62enc, b62dec, decodeRecipe, encodeRecipe, sanitizeRecipe, recipeDiff } = await import('../js/core/model.js');
+const { newP, newMask, DEF, b62enc, b62dec, decodeRecipe, encodeRecipe, sanitizeRecipe, recipeDiff } = await import('../js/core/model.js');
 
 let fails = 0;
 const check = (name, ok, info) => {
@@ -420,6 +420,41 @@ check(
   check('text and shape layers survive a share-code round trip', r && r.layers.length === 2 && r.layers[0].text === 'Hello' && r.layers[1].kind === 'shape');
   const d = recipeDiff(Object.assign(newP(), { layers: P.layers }));
   check('recipeDiff keeps vector layers and leaves picture layers out', d.layers && d.layers.length === 2 && d.layers.every(L => L.kind));
+}
+// a mask group goes through a link whole, or not at all when a brush mask or a layer's mask is in it: what is left of one would join the group above
+{
+  const mk = (name, type, o) => newMask(type, Object.assign({ name }, o));
+  const add = { op: 'add' },
+    sub = { op: 'sub' },
+    int = { op: 'int' };
+  const A = () => [mk('A', 'linear'), mk('A+', 'radial', add)],
+    Z = () => [mk('Z', 'lum'), mk('Z-', 'color', sub), mk('Z&', 'linear', int)];
+  const show = ms => (ms || []).map(m => m.name + (m.op ? ':' + m.op : '')).join(' ');
+  const a = 'A A+:add',
+    z = 'Z Z-:sub Z&:int';
+  for (const [name, masks, want] of [
+    ['brush first in a group', [...A(), mk('b', 'brush'), mk('x', 'radial', add), mk('y', 'lum', int), ...Z()], a + ' ' + z],
+    ['brush second in a group', [...A(), mk('x', 'radial'), mk('b', 'brush', sub), mk('y', 'lum', add), ...Z()], a + ' ' + z],
+    ['brush last in a group', [...A(), mk('x', 'radial'), mk('b', 'brush', add)], a],
+    ['the first group has the brush', [mk('b', 'brush'), mk('x', 'radial', sub), ...Z()], z],
+    ['a first mask marked as combined heads its group', [mk('x', 'radial', add), mk('b', 'brush', add), ...Z()], z],
+    ["a layer's mask first in a group", [...A(), mk('l', 'radial', { layer: 1 }), mk('x', 'lum', sub), ...Z()], a + ' ' + z],
+    ['only a group with a brush', [mk('b', 'brush'), mk('x', 'radial', add)], ''],
+    ['Sky and Subject masks stay, with their groups', [mk('s', 'sky'), mk('x', 'radial', sub), mk('j', 'subject')], 's x:sub j'],
+  ]) {
+    const P = Object.assign(newP(), { masks }),
+      before = JSON.stringify(masks),
+      d = recipeDiff(P);
+    check('mask groups: ' + name, show(d.masks) === want && 'masks' in d === !!want, show(d.masks));
+    const r = applyLike('#r1-' + encodeRecipe(P));
+    check('mask groups: ' + name + ', through a link', r && show(r.masks) === want, r && show(r.masks));
+    check('mask groups: ' + name + ', the photo keeps its masks', JSON.stringify(P.masks) === before);
+  }
+  const plain = Object.assign(newP(), { masks: [...A(), ...Z()] }),
+    bare = ms => JSON.stringify(ms.map(m => Object.assign({}, m, { id: 0 })));
+  plain.masks[1].adj.exposure = 1.5;
+  plain.masks[3].invert = true;
+  check('mask groups: every value of the plain groups comes back', bare(applyLike('#r1-' + encodeRecipe(plain)).masks) === bare(plain.masks));
 }
 // an index past DEMO_ORDER must not name a photo (applyCode returns false before it can match a user photo)
 check(

@@ -10,7 +10,6 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 
 ## Now
 
-- **Links and presets keep mask groups whole**: a small bug fix; see `recipeDiff()` in [backlog.md](backlog.md#bugs-and-tests).
 - **Make transparent**: a mask option that erases to alpha, which the pipeline already carries, gives background removal and sky replacement from the Subject and Sky masks.
   Mask rasters are 768 × 768, so check the cutout's edges at export size first.
 - **New layer from selection** (its own pull request, after Make transparent): copying the masked part into a new image layer completes cut, copy and paste.
