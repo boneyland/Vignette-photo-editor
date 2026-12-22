@@ -1,14 +1,12 @@
 // Edit a set: five to ten photos made to sit together as one carousel (docs/es-modules-migration.md, step 4.10).
 // Moved out of vignette.js without changes.
 import { libCanvas, blobOf } from '../app/library.js';
-import { libStats, libQuick, withPhoto, deliver } from './library-bar.js';
+import { libStats, libQuick, deliver } from './library-bar.js';
 import { autoParams, cloneP, DEVELOP_KEYS, rangeOf, toLin } from '../core/model.js';
 import { curP } from '../app/photos.js';
 import { clamp, el, ctx2d } from '../core/util.js';
 import { sharpExpo, claudeJSON, clMsg } from './assist.js';
-import { renderExport, safeBase } from '../app/export.js';
-import { invalidate } from '../app/render.js';
-import { sendZips } from '../app/zip.js';
+import { renderExport, exportZip, safeBase } from '../app/export.js';
 import { __last, S, state, dlgBox } from '../core/state.js';
 import { APP_SLUG } from '../core/constants.js';
 import { openDialog, closeDialog } from './actions.js';
@@ -252,45 +250,40 @@ export function setAccept(plan, which) {
   return n;
 }
 export async function setExport(plan, which, host) {
-  const files = [],
-    list = plan.items.filter(o => !which || which.has(o));
-  for (let i = 0; i < list.length; i++) {
-    const o = list[i],
-      t = curP(o.img),
-      keep = {};
-    for (const k of DEVELOP_KEYS) keep[k] = cloneV(t[k]);
-    /** @type {{ blob: Blob, w: number, h: number } | null} the rendered JPEG */
-    let r = null;
-    try {
-      r = await withPhoto(o.img, () => {
-        const q = curP(o.img);
-        for (const k of DEVELOP_KEYS) q[k] = cloneV(o.p[k]);
-        return renderExport({ target: 'post', fmt: 'jpg', q: 90, sharp: 1 });
-      });
-    } finally {
-      const q = curP(o.img);
-      for (const k of DEVELOP_KEYS) q[k] = keep[k];
-      invalidate(0);
-    }
-    if (!r) continue;
-    const base = safeBase(o.img.name);
-    files.push({ name: String(i + 1).padStart(2, '0') + '-' + base + '.jpg', data: r.blob, w: r.w, h: r.h });
-  }
-  const name = APP_SLUG + '-carousel-' + files.length + '.zip';
-  return sendZips(
-    files,
-    name,
-    (zip, n) => deliver(zip, n, host),
-    ({ parts, size }) => {
-      __last.setZip = {
-        name,
-        size,
-        files: files.map(f => f.name),
-        dims: files.map(f => f.w + 'x' + f.h),
-        ...(parts.length > 1 && { parts }),
-      };
+  const list = plan.items.filter(o => !which || which.has(o));
+  const { msg } = await exportZip(
+    list.map((o, i) => ({
+      img: o.img,
+      name: String(i + 1).padStart(2, '0') + '-' + safeBase(o.img.name),
+      render: async () => {
+        const q = curP(o.img),
+          keep = {};
+        for (const k of DEVELOP_KEYS) {
+          keep[k] = cloneV(q[k]);
+          q[k] = cloneV(o.p[k]);
+        }
+        try {
+          return await renderExport({ target: 'post', fmt: 'jpg', q: 90, sharp: 1 });
+        } finally {
+          for (const k of DEVELOP_KEYS) q[k] = keep[k];
+        }
+      },
+    })),
+    {
+      zipName: n => APP_SLUG + '-carousel-' + n + '.zip',
+      send: (zip, n) => deliver(zip, n, host),
+      made: (files, name, { parts, size }) => {
+        __last.setZip = {
+          name,
+          size,
+          files: files.map(f => f.name),
+          dims: files.map(f => f.w + 'x' + f.h),
+          ...(parts.length > 1 && { parts }),
+        };
+      },
     },
   );
+  return msg;
 }
 // the dialog: pick a reference, see every slide before and after, keep what works
 export async function openSet(list) {
@@ -488,8 +481,14 @@ export async function openSet(list) {
   ex.onclick = async () => {
     ex.disabled = go.disabled = true;
     msg.textContent = 'Rendering ' + use.size + ' slides at 1080 × 1350…';
-    msg.textContent = await setExport(plan, use, b);
-    ex.disabled = go.disabled = false;
+    try {
+      msg.textContent = await setExport(plan, use, b);
+    } catch (e) {
+      console.warn(e);
+      msg.textContent = 'Could not export: ' + ((e && e.message) || e);
+    } finally {
+      ex.disabled = go.disabled = false;
+    }
   };
   await build();
 }

@@ -10,8 +10,7 @@ import { GL } from '../app/gl.js';
 import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
-import { renderExport, safeBase } from '../app/export.js';
-import { sendZips } from '../app/zip.js';
+import { renderExport, exportZip } from '../app/export.js';
 import { makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
@@ -24,6 +23,7 @@ import {
   libAlbums,
   libFiltered,
   libLoad,
+  libTurn,
   libUnload,
   libSetMeta,
   libSelAll,
@@ -901,28 +901,32 @@ async function libDelete(list) {
   renderStrip();
   syncLibButton();
 }
-// render any photo of the library through the full pipeline, at a size: used by batch export and templates
-export async function withPhoto(img, fn) {
-  const ok = await libLoad(img);
-  if (!ok) return null;
-  const keepCur = S.cur,
-    keepP = state.P,
-    opened = S.imgs.indexOf(img) >= 0;
-  if (img !== keepCur) settleAnims(); // a running tween would otherwise commit onto the photo being rendered
-  S.cur = img;
-  state.P = img === keepCur ? keepP : img.P;
-  state.uploaded = [];
-  try {
-    return await fn(img);
-  } finally {
-    S.cur = keepCur;
-    state.P = keepP;
+// Render any photo of the library through the full pipeline, at a size: used by batch export and templates. Null when its
+// original cannot be opened or it has left the library. S.cur and state.P are lent to it meanwhile, so each call takes a
+// turn (libTurn): fn must not call withPhoto() or remove photos, which would wait for this one for ever.
+export function withPhoto(img, fn) {
+  return libTurn(async () => {
+    // it cannot leave during the load either: a removal takes a turn too
+    if ((img.lib && img.lib.gone) || !(await libLoad(img))) return null;
+    const keepCur = S.cur,
+      keepP = state.P,
+      opened = S.imgs.indexOf(img) >= 0;
+    if (img !== keepCur) settleAnims(); // a running tween would otherwise commit onto the photo being rendered
+    S.cur = img;
+    state.P = img === keepCur ? keepP : img.P;
     state.uploaded = [];
-    state.lastPipeKey = '';
-    state.lutKey = '';
-    if (!opened && img !== keepCur) libUnload(img);
-    invalidate(0);
-  }
+    try {
+      return await fn(img);
+    } finally {
+      S.cur = keepCur;
+      state.P = keepP;
+      state.uploaded = [];
+      state.lastPipeKey = '';
+      state.lutKey = '';
+      if (!opened && img !== keepCur) libUnload(img);
+      invalidate(0);
+    }
+  });
 }
 export function libExportDialog(list) {
   const b = el('div'),
@@ -970,46 +974,23 @@ export function libExportDialog(list) {
   ft.append(msg, go);
   go.onclick = async () => {
     go.disabled = true;
-    const files = [],
-      names = new Set(),
-      failed = new Map(); // the names, by what went wrong
     try {
-      for (let i = 0; i < list.length; i++) {
-        msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';
-        await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
-        let r;
-        try {
-          r = await withPhoto(list[i], () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }));
-        } catch (e) {
-          console.warn(e);
-          const why = String((e && e.message) || e).replace(/\.$/, '');
-          failed.set(why, [...(failed.get(why) || []), list[i].name]);
-          continue; // one photo that fails does not lose the rest
-        }
-        if (!r) continue;
-        let base = safeBase(list[i].name),
-          nm = base,
-          k = 2;
-        while (names.has(nm)) nm = base + '-' + k++;
-        names.add(nm);
-        files.push({ name: nm + '.' + r.fmt, data: r.blob });
-      }
-      const name = APP_SLUG + '-' + files.length + '-photos.zip',
-        bad = failed.size ? 'Could not export ' + [...failed].map(([why, n]) => n.join(', ') + ': ' + why).join('; ') : '';
-      if (bad) toast(bad, 5000);
-      if (bad && !files.length) {
-        msg.textContent = bad;
-        return;
-      }
-      msg.textContent = await sendZips(
-        files,
-        name,
-        (zip, n) => deliver(zip, n, b),
-        ({ parts, size }) => {
-          __last.zip = { name, size, files: files.map(f => f.name), ...(parts.length > 1 && { parts }) };
+      const r = await exportZip(
+        list.map(img => ({ img, render: () => renderExport({ long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }) })),
+        {
+          before: i => {
+            msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';
+            return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+          },
+          zipName: n => APP_SLUG + '-' + n + '-photos.zip',
+          send: (zip, n) => deliver(zip, n, b),
+          made: (files, name, { parts, size }) => {
+            __last.zip = { name, size, files: files.map(f => f.name), ...(parts.length > 1 && { parts }) };
+          },
         },
       );
-      if (bad) msg.textContent = msg.textContent.replace(/\.$/, '') + '. ' + bad;
+      msg.textContent = r.msg;
+      if (r.bad) toast(r.bad, 5000);
     } catch (e) {
       console.warn(e);
       msg.textContent = 'Could not export: ' + e.message;
