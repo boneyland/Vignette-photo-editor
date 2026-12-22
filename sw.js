@@ -49,6 +49,7 @@ const PRECACHE = [
   'js/app/raw.js',
   'js/app/formats.js',
   'js/app/export.js',
+  'js/app/export-data.js',
   'js/app/png16.js',
   'js/app/zip.js',
   'js/app/photos.js',
