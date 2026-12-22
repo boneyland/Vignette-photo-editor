@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomUUID } from 'node:crypto';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -24,7 +25,9 @@ const PORT = Number(opt('port', process.env.PORT || 8080));
 const PHOTOS = path.resolve(opt('photos', process.env.VIGNETTE_PHOTOS || path.join(APP, 'photos')));
 const EXPORTS = path.resolve(opt('exports', process.env.VIGNETTE_EXPORTS || path.join(APP, 'exports')));
 const ISOLATE = !argv.includes('--no-isolation'); // COOP/COEP: lets the RAW decoder use threads
-const MAX_UPLOAD = 512 * 1024 * 1024;
+// room for the largest export: 100 MP of 16-bit RGBA is 800 MB of samples, and a PNG or TIFF of them may not compress
+const MAX_UPLOAD = 1024 * 1024 * 1024;
+const TOO_LARGE = { error: 'too large: an export may be at most 1 GiB' };
 fs.mkdirSync(PHOTOS, { recursive: true });
 fs.mkdirSync(EXPORTS, { recursive: true });
 
@@ -125,25 +128,53 @@ async function saveExport(req, res, url) {
     .replace(/[^\w .()-]+/g, '_')
     .slice(0, 120);
   if (!/\.(jpe?g|png|webp|tiff?)$/i.test(name)) return send(res, 400, { error: 'name must end in .jpg, .png, .webp, .tif or .tiff' });
-  const chunks = [];
-  let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > MAX_UPLOAD) return send(res, 413, { error: 'too large' });
-    chunks.push(c);
+  // Answered before the body is read; Node then reads and drops the rest, so the client gets the answer instead of a reset
+  if (Number(req.headers['content-length']) > MAX_UPLOAD) return send(res, 413, TOO_LARGE);
+  // streamed to a hidden file of its own, then put under its name: never held in memory, and never half there
+  const tmp = path.join(EXPORTS, '.upload-' + randomUUID() + '.tmp');
+  const fh = await fsp.open(tmp, 'wx');
+  try {
+    let size = 0,
+      failed = null;
+    for await (const c of req) {
+      size += c.length;
+      // past the limit or a failed write the body is still read to its end: leaving the loop would cut off the answer
+      if (size > MAX_UPLOAD || failed) continue;
+      try {
+        await fh.writeFile(c);
+      } catch (e) {
+        failed = e;
+      }
+    }
+    if (failed) throw failed;
+    if (size > MAX_UPLOAD) return send(res, 413, TOO_LARGE);
+    await fh.close();
+    const n = await place(tmp, name);
+    return n ? send(res, 200, { path: n, bytes: size }) : send(res, 409, { error: 'too many files with that name' });
+  } finally {
+    await fh.close().catch(() => {});
+    await fsp.rm(tmp, { force: true });
   }
+}
+// gives the finished upload its name in EXPORTS, or "name (1)" and so on, never over anything; null when all are taken
+async function place(tmp, name) {
   const ext = path.extname(name),
     stem = name.slice(0, -ext.length);
   for (let i = 0; i < 1000; i++) {
-    const n = i ? `${stem} (${i})${ext}` : name;
+    const n = i ? `${stem} (${i})${ext}` : name,
+      dest = path.join(EXPORTS, n);
     try {
-      await fsp.writeFile(path.join(EXPORTS, n), Buffer.concat(chunks), { flag: 'wx' });
-      return send(res, 200, { path: n, bytes: size });
+      // a hard link appears all at once and fails on a name in use; a filesystem without them gets an exclusive copy
+      await fsp.link(tmp, dest).catch(e => {
+        if (e.code === 'EEXIST') throw e;
+        return fsp.copyFile(tmp, dest, fs.constants.COPYFILE_EXCL);
+      });
+      return n;
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
     }
   }
-  send(res, 409, { error: 'too many files with that name' });
+  return null;
 }
 
 const server = http.createServer(async (req, res) => {

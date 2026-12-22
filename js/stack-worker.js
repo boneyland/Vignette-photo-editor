@@ -21,14 +21,14 @@ onmessage = async e => {
       if (m.o && m.o.scale > 1) {
         const r = await job.superres(m.o, prog);
         job = null;
-        postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif: r.tif } }, [r.tif.buffer]);
+        postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif: r.tif } });
         return;
       }
       const r = job.run(m.o, prog);
       job = null;
       postMessage({ id: m.id, progress: { stage: 'save' } });
       const tif = await VignetteStack.tiff16(r.px, r.w, r.h);
-      postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif } }, [tif.buffer]);
+      postMessage({ id: m.id, ok: true, r: { report: r.report, w: r.w, h: r.h, tif } });
     } else if (m.cmd === 'free') {
       job = null;
       postMessage({ id: m.id, ok: true });

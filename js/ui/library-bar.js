@@ -12,7 +12,7 @@ import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty }
 import { histDrop } from '../app/hist-store.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport, safeBase } from '../app/export.js';
-import { makeZip } from '../app/zip.js';
+import { sendZips } from '../app/zip.js';
 import { makeImage, selectImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
@@ -997,11 +997,17 @@ export function libExportDialog(list) {
         k = 2;
       while (names.has(nm)) nm = base + '-' + k++;
       names.add(nm);
-      files.push({ name: nm + '.' + r.fmt, data: new Uint8Array(await r.blob.arrayBuffer()) });
+      files.push({ name: nm + '.' + r.fmt, data: r.blob });
     }
-    const zip = makeZip(files);
-    __last.zip = { name: APP_SLUG + '-' + files.length + '-photos.zip', size: zip.size, files: files.map(f => f.name) };
-    msg.textContent = await deliver(zip, __last.zip.name, b);
+    const name = APP_SLUG + '-' + files.length + '-photos.zip';
+    msg.textContent = await sendZips(
+      files,
+      name,
+      (zip, n) => deliver(zip, n, b),
+      ({ parts, size }) => {
+        __last.zip = { name, size, files: files.map(f => f.name), ...(parts.length > 1 && { parts }) };
+      },
+    );
     go.disabled = false;
   };
   openDialog('Export ' + list.length + (list.length === 1 ? ' photo' : ' photos'), b, ft);

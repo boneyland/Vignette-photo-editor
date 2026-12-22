@@ -29,7 +29,7 @@ Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, 
 - **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly.
   If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots).
   One Remote Control session at a time.
-- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
+- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:serve-paths`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`).
   Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`.
   It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
@@ -83,13 +83,16 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | Descreen (`screenEst`, `descreenRows`) | `test:descreen`, then `test:chromium` |
 | Auto's detectors (`impulseEst`, `stripeEst`, `printPeaks`, `printLevels`) | `test:auto`, then `test:chromium` |
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
+| `js/app/png16.js` | `test:png16`, then `test:export16-e2e` |
+| `js/app/zip.js` | `test:zip`, then `test:chromium` |
+| `serve.mjs` | `test:serve-paths`, then `test:chromium` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
 | `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js` | `test:layers` |
 | `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()`, `js/app/raw.js`, `lib/flashraw` | `test:formats` (also opens the generated `tests/fixtures/mini.dng`) |
 | `js/app/library.js`, `js/app/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder | `test:library`, `test:library-select` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
-| `makeTools()`, `agent/`, `serve.mjs`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |
+| `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |
 | `index.html`, `css/vignette.css`, panels, layout | `test:palette`, `test:library-select`, plus screenshots |
 | `relay/server.mjs`, `relay/oauth.mjs`, `relay/package.json`, the relay half of `agent/vignette-webmcp.js`, `openRelay()` | `test:relay`, then `test:relay-e2e` |
