@@ -2,7 +2,7 @@
 // dialogs behind them; withPhoto() and deliver() are shared with batch and templates (docs/es-modules-migration.md,
 // step 4.6). Moved out of vignette.js without changes.
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
-import { APP_SLUG, MAXM } from '../core/constants.js';
+import { APP_SLUG } from '../core/constants.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { exifLine } from '../core/analysis.js';
@@ -14,7 +14,7 @@ import { renderExport, exportZip } from '../app/export.js';
 import { curP, makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
-import { openDialog, closeDialog, fmtBytes, copySettings } from './actions.js';
+import { openDialog, closeDialog, fmtBytes, copySettings, mergeGroups } from './actions.js';
 import { pasteMany, resetMany } from './photo-menu.js';
 import { openCompare, openSurvey } from './cull.js';
 import { openStory } from './templates.js';
@@ -428,25 +428,13 @@ function refPicker(list, get, set, max) {
 }
 export function applySync(src, targets, groups, label) {
   label = label || 'Synced from ' + src.name;
+  if (src === S.cur || targets.includes(S.cur)) settleAnims(); // a running Auto, preset or dial lands and commits first: copied in full, or not over the sync
   const sp = src === S.cur ? state.P : src.P;
   let n = 0;
   for (const img of targets) {
     if (img === src) continue;
     const t = img === S.cur ? state.P : img.P;
-    for (const g of SYNC_GROUPS)
-      if (groups.indexOf(g[0]) >= 0)
-        for (const k of g[2]) {
-          if (k === 'masks') {
-            t.masks = t.masks
-              .filter(m => m.type === 'brush' || m.type === 'sky' || m.type === 'subject')
-              .concat(
-                cloneP(sp)
-                  .masks.filter(m => m.type === 'linear' || m.type === 'radial' || m.type === 'lum' || m.type === 'color')
-                  .map(m => Object.assign(m, { id: state.maskSeq++ })),
-              )
-              .slice(0, MAXM);
-          } else t[k] = typeof sp[k] === 'object' ? JSON.parse(JSON.stringify(sp[k])) : sp[k];
-        }
+    Object.assign(t, mergeGroups(img, t, sp, groups));
     if (img === S.cur) {
       syncAll();
       invalidate(0);
@@ -522,7 +510,11 @@ export function libSyncDialog(list, srcIn, onIn) {
   all.onclick = () => set(SYNC_GROUPS.map(g => g[0]));
   none.onclick = () => set([]);
   dev.onclick = () => set(SYNC_DEFAULT);
-  b.append(quick, grid, el('p', 'note', 'Painted masks and heal spots belong to one photo and are never synced.'));
+  b.append(
+    quick,
+    grid,
+    el('p', 'note', 'Painted, sky, subject and layer masks, any mask combined with one, and heal spots belong to one photo and are never synced.'),
+  );
   const ft = el('div', 'ft'),
     go = el('button', 'btn pri', 'Sync');
   go.type = 'button';
