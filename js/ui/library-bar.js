@@ -894,8 +894,11 @@ async function libDelete(list) {
   for (const img of list) {
     // Leave the photo first: selectImage settles the running animations, which commit (and save) on the photo they began
     // on, so that must happen while it is still in the library, before its records go.
-    const next = S.cur === img && S.imgs.find(q => q !== img);
-    if (next) selectImage(next);
+    if (S.cur === img) {
+      const next = S.imgs.find(q => q !== img);
+      if (next) selectImage(next);
+      else settleAnims(); // the last open photo: nothing to select, but its animations still land now
+    }
     const i = S.lib.indexOf(img);
     if (i >= 0) S.lib.splice(i, 1);
     clearTimeout(LIB.saveT.get(img.dbid));
