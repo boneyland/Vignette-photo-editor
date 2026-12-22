@@ -73,7 +73,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - `set_geometry` keeps a manual crop on straighten.
 
   (covers M5, M6, M7, M8, M9, L-M2) · branch `fix/masks-groups-gestures` · PR: #144
-- [ ] 5. **Paste and Sync of masks** (covers M2, L-S2; structure S2) · branch `fix/state-paste-masks` · PR: (none yet)
+- [x] 5. **Paste and Sync of masks** (covers M2, L-S2; structure S2) · branch `fix/state-paste-masks` · PR: #146
   - One shared `mergeGroups()` used by `pasteGroups` and `applySync`: it copies whole op-chains, skips `layer:` masks and keeps the target's chained masks.
   - `cancelTweens(true)` in paste.
 - [ ] 6. **Layer resources** (covers M15, M16, M17, M18, M19) · branch `fix/layers-resources` · PR: (none yet)
