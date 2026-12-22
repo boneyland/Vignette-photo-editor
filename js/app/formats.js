@@ -80,6 +80,9 @@ export function freeAlpha(img) {
   }
 }
 // coverPixels() on a finished frame read back from pipe
+// the RGBA of a finished frame read back (premultiplied colours, alpha 255) for a transparent picture. mode: true keeps
+// straight colours and the alpha (PNG, WebP, TIFF), 'checks' puts the picture over grey checks as the view does (thumbnails,
+// Look previews), anything else over white
 export function applyCov(px, pipe, img, mode) {
   return coverPixels(px, img.alphaTex ? E.readCov(pipe) : null, pipe.w, pipe.h, mode);
 }
