@@ -493,6 +493,62 @@ async function run(name) {
       JSON.stringify(opened2),
     );
     check('Opening photo A then B quickly ends on B, and the busy bar clears', !!opened2 && opened2.last && opened2.busyHidden, JSON.stringify(opened2));
+    // Deleting the open photo while a tween runs: the tween lands on it before its records go, so no ghost record or
+    // history is written back afterwards (audit 2026-12-21 io, M9)
+    await page.evaluate(() => window.__app.closeLibrary());
+    const ghost = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib(),
+        other = L.find(i => i !== A.S.cur && i.dbid);
+      if (!other) return null;
+      await A.openImg(other);
+      const I = A.S.cur;
+      A.runAuto();
+      const tweening = A.tweening();
+      A.deletePhoto(I);
+      document.querySelector('#lib-del-go').click();
+      await new Promise(r => setTimeout(r, 1500));
+      return {
+        tweening,
+        gone: !A.lib().includes(I),
+        rec: !!(await A.dbGet('photos', I.dbid)),
+        hist: !!(await A.dbGet('blobs', I.dbid + '.hist')),
+        cur: !!A.S.cur && A.S.cur !== I,
+      };
+    });
+    check(
+      'Deleting the open photo mid-tween writes no record or history back',
+      !!ghost && ghost.tweening > 0 && ghost.gone && !ghost.rec && !ghost.hist && ghost.cur,
+      JSON.stringify(ghost),
+    );
+    // the same with several photos at once: the open one and the photo it would move to are both deleted, mid-tween
+    const ghosts = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib().filter(i => i.dbid);
+      if (L.length < 3) return null;
+      for (const i of L.slice(0, 3).reverse()) await A.openImg(i);
+      for (const i of A.S.imgs.filter(q => !q.dbid)) A.deletePhoto(i); // the samples: only library photos stay open
+      const I = A.S.cur,
+        J = A.S.imgs.find(q => q !== I), // where deleting I alone would go
+        K = L.slice(0, 3).find(q => q !== I && q !== J);
+      A.runAuto();
+      const tweening = A.tweening();
+      A.libDeleteDialog([I, J]);
+      document.querySelector('#lib-del-go').click();
+      await new Promise(r => setTimeout(r, 1500));
+      const left = [];
+      for (const x of [I, J]) {
+        if (A.lib().includes(x)) left.push(x.name + ' listed');
+        if (await A.dbGet('photos', x.dbid)) left.push(x.name + ' record');
+        if (await A.dbGet('blobs', x.dbid + '.hist')) left.push(x.name + ' history');
+      }
+      return { tweening, jLib: !!J.dbid, left, cur: !!A.S.cur && A.S.cur !== I && A.S.cur !== J, kept: A.lib().includes(K) };
+    });
+    check(
+      'Deleting the open photo and the next one together mid-tween leaves no record or history',
+      !!ghosts && ghosts.tweening > 0 && ghosts.jLib && !ghosts.left.length && ghosts.cur && ghosts.kept,
+      JSON.stringify(ghosts),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

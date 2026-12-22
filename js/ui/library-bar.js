@@ -7,7 +7,7 @@ import { store, S, state, LIB, __last } from '../core/state.js';
 import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { exifLine } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
-import { appEl, syncAll, invalidate } from '../app/render.js';
+import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { histDrop } from '../app/hist-store.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
@@ -892,6 +892,13 @@ export function libDeleteDialog(list) {
 }
 async function libDelete(list) {
   for (const img of list) {
+    // Leave the photo first: selectImage settles the running animations, which commit (and save) on the photo they began
+    // on, so that must happen while it is still in the library, before its records go.
+    if (S.cur === img) {
+      const next = S.imgs.find(q => q !== img);
+      if (next) selectImage(next);
+      else settleAnims(); // the last open photo: nothing to select, but its animations still land now
+    }
     const i = S.lib.indexOf(img);
     if (i >= 0) S.lib.splice(i, 1);
     clearTimeout(LIB.saveT.get(img.dbid));
@@ -904,13 +911,7 @@ async function libDelete(list) {
     }
     if (img.lib.url) URL.revokeObjectURL(img.lib.url);
     if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
-    if (S.imgs.indexOf(img) >= 0) {
-      if (S.cur === img) {
-        const o = S.imgs.find(q => q !== img);
-        libUnload(img);
-        if (o) selectImage(o);
-      } else libUnload(img);
-    }
+    if (S.imgs.indexOf(img) >= 0) libUnload(img);
   }
   renderStrip();
   syncLibButton();
@@ -922,6 +923,7 @@ export async function withPhoto(img, fn) {
   const keepCur = S.cur,
     keepP = state.P,
     opened = S.imgs.indexOf(img) >= 0;
+  if (img !== keepCur) settleAnims(); // a running tween would otherwise commit onto the photo being rendered
   S.cur = img;
   state.P = img === keepCur ? keepP : img.P;
   state.uploaded = [];
