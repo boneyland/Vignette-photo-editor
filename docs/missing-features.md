@@ -4,7 +4,8 @@ Things a photo editor user would expect that Vignette does not have yet, and tha
 What the browser or hosting does stop is in [limits.md](limits.md); the suggested order is in [roadmap.md](roadmap.md).
 What already exists is in the [README](../README.md).
 
-First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026. The selection gaps were added on 20 December 2026.
+First written 16 December 2026 at `07fcb12`; checked against `main` at `446538c` on 22 December 2026.
+The selection gaps were added on 20 December 2026.
 
 ## Selections and cutouts
 

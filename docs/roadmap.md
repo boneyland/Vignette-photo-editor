@@ -4,15 +4,23 @@ A suggested order, not a commitment; reorder freely.
 The details of each item are in [missing-features.md](missing-features.md) and [backlog.md](backlog.md).
 What browsers, hosting or the agent ecosystem stop us building is in [limits.md](limits.md).
 
-First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` and reordered on 20 December 2026: anything that may be broken first, then the items that finish shipped features or are cheap for what they give. Later that day the two possible bugs were ruled out: the banding and HDR ramp checks pass on a real GPU with Chromium 160 (they fail only on software GL), and the Firefox `test:relay-e2e` check passes locally and in CI.
+First written 16 December 2026 at `07fcb12`; checked against `main` at `446538c` on 22 December 2026.
+The order: anything that may be broken first, then the items that finish shipped features or are cheap for what they give.
+On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ramp checks pass on a real GPU with Chromium 160 (they fail only on software GL), and the Firefox `test:relay-e2e` check passes locally and in CI.
 
 ## Now
 
-- **Make transparent and new layer from selection** (one pull request): a mask option that erases to alpha, which the pipeline already carries, gives background removal and sky replacement from the Subject and Sky masks; copying the masked part into a new image layer completes cut, copy and paste. See [Selections and cutouts](missing-features.md#selections-and-cutouts).
+- **Links and presets keep mask groups whole**: a small bug fix; see `recipeDiff()` in [backlog.md](backlog.md#bugs-and-tests).
+- **Make transparent**: a mask option that erases to alpha, which the pipeline already carries, gives background removal and sky replacement from the Subject and Sky masks.
+  Mask rasters are 768 × 768, so check the cutout's edges at export size first.
+- **New layer from selection** (its own pull request, after Make transparent): copying the masked part into a new image layer completes cut, copy and paste.
+  See [Selections and cutouts](missing-features.md#selections-and-cutouts).
 
 ## Next
 
-- **Stripe removal in a worker**: the slider takes about a second at 12 MP on the main thread.
+- **sRGB profile in exports**: small, and finishes the 16-bit export for print.
+- **Faster stripe removal**: the slider takes about a second at 12 MP.
+  Profile it first: the heavy passes already run on the GPU, so a worker alone may not help.
 - **Free Transform for layers**: corner handles for skew, four-corner distort and perspective, plus Transform Again, for image, text and shape layers. Large, and mostly for compositing.
 - **Vertical flip for layers**: layers only flip horizontally (`flipH` in `js/layers.js`); small, and fits in the Free Transform work. The photo itself already has `flipV`.
 - **Transform a selection or mask on its own**: move, scale, rotate or distort a mask without its layer, with the Free Transform handles.

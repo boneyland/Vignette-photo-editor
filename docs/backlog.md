@@ -4,7 +4,8 @@ Smaller fixes, test debt, chores and ideas, not yet scheduled.
 Larger gaps are in [missing-features.md](missing-features.md) and the suggested order in [roadmap.md](roadmap.md).
 Audit findings and their fix plans are in [`audits/`](../audits/STATUS.md).
 
-Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36` on 20 December 2026. The banding and Firefox relay items were checked and closed on 20 December 2026 at `b826a5b`.
+Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `main` at `446538c` on 22 December 2026, without re-running the GPU-only failures or the Subject mask bugs.
+The banding and Firefox relay items were checked and closed on 20 December 2026 at `b826a5b`.
 
 ## Bugs and tests
 
@@ -15,6 +16,9 @@ Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `ma
 | Subject takes in Portrait's sofa | Bug | M | It comes in through the colour vote in `subjectRefine()` (`js/core/model.js`). |
 | Fade check tests the single brightest pixel | Test | S | `set_adjustments accepts fade and lifts the blacks` needs the brightest pixel below 255 after Fade 60; on a GPU 5 of 137,728 pixels stay at 255 and it fails, though the 99.9th percentile drops 252 to 247 (in CI the max is 254.86, a near miss). Test a high percentile instead. Fade itself works. |
 | Links and presets split a mask group with a brush in it | Bug | S | `recipeDiff()` in `js/core/model.js` leaves out a brush mask but keeps the masks combined with it, which then join the group above. Affects share links, presets and the saved edits of the sample photos. `mergeMasks()` has the whole-group rule Paste and Sync use. |
+| A failed `update_layer` leaves part of its change | Bug | S | It changes the layer field by field and throws at the first bad value (`js/ui/tools.js`), so what came before stays without a History step. L-L1 in the [state and masks audit](../audits/2026-12-20-state-masks-layers.md). |
+| RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
+| TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
 
 ## Features
@@ -48,6 +52,6 @@ Sizes: S, M, L. First written 16 December 2026 at `07fcb12`; checked against `ma
 
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
-| Move stripe removal off the main thread | Perf | M | About 1 s per slider move at 12 MP. |
+| Faster stripe removal | Perf | M | About 1 s per slider move at 12 MP. `E.destripe` in `js/gpu/engine.js` runs its passes on the GPU, with up to six blocking `readPixels` calls (three spans, two directions): profile it, then reduce or defer the readbacks. |
 | Relay on a paid Render instance | Decision | S | Only if the agent is needed without a tab keeping it awake. |
 | Local `claude -p` stand-in for the AI buttons | Idea | M | Keeps the in-app buttons working without a key; check plan terms first. Less needed since More > AI provider and key. |
