@@ -555,6 +555,40 @@ try {
     await srv2.stop();
   }
 }
+// ---- a photo that is there but cannot be opened (deleted or locked after the server looked) ------------------------------
+{
+  const dir = path.join(root, 'locked'),
+    pre = path.join(root, 'lock.mjs'),
+    was = process.env.NODE_OPTIONS;
+  fs.mkdirSync(dir);
+  for (const n of ['a.jpg', 'vanishes.jpg']) w(path.join(dir, n), 'X');
+  // it is deleted right after the server's stat() found it
+  w(
+    pre,
+    "import fsp from 'node:fs/promises'; import fs from 'node:fs'; const stat = fsp.stat;" +
+      "fsp.stat = async f => { const s = await stat(f); if (String(f).endsWith('vanishes.jpg')) fs.rmSync(f, { force: true }); return s; };",
+  );
+  process.env.NODE_OPTIONS = (was ? was + ' ' : '') + '--import=' + pathToFileURL(pre).href;
+  let srv4;
+  try {
+    srv4 = await startServer({ port: PORT, photos: dir, exports: exportsDir });
+  } finally {
+    if (was == null) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = was;
+  }
+  try {
+    const gone = await req('GET', '/photos/vanishes.jpg'),
+      next = await req('GET', '/photos/a.jpg'),
+      head = await req('HEAD', '/photos/a.jpg');
+    check(
+      'a photo deleted as it is asked for is a 404, and the server goes on',
+      gone.status === 404 && next.status === 200 && next.body === 'X' && head.status === 200,
+      [gone.status, next.status, head.status].join(),
+    );
+  } finally {
+    await srv4.stop();
+  }
+}
 // ---- a photo deleted while the folder is being listed ------------------------------------------------------------------
 {
   const dir = path.join(root, 'busy'),

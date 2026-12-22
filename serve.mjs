@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Local server for Vignette: serves the app, shares one photos folder (read-only) and one exports folder
 // (write, no overwrite). Listens on 127.0.0.1 only. No dependencies: node serve.mjs --help
+import { pipeline } from 'node:stream';
 import http from 'node:http';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -103,8 +104,11 @@ function send(res, code, body, type) {
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 async function sendFile(req, res, file) {
-  const st = await fsp.stat(file).catch(() => null);
-  if (!st || !st.isFile()) return send(res, 404, { error: 'not found' });
+  const seen = await fsp.stat(file).catch(() => null);
+  // opened before the answer starts: a photo can be deleted, or turn out unreadable, after stat() saw it
+  const fh = seen && seen.isFile() ? await fsp.open(file).catch(() => null) : null;
+  if (!fh) return send(res, 404, { error: 'not found' });
+  const st = await fh.stat();
   const h = {
     'content-type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
     'content-length': st.size,
@@ -118,8 +122,11 @@ async function sendFile(req, res, file) {
       'cross-origin-resource-policy': 'same-origin',
     });
   res.writeHead(200, h);
-  if (req.method === 'HEAD') return res.end();
-  fs.createReadStream(file).pipe(res);
+  if (req.method === 'HEAD') {
+    await fh.close();
+    return res.end();
+  }
+  pipeline(fh.createReadStream(), res, () => {}); // a read that fails, or a page that goes away, ends this answer only; it closes the file
 }
 // unread: the folders that could not be read just now, or were left out past the limit ('' is the photos folder itself): a photo
 // under one of them that is not listed is not known to be gone. A photo that could not be looked at is named there itself.
