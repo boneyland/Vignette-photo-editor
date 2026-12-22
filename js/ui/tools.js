@@ -416,7 +416,7 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'add_mask',
       description:
-        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
+        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo; an error says when it has none, such as a subject in a landscape), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it).',
       inputSchema: {
         type: 'object',
         properties: {
@@ -728,7 +728,13 @@ export function makeTools(log, who = 'Claude') {
         }
         S.layerSel = L.id;
         const notes = [];
-        if (i.preset != null && !applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+        if (i.preset != null) {
+          if (!applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+          const want = (VL.PRESETS.find(p => p.id === i.preset) || { mask: 'none' }).mask,
+            h = layerMaskHead(L);
+          if (want && want !== 'none' && !(h >= 0 && state.P.masks[h].type === want))
+            notes.push('the preset’s ' + want + ' mask could not be made (none found, or no room for another mask); its other settings are applied');
+        }
         if (i.blend != null) {
           if (!VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend');
           L.blend = i.blend;

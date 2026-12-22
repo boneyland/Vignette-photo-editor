@@ -584,6 +584,43 @@ async function run(name) {
       sw.cur && sw.newHist === 0 && sw.newSame && sw.oldLabels.join() === 'Preset: test' && sw.oldSat === 37,
       JSON.stringify(sw),
     );
+    // Subject on a photo without one (Beach): no mask is added, and on a mask saved before that check existed the feather
+    // still works while Recompute keeps the mask as it was, with no History step
+    const sj = await pg.evaluate(async () => {
+      const A = window.__app,
+        toast = () => document.querySelector('#toast').textContent,
+        until = async f => {
+          for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 50));
+        },
+        i = A.S.imgs.findIndex(x => x.key === 'beach');
+      if (i < 0) return { missing: A.S.imgs.map(x => x.key) };
+      A.selectImage(i);
+      await until(() => A.S.cur === A.S.imgs[i] && A.S.cur.proxy);
+      const I = A.S.cur,
+        none = A.addMask('subject', true),
+        said = toast(),
+        masks = A.P.masks.length,
+        old = A.subjectMask(I, { redraw: true });
+      A.addMask('brush', true);
+      Object.assign(A.P.masks[0], { type: 'subject', name: 'Subject', raster: old.raster, feather: 0 });
+      (await import('/js/app/render.js')).syncAll();
+      const n = I.hist.length,
+        re = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Recompute');
+      if (!re) return { none, said, noButton: true };
+      re.click();
+      return { none, said, masks, cover: old.cover, again: toast(), kept: A.P.masks[0].raster === old.raster, steps: I.hist.length - n };
+    });
+    check(
+      'a photo with no subject gets no Subject mask, and Recompute keeps the one it has',
+      sj.none === null &&
+        /No clear subject/.test(sj.said) &&
+        sj.masks === 0 &&
+        sj.cover > 0.1 &&
+        /No clear subject/.test(sj.again) &&
+        sj.kept &&
+        sj.steps === 0,
+      JSON.stringify(sj),
+    );
     await pg.context().close();
     clean('animations across a rebind and a photo switch');
   } finally {

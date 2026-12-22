@@ -62,8 +62,9 @@ export function skyMask(img, o) {
     }
   }
   // sky boxed in by trees or a frame of leaves (patches the top edge cannot reach through): smooth patches of the same
-  // colour as the sky found so far, above the lowest of it, grown with the same tests
-  {
+  // colour as the sky found so far, above the lowest of it, grown with the same tests. end: the row of a sea horizon
+  // once one is found, or 0; nothing under it is grown into
+  const boxedIn = end => {
     let c = 0,
       ml = 0,
       ma = 0,
@@ -84,7 +85,7 @@ export function skyMask(img, o) {
       const seen = new Uint8Array(n),
         lab = new Int32Array(n);
       for (let s0 = 0; s0 < n; s0++) {
-        if (m[s0] || seen[s0] || tex[s0] >= tT * 0.4 || Ls[s0] <= 0.22 * sc || ((s0 / w) | 0) > lo) continue;
+        if (m[s0] || seen[s0] || tex[s0] >= tT * 0.4 || Ls[s0] <= 0.22 * sc || ((s0 / w) | 0) > (end ? end - 1 : lo)) continue;
         // grow one patch
         qh = qt = 0;
         q[qt++] = s0;
@@ -101,7 +102,7 @@ export function skyMask(img, o) {
           pa += As[i];
           pb += Bs[i];
           py += y;
-          for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) {
+          for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < (end || h) - 1 ? i + w : -1]) {
             if (j < 0 || m[j] || seen[j]) continue;
             const d = Math.abs(Ls[j] - Ls[i]) * 1.2 + Math.hypot(As[j] - As[i], Bs[j] - Bs[i]) * 2;
             // stricter on texture than the pass from the top: glittering water is smooth enough for that one
@@ -114,13 +115,15 @@ export function skyMask(img, o) {
         const k = qt;
         if (k < n * 0.004) continue; // under 0.4% of the frame: a gap between leaves, too small to judge
         const dc = Math.abs(pl / k - ml) * 1.2 + Math.hypot(pa / k - ma, pb / k - mb) * 2;
-        // a sky patch sits high in the frame; water below the horizon matches its colour but not its place.
+        // a sky patch sits high in the frame; water below the horizon matches its colour but not its place, so without
+        // a horizon to go by the patch's middle has to be in the upper part.
         // 0.12 in the step distance's units: Beach's sky under the fronds is 0.07 from the sky above them
-        if (dc < 0.12 && py / k < h * 0.55) for (let t = 0; t < k; t++) lab[q[t]] = 1;
+        if (dc < 0.12 && (end || py / k < h * 0.55)) for (let t = 0; t < k; t++) lab[q[t]] = 1;
       }
       for (let i = 0; i < n; i++) if (lab[i]) m[i] = 1;
     }
-  }
+  };
+  boxedIn(0);
   // second, looser pass for soft-edged clouds that touch the skyline: only above the horizon the strict pass found,
   // only across soft edges (a roofline or a ridge is a hard step and still stops it)
   {
@@ -173,6 +176,7 @@ export function skyMask(img, o) {
     }
     if (cols > w * 0.3 && dark > cols * 0.5) {
       for (let i = y * w; i < n; i++) m[i] = 0;
+      boxedIn(y); // the horizon tells sky from water: a pocket low in the frame (under Beach's umbrella) can join now
       break;
     }
   }

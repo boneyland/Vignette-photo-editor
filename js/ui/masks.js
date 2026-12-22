@@ -415,10 +415,17 @@ export function buildMasks() {
     () => S.tool === 'pick',
     () => setTool(S.tool === 'pick' ? 'view' : 'pick'),
   );
-  const reMask = m => {
-    const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather });
+  // redraw: only the feather changed, so a subject mask that is there already is not judged again. False when nothing
+  // was found: the mask then stays as it was
+  const reMask = (m, redraw) => {
+    const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather, redraw });
+    if (r.cover < 0.01) {
+      toast(m.type === 'sky' ? 'No sky found in this photo' : 'No clear subject found in this photo');
+      return false;
+    }
     m.raster = r.raster;
     invalidate(1);
+    return true;
   };
   const cRe = chip(
     'Recompute',
@@ -426,8 +433,7 @@ export function buildMasks() {
     () => false,
     () => {
       const m = selMask();
-      reMask(m);
-      commit(m.name + ' recomputed');
+      if (reMask(m, false)) commit(m.name + ' recomputed');
     },
   );
   const cEdit = chip(
@@ -492,7 +498,7 @@ export function buildMasks() {
         },
         end: () => {
           const m = selMask();
-          if (m && (m.type === 'sky' || m.type === 'subject')) reMask(m);
+          if (m && (m.type === 'sky' || m.type === 'subject')) reMask(m, true);
         },
       }),
     ];

@@ -1,36 +1,14 @@
-// The automatic sky mask on the sample photos' 320 px proxies (tests/fixtures/sky/*.rgb.gz: width, height as two
-// big-endian uint16, then RGB), without a browser: skyMask() reads only img.proxy.
+// The automatic sky mask on the sample photos' 320 px proxies (tests/fixtures/proxy.mjs), without a browser:
+// skyMask() reads only img.proxy.
 // usage: node tests/sky-mask.mjs   (each check prints the value it measured)
-import fs from 'node:fs';
-import zlib from 'node:zlib';
 import { skyMask } from '../js/core/analysis.js';
-import { MASK_RES } from '../js/core/constants.js';
+import { at, load } from './fixtures/proxy.mjs';
 
-const FIX = new URL('./fixtures/sky/', import.meta.url).pathname;
 let fails = 0;
 const check = (name, ok, info) => {
   console.log((ok ? 'PASS ' : 'FAIL ') + name + (info ? '  ' + info : ''));
   if (!ok) fails++;
 };
-function load(name) {
-  const f = FIX + name + '.rgb.gz';
-  if (!fs.existsSync(f)) throw new Error('missing fixture ' + f + ' (see docs/testing.md, test:sky)');
-  const b = zlib.gunzipSync(fs.readFileSync(f));
-  if (b.length < 4) throw new Error('fixture ' + f + ' is truncated');
-  const w = b.readUInt16BE(0),
-    h = b.readUInt16BE(2),
-    px = new Uint8Array(w * h * 4);
-  if (b.length !== 4 + w * h * 3) throw new Error(`fixture ${f} holds ${b.length - 4} bytes of RGB, not ${w}x${h}x3`);
-  for (let i = 0; i < w * h; i++) {
-    px[i * 4] = b[4 + i * 3];
-    px[i * 4 + 1] = b[5 + i * 3];
-    px[i * 4 + 2] = b[6 + i * 3];
-    px[i * 4 + 3] = 255;
-  }
-  return { proxy: { px, w, h }, w, h, name };
-}
-// the mask's value (0..255) at u, v in 0..1 of the photo
-const at = (r, u, v) => r.raster[Math.min(MASK_RES - 1, Math.floor(v * MASK_RES)) * MASK_RES + Math.min(MASK_RES - 1, Math.floor(u * MASK_RES))];
 
 // [photo, coverage range, points that are sky, points that are not]
 const CASES = [
@@ -42,6 +20,7 @@ const CASES = [
       [0.85, 0.45, 'sky right of the palm'],
       [0.3, 0.5, 'sky between the trunks, under the fronds'],
       [0.9, 0.05, 'sky at the top'],
+      [0.52, 0.65, 'the pocket under the umbrella'],
     ],
     [
       [0.9, 0.74, 'sea under the horizon'],

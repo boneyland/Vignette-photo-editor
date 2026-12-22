@@ -31,7 +31,7 @@ export const agentHooks = {
       o,
     ), // the stacked photo opens; resolves { report, skipped, photo }
   // a picture as a new image layer over the current photo; o: { preset, blend, opacity, mask, name }. Resolves the layer's state
-  layerPresets: () => VL.PRESETS.map(p => ({ id: p.id, name: p.name, tip: p.tip })),
+  layerPresets: () => VL.PRESETS.map(p => ({ id: p.id, name: p.name, tip: p.tip, mask: p.mask })),
   layerBlends: () => VL.BLENDS.map(b => b[0]),
   addLayer: (file, o) => addLayer(file, o).then(L => (L ? stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) : null)),
   preview: long => renditionBlob(long),

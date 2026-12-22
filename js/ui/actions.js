@@ -84,7 +84,7 @@ export function runAuto() {
     (print
       ? 'Auto: a print or document, so the paper is set to white and the ink ' + (printTone(pr).black ? 'to black' : 'as dark as Blacks goes')
       : sc.backlit
-        ? 'Auto: tones from the histogram, and the subject lifted against the bright background'
+        ? 'Auto: tones from the histogram, and a clear subject lifted against the bright background'
         : 'Auto: set from this photo’s histogram and colour statistics') + (fx.length ? '. Also fixed: ' + fx.join(', ') : ''),
     fx.length ? 3200 : 2400,
   );
