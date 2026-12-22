@@ -68,7 +68,7 @@ Left out (no agent reads them): `lib/` code (vendored, unmodified; its pins are 
 4. **masks-layers** (includes geometry): `js/core/analysis.js`, `js/core/region.js`, `js/core/model.js`'s automatic masks and skin, `js/layers.js`, `js/app/layer-tex.js`, `js/ui/layers-panel.js`, `js/ui/frames.js` (frames, borders, date stamp, text), `js/ui/refine.js` (refined masks, refine brush, overlay modes) the masks part of `js/ui/masks.js`, and the geometry side: `js/core/model.js`'s geometry subsection, the crop, geometry and viewport parts of `js/ui/masks.js`, `js/ui/heal.js` (heal spots), lens blur (a mask-painted effect: its "Blur background" mask preset in `js/ui/masks.js` and the `blur` key in `js/core/model.js`; read its shader in `js/gpu/shaders.js`, around `float lb=`, though `render` owns that file).
    Masks (brush, subject, sky, ranges), image layers, blend modes, frame text; crop, straighten, lens corrections, heal, the working-size proxy vs full-resolution export consistency.
    Also the vector text and shape layers (`kind: 'text'` or `'shape'`) in the layer modules: `VL.draw()`, `vecTexAt()` and its cache key `VL.vecKey()`, `sharpLayersAt()` redrawing them at export size (the screen texture and the export must agree), a text layer's `scale` as type size, their masks and blend modes, undo and reload, and the `add_text_layer`, `add_shape_layer` and `update_layer` tools' arguments against what the drawing code accepts.
-   Tests: `test:layers`, `test:vector-layers`, `test:sky` (`skyMask()` on the samples), `test:frame-no`.
+   Tests: `test:layers`, `test:vector-layers`, `test:sky` (`skyMask()` on the samples), `test:frame-no`, `test:mask-geo` (mask groups, quarter turns).
    **Mask quality**: a code read cannot tell whether a mask is good, so the session runs [mask-gallery.mjs](mask-gallery.mjs) itself (one browser, the same set-up as the a11y scan) and looks at every sheet before briefing the agents:
 
    ```
@@ -331,7 +331,7 @@ Screenshots stay in `exports/audit/` (git-ignored); attach the ones the findings
 - Use test images of 12 MP or smaller, and don't keep large decoded buffers in Node scripts.
 - Use `nice -n 10` for long test or build commands.
 - Read files in ranges of at most ~400 lines.
-- When checking a finding, prefer the node-only tests (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`, `test:relay`, `test:render-build`, `test:png16`, `test:zip`, `test:export-data`, `test:colour`, `test:exif`, `test:curve-edit`, `test:frame-no`, `test:sky`, `test:hist-steps`, `test:share-codes`, `test:sync-groups`, `test:serve-paths`, `test:markdown`; `test:formats` and `test:library` launch a browser) or a bounded `node -e` on a sliced function; open a browser only when the finding needs one.
+- When checking a finding, prefer the node-only tests (`test:imports`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:superres`, `test:relay`, `test:render-build`, `test:png16`, `test:zip`, `test:export-data`, `test:colour`, `test:exif`, `test:curve-edit`, `test:frame-no`, `test:mask-geo`, `test:sky`, `test:hist-steps`, `test:share-codes`, `test:sync-groups`, `test:serve-paths`, `test:markdown`; `test:formats` and `test:library` launch a browser) or a bounded `node -e` on a sliced function; open a browser only when the finding needs one.
   New ones appear often: `grep -L chromium tests/*.mjs` against the `test:*` scripts in `package.json` finds them.
 
 ## Fixing (only with `fix`, or when the user approves)

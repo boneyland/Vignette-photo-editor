@@ -20,6 +20,7 @@ import {
   rangeOf,
   lookById,
   fitCrop,
+  maskGroupEnd,
   I3,
 } from '../core/model.js';
 import { MAXM, MASK_RES, APP_NAME } from '../core/constants.js';
@@ -27,7 +28,7 @@ import { syncAll, invalidate, cancelTweens, appEl, tweenTo, schedule, isPhone, v
 import { refineRaster } from './refine.js';
 import { commit, goHist, fmtVal } from '../app/history.js';
 import { growRegion } from '../core/region.js';
-import { setTool, maxCrop, scr2src } from './masks.js';
+import { dropMask, setTool, maxCrop, scr2src } from './masks.js';
 import { bandWeights, shimmer } from './interactions.js';
 import { smallCanvas, blobOf, libSave, uid, dbDel } from '../app/library.js';
 import { lookTransfer } from '../core/look-transfer.js';
@@ -829,7 +830,6 @@ export async function writeAlt(host, kit) {
       b.onclick = () => {
         const g = state.P.geo;
         g.aspect = '4:5';
-        S.cropManual = true;
         const m = maxCrop(I, g),
           cx = clamp(c[0] / 1000, 0, 1),
           cy = clamp(c[1] / 1000, 0, 1);
@@ -989,9 +989,8 @@ viewEl.addEventListener(
       return;
     }
     const old = S.pointMask && state.P.masks.indexOf(S.pointMask);
-    if (old >= 0 && !Object.values(S.pointMask.adj).some(v => v)) {
-      state.P.masks.splice(old, 1);
-      state.uploaded = [];
+    if (old >= 0 && maskGroupEnd(state.P.masks, old) === old + 1 && !Object.values(S.pointMask.adj).some(v => v)) {
+      dropMask(old);
     }
     const m = await placeGrown(g, 'Where you pointed');
     if (!m || S.cur !== I) return;
@@ -1022,10 +1021,8 @@ export function pointDone() {
   $('#ask-in').placeholder = 'Ask ' + AI() + ' to retouch this photo';
   if (!m) return;
   const i = state.P.masks.indexOf(m);
-  if (i >= 0 && !Object.values(m.adj).some(v => v)) {
-    state.P.masks.splice(i, 1);
-    state.uploaded = [];
-    S.sel = Math.min(S.sel, state.P.masks.length - 1);
+  if (i >= 0 && maskGroupEnd(state.P.masks, i) === i + 1 && !Object.values(m.adj).some(v => v)) {
+    dropMask(i);
     syncAll();
     invalidate(1);
   }

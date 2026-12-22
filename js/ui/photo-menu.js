@@ -27,7 +27,6 @@ export function resetEdits() {
   }
   cancelTweens();
   setP(newP());
-  S.cropManual = false;
   S.textSel = -1;
   commit('Reset edits');
   toast('Edits reset. Undo brings them back.', 2600);
@@ -113,7 +112,6 @@ export function resetMany(list) {
       if (img === S.cur) {
         cancelTweens();
         setP(newP());
-        S.cropManual = false;
         commit('Reset edits');
       } else {
         img.P = newP();

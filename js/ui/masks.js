@@ -2,7 +2,23 @@
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { ASPECTS, DEF, MASK_ADJ, NAMES, aspectValue, cropInside, fitCrop, frameSize, geoMatrix, m3ap, m3inv, newMask, subjectMask } from '../core/model.js';
+import {
+  ASPECTS,
+  DEF,
+  MASK_ADJ,
+  NAMES,
+  aspectValue,
+  cropInside,
+  fitCrop,
+  frameSize,
+  geoMatrix,
+  m3ap,
+  m3inv,
+  newMask,
+  removeMask,
+  subjectMask,
+  turnGeo,
+} from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
 import {
@@ -28,6 +44,13 @@ import { hooks } from '../core/hooks.js';
 // ============================================================================
 // Masks, geometry, the viewport tools and the overlay drawn on top of the photo
 // ============================================================================
+// delete mask i of the open photo (a group's first mask takes the group with it); returns how many went. The caller redraws and commits
+export function dropMask(i) {
+  const n = state.P.masks.length;
+  S.sel = removeMask(state.P.masks, i, S.sel);
+  state.uploaded = [];
+  return n - state.P.masks.length;
+}
 export const selMask = () => (S.sel >= 0 ? state.P.masks[S.sel] : null);
 const TOOL_HINT = {
   crop: 'Drag the corners to crop. Use the sliders to straighten.',
@@ -587,13 +610,11 @@ export function buildMasks() {
       );
       li.appendChild(
         ibtn('trash', 'Delete mask', () => {
-          state.P.masks.splice(i, 1);
-          state.uploaded = [];
-          S.sel = Math.min(S.sel, state.P.masks.length - 1);
+          const n = dropMask(i);
           if (S.tool !== 'view' && S.tool !== 'crop') setTool('view');
           syncAll();
           invalidate(1);
-          commit('Delete mask: ' + m.name);
+          commit('Delete mask: ' + m.name + (n > 1 ? ' and ' + (n - 1) + ' combined with it' : ''));
         }),
       );
       li.onclick = () => {
@@ -651,9 +672,16 @@ export function maxCrop(img, geo) {
     h = k >= 1 ? 1 / k : 1;
   return [(1 - w) / 2, (1 - h) / 2, w, h];
 }
-export function refitCrop(fromBase) {
+// the crop when someone placed it, or null when it is the largest the aspect and angle allow. Read it before changing
+// the geometry, and give it to refitCrop() after
+export function manualCrop() {
+  const g = state.P.geo,
+    auto = fitCrop(S.cur, g, maxCrop(S.cur, g));
+  return g.crop.some((v, i) => Math.abs(v - auto[i]) > 2e-3) ? g.crop.slice() : null;
+}
+export function refitCrop(manual) {
   const g = state.P.geo;
-  g.crop = fitCrop(S.cur, g, fromBase || (S.cropManual ? g.crop : maxCrop(S.cur, g)));
+  g.crop = fitCrop(S.cur, g, manual || maxCrop(S.cur, g));
 }
 export function buildGeo() {
   const b = section('geo', 'Crop and geometry', { home: 'r:geo', plain: true, short: 'Crop' });
@@ -665,7 +693,6 @@ export function buildGeo() {
     c.dataset.aspect = id;
     c.onclick = () => {
       state.P.geo.aspect = id;
-      S.cropManual = false;
       if (id !== 'free') state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo));
       syncAll();
       invalidate(0);
@@ -686,7 +713,7 @@ export function buildGeo() {
       dec,
       get: () => state.P.geo[k],
       start: () => {
-        cropBase = S.cropManual ? state.P.geo.crop.slice() : null;
+        cropBase = manualCrop();
       },
       set: v => {
         state.P.geo[k] = v;
@@ -718,13 +745,7 @@ export function buildGeo() {
   };
   const rot = d => {
     const g = state.P.geo;
-    g.rot = (g.rot + d + 4) % 4;
-    if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') {
-      const [a, c] = g.aspect.split(':');
-      const sw = c + ':' + a;
-      if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw;
-    }
-    S.cropManual = false;
+    turnGeo(g, d);
     g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g));
     syncAll();
     invalidate(0);
@@ -764,7 +785,6 @@ export function buildGeo() {
   rs.type = 'button';
   rs.onclick = () => {
     state.P.geo = JSON.parse(JSON.stringify(DEF.geo));
-    S.cropManual = false;
     syncAll();
     invalidate(0);
     commit('Geometry reset');
@@ -986,7 +1006,6 @@ export function dragCrop(g, x, y) {
   const c = [x0, y0, x1 - x0, y1 - y0];
   if (!cropInside(S.cur, state.P.geo, c)) return;
   state.P.geo.crop = c;
-  S.cropManual = true;
   g.moved = true;
   invalidate(0);
 }

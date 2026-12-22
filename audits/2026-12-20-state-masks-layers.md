@@ -64,7 +64,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - An edge-colour parse that keeps black.
   - Layers skipped, not drawn unmasked, when their raster mask is unavailable.
   - Layer GL state reset in `onrestored`.
-- [ ] 4. **Masks panel and geometry UI**:
+- [x] 4. **Masks panel and geometry UI**:
   - Hiding a grouped mask leaves its group as if it were not there.
   - Deleting a head deletes its components.
   - The selection index follows a delete.
@@ -72,7 +72,7 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
   - Rotate is reversed on a photo with one flip.
   - `set_geometry` keeps a manual crop on straighten.
 
-  (covers M5, M6, M7, M8, M9, L-M2) · branch `fix/masks-groups-gestures` · PR: (none yet)
+  (covers M5, M6, M7, M8, M9, L-M2) · branch `fix/masks-groups-gestures` · PR: #144
 - [ ] 5. **Paste and Sync of masks** (covers M2, L-S2; structure S2) · branch `fix/state-paste-masks` · PR: (none yet)
   - One shared `mergeGroups()` used by `pasteGroups` and `applySync`: it copies whole op-chains, skips `layer:` masks and keeps the target's chained masks.
   - `cancelTweens(true)` in paste.

@@ -60,6 +60,10 @@ let gest = null,
   hover = null,
   lastTapT = 0,
   lastTapP = [0, 0];
+// the heal tool takes its presses before the handlers here (ui/heal.js). When a second finger lands it hands the first one
+// over, so that the two pinch; while a gesture here has a pointer down, it leaves new ones alone
+export const adoptPtr = (id, p) => ptrs.set(id, p);
+export const ptrsDown = () => ptrs.size;
 export const hoverAt = () => hover;
 const vpos = e => {
   const r = viewEl.getBoundingClientRect();

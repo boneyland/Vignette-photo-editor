@@ -2,7 +2,7 @@
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { MASK_TYPES, newMask, subjectMask } from '../core/model.js';
+import { MASK_TYPES, maskGroupEnd, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { GL } from '../app/gl.js';
@@ -10,7 +10,7 @@ import { coarse, isPhone, syncers, syncAll, invalidate, schedule } from '../app/
 import { commit } from '../app/history.js';
 import { uid, dbPut } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
-import { setTool, scr2src, src2scr } from './masks.js';
+import { dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { layerSource, layerTexes, trimLayerTex } from '../app/layer-tex.js';
@@ -106,17 +106,9 @@ export function addVectorLayer(o, label) {
 export function layerMaskHead(L) {
   return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op));
 }
-function layerMaskEnd(h) {
-  let e = h + 1;
-  while (e < state.P.masks.length && state.P.masks[e].op) e++;
-  return e;
-}
 function dropLayerMask(L) {
   const h = layerMaskHead(L);
-  if (h < 0) return;
-  state.P.masks.splice(h, layerMaskEnd(h) - h);
-  state.uploaded = [];
-  S.sel = Math.min(S.sel, state.P.masks.length - 1);
+  if (h >= 0) dropMask(h);
 }
 const LAYER_MASKS = [
   ['none', 'No mask'],
@@ -137,7 +129,7 @@ export function setLayerMask(L, type) {
   }
   if (!Object.hasOwn(MASK_TYPES, type)) return null;
   const h = layerMaskHead(L),
-    room = MAXM - state.P.masks.length + (h >= 0 ? layerMaskEnd(h) - h : 0);
+    room = MAXM - state.P.masks.length + (h >= 0 ? maskGroupEnd(state.P.masks, h) - h : 0);
   if (room < 1) {
     toast('A photo can carry ' + MAXM + ' masks. Delete one to give this layer a mask.');
     return null;

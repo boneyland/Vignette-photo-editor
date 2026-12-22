@@ -29,7 +29,7 @@ import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '..
 import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
-import { refitCrop, setTool } from './masks.js';
+import { manualCrop, refitCrop, setTool } from './masks.js';
 import { openCarousel, openStory } from './templates.js';
 import { sfx } from './simple.js';
 import { agentLinks } from '../core/agent-links.js';
@@ -55,8 +55,9 @@ export function runAuto() {
     }
   const lev = autoTilt(I, state.P.geo);
   if (lev != null) {
+    const manual = manualCrop();
     state.P.geo.angle = lev;
-    refitCrop();
+    refitCrop(manual);
   }
   tweenTo(t, 650, () => {
     // backlit: global sliders cannot lift a face against a window without blowing the window, so Auto adds a subject lift

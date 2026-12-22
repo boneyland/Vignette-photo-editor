@@ -49,6 +49,7 @@ It also checks transparent TIFFs built by `tests/fixtures/make-tiff.mjs` (straig
 Each fixture is the editor's `img.proxy` for that sample (width and height as two big-endian 16-bit numbers, then RGB, gzipped): regenerate it when a sample photo or the proxy size changes.
 
 `test:curve-edit` checks the tone curve's point editing in `js/core/curve-edit.js` (no browser): a click left of a moved black point keeps the points in order, a drag cannot pass a neighbour, and an empty or invalid typed value is ignored.
+`test:mask-geo` checks the mask group and quarter-turn rules in `js/core/model.js` (no browser): a hidden mask leaves its group as if it were not there, a hidden first mask switches the group off, a deleted first mask takes its group along, the selection stays on its mask, and a turn goes the way it says with any flips.
 `test:frame-no` checks the film frame's number in `js/core/util.js` (no browser): the screen and the export use the one rule, and a photo that is not open gets 12.
 `test:colour` pins the colour maths in `js/core/model.js` (no browser): `splineEval`, `paramCurve`, `effective`, white balance, OKLab, `computeStats` on degenerate images and `buildLut` (its black-protection and look inputs and its cache).
 It also reads `js/gpu/shaders.js` as text and fails, naming the constant, when the shader's OKLab matrices, luma weights, hue centres, white-balance exponents, whites/blacks factor, sRGB transfer or filmic shoulder drift from `model.js`.

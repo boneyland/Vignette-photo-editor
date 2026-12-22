@@ -4,7 +4,7 @@
 import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
-import { rangeOf, NAMES, DEF, LOOKS, fitCrop, ASPECTS, cloneP, newP, outSize, lookById } from '../core/model.js';
+import { rangeOf, NAMES, DEF, LOOKS, fitCrop, turnGeo, cloneP, newP, outSize, lookById } from '../core/model.js';
 import { GL } from '../app/gl.js';
 import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse, settlers } from '../app/render.js';
 import { commit, fmtVal } from '../app/history.js';
@@ -12,7 +12,7 @@ import { renderTiledSync } from '../app/export.js';
 import { selectImage } from '../app/photos.js';
 import { seg, ibtn } from './components.js';
 import { buildFramePane } from './frames.js';
-import { setTool, maxCrop, refitCrop, buildToolbar2 } from './masks.js';
+import { setTool, maxCrop, manualCrop, refitCrop, buildToolbar2 } from './masks.js';
 import { shimmer } from './interactions.js';
 import { MY_FAM, wireVibeDrop, openVibe } from './vibe.js';
 import { toast } from './toast.js';
@@ -1283,7 +1283,6 @@ function buildCropPane(host) {
     c.type = 'button';
     c.onclick = () => {
       state.P.geo.aspect = id;
-      S.cropManual = false;
       if (id !== 'free') state.P.geo.crop = fitCrop(S.cur, state.P.geo, maxCrop(S.cur, state.P.geo));
       syncAll();
       invalidate(0);
@@ -1307,7 +1306,7 @@ function buildCropPane(host) {
     detents: [0],
     get: () => state.P.geo.angle,
     start: () => {
-      base = S.cropManual ? state.P.geo.crop.slice() : null;
+      base = manualCrop();
     },
     set: v => {
       state.P.geo.angle = v;
@@ -1327,13 +1326,7 @@ function buildCropPane(host) {
   };
   b('rotl', 'Rotate', () => {
     const g = state.P.geo;
-    g.rot = (g.rot + 3) % 4;
-    if (g.aspect !== 'orig' && g.aspect !== 'free' && g.aspect !== '1:1') {
-      const [a, c] = g.aspect.split(':');
-      const sw = c + ':' + a;
-      if (ASPECTS.some(x => x[0] === sw)) g.aspect = sw;
-    }
-    S.cropManual = false;
+    turnGeo(g, -1);
     g.crop = fitCrop(S.cur, g, maxCrop(S.cur, g));
     syncAll();
     invalidate(0);
@@ -1352,7 +1345,6 @@ function buildCropPane(host) {
   b('fit', 'Auto level', hooks.autoLevel);
   b('reset', 'Reset', () => {
     state.P.geo = JSON.parse(JSON.stringify(DEF.geo));
-    S.cropManual = false;
     syncAll();
     invalidate(0);
     commit('Geometry reset');
