@@ -109,7 +109,8 @@ export async function orientBitmap(b, o) {
 export function embeddedJpegs(u8) {
   const out = [],
     n = u8.length;
-  let seen = 0;
+  let seen = 0,
+    dead = n - 1;
   for (let i = 0; i < n - 4 && seen < 400; i++) {
     if (u8[i] !== 0xff || u8[i + 1] !== 0xd8 || u8[i + 2] !== 0xff) continue;
     seen++;
@@ -131,14 +132,18 @@ export function embeddedJpegs(u8) {
         w = (u8[p + 7] << 8) | u8[p + 8];
       }
       if (mk === 0xda) {
-        let q = p + 2 + len;
-        while (q < n - 1) {
+        // a scan that ran to the end of the file without an EOI is not repeated from a later start: nothing past
+        // `dead` holds an EOI, so each byte is scanned once in all, however many SOIs the file has
+        const q0 = p + 2 + len;
+        let q = q0;
+        while (q < dead) {
           if (u8[q] === 0xff && u8[q + 1] === 0xd9) {
             end = q + 2;
             break;
           }
           q++;
         }
+        if (!end && q0 < dead) dead = q0;
         break;
       }
       p += 2 + len;

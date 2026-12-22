@@ -100,6 +100,11 @@ export const VignetteFormats = (function (G) {
     }
     return LIN16;
   }
+  // The most decoded bytes a file may ask for, checked from its header before anything is allocated. A TIFF is
+  // counted as stored (width x height x samples x bits), 1 GiB at most. A HEIF is counted as the RGBA libheif fills
+  // (w x h x 4), 512 MiB at most (about 134 MP), as libheif's own copy is in memory beside it. docs/limits.md says the same.
+  const MAX_TIFF_BYTES = 2 ** 30,
+    MAX_HEIF_BYTES = 2 ** 29;
   function binning(w, h, o) {
     const big = Math.max(w, h),
       lim = o.maxTex || 16384;
@@ -252,6 +257,8 @@ export const VignetteFormats = (function (G) {
       s15 = p => v.getInt32(p) / 65536;
     if (ty === 'curv') {
       const n = v.getUint32(o + 8);
+      // a count the data cannot hold is refused before the table is allocated
+      if (n > (v.byteLength - o - 12) / 2) return null;
       if (n === 0) return x => x;
       if (n === 1) {
         const g = v.getUint16(o + 12) / 256;
@@ -368,6 +375,28 @@ export const VignetteFormats = (function (G) {
     // uncompressed strips stored one after another are read where they lie, with no copy
     if (cmpr === 1 && !tiled && tag(page, 317, 1) === 1 && offs[0] + total <= data.length && offs.every((v, i) => v === offs[0] + i * rowB * ch))
       return { px: data.subarray(offs[0], offs[0] + total), le: isLE };
+    // strips of a chunky image decode one at a time into a single strip's buffer, and rows(y) hands back the row
+    // wanted, so that the peak follows one strip and not the whole frame (a file with one strip is still whole)
+    if (!tiled && planes === 1) {
+      const buf = new Uint8Array(rowB * ch),
+        one = { t258: [bps], t277: [cs], t278: [ch], t262: page.t262, t317: page.t317, isLE, width: w, height: ch },
+        code = cmpr === 32946 ? 8 : cmpr;
+      let cur = -1;
+      return {
+        px: buf,
+        le: true,
+        rows: y => {
+          const i = Math.floor(y / ch);
+          if (i !== cur) {
+            cur = i;
+            buf.fill(0);
+            const n = i < offs.length && offs[i] < data.length ? Math.min(cnts ? cnts[i] : rowB * ch, data.length - offs[i]) : 0;
+            if (n > 0) U.decode._decompress(one, ifds, data, offs[i], n, code, buf, 0, fo);
+          }
+          return (y - i * ch) * rowB;
+        },
+      };
+    }
     // strips decode straight into place (they span the full width, in order); tiles go through a scratch tile
     const out = new Uint8Array(total),
       tmp = tiled ? new Uint8Array(cRowB * ch) : null;
@@ -418,7 +447,7 @@ export const VignetteFormats = (function (G) {
       cmpr = tag(page, 259, 1),
       sfmt = tag(page, 339, 1),
       extra = page.t338 ? page.t338[0] : -1;
-    if (!(w > 0 && h > 0) || w * h > 4e8) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
+    if (!(w > 0 && h > 0) || Math.ceil((w * spp * bps) / 8) * h > MAX_TIFF_BYTES) throw new Error('This TIFF is too large (' + w + ' x ' + h + ')');
     if (sfmt === 3 || tag(page, 317, 1) === 3) throw new Error('Floating-point TIFFs are not supported');
     if (![1, 2, 4, 8, 16].includes(bps)) throw new Error(bps + '-bit TIFFs are not supported');
     if (![1, 2, 3, 4, 5, 8, 32773, 32946].includes(cmpr))
@@ -429,7 +458,7 @@ export const VignetteFormats = (function (G) {
       );
     if (![0, 1, 2, 3, 5].includes(photo) || (photo === 2 && spp < 3) || (photo === 5 && spp < 4) || (photo === 3 && (bps > 8 || !page.t320)))
       throw new Error("This TIFF's colour model is not supported");
-    const { px, le } = chunks(U, data, page, ifds, w, h, spp, bps, planar);
+    const { px, le, rows } = chunks(U, data, page, ifds, w, h, spp, bps, planar);
 
     // f: the float frame's binning. When there is one, the 8-bit frame beside it is only for thumbnails and statistics
     // (as with a RAW), so it is binned further, to about 2048 px, by g
@@ -448,8 +477,9 @@ export const VignetteFormats = (function (G) {
       max = 2 ** bps - 1,
       S = new Float32Array(w * spp);
     const readRow = y => {
+      const at = rows ? rows(y) : -1;
       for (let p = 0, ps = planar === 2 ? spp : 1; p < ps; p++) {
-        const b = p * plane + y * rowB,
+        const b = rows ? at : p * plane + y * rowB,
           ns = planar === 2 ? w : w * spp,
           st = planar === 2 ? spp : 1;
         if (bps === 8) for (let i = 0, j = p; i < ns; i++, j += st) S[j] = px[b + i] / 255;
@@ -628,8 +658,8 @@ export const VignetteFormats = (function (G) {
       const im = imgs.find(i => i.is_primary()) || imgs[0],
         w = im.get_width(),
         h = im.get_height();
-      if (!(w > 0 && h > 0) || w * h > 4e8) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
-      const rgba = new Uint8ClampedArray(w * h * 4);
+      if (!(w > 0 && h > 0) || w * h * 4 > MAX_HEIF_BYTES) throw new Error('This HEIF image is too large (' + w + ' x ' + h + ')');
+      let rgba = new Uint8ClampedArray(w * h * 4);
       await /** @type {Promise<void>} */ (
         new Promise((res, rej) =>
           im.display({ data: rgba, width: w, height: h }, r =>
@@ -637,6 +667,23 @@ export const VignetteFormats = (function (G) {
           ),
         )
       );
+      // binned to the size asked for (o.long: a thumbnail or the working size) here in the worker, so that a thumbnail
+      // does not carry the whole frame over to the page and into a bitmap
+      const f = binning(w, h, o),
+        ow = Math.max(1, Math.floor(w / f)),
+        oh = Math.max(1, Math.floor(h / f));
+      if (f > 1) {
+        const out = new Uint8ClampedArray(ow * oh * 4),
+          n = 1 / (f * f);
+        for (let y = 0; y < oh; y++)
+          for (let x = 0; x < ow; x++)
+            for (let c = 0; c < 4; c++) {
+              let t = 0;
+              for (let j = 0; j < f; j++) for (let i = 0, q = ((y * f + j) * w + x * f) * 4 + c; i < f; i++, q += 4) t += rgba[q];
+              out[(y * ow + x) * 4 + c] = Math.round(t * n);
+            }
+        rgba = out;
+      }
       // libheif hands back the stored RGB; its colour profile is applied here
       const X = heifProfile(lh, im.handle);
       if (X) {
@@ -652,7 +699,7 @@ export const VignetteFormats = (function (G) {
           rgba[i + 2] = Math.round(C[2] * 255);
         }
       }
-      return { w, h, rgba, w8: w, h8: h, lin: null, orient: 1, size: [w, h], bits: 8, binned: 1, profile: X ? X.name || 'embedded' : null };
+      return { w: ow, h: oh, rgba, w8: ow, h8: oh, lin: null, orient: 1, size: [w, h], bits: 8, binned: f, profile: X ? X.name || 'embedded' : null };
     } finally {
       for (const i of imgs) {
         try {
