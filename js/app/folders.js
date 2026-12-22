@@ -25,7 +25,8 @@ import { hooks } from '../core/hooks.js';
  * @typedef {object} FolderRoot a linked folder
  * @property {string} id @property {string} name @property {string} mode 'live', 'snapshot' or 'server' @property {any} handle the live link's handle
  * @property {number} created @property {number} count @property {number} rawN @property {number} skipped @property {number} missing @property {any} tree
- * @property {boolean} sidecars @property {string} [perm] the live link's permission, or 'offline' for the server's
+ * @property {boolean} sidecars @property {string} [perm] the live link's permission; for the server's folders 'granted' on the one it shares now, else 'offline'
+ * @property {string} [dir] a server folder's absolute path, which tells one from another (absent in records from before it was kept)
  * @property {boolean} [kept] the live link's handle is stored @property {number} [twins] JPEGs hidden beside their RAW @property {any[]} [raw] @property {number} [scanned]
  * @property {string | null} [busy] what a scan is doing, shown in the sidebar
  */
@@ -38,6 +39,9 @@ export const FOLD = {
   sideT: new Map(),
   /** @type {Promise<any> | null | undefined} one scan of the server's folder at a time */
   serverScan: undefined,
+  /** @type {Promise<any> | null | undefined} that scan's first part: which of the folders the server shares now */
+  serverFound: undefined,
+  serverHidden: '', // the path of the folder shared now, if it was unlinked
 };
 export const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|avif|tiff?|heic|heif|hif|svg)$/i,
   RAW_EXT = RAW_RX,
@@ -124,16 +128,26 @@ export function folderTree(paths) {
   }
   return root;
 }
+// is this path under a folder the server could not read ('' for all of it), or itself a file it could not look at?
+const inUnread = unread => {
+  const s = new Set(unread);
+  return path => s.has('') || path.split('/').some((_, i, a) => s.has(a.slice(0, i + 1).join('/')));
+};
+const photosOf = root => S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id);
 export async function syncRoot(root, list, o) {
   o = o || {};
   const T = performance.now(),
-    byPath = new Map(),
+    byPath = /** @type {Map<string, import('./photos.js').Photo[]>} a file's photo and its virtual copies */ (new Map()),
     seen = new Set(),
     imgs = [],
     raw = [],
     side = new Map();
   let skipped = 0;
-  for (const img of S.lib) if (img.lib.fsrc && img.lib.fsrc.root === root.id) byPath.set(img.lib.fsrc.path, img);
+  for (const img of photosOf(root)) {
+    const a = byPath.get(img.lib.fsrc.path);
+    if (a) a.push(img);
+    else byPath.set(img.lib.fsrc.path, [img]);
+  }
   for (const e of list) {
     if (e.name.endsWith(SIDE_EXT)) side.set(e.path.slice(0, -SIDE_EXT.length), e);
     else if (OLD_SIDES.some(x => e.name.endsWith(x))) {
@@ -164,9 +178,9 @@ export async function syncRoot(root, list, o) {
     seen.add(e.path);
     if (e.file) FOLD.files.set(fkey(root.id, e.path), e.file);
     if (e.h) FOLD.handles.set(fkey(root.id, e.path), e.h);
-    let img = byPath.get(e.path);
-    if (!img) {
-      img = makeImage({ name: e.name.replace(/\.[^.]+$/, '').slice(0, 80), kind: 'user', w: 1500, h: 1000 });
+    const have = byPath.get(e.path);
+    if (!have) {
+      const img = makeImage({ name: e.name.replace(/\.[^.]+$/, '').slice(0, 80), kind: 'user', w: 1500, h: 1000 });
       img.dbid = uid();
       img.lib = libMeta({ fsrc: { root: root.id, path: e.path }, blob: null, pending: true, added: Date.now() - k });
       img.hist = [{ label: 'From folder ' + root.name, P: cloneP(img.P), t: Date.now() }];
@@ -175,27 +189,27 @@ export async function syncRoot(root, list, o) {
       S.lib.push(img);
       added++;
       FOLD.q.push(img);
-    } else {
-      if (img.lib.missing) {
-        img.lib.missing = false;
-        hooks.libTile(img);
+    } else
+      for (const img of have) {
+        if (img.lib.missing) {
+          img.lib.missing = false;
+          hooks.libTile(img);
+        }
+        if (!img.lib.thumb0) FOLD.q.push(img);
       }
-      if (!img.lib.thumb0) FOLD.q.push(img);
-    }
     if (++k % 400 === 0) await yieldNow();
   }
   // a photo gone from the server's photos folder leaves the library; elsewhere, and under a folder the server could not
-  // read (o.unread, '' for all of it), the photo is kept, marked missing, in case it comes back
-  const unread = new Set(o.unread),
-    unlisted = p => p.split('/').some((_, i, a) => unread.has(a.slice(0, i).join('/')));
+  // read (o.unread), the photo is kept, marked missing, in case it comes back
+  const unlisted = inUnread(o.unread);
   let missing = 0;
   const gone = new Set();
-  for (const [p, img] of byPath)
+  for (const [p, have] of byPath)
     if (!seen.has(p)) {
-      if (root.mode === 'server' && !unlisted(p)) gone.add(img);
+      if (root.mode === 'server' && !unlisted(p)) have.forEach(i => gone.add(i));
       else {
-        img.lib.missing = true;
-        missing++;
+        for (const i of have) i.lib.missing = true;
+        missing++; // files, as the other counts
       }
     }
   if (gone.size) {
@@ -236,8 +250,9 @@ export function saveRoot(root) {
     missing: root.missing,
     scanned: root.scanned,
     sidecars: !!root.sidecars,
+    ...(root.dir && { dir: root.dir }),
   };
-  dbPut('folders', rec);
+  const put = dbPut('folders', rec);
   // the handle in a record of its own: if this browser cannot store it, the folder is still listed, as a snapshot
   if (root.handle && LIB.db)
     libTx('folders', 'readwrite', st => st.put({ id: root.id + ':h', handle: root.handle })).then(
@@ -249,6 +264,7 @@ export function saveRoot(root) {
         hooks.syncFolders();
       },
     );
+  return put;
 }
 export function newRoot(name, mode, handle) {
   const r = {
@@ -375,7 +391,15 @@ export async function folderFile(fs, quiet) {
   const k = fkey(fs.root, fs.path);
   if (FOLD.files.has(k)) return FOLD.files.get(k);
   const root = FOLD.roots.find(r => r.id === fs.root);
-  if (root && root.mode === 'server') return serverFile(fs.path);
+  if (root && root.mode === 'server') {
+    if (root.perm !== 'granted') {
+      if (!quiet) scanSoon(); // the server may be back, or share this folder again
+      await FOLD.serverFound;
+      // never from the folder shared now: it may have another picture under the same name
+      if (/** @type {string | undefined} */ (root.perm) !== 'granted') return null;
+    }
+    return serverFile(root, fs.path);
+  }
   if (!root || !root.handle) return null;
   if (root.perm !== 'granted' && !(await ensurePerm(root, 'read', quiet))) return null;
   try {
@@ -403,7 +427,9 @@ export async function libOriginal(img, quiet) {
         r && r.mode === 'snapshot'
           ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.'
           : r && r.mode === 'server'
-            ? 'The original is not reachable: is the local server (node serve.mjs) still running?'
+            ? FOLD.roots.some(x => x.mode === 'server' && x.perm === 'granted' && x !== r)
+              ? 'The local server shares another folder now. To open this photo, start it with --photos ' + (r.dir || 'and the path of ' + r.name) + '.'
+              : 'The original is not reachable: is the local server (node serve.mjs) still running?'
             : 'The original is not reachable: reconnect the folder in the library.',
         3600,
       );
@@ -496,6 +522,7 @@ export async function readSidecar(img) {
 export function sidecarQueue(img) {
   const fs = img.lib.fsrc,
     root = fs && FOLD.roots.find(r => r.id === fs.root);
+  if (img.lib.vcOf) return; // the file next to the photo holds the original's edits; a virtual copy shares that photo
   if (!root || !root.sidecars || root.mode !== 'live' || !root.handle) return;
   clearTimeout(FOLD.sideT.get(img.dbid));
   FOLD.sideT.set(
@@ -540,6 +567,11 @@ export async function writeSidecar(img, root) {
 // take photos out of the library (not the files): their records, thumbnails and open tabs
 export async function dropImages(gone) {
   await hooks.libLeave(gone); // out of view, S.lib and S.imgs first: nothing can open or save them during the reads below
+  const LV = hooks.LV,
+    was = LV.sel.size;
+  for (const img of gone) LV.sel.delete(img);
+  if (gone.has(LV.last)) LV.last = null;
+  if (LV.sel.size !== was) hooks.renderLibFoot(); // with none left it asks for photos, as after None
   const layers = await layerRefs(gone);
   for (const img of gone) {
     clearTimeout(LIB.saveT.get(img.dbid));
@@ -562,7 +594,21 @@ export async function dropImages(gone) {
   dropLayerBlobs(layers, gone); // not awaited: it may read the whole library
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
+// Virtual copies of folder photos used to be stored without their file, and could not be opened: take it from the photo they
+// were made from. imgFromRec() gives a record with no original its own id as the key, which a copy never has otherwise.
+function repairCopies() {
+  const byId = new Map(S.lib.map(i => [i.dbid, i]));
+  for (const img of S.lib) {
+    if (!img.lib.vcOf || img.lib.fsrc || img.lib.blob !== img.dbid) continue;
+    let src = byId.get(img.lib.vcOf);
+    for (let n = 0; src && !src.lib.fsrc && src.lib.vcOf && n < 100; n++) src = byId.get(src.lib.vcOf); // a copy of a copy
+    if (!src || !src.lib.fsrc) continue;
+    Object.assign(img.lib, { blob: null, fsrc: { ...src.lib.fsrc }, missing: src.lib.missing, pending: !img.lib.thumb0 });
+    libSave(img);
+  }
+}
 export async function loadFolders() {
+  repairCopies();
   let recs = [];
   if (LIB.db) {
     try {
@@ -584,7 +630,7 @@ export async function loadFolders() {
         root.perm = 'prompt';
       }
     } else root.perm = 'none';
-    root.tree = folderTree(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id).map(i => i.lib.fsrc.path));
+    root.tree = folderTree(new Set(photosOf(root).map(i => i.lib.fsrc.path))); // files: a virtual copy is not one
     FOLD.roots.push(root);
     if (root.mode === 'server') {
       root.perm = 'offline';
@@ -600,12 +646,18 @@ export async function loadFolders() {
 // own, rescanned on every load and whenever the tab comes back into view, so photos dropped into it just appear, and
 // photos removed from it leave the library on the next scan, unless none are left (other folders keep them, marked missing).
 // Files are read through the server (read only); Unlink hides it until "Show the photos folder" is pressed.
-export const SERVER_ROOT = 'fserver';
+// Each folder ever shared (--photos) has a root of its own, told apart by its path (root.dir): scanning one never touches
+// the photos of another, which stay in the library, offline, until the server shares their folder again.
 export const onLocalServer = () => /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^https?:$/.test(location.protocol);
 export const serverUrl = path => new URL('photos/' + path.split('/').map(encodeURIComponent).join('/'), location.href);
-export async function serverFile(path) {
+async function serverFile(root, path) {
   try {
     const r = await fetch(serverUrl(path), { cache: 'no-store' });
+    // the server may have been started again with another folder since the last scan: the answer names the one it came from
+    if (r.headers.get('x-photos-folder') !== encodeURIComponent(root.dir)) {
+      scanSoon();
+      return null;
+    }
     if (!r.ok) return null;
     const b = await r.blob();
     return new File([b], path.split('/').pop(), { type: b.type || '' });
@@ -613,51 +665,108 @@ export async function serverFile(path) {
     return null;
   }
 }
-export async function linkServer() {
-  if (!onLocalServer() || store.get('serverFolderOff', false)) return null;
-  if (FOLD.serverScan) return FOLD.serverScan; // one scan at a time, so a photo is never added twice
-  const run = (async () => {
-    /** @type {any} */
-    let j = null;
-    try {
-      const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' });
-      if (r.ok) j = await r.json();
-    } catch (e) {}
-    let root = FOLD.roots.find(r => r.id === SERVER_ROOT);
-    if (!j || !Array.isArray(j.photos)) {
-      if (root) {
-        root.perm = 'offline';
-        hooks.syncFolders();
-      }
-      return null;
-    } // opened from another server, or serve.mjs stopped
-    const name =
-      String(j.folder || 'photos')
-        .split(/[\\/]/)
-        .filter(Boolean)
-        .pop() || 'photos';
-    if (!root) {
-      root = {
-        id: SERVER_ROOT,
-        name,
-        mode: 'server',
-        handle: null,
-        created: Date.now(),
-        count: 0,
-        rawN: 0,
-        skipped: 0,
-        missing: 0,
-        tree: null,
-        sidecars: false,
-      };
-      FOLD.roots.unshift(root);
+// the unlinked folders' paths, or true (from before paths were kept) for whatever folder is shared
+const serverOff = () => {
+  const v = store.get('serverFolderOff', false);
+  return v === true || Array.isArray(v) ? v : [];
+};
+export const serverFolderHidden = () => onLocalServer() && (serverOff() === true || !!FOLD.serverHidden);
+export function hideServerFolder(root) {
+  const off = serverOff();
+  if (!root.dir || off === true) return;
+  store.set('serverFolderOff', [...off.filter(d => d !== root.dir), root.dir]);
+  if (root.perm === 'granted') FOLD.serverHidden = root.dir;
+}
+export function showServerFolder() {
+  const off = serverOff(),
+    rest = off === true ? [] : off.filter(d => d !== FOLD.serverHidden);
+  if (rest.length) store.set('serverFolderOff', rest);
+  else store.del('serverFolderOff');
+  FOLD.serverHidden = '';
+  return linkServer();
+}
+// the same id for the same folder in every tab
+async function serverId(dir) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(dir)));
+  return 'fs' + [...h.slice(0, 10)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function serverRoot(id, name) {
+  return Object.assign(newRoot(name, 'server'), { id, perm: 'offline' });
+}
+// A root from before paths were kept has only the folder's name, which another folder may share: it is taken for the folder
+// shared now if at least half of its photos are there. The rest may be another folder's, so they are kept, in an offline root.
+async function adoptRoot(dir, name, list, unread) {
+  const listed = new Set(list.map(e => e.path)),
+    unlisted = inUnread(unread);
+  for (const root of FOLD.roots) {
+    if (root.mode !== 'server' || root.dir || root.name !== name) continue;
+    const all = photosOf(root),
+      rest = all.filter(i => !listed.has(i.lib.fsrc.path) && !unlisted(i.lib.fsrc.path));
+    if (all.length && (!list.length || rest.length * 2 > all.length)) continue;
+    if (rest.length) {
+      const other = serverRoot('f' + uid(), name),
+        paths = new Set(rest.map(i => i.lib.fsrc.path));
+      Object.assign(other, { count: paths.size, tree: folderTree(paths) });
+      await saveRoot(other); // the root first: a photo is never stored under one that is not
+      for (const img of rest) img.lib.fsrc = { root: other.id, path: img.lib.fsrc.path };
+      await Promise.all(rest.map(img => libSave(img, true)));
     }
-    Object.assign(root, { name: name.slice(0, 60), mode: 'server', perm: 'granted' });
-    const list = j.photos
-      .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
-      .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
-    // An empty folder may be a drive that is not mounted: it counts as unread, so its photos are kept, marked missing, with their edits
-    return syncRoot(root, list, { unread: !list.length ? [''] : Array.isArray(j.unread) ? j.unread : [] });
+    root.dir = dir;
+    return root;
+  }
+  return null;
+}
+// ask the server which folder it shares, and make that folder's root the only one its files are read for
+async function findServer() {
+  /** @type {any} */
+  let j = null;
+  try {
+    const r = await fetch(new URL('api/photos', location.href), { cache: 'no-store' });
+    if (r.ok) j = await r.json();
+  } catch (e) {}
+  const roots = () => FOLD.roots.filter(r => r.mode === 'server'),
+    ok = !!j && Array.isArray(j.photos), // else opened from another server, or serve.mjs stopped
+    dir = ok ? String(j.folder || 'photos') : '',
+    off = serverOff();
+  FOLD.serverHidden = ok && off !== true && off.includes(dir) ? dir : '';
+  if (!ok || off === true || FOLD.serverHidden) {
+    for (const r of roots()) r.perm = 'offline';
+    hooks.syncFolders();
+    return null;
+  }
+  const name = (dir.split(/[\\/]/).filter(Boolean).pop() || 'photos').slice(0, 60);
+  const list = j.photos
+    .filter(p => p && typeof p.path === 'string' && !p.path.split('/').some(s => s === '.' || s === '..'))
+    .map(p => ({ path: p.path, name: p.path.split('/').pop() }));
+  const unread = Array.isArray(j.unread) ? j.unread : [],
+    used = r => S.lib.some(i => i.lib.fsrc && i.lib.fsrc.root === r.id),
+    known = roots().filter(r => r.dir === dir);
+  const root = known.find(used) || (await adoptRoot(dir, name, list, unread)) || known[0] || serverRoot(await serverId(dir), name);
+  Object.assign(root, { name, dir });
+  for (const r of roots()) {
+    r.perm = r === root ? 'granted' : 'offline';
+    if (r === root || used(r)) continue;
+    // another folder with nothing in the library: not worth a line in the sidebar. Its record stays, as another tab may use it
+    FOLD.roots.splice(FOLD.roots.indexOf(r), 1);
+    if (hooks.LV.folder && hooks.LV.folder.root === r.id) hooks.LV.folder = null;
+  }
+  FOLD.roots.splice(FOLD.roots.indexOf(root), 1);
+  FOLD.roots.unshift(root); // the one shared now is listed first
+  // An empty folder may be a drive that is not mounted: it counts as unread, so its photos are kept, marked missing, with their edits
+  return { root, list, unread: list.length ? unread : [''] };
+}
+export async function linkServer() {
+  if (!onLocalServer() || serverOff() === true) return null;
+  if (FOLD.serverScan) return FOLD.serverScan; // one scan at a time, so a photo is never added twice
+  const found = (FOLD.serverFound = findServer());
+  const run = (async () => {
+    let f;
+    try {
+      f = await found;
+    } finally {
+      FOLD.serverFound = null; // before the sync, which may itself open a photo and wait for this
+    }
+    return f && syncRoot(f.root, f.list, { unread: f.unread });
   })();
   FOLD.serverScan = run;
   try {
@@ -666,16 +775,16 @@ export async function linkServer() {
     FOLD.serverScan = null;
   }
 }
-export function showServerFolder() {
-  store.del('serverFolderOff');
-  return linkServer();
+// a scan nobody waits for, not more often than every 1.5 s
+let lastSoon = 0;
+function scanSoon() {
+  if (Date.now() - lastSoon < 1500) return;
+  lastSoon = Date.now();
+  linkServer().catch(e => console.warn('photos folder', e));
 }
 {
-  let t = 0;
   const again = () => {
-    if (document.hidden || !FOLD.roots.some(r => r.id === SERVER_ROOT) || Date.now() - t < 1500) return;
-    t = Date.now();
-    linkServer();
+    if (!document.hidden && (FOLD.serverHidden || FOLD.roots.some(r => r.mode === 'server'))) scanSoon();
   };
   window.addEventListener('focus', again);
   document.addEventListener('visibilitychange', again);

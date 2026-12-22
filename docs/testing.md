@@ -36,7 +36,7 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
-`test:library` checks the Library picks up added and removed photos.
+`test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
 `test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory) and the metadata of JPEG, PNG and WebP exports (read back with `exiftool` and `webpinfo`: CI installs both and fails without them, locally a missing one prints SKIP); also that an export given no metadata options follows the saved Export settings, that a File size limit holds with the EXIF counted, and the file-name rule (`safeBase()`).
 `test:pointer` presses on the photo with every tool and gesture (mouse, touch, pinch, pen, Simple's steering) and fails on any page error: the agent suites never send pointer events, so a broken handler passes them. It also drives the develop panels from the keyboard: a shut section header (Enter, Space, `aria-expanded`), a preset row, a History row, a grading wheel (arrows, Shift, Home) and the dial's `aria-valuemin`/`max`.
@@ -56,7 +56,7 @@ It also reads `js/gpu/shaders.js` as text and fails, naming the constant, when t
 `test:hist-steps` checks the rule for adding a history step (`addStep()` in `js/core/steps.js`, behind `pushStep()`): the undone steps are cut, the length stays within the cap, and `hi` points at the new step.
 
 `test:sync-groups` checks that every develop key is in exactly one of the copy/paste and Library Sync groups (`SYNC_GROUPS` in `js/ui/library-bar.js`), so a new slider is not silently left out of both, and that every key the panels list is in a group.
-`test:serve-paths` starts `serve.mjs` on a free port and sends raw HTTP: `..` in every spelling, hidden files, a symlink out of the photos folder, hostile, long and non-ASCII `export` names, nothing written outside the exports folder or overwritten, and stale upload files removed at start-up.
+`test:serve-paths` starts `serve.mjs` on a free port and sends raw HTTP: `..` in every spelling, hidden files, a symlink out of the photos folder, hostile, long and non-ASCII `export` names, nothing written outside the exports folder or overwritten, a listing that outlives a photo it cannot read, and stale upload files removed at start-up.
 It also checks that an upload over the size limit is refused by its headers, and that the temporary file of an upload never stays.
 `test:zip` checks the zip writer in `js/app/zip.js` (no browser): CRCs against a reference of its own, a set split at a small limit into readable parts, a file too large for any refused, and the part names.
 `test:relay` checks the hosted relay without a browser (tokens, origins, forwarding, one tab at a time, timeouts, private sessions and codes, the OAuth flow with the MCP SDK's own client).

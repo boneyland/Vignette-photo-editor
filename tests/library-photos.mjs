@@ -1,4 +1,6 @@
 // The library lists the photos folder that serve.mjs shares, and picks up photos added to it or removed from it.
+// Virtual copies of its photos open and come and go with the file. The server started with another folder leaves the first
+// one's photos and edits alone, and never gives a photo of one for a photo of the other.
 // usage: node tests/library-photos.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
@@ -36,6 +38,279 @@ async function until(fn, ms = 15000) {
     await sleep(250);
   }
   return v;
+}
+
+// a page of its own (its library starts empty) on a server that open() starts again with another folder
+async function open(browser) {
+  const EXPORTS = tmpDir('vignette-lib-exports-'),
+    page = await (await browser.newContext()).newPage(),
+    errs = [];
+  let srv;
+  page.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n').slice(0, 8).join(' < ')));
+  await exposeHooks(page);
+  return {
+    page,
+    errs,
+    async serve(photos) {
+      if (srv) await srv.stop();
+      srv = await startServer({ port: PORT, photos, exports: EXPORTS });
+    },
+    async load() {
+      await page.goto(ORIGIN + '/', { waitUntil: 'load' });
+      await page.evaluate(() => window.__app.libReady());
+      await page.evaluate(() => window.__app.linkServer());
+      // every photo that can be reached has its thumbnail
+      await until(() => page.evaluate(() => !window.__app.FOLD.pumping && !window.__app.FOLD.q.length));
+      await sleep(800); // and is stored, 0.6 s later
+    },
+    async close() {
+      await page.context().close();
+      if (srv) await srv.stop();
+    },
+  };
+}
+
+async function copies(browser) {
+  const PHOTOS = tmpDir('vignette-vc-'),
+    o = await open(browser),
+    { page, errs } = o;
+  fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/one.png');
+  fs.copyFileSync(APP + '/thumb.png', PHOTOS + '/two.png');
+  try {
+    await o.serve(PHOTOS);
+    await o.load();
+    const names = () =>
+      page.evaluate(() =>
+        window.__app
+          .lib()
+          .map(i => i.name + (i.lib.missing ? '!' : ''))
+          .sort()
+          .join(),
+      );
+    // the library's own button, on the photo named
+    const copy = n =>
+      page.evaluate(n => {
+        const A = window.__app;
+        A.openLibrary();
+        A.setLibSelecting(true);
+        A.LV.sel.add(A.lib().find(i => i.name === n));
+        A.renderLibFoot();
+        document.querySelector('#lib-vc').click();
+        A.setLibSelecting(false);
+      }, n);
+    const opens = n =>
+      page.evaluate(async n => {
+        const A = window.__app;
+        await A.libOpen(A.lib().find(i => i.name === n));
+        return A.S.cur.name === n && !!(A.S.cur.src || A.S.cur.bitmap) && A.S.cur.w === 1200;
+      }, n);
+    await copy('one');
+    check('a virtual copy of a folder photo opens', await opens('one (copy)'));
+    await o.load();
+    check('and after a reload, listed once', (await names()) === 'one,one (copy),two' && (await opens('one (copy)')), await names());
+
+    // a copy stored before the file was kept with it, and a copy of that one
+    await copy('one (copy)');
+    await page.evaluate(async () => {
+      const A = window.__app;
+      for (const i of A.lib().filter(i => i.lib.vcOf)) {
+        i.lib.fsrc = i.lib.blob = null;
+        await A.libSave(i, true);
+      }
+    });
+    await o.load();
+    check(
+      'copies stored without their file are repaired',
+      (await opens('one (copy)')) && (await opens('one (copy) (copy)')) && (await names()) === 'one,one (copy),one (copy) (copy),two',
+      await names(),
+    );
+
+    // a sidecar next to the photo belongs to the original
+    const side = await page.evaluate(async () => {
+      const A = window.__app,
+        wrote = [],
+        blob = await (await fetch('thumb.png')).blob();
+      const file = name => ({
+        kind: 'file',
+        name,
+        getFile: async () => new File([blob], name, { type: 'image/png' }),
+        createWritable: async () => ({ write: async t => wrote.push(JSON.parse(t).rating), close: async () => {} }),
+      });
+      const dir = {
+        kind: 'directory',
+        name: 'fake',
+        values: async function* () {
+          yield file('s.png');
+        },
+        getFileHandle: async n => file(n),
+        queryPermission: async () => 'granted',
+      };
+      await A.linkHandle(dir);
+      const root = A.FOLD.roots.find(r => r.name === 'fake');
+      root.sidecars = true;
+      const img = A.lib().find(i => i.name === 's');
+      A.openLibrary();
+      A.setLibSelecting(true);
+      A.LV.sel.add(img);
+      A.renderLibFoot();
+      document.querySelector('#lib-vc').click();
+      const vc = A.lib().find(i => i.name === 's (copy)');
+      img.lib.rating = 5;
+      A.libSave(img, true);
+      vc.lib.rating = 2;
+      A.libSave(vc, true);
+      await new Promise(r => setTimeout(r, 1800));
+      await A.removeRoot(root);
+      return { wrote, left: A.lib().filter(i => /^s/.test(i.name)).length };
+    });
+    check('a virtual copy does not write over the sidecar of its original', side.wrote.join() === '5' && side.left === 0, JSON.stringify(side));
+
+    const away = tmpDir('vignette-vc-away-');
+    for (const n of ['one.png', 'two.png']) fs.renameSync(PHOTOS + '/' + n, away + '/' + n);
+    await page.evaluate(() => window.__app.linkServer());
+    const gone = await names();
+    for (const n of ['one.png', 'two.png']) fs.renameSync(away + '/' + n, PHOTOS + '/' + n);
+    await page.evaluate(() => window.__app.linkServer());
+    check(
+      'a photo and its copies go missing and come back together',
+      gone === 'one (copy) (copy)!,one (copy)!,one!,two!' && (await names()) === 'one,one (copy),one (copy) (copy),two',
+      gone + ' then ' + (await names()),
+    );
+    fs.unlinkSync(PHOTOS + '/one.png');
+    await page.evaluate(() => window.__app.linkServer());
+    check('and leave together when the file is deleted', (await names()) === 'two', await names());
+    check('copies: no page errors', !errs.length, errs.join(' | '));
+  } finally {
+    await o.close();
+  }
+}
+
+async function twoFolders(browser) {
+  // two folders of the same name, each with a trip/a.jpg of its own: 3000 pixels wide in A and 1279 in B
+  const DA = tmpDir('vignette-a-') + '/photos',
+    DB = tmpDir('vignette-b-') + '/photos',
+    o = await open(browser),
+    { page, errs } = o;
+  for (const d of [DA, DB]) fs.mkdirSync(d + '/trip', { recursive: true });
+  fs.copyFileSync(APP + '/samples/camera.jpg', DA + '/trip/a.jpg');
+  for (const n of ['only-a', 'more-a']) fs.copyFileSync(APP + '/thumb.png', DA + '/' + n + '.png');
+  fs.copyFileSync(APP + '/samples/waterfall.jpg', DB + '/trip/a.jpg');
+  fs.copyFileSync(APP + '/thumb.png', DB + '/only-b.png');
+  // the photos as listed; of the trip/a.jpg ones also the original's width and the exposure
+  const lib = () =>
+    page.evaluate(() =>
+      window.__app
+        .lib()
+        .map(i => (i.name === 'a' ? 'a:' + i.origW + ':' + i.P.exposure : i.name) + (i.lib.missing ? '!' : ''))
+        .sort()
+        .join(),
+    );
+  // opens the 'a' that is edited, or the other; the width of what was opened, or null
+  const openA = edited =>
+    page.evaluate(async edited => {
+      const A = window.__app,
+        img = A.lib().find(i => i.name === 'a' && (i.P.exposure === 0.7) === edited);
+      if (!img) return 'not listed';
+      await A.libOpen(img);
+      return A.S.cur === img ? img.origW + ':' + img.w : null;
+    }, edited);
+  const roots = () =>
+    page.evaluate(() => {
+      window.__app.openLibrary();
+      return [...document.querySelectorAll('.ls-root')].map(r => r.querySelector('.root i').textContent + ' ' + r.querySelector('.ls-st').textContent);
+    });
+  const scan = () => page.evaluate(() => window.__app.linkServer());
+  try {
+    await o.serve(DA);
+    await o.load();
+    await page.evaluate(async () => {
+      const A = window.__app,
+        img = A.lib().find(i => i.name === 'a');
+      img.P.exposure = 0.7;
+      await A.libSave(img, true);
+    });
+    check('folder A is listed, with an edited photo', (await lib()) === 'a:3000:0.7,more-a,only-a', await lib());
+
+    await o.serve(DB);
+    const stale = await page.evaluate(async () => {
+      const A = window.__app;
+      return !!(await A.libOriginal(A.lib().find(i => i.name === 'a')));
+    });
+    check('a page still open does not take a photo of the same name from the new folder', !stale);
+    await scan();
+    await until(() => page.evaluate(() => !window.__app.FOLD.pumping && window.__app.lib().every(i => i.lib.thumb0)));
+    const both = 'a:1279:0,a:3000:0.7,more-a,only-a,only-b';
+    check('folder B is added, and nothing of folder A goes', (await lib()) === both, await lib());
+    await o.load();
+    check('nor after a reload', (await lib()) === both, await lib());
+    const r = await roots();
+    check(
+      'the sidebar lists both, B first and A as offline',
+      r.length === 2 && /^2 Shared by/.test(r[0]) && /^3 Offline: .*another folder/.test(r[1]),
+      JSON.stringify(r),
+    );
+    const no = await openA(true),
+      yes = await openA(false);
+    check("A's photo does not open while B is shared, and B's own does", no === null && yes === '1279:1279', no + ', ' + yes);
+
+    await o.serve(DA);
+    await o.load();
+    const again = await openA(true);
+    check('with A shared again its photo opens, with its edit', (await lib()) === both && again === '3000:3000', (await lib()) + ' ' + again);
+
+    // unlinking the folder that is not shared leaves the other on
+    const unlink = perm =>
+      page.evaluate(async perm => {
+        const A = window.__app;
+        await A.removeRoot(A.FOLD.roots.find(r => r.mode === 'server' && r.perm === perm));
+        await A.linkServer();
+        return !!document.querySelector('#folder-server-show');
+      }, perm);
+    const inactive = await unlink('offline');
+    const l1 = await lib();
+    fs.copyFileSync(APP + '/thumb.png', DA + '/new-a.png');
+    await scan();
+    check(
+      'unlinking B leaves A in place and scanned',
+      !inactive && l1 === 'a:3000:0.7,more-a,only-a' && (await lib()) === 'a:3000:0.7,more-a,new-a,only-a',
+      l1 + ' then ' + (await lib()),
+    );
+    fs.unlinkSync(DA + '/new-a.png');
+    await scan();
+
+    // a library from before paths were kept: the root has only its name
+    const forget = () =>
+      page.evaluate(async () => {
+        const A = window.__app;
+        for (const r of A.FOLD.roots) delete r.dir;
+        await A.syncRoot(A.FOLD.roots[0], [], { unread: [''] }); // stores the root
+        localStorage.clear();
+      });
+    await forget();
+    await o.serve(DB);
+    await o.load();
+    const other = await lib();
+    check('an older library: another folder of the same name does not take its photos', other === both, other);
+    await o.serve(DA);
+    fs.renameSync(DA + '/more-a.png', DA + '/moved-a.png');
+    await o.load();
+    const r2 = await roots(),
+      own = await openA(true);
+    check(
+      'and its own folder does, keeping the photos not found there',
+      own === '3000:3000' && (await lib()) === 'a:1279:0,a:3000:0.7,more-a,moved-a,only-a,only-b' && r2.length === 3 && r2.some(t => /^3 Shared by/.test(t)),
+      own + ' ' + (await lib()) + ' ' + JSON.stringify(r2),
+    );
+
+    const shown = await unlink('granted'),
+      l2 = await lib();
+    await page.evaluate(() => document.querySelector('#folder-server-show')?.click());
+    const back = await until(async () => (await lib()).includes('only-a') && (await lib()));
+    check('unlinking the shared folder hides it until asked for', shown && l2 === 'a:1279:0,more-a,only-b' && !!back, l2 + ' then ' + back);
+    check('two folders: no page errors', !errs.length, errs.join(' | '));
+  } finally {
+    await o.close();
+  }
 }
 
 async function run(name) {
@@ -197,6 +472,9 @@ async function run(name) {
       }));
     check('a photo from the folder opens in the editor', cur === 'new photo', String(cur));
     check('no page errors', !errs.length, errs.join(' | '));
+    await srv.stop();
+    await copies(browser);
+    await twoFolders(browser);
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();

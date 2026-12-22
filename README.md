@@ -42,6 +42,7 @@ It can be installed as an app and works offline.
 - **History and snapshots**: every edit is a named history step, and a library photo's history is still there after a reload; snapshots save named states to return to.
 - **Library**: photos kept in the browser (IndexedDB) with albums, ratings, culling, batch quick edits and Sync of settings across photos.
   When served by `serve.mjs`, it also lists the shared photos folder, and Rescan picks up added and removed files.
+  Started with another `--photos` folder, it lists that one too, and keeps the first one's photos and edits, offline, until that folder is shared again.
   In Chromium you can also link a local folder.
 - **RAW**: CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF and more, decoded in the browser by the vendored `lib/flashraw` (WebAssembly).
 - **TIFF and HEIF/HEIC**: TIFF (8- and 16-bit; uncompressed, LZW, Deflate or PackBits; RGB, grey, palette or CMYK; stripped or tiled) is decoded by the vendored `lib/utif`, and a 16-bit TIFF is edited in float, keeping its precision.

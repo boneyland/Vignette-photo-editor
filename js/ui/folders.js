@@ -9,14 +9,15 @@ import {
   addFolder,
   rescanRoot,
   pickFolderInput,
-  onLocalServer,
+  serverFolderHidden,
+  hideServerFolder,
   showServerFolder,
   folderSupport,
 } from '../app/folders.js';
 import { el, icon } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
 import { closeDialog, openDialog } from './actions.js';
-import { S, store, LIB } from '../core/state.js';
+import { S, LIB } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { curP } from '../app/photos.js';
 import { dbDel } from '../app/library.js';
@@ -49,7 +50,7 @@ export function sidecarDialog(root) {
     el(
       'p',
       'note',
-      'Your photos are never changed. Another computer that links this folder reads the edits back. The browser will ask to allow changes in this folder.',
+      'Your photos are never changed. Another computer that links this folder reads the edits back. Virtual copies are not written. The browser will ask to allow changes in this folder.',
     ),
   );
   const ft = el('div', 'ft'),
@@ -114,7 +115,7 @@ export async function removeRoot(root) {
   await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);
-  if (root.mode === 'server') store.set('serverFolderOff', true);
+  if (root.mode === 'server') hideServerFolder(root);
   FOLD.roots.splice(FOLD.roots.indexOf(root), 1);
   dbDel('folders', root.id);
   dbDel('folders', root.id + ':h');
@@ -168,18 +169,22 @@ export function syncFolders() {
     const head = el('button', 'ls-i root' + (LV.folder && LV.folder.root === r.id && !LV.folder.path ? ' on' : ''));
     head.type = 'button';
     head.append(icon('folder'), el('span', null, r.name), el('i', null, String(r.count || 0)));
+    if (r.dir) head.title = r.dir;
     head.onclick = () => {
       LV.folder = { root: r.id, path: '' };
       renderLibrary();
       syncFolders();
     };
     box.appendChild(head);
-    const st = el('div', 'ls-st');
+    const st = el('div', 'ls-st'),
+      elsewhere = r.mode === 'server' && r.perm !== 'granted' && FOLD.roots.some(x => x.mode === 'server' && x.perm === 'granted');
     st.textContent =
       (r.mode === 'server'
         ? r.perm === 'granted'
           ? 'Shared by the local server'
-          : 'Local server not reachable'
+          : elsewhere
+            ? 'Offline: the local server shares another folder'
+            : 'Local server not reachable'
         : r.mode === 'live'
           ? r.perm === 'granted'
             ? 'Live link'
@@ -192,6 +197,7 @@ export function syncFolders() {
       (FOLD.q.length && FOLD.pumping ? ' · thumbnails ' + FOLD.q.length + ' to go' : '');
     if (r.busy) st.textContent = r.busy;
     box.appendChild(st);
+    if (elsewhere) box.appendChild(el('p', 'ls-note', 'Its photos and edits are kept. To open them, start the server with this folder.'));
     if (r.mode === 'snapshot') box.appendChild(el('p', 'ls-note', 'This browser view cannot keep a live link; choose the folder again to refresh.'));
     if (r.mode === 'live' && r.kept === false)
       box.appendChild(el('p', 'ls-note', 'This browser could not keep the link: after a reload it will need choosing again.'));
@@ -237,7 +243,7 @@ export function syncFolders() {
     box.appendChild(tree);
     s.appendChild(box);
   }
-  if (onLocalServer() && store.get('serverFolderOff', false)) {
+  if (serverFolderHidden()) {
     const b = el('button', 'chip', 'Show the photos folder');
     b.type = 'button';
     b.id = 'folder-server-show';

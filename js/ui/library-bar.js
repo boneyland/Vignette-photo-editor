@@ -35,7 +35,7 @@ import {
 } from './library.js';
 import { toast } from './toast.js';
 import { renderStrip } from './panels.js';
-import { libOriginal, dropImages } from '../app/folders.js';
+import { libOriginal, dropImages, FOLD, folderPump } from '../app/folders.js';
 import { cullAvailable, cullDialog } from './assist.js';
 import { hooks } from '../core/hooks.js';
 
@@ -733,6 +733,10 @@ function libVirtualCopy(list) {
     img.hi = 0;
     img.lib = libMeta({
       blob: src.lib.blob,
+      fsrc: src.lib.fsrc && { ...src.lib.fsrc }, // a folder photo has no stored original: the copy reads the same file
+      missing: src.lib.missing,
+      pending: src.lib.pending,
+      bad: src.lib.bad,
       vcOf: src.dbid,
       thumb0: src.lib.thumb0,
       thumb: src.lib.thumb,
@@ -743,7 +747,12 @@ function libVirtualCopy(list) {
     });
     S.lib.splice(S.lib.indexOf(src), 0, img);
     libSave(img, true);
+    if (!img.lib.fsrc) continue;
+    // a folder photo is stored only once its thumbnail is made: without its record, the next scan would take the copy for it
+    libSave(src, true);
+    if (!img.lib.thumb0) FOLD.q.push(img);
   }
+  folderPump();
   toast(list.length === 1 ? 'Virtual copy made: same original, its own recipe' : list.length + ' virtual copies made');
   renderLibrary();
 }

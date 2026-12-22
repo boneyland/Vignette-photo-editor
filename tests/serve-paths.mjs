@@ -9,6 +9,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { startServer, tmpDir } from './serve-helper.mjs';
 
 let fails = 0;
@@ -230,8 +231,33 @@ try {
       const names = b => JSON.stringify(JSON.parse(b).unread);
       check('the listing names a folder that cannot be read', names(list.body) === '[]' && names(r.body) === '["shut"]', r.body.slice(-200));
     }
+    // one whose photos can be listed but not looked at: they are named, and the listing still answers
     fs.chmodSync(shut, 0o755);
-    fs.rmdirSync(shut);
+    w(path.join(shut, 'x.jpg'), 'X');
+    fs.chmodSync(shut, 0o444);
+    if (!readable) {
+      const r = await req('GET', '/api/photos'),
+        j = json(r);
+      check(
+        'a photo that cannot be looked at is named, not dropped in silence, and the rest are listed',
+        r.status === 200 &&
+          JSON.stringify(j.unread) === '["shut/x.jpg"]' &&
+          j.photos.some(p => p.path === 'ok.jpg') &&
+          !j.photos.some(p => /^shut/.test(p.path)),
+        r.status + r.body.slice(-200),
+      );
+    }
+    fs.chmodSync(shut, 0o755);
+    fs.rmSync(shut, { recursive: true });
+  }
+  {
+    const ok = await req('GET', '/photos/ok.jpg'),
+      no = await req('GET', '/photos/missing.jpg');
+    check(
+      'a photo, or its absence, is answered with the folder it is from',
+      [ok, no].every(r => r.headers['x-photos-folder'] === encodeURIComponent(photos)),
+      JSON.stringify([ok.headers, no.headers]),
+    );
   }
 
   // ---- export names ----------------------------------------------------------------------------------------------
@@ -527,6 +553,42 @@ try {
     );
   } finally {
     await srv2.stop();
+  }
+}
+// ---- a photo deleted while the folder is being listed ------------------------------------------------------------------
+{
+  const dir = path.join(root, 'busy'),
+    pre = path.join(root, 'vanish.mjs'),
+    was = process.env.NODE_OPTIONS;
+  fs.mkdirSync(dir);
+  for (const n of ['a.jpg', 'vanishes.jpg', 'z.jpg']) w(path.join(dir, n), 'X');
+  // the server's stat() finds that one gone, as if it was deleted after the folder was read
+  w(
+    pre,
+    "import fsp from 'node:fs/promises'; import fs from 'node:fs'; const stat = fsp.stat;" +
+      "fsp.stat = async f => { if (String(f).endsWith('vanishes.jpg')) fs.rmSync(f, { force: true }); return stat(f); };",
+  );
+  process.env.NODE_OPTIONS = (was ? was + ' ' : '') + '--import=' + pathToFileURL(pre).href;
+  let srv3;
+  try {
+    srv3 = await startServer({ port: PORT, photos: dir, exports: exportsDir });
+  } finally {
+    if (was == null) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = was;
+  }
+  try {
+    const r = await req('GET', '/api/photos');
+    check(
+      'a photo deleted during the listing is left out, and the rest are listed',
+      r.status === 200 &&
+        json(r)
+          .photos.map(p => p.path)
+          .join() === 'a.jpg,z.jpg' &&
+        json(r).unread.length === 0,
+      r.status + r.body.slice(0, 200),
+    );
+  } finally {
+    await srv3.stop();
   }
 }
 console.log(fails ? '\n' + fails + ' check(s) failed' : '\nall checks passed');
