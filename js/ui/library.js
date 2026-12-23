@@ -224,7 +224,7 @@ const lv0 = {
   last: null,
   tiles: new Map(),
 };
-/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token */
+/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number, laid?: number, bar?: string, view?: string, empty?: string }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token, a count of the changes to which tiles there are and where, and what the filter bar, the grid and the empty note were last made for */
 export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
@@ -508,13 +508,19 @@ function renderLibFilters() {
     f.appendChild(s);
   }
 }
+// What changed is changed: a photo still shown keeps its tile, so the scroll position, the keyboard focus and the pictures stay, and with
+// nothing changed nothing is touched. Focus on a tile that goes moves to the next one, or the one before
+const tileAt = e => {
+  while (e && !e._img) e = e.nextElementSibling; // the drag box is in the grid too
+  return e;
+};
 export function renderLibrary() {
   if (!LIB.el) return;
-  renderLibFilters();
   const list = libFiltered(),
-    g = LIB.grid;
-  g.textContent = '';
-  LV.tiles.clear();
+    g = LIB.grid,
+    bar = JSON.stringify([LV.filter, LV.label, LV.album, libAlbums()]);
+  if (bar !== LV.bar) renderLibFilters();
+  LV.bar = bar;
   LIB.countEl.textContent = S.lib.length
     ? list.length === S.lib.length
       ? S.lib.length + (S.lib.length === 1 ? ' photo' : ' photos')
@@ -522,27 +528,76 @@ export function renderLibrary() {
     : '';
   // large folders: the first screens at once, the rest in slices so the page never stalls; no entrance animation past 60 tiles
   const tok = (LV.rtok = (LV.rtok || 0) + 1),
-    first = 120;
+    shown = new Set(list);
+  let focus = /** @type {any} */ (g.contains(document.activeElement) ? document.activeElement : null),
+    changed = false;
+  const own = focus && focus.closest('.ltile');
+  if (own && !shown.has(own._img)) {
+    let n = own;
+    while (n && !shown.has(n._img)) n = n.nextElementSibling;
+    if (!n) for (n = own; n && !shown.has(n._img);) n = n.previousElementSibling;
+    focus = n ? n.querySelector('.lopen') : LIB.filEl.querySelector('.on');
+  }
   g.classList.toggle('many', list.length > 60);
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < Math.min(first, list.length); i++) frag.appendChild(libTileEl(list[i]));
-  g.appendChild(frag);
-  if (list.length > first) {
-    let i = first;
-    const more = () => {
-      if (LV.rtok !== tok) return;
-      const f = document.createDocumentFragment(),
-        end = Math.min(list.length, i + 200);
-      for (; i < end; i++) f.appendChild(libTileEl(list[i]));
-      g.appendChild(f);
-      if (i < list.length) setTimeout(more, 16);
-      else __last.libRendered = list.length;
-    };
-    setTimeout(more, 16);
-  } else __last.libRendered = list.length;
+  // the browser's own scroll anchoring would follow the first tile in view to its new row; the position itself is kept
+  const still = fn => {
+    const top = g.scrollTop;
+    changed = false;
+    g.style.overflowAnchor = 'none';
+    fn();
+    if (changed) {
+      LV.laid = (LV.laid || 0) + 1;
+      if (g.scrollTop !== top) g.scrollTop = top; // reading it lays the tiles out, before anchoring is back on
+      if (focus && focus !== document.activeElement && focus.isConnected) focus.focus({ preventScroll: true }); // moving a tile drops it
+    }
+    g.style.overflowAnchor = '';
+  };
+  let i = 0,
+    at = /** @type {any} the tile now at the place of list[i] */ (null);
+  const place = max => {
+    for (let made = 0; i < list.length; i++) {
+      let t = LV.tiles.get(list[i]);
+      if (t) libTile(list[i]);
+      else if (made++ < max) t = libTileEl(list[i]);
+      else return;
+      if (at && t !== at && tileAt(at.nextElementSibling) === t) {
+        at.remove(); // the photo here goes further down: put back in its turn, so that one tile moves and not all between
+        at = t;
+        changed = true;
+      }
+      if (t === at) at = tileAt(at.nextElementSibling);
+      else {
+        g.insertBefore(t, at);
+        changed = true;
+      }
+    }
+    __last.libRendered = list.length;
+  };
+  still(() => {
+    for (const [img, t] of LV.tiles)
+      if (!shown.has(img)) {
+        t.remove();
+        LV.tiles.delete(img);
+        changed = true;
+      }
+    at = tileAt(g.firstElementChild);
+    place(120);
+  });
+  const more = () => {
+    if (LV.rtok !== tok) return;
+    focus = g.contains(document.activeElement) ? document.activeElement : null;
+    still(() => place(200));
+    if (i < list.length) setTimeout(more, 16);
+  };
+  if (i < list.length) setTimeout(more, 16);
+  // another filter, order or folder is seen from its top
+  const view = JSON.stringify([LV.filter, LV.label, LV.album, LV.sort, LV.folder]);
+  if (view !== LV.view && LV.view) g.scrollTop = 0;
+  LV.view = view;
   LIB.emptyEl.hidden = list.length > 0;
-  LIB.emptyEl.textContent = '';
-  if (!list.length) {
+  const empty = list.length ? '' : S.lib.length ? 'filter' : 'library';
+  if (empty !== LV.empty) LIB.emptyEl.textContent = '';
+  if (empty && empty !== LV.empty) {
     if (!S.lib.length) {
       const b = el('button', 'big');
       b.type = 'button';
@@ -556,6 +611,7 @@ export function renderLibrary() {
       );
     } else LIB.emptyEl.append(el('p', null, 'Nothing matches this filter.'));
   }
+  LV.empty = empty;
   hooks.renderLibFoot();
 }
 let selSrN = 0;
@@ -656,9 +712,28 @@ export function libTile(img) {
   if (blob && im.src !== m[key]) {
     im.src = m[key];
   }
-  const ar = img.w / img.h;
+  const ar = img.w / img.h,
+    sel = LV.sel.has(img),
+    rf = (img.exif && img.exif.raw) || (m.fsrc && RAW_RX.test(m.fsrc.path) && m.fsrc.path.split('.').pop().toUpperCase());
+  // all that is shown below: a tile that shows it already is left alone
+  const is = [
+    img.name,
+    ar,
+    sel,
+    img === S.cur,
+    m.rating,
+    m.flag,
+    m.label,
+    !!m.vcOf,
+    !!m.missing,
+    !!m.bad,
+    !!m.stale && !LV.before,
+    !!m.pending && !m.thumb0,
+    rf,
+  ].join('|');
+  if (t._is === is) return;
+  t._is = is;
   t.style.setProperty('--ar', String(clamp(ar, 0.5, 2)));
-  const sel = LV.sel.has(img);
   t.classList.toggle('sel', sel);
   const sr = t.querySelector('.lsr'),
     open = t.querySelector('.lopen');
@@ -689,7 +764,6 @@ export function libTile(img) {
     d.style.background = labelCol(m.label);
     b.appendChild(d);
   }
-  const rf = (img.exif && img.exif.raw) || (m.fsrc && RAW_RX.test(m.fsrc.path) && m.fsrc.path.split('.').pop().toUpperCase());
   if (rf) b.appendChild(el('span', 'lpk lraw', rf));
   t.querySelector('.lnm').textContent = img.name;
 }
@@ -873,6 +947,10 @@ function libMarquee(grid) {
     }
     return out;
   };
+  const measure = () => {
+    D.rs = rects();
+    D.laid = LV.laid;
+  };
   const update = () => {
     if (!D || !D.on) return;
     const [x0, y0] = D.a,
@@ -882,7 +960,7 @@ function libMarquee(grid) {
       r = Math.max(x0, x1),
       b = Math.max(y0, y1);
     Object.assign(box.style, { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' });
-    if (D.rs.length !== LV.tiles.size) D.rs = rects(); // more tiles rendered in, or a re-render
+    if (D.laid !== LV.laid) measure(); // more tiles rendered in, or others, or in another order
     const next = new Set(D.base);
     for (const [img, a, c, d, e] of D.rs)
       if (a < r && d > l && c < b && e > t) {
@@ -947,7 +1025,7 @@ function libMarquee(grid) {
       } catch (_) {}
       if (!LV.selecting) setLibSelecting(true);
       D.base = D.mode === 'new' ? new Set() : new Set(LV.sel);
-      D.rs = rects();
+      measure();
       grid.classList.add('marq');
       box.hidden = false;
       if (box.parentNode !== grid) grid.appendChild(box);

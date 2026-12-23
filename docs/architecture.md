@@ -94,7 +94,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads five names from `core/hooks.js`, such as `hooks.libDeleteDialog`
   - `js/ui/library.js`: the library UI: `libLoad()`, `libUnload()`, `libTrimOpen()`, `libOpen()` and `libBoot()`, which reads the library and reopens the last photo;
     `libLeave()`, which takes photos out of view and out of the library, and `libTurn()`, which keeps it and `withPhoto()` from running at the same time;
-    `LV`, the grid's view state, `openLibrary()`, `closeLibrary()`, `libVisible()`, `renderLibrary()` and the tiles `libTile()`;
+    `LV`, the grid's view state, `openLibrary()`, `closeLibrary()`, `libVisible()`, `renderLibrary()`, which keeps the tile of each photo still shown and touches only what differs, and the tiles `libTile()`;
     choosing what is selected: `setLibSelecting()`, `libSelAll()`, `libSelNone()`, `libSelInvert()`, `libSelBy()` with `LIB_SEL_BY`, the selection menu, the box dragged over the grid `libMarquee()`, `libSetMeta()` and the keys `libKey()`;
     it reads `hooks.renderStrip`, `hooks.inFolder`, `hooks.buildFolderSide` and `hooks.renderLibFoot` from `core/hooks.js`
   - `js/ui/library-bar.js`: the selection bar `renderLibFoot()` with `libFootFit()` and `libPop()`, and the dialogs behind it: album, Sync settings (`SYNC_GROUPS`, `applySync()`, `libSyncDialog()`), Match look (`libStats()`, `matchLook()`), Quick develop (`libQuick()`), virtual copy, stack, delete, export as zip and info;

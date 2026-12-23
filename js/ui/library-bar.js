@@ -44,7 +44,8 @@ import { hooks } from '../core/hooks.js';
 export function renderLibFoot() {
   const f = LIB.foot;
   if (!f) return;
-  const n = LV.sel.size;
+  const n = LV.sel.size,
+    focus = f.contains(document.activeElement) && document.activeElement ? document.activeElement.id : '';
   f.hidden = !LV.selecting;
   f.textContent = '';
   LIB.footItems = [];
@@ -231,6 +232,7 @@ export function renderLibFoot() {
   f.appendChild(more);
   LIB.moreB = more;
   libFootFit();
+  if (focus) document.getElementById(focus)?.focus({ preventScroll: true }); // the button is a new one
   if (!LIB.footRO && window.ResizeObserver) {
     LIB.footRO = new ResizeObserver(() => {
       if (!LIB.foot.hidden) libFootFit();

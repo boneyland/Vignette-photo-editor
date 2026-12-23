@@ -298,8 +298,9 @@ export async function syncRoot(root, list, o) {
     if (!linked(root)) return null;
   }
   Object.assign(root, { count: imgs.length, raw: [], rawN: raw.length, twins, skipped, missing, tree: folderTree(imgs.map(e => e.path)), scanned: Date.now() });
-  saveRoot(root);
-  hooks.renderLibrary();
+  const was = saved.get(root);
+  if (!was || was.text !== rootText(root) || was.handle !== root.handle) saveRoot(root); // a scan that found nothing new writes nothing
+  hooks.renderLibrary(); // and changes nothing on the page
   folderPump();
   hooks.syncFolders();
   await readSidecars(root, side); // now, not with the thumbnails: a reload may come before those are made
@@ -339,22 +340,27 @@ function saveSizes(imgs) {
     }
   }).catch(e => console.warn('file sizes', e));
 }
+const rootRec = root => ({
+  id: root.id,
+  name: root.name,
+  mode: root.mode,
+  created: root.created,
+  count: root.count,
+  rawN: root.rawN,
+  twins: root.twins || 0,
+  skipped: root.skipped,
+  missing: root.missing,
+  scanned: root.scanned,
+  sidecars: !!root.sidecars,
+  ...(root.dir && { dir: root.dir }),
+});
+// what is stored of each root, but for the time of the scan
+/** @type {WeakMap<FolderRoot, { text: string, handle: any }>} */
+const saved = new WeakMap();
+const rootText = root => JSON.stringify({ ...rootRec(root), scanned: !!root.scanned });
 export function saveRoot(root) {
-  const rec = {
-    id: root.id,
-    name: root.name,
-    mode: root.mode,
-    created: root.created,
-    count: root.count,
-    rawN: root.rawN,
-    twins: root.twins || 0,
-    skipped: root.skipped,
-    missing: root.missing,
-    scanned: root.scanned,
-    sidecars: !!root.sidecars,
-    ...(root.dir && { dir: root.dir }),
-  };
-  const put = dbPut('folders', rec);
+  saved.set(root, { text: rootText(root), handle: root.handle });
+  const put = dbPut('folders', rootRec(root));
   // the handle in a record of its own: if this browser cannot store it, the folder is still listed, as a snapshot
   if (root.handle && LIB.db)
     libTx('folders', 'readwrite', st => st.put({ id: root.id + ':h', handle: root.handle })).then(
@@ -970,6 +976,7 @@ export async function loadFolders() {
     if (!r || /:h$/.test(r.id)) continue;
     const root = Object.assign({ handle: hs.get(r.id) || null, tree: null }, r);
     root.kept = !!root.handle;
+    saved.set(root, { text: rootText(root), handle: root.handle });
     if (root.mode === 'live' && root.handle) {
       try {
         root.perm = await root.handle.queryPermission({ mode: 'read' });
