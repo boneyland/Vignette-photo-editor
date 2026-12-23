@@ -140,7 +140,15 @@ async function run(name) {
     const page = await (await browser.newContext({ viewport: { width: 1300, height: 860 } })).newPage();
     const errs = [];
     page.on('pageerror', e => errs.push(String(e)));
-    page.on('console', m => /GL_|WebGL|INVALID/.test(m.text()) && m.type() !== 'log' && errs.push(m.text()));
+    // Firefox also warns of what is no error: a texture it clears before its first use, and the context this test loses itself, once
+    let lost = 0;
+    page.on('console', m => {
+      const t = m.text();
+      if (m.type() === 'log' || !/GL_|WebGL|INVALID/.test(t)) return;
+      if (/WebGL warning: \w+: Tex image \w+ level \d+ is incurring lazy initialization\./.test(t)) return;
+      if (/"WebGL context was lost\."/.test(t) && !lost++) return;
+      errs.push(t);
+    });
     await exposeHooks(page);
     await page.addInitScript(() => {
       try {
@@ -311,7 +319,7 @@ async function run(name) {
       before,
       r,
     });
-    check('no page or WebGL errors', !errs.length, errs.slice(0, 5));
+    check('no page or WebGL errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();
