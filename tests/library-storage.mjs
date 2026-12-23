@@ -516,6 +516,7 @@ const cases = {
   async 'a tab without its lock'({ tab }) {
     // refused its own, it sees one lock: the other tab's
     const one = await tab(() => {
+      if (!window.LockManager) return; // Firefox runs this on the blank page before it too, which has no locks
       LockManager.prototype.request = () => Promise.reject(new DOMException('made to fail', 'InvalidStateError'));
     });
     const id = await one.evaluate(async () => {
