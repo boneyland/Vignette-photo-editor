@@ -10,8 +10,7 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 
 ## Now
 
-- **New layer from selection**: Make transparent has shipped, so copying the masked part into a new image layer completes cut, copy and paste.
-  See [Selections and cutouts](missing-features.md#selections-and-cutouts).
+Nothing is waiting here: the next items are below.
 
 ## Next
 

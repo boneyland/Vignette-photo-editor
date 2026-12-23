@@ -1431,6 +1431,19 @@ export function outSize(img, geo, full) {
   const c = full ? [0, 0, 1, 1] : geo.crop;
   return [Math.max(8, Math.round(fw * c[2])), Math.max(8, Math.round(fh * c[3]))];
 }
+// The output frame of geo laid over the whole photo: [x, y, w, h] such that x + u * w, y + v * h is the frame's 0..1 position
+// of the source uv (u, v), and the frame's size [fw, fh] in the photo's own axes. The lens correction and the colour fringing
+// are worked out from the frame's middle, so a render of the whole photo (app/lift.js) gives this to the geometry pass as its
+// tile. A frame on its side is measured in the photo's axes, for the fringing, which differs in x and y; the lens correction
+// depends only on the distance from the middle, so it holds for any turn. Only a perspective correction is left out.
+export function frameOverPhoto(img, geo) {
+  const [ow, oh] = outSize(img, geo),
+    [fw, fh] = geo.rot % 2 ? [oh, ow] : [ow, oh],
+    [cx, cy] = m3ap(geoMatrix(img, geo), 0.5, 0.5),
+    kx = img.w / fw,
+    ky = img.h / fh;
+  return { tile: [0.5 - cx * kx, 0.5 - cy * ky, kx, ky], size: [fw, fh] };
+}
 export function cropInside(img, geo, crop) {
   const g = Object.assign({}, geo, { crop });
   const M = geoMatrix(img, g),
@@ -1559,6 +1572,7 @@ export function buildUniforms(img, P, o) {
   u.fullH = oh;
   u.scale = o.scale;
   u.srcAspect = img.w / img.h;
+  u.srcH = img.h;
   u.alphaTex = (hooks.GL && img.alphaTex) || null;
   u.ca = (e.ca / 100) * 0.014;
   u.nr = [e.nr / 100, e.nrColor / 100];

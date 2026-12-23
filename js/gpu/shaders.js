@@ -40,6 +40,7 @@ vec3 src(vec2 s){ vec3 c=texture(uSrc,s).rgb;
   return c; }
 // lens: x = distortion (+ barrel correction / - pincushion), y = vignette correction, z = purple defringe, w = green defringe
 vec2 lensUv(vec2 t){ if(uLens.x==0.) return t; vec2 g=uTile.xy+t*uTile.zw; vec2 d=(g-.5)*vec2(uOutAsp,1.); float r2=dot(d,d)/(.25*(uOutAsp*uOutAsp+1.));
+  if(uLens.x>0.) r2=min(r2,1./(.54*uLens.x));   // the frame ends at 1; far outside a crop (E.lift) the curve would turn back there and mirror the photo
   vec2 g2=.5+d*(1.-uLens.x*.18*r2)/(1.-uLens.x*.09)/vec2(uOutAsp,1.); return (g2-uTile.xy)/uTile.zw; }
 vec3 defringe(vec3 c,vec2 s){
   if(uLens.z<=0.&&uLens.w<=0.) return c; vec2 px=vec2(1.5)/vec2(textureSize(uSrc,0));
@@ -438,7 +439,8 @@ const GLSL_MASKW = `float maskW(int i,vec2 s,vec3 lab,float lg){
 
 // "Make transparent": the geometry pass again, its alpha less what the mask groups marked for it (uM5.y of a group's first
 // mask) select. The colours stay whole, straight rather than matted on black: the layers and the develop see the photo as
-// it was, so no dark or light rim forms along the cut, and the finish pass mats the finished colours by this alpha
+// it was, so no dark or light rim forms along the cut, and the finish pass mats the finished colours by this alpha.
+// A group marked 2 is being copied to a layer (E.lift): only what it selects is left, of what the other groups leave
 export const FS_CUT = `
 uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA;
 uniform int uNM; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM5[${MAXM}];
@@ -446,13 +448,13 @@ vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 ${GLSL_OKLAB}${GLSL_MASKW}void main(){
   vec4 b=texture(uBase,vUv); vec3 bf=tent(uBf,vUv,uPxF); vec2 s=suv(vUv);
   vec3 lab=oklab(bf); float lg=pow(max(luma(bf),0.),1./2.2);
-  float keep=1.,gw=0.,on=0.;   // the groups as in the develop pass; each one cuts from what the ones before it left
+  float keep=1.,lift=1.,gw=0.,on=0.;   // the groups as in the develop pass; each one cuts from what the ones before it left
   for(int i=0;i<${MAXM};i++){ if(i>=uNM)break; float w=maskW(i,s,lab,lg); int op=int(uMC[i].w+.5);
-    if(op==0||i==0){ keep*=1.-gw*on; gw=w; on=uM5[i].y; }
+    if(op==0||i==0){ if(on>1.5) lift=gw; else keep*=1.-gw*on; gw=w; on=uM5[i].y; }
     else if(op==1) gw=max(gw,w); else if(op==2) gw*=1.-w; else gw*=w; }
-  keep*=1.-gw*on;
+  if(on>1.5) lift=gw; else keep*=1.-gw*on;
   if(uHasA>.5&&b.a>0.&&b.a<1.) b.rgb=ST(toLin(min(toSRGB(LD(b.rgb))/b.a,1.)));   // a transparent original comes matted on black; at most white, as a lens or heal shift can put a bright colour on a nearly clear pixel
-  o=vec4(b.rgb,b.a*clamp(keep,0.,1.));
+  o=vec4(b.rgb,b.a*clamp(keep,0.,1.)*clamp(lift,0.,1.));
 }`;
 
 export const FS_DEV = `
@@ -751,6 +753,10 @@ void main(){ ivec2 p=ivec2(gl_FragCoord.xy); o=vec4(ST(LD(texelFetch(uSrc,p,0).r
 export const FS_COVA = `
 uniform sampler2D uT;
 void main(){ float a=texelFetch(uT,ivec2(gl_FragCoord.xy),0).a; o=vec4(a,a,a,1.); }`;
+// a picture's straight colours times its alpha, in linear light: what a filtered layer texture must hold (E.premul)
+export const FS_PREMUL = `
+uniform sampler2D uT;
+void main(){ vec4 c=texelFetch(uT,ivec2(gl_FragCoord.xy),0); o=vec4(c.rgb*c.a,c.a); }`;
 export const FS_COPY = `
 uniform sampler2D uT; uniform float uEnc; uniform sampler2D uCov; uniform float uHasA;
 void main(){ vec4 c=texture(uT,vUv); if(uEnc>.5) c.rgb=toSRGB(c.rgb); else if(uEnc<-.5) c.rgb=toSRGB(LD(c.rgb));

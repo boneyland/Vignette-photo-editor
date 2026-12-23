@@ -2,6 +2,8 @@
 // own maths (alpha inside, outside and along a soft edge) and against the same photo uncut (its colours are kept at half
 // alpha), then JPEG on white, 16-bit PNG, a tiled export, the view against the export, Before, layers over and behind the
 // gap, groups, hidden and layer masks, a transparent original, undo, a reload, tiles and thumbnails, and the agent's tools.
+// Then Copy to layer and Cut to layer: nothing changes in place (view and export, with every kind of mask group, geometry and
+// correction), and a moved piece carries its shape and leaves the photo whole, or a hole.
 // usage: node tests/cutout-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
@@ -108,15 +110,42 @@ async function helpers(page) {
           cov = E.readCov(p);
         return { w: p.w, h: p.h, px, cov, clear: p.clear };
       },
-      // the largest difference in alpha and, where alpha is at least a quarter, in colour
+      // the largest difference in alpha and, where alpha is at least a quarter, in colour; seen: the colour's times its alpha, as
+      // it shows, since dividing by a low alpha makes more of a rounding
       diff(x, y) {
         let al = 0,
-          col = 0;
+          col = 0,
+          seen = 0,
+          sum = 0;
         for (let i = 0; i < x.d.length; i += 4) {
+          for (let c = 0; c < 4; c++) sum += Math.abs(x.d[i + c] - y.d[i + c]);
           al = Math.max(al, Math.abs(x.d[i + 3] - y.d[i + 3]));
-          if (x.d[i + 3] >= 64) for (let c = 0; c < 3; c++) col = Math.max(col, Math.abs(x.d[i + c] - y.d[i + c]));
+          if (x.d[i + 3] >= 64)
+            for (let c = 0; c < 3; c++) {
+              const d = Math.abs(x.d[i + c] - y.d[i + c]);
+              col = Math.max(col, d);
+              seen = Math.max(seen, (d * x.d[i + 3]) / 255);
+            }
         }
-        return { al, col, same: x.d.length === y.d.length };
+        return { al, col, seen: +seen.toFixed(2), mean: +(sum / x.d.length).toFixed(3), same: x.d.length === y.d.length };
+      },
+      // how far a copy in place changes the export and the view, with these masks on the open photo
+      async inPlace(masks, size) {
+        const c = this;
+        await c.set(masks);
+        const e0 = await c.out(size),
+          v0 = c.view(),
+          r = await (await import('/js/ui/layers-panel.js')).selectionToLayer(0);
+        await c.draw();
+        const e1 = await c.out(size),
+          v1 = c.view(),
+          d = c.diff(e0, e1);
+        let view = 0,
+          hard = 0; // in alpha, where the photo is whole or gone: a half-erased pixel is thicker under its own copy
+        for (let i = 3; i < e0.d.length; i += 4) if (e0.d[i] === 0 || e0.d[i] === 255) hard = Math.max(hard, Math.abs(e0.d[i] - e1.d[i]));
+        // a transparent view is matted, so there the export alone tells
+        if (!v0.clear) for (let i = 0; i < v0.px.length; i++) view = Math.max(view, Math.abs(v0.px[i] - v1.px[i]));
+        return { ok: !!r.layer, why: r.why, al: hard, col: d.col, same: d.same, view, seen: d.seen, mean: d.mean, layers: a.P.layers.length };
       },
       // is a run of a small canvas grey checks
       checks(cv, u0, u1, v) {
@@ -677,6 +706,11 @@ async function run(name) {
       await T.update_mask({ index: 0, make_transparent: false });
       o.tool = back(a.P.masks[0]);
       m = await fresh();
+      await (await import('/js/ui/layers-panel.js')).selectionToLayer(0, { cut: true });
+      o.lifted = m.cut === true && m.feather === 0;
+      setCut(m, false);
+      o.toLayer = back(m);
+      m = await fresh();
       setCut(m, true);
       refineSel();
       const mine = m.raster;
@@ -684,7 +718,7 @@ async function run(name) {
       o.mine = m.raster === mine && m.feather === 0;
       return o;
     });
-    check('turned off again, an untouched mask gets its soft edge back', r.hard && r.kept === 15 && r.chip && r.tool, J(r));
+    check('turned off again, an untouched mask gets its soft edge back', r.hard && r.kept === 15 && r.chip && r.tool && r.lifted && r.toLayer, J(r));
     check('and one refined while it was transparent keeps the refined edge', r.mine, J(r));
 
     // ---- pointing at something and asking for it to be erased ----
@@ -718,6 +752,533 @@ async function run(name) {
     r.next = await page.evaluate(() => window.__app.P.masks.map(m => !!m.cut));
     check('a pointed mask made transparent is kept, an unused one is dropped', r.unused === 0 && r.cut, J(r));
     check('pointing at something else keeps it too', r.next.length === 2 && r.next[0] && !r.next[1], J(r));
+
+    // ---- Copy to layer and Cut to layer ----
+    await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { selectionToLayer } = await import('/js/ui/layers-panel.js');
+      Object.assign(c, {
+        ring: o => c.newMask('radial', { c: [0.3, 0.4], r: [0.25, 0.25], feather: 40, ...o }),
+        lift: (o, i = 0) => selectionToLayer(i, o),
+      });
+      await c.photo('piece');
+      Object.assign(a.P, { exposure: 0.5, contrast: 25, saturation: 20, clarity: 20, sharpen: 40 });
+      a.S.mode = 'pro';
+    });
+    // 8 bits a channel in the piece, then the develop: a few levels at worst along a soft edge, a fraction of one over all
+    // al: one level for alpha beside another cutout, where a value can sit right on the rounding edge between 254 and 255, and the
+    // layer pass keeps it as a half float (an eighth of a level there): four pixels of the picture tip over on Mesa's llvmpipe
+    const still = (what, q, al = 0) =>
+      check('a copy in place changes nothing: ' + what, q.ok && q.same && q.al <= al && q.seen <= 5 && q.view <= 5 && q.mean <= 0.5, J(q));
+    still('a soft mask, over a developed photo', await page.evaluate(() => window.__c.inPlace([window.__c.ring()])));
+    r = await page.evaluate(async () => {
+      const c = window.__c,
+        a = window.__app,
+        box = (u, op, o) => c.newMask('radial', { c: [u, 0.5], r: [0.15, 0.2], feather: 5, ...(op ? { op } : {}), ...o }),
+        q = {};
+      q['add, subtract and a hidden part'] = await c.inPlace([c.ring(), box(0.5, 'add'), box(0.2, 'sub'), box(0.8, 'add', { on: false })]);
+      q['intersect'] = await c.inPlace([c.ring(), box(0.35, 'int')]);
+      q['inverted, at half its amount'] = await c.inPlace([c.ring({ invert: true, opacity: 50 })]);
+      q['a luminance range'] = await c.inPlace([c.newMask('lum', { lo: 55, hi: 100, smooth: 20 })]);
+      q['a colour range'] = await c.inPlace([c.newMask('color', { lab: [0.65, 0.03, 0.06], tol: 25 })]);
+      q['beside another cutout'] = await c.inPlace([c.ring(), box(0.45, '', { cut: true })]);
+      a.P.spots = [{ x: 0.3, y: 0.4, r: 0.05, dx: 0.3, dy: 0.2, g: 1 }];
+      Object.assign(a.P, { deblock: 60, halo: 40, lensVig: 30, defringeP: 30 });
+      q['heal, clean-ups and lens vignetting'] = await c.inPlace([c.ring()]);
+      return q;
+    });
+    for (const k in r) still(k, r[k], k === 'beside another cutout' ? 1 : 0);
+    r = await page.evaluate(async () => {
+      const c = window.__c,
+        g = window.__app.P.geo,
+        was = JSON.parse(J(g)),
+        q = {};
+      function J(v) {
+        return JSON.stringify(v);
+      }
+      const crop = [0.1, 0.15, 0.6, 0.55];
+      Object.assign(g, { angle: 6, crop, aspect: 'free' });
+      q['cropped and straightened'] = await c.inPlace([c.ring()]);
+      window.__app.P.lensDist = 60;
+      q['cropped and straightened, with lens distortion'] = await c.inPlace([c.ring()]);
+      Object.assign(g, { rot: 1, flipH: true });
+      q['turned and flipped too'] = await c.inPlace([c.ring()]);
+      Object.assign(window.__app.P, { lensDist: 0, ca: 60 });
+      q['turned, with a colour fringing correction'] = await c.inPlace([c.ring()]);
+      // out to the corners, where the fringing correction is largest
+      Object.assign(window.__app.P, { lensDist: 30, ca: 100 });
+      q['turned, with lens distortion and a colour fringing correction'] = await c.inPlace([c.newMask('lum', { lo: 0, hi: 100, smooth: 0 })]);
+      Object.assign(window.__app.P, { lensDist: 0, ca: 0 });
+      Object.assign(g, was, { perspV: 30, perspH: -20 });
+      q['perspective'] = await c.inPlace([c.ring()]);
+      Object.assign(g, was);
+      return q;
+    });
+    for (const k in r) still(k, r[k]);
+
+    // far outside a tight crop the lens correction must not turn back and mirror the photo: its blue only grows to the right
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        g = a.P.geo,
+        was = JSON.parse(JSON.stringify(g)),
+        { dbGet } = await import('/js/app/library.js');
+      Object.assign(g, { crop: [0.35, 0.35, 0.3, 0.3], aspect: 'free' });
+      const row = async () => {
+        await c.set([c.newMask('lum', { lo: 0, hi: 100, smooth: 0 })]);
+        const { layer: L } = await c.lift(),
+          b = await createImageBitmap(await dbGet('blobs', L.src)),
+          x = new OffscreenCanvas(b.width, b.height).getContext('2d');
+        x.drawImage(b, 0, 0);
+        const d = x.getImageData(0, b.height >> 1, b.width, 1).data;
+        let back = 0,
+          top = 0;
+        for (let i = 0; i < d.length; i += 4) {
+          back = Math.max(back, top - d[i + 2]);
+          top = Math.max(top, d[i + 2]);
+        }
+        return { w: b.width, back, range: top - d[2] };
+      };
+      a.P.lensDist = 0;
+      const plain = await row();
+      a.P.lensDist = 100;
+      const bent = await row();
+      a.P.lensDist = 0;
+      Object.assign(g, was);
+      return { plain, bent };
+    });
+    check('lens distortion mirrors nothing outside a tight crop', r.plain.back <= 2 && r.bent.back <= 2 && r.bent.w > 1100 && r.bent.range > 40, J(r));
+
+    // a moved copy, on the photo as it was
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c;
+      a.applyCode(a.recipeCode({ ...a.DEF }));
+      await c.set([c.ring({ feather: 10 })]);
+      const ref = await c.out(),
+        steps = a.S.cur.hist.length,
+        { layer: L } = await c.lift(),
+        added = a.S.cur.hist.length - steps,
+        sel = a.S.layerSel === L.id;
+      L.x += 0.35;
+      L.y += 0.2;
+      await c.draw();
+      const o = await c.out(),
+        far = (p, q) => Math.max(...p.map((v, i) => Math.abs(v - q[i])));
+      let inside = 0,
+        beside = 0;
+      // round the circle: in photo heights from its middle
+      for (let t = 0; t < 6.28; t += 0.4) {
+        const at = (k, du, dv) => [0.3 + du + (Math.cos(t) * k * 0.25 * 900) / 1200, 0.4 + dv + Math.sin(t) * k * 0.25];
+        for (const k of [0.2, 0.5, 0.8]) inside = Math.max(inside, far(o.at(...at(k, 0.35, 0.2)), ref.at(...at(k, 0, 0))));
+        beside = Math.max(beside, far(o.at(...at(1.08, 0.35, 0.2)), ref.at(...at(1.08, 0.35, 0.2))));
+      }
+      return { inside, beside, was: far(o.at(0.3, 0.4), ref.at(0.3, 0.4)), added, sel, masks: a.P.masks.length, label: a.S.cur.hist[a.S.cur.hi].label };
+    });
+    check('a moved copy carries its own shape and leaves the photo whole', r.inside <= 11 && r.beside <= 2 && r.was === 0, J(r));
+    check('a copy is one step, and the new layer is selected', r.added === 1 && r.sel && r.masks === 1 && /^Copy to layer/.test(r.label), J(r));
+
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c;
+      await c.set([c.ring()], [c.shape({ x: 0.9, y: 0.9, w: 0.1, h: 0.1 })]);
+      const ref = await c.out(),
+        steps = a.S.cur.hist.length;
+      const { layer: L } = await c.lift({ cut: true });
+      await c.draw();
+      const put = await c.out(),
+        first = a.P.layers.indexOf(L) === 0,
+        cut = a.P.masks[0].cut,
+        added = a.S.cur.hist.length - steps;
+      L.on = false;
+      await c.draw();
+      const hole = await c.out();
+      L.on = true;
+      let soft = 0,
+        col = 0;
+      for (let i = 0; i < ref.d.length; i += 4) {
+        const k = hole.d[i + 3] / 255;
+        soft = Math.max(soft, Math.abs(put.d[i + 3] - 255 * (k + (1 - k) ** 2)));
+        if (put.d[i + 3] > 64) for (let j = 0; j < 3; j++) col = Math.max(col, Math.abs(put.d[i + j] - ref.d[i + j]));
+      }
+      L.x += 0.4;
+      await c.draw();
+      const moved = await c.out();
+      a.commit('moved');
+      a.undo();
+      const back = a.P.layers.length;
+      a.undo();
+      await a.idle();
+      const un = c.diff(ref, await c.out()),
+        state = [a.P.layers.length, !!a.P.masks[0].cut];
+      a.redo();
+      await a.idle();
+      const re = c.diff(put, await c.out());
+      a.redo();
+      await a.idle();
+      window.__moved = moved;
+      return { first, cut, added, soft, col, mid: put.at(0.3, 0.4), hole: moved.at(0.3, 0.4)[3], there: moved.at(0.7, 0.4)[3], back, un, state, re };
+    });
+    check(
+      'a cut makes the photo transparent there, under the other layers and as one step',
+      r.first && r.cut === true && r.added === 1 && r.mid[3] === 255,
+      J(r),
+    );
+    check('a cut in place keeps the colours, and only the soft edge is thinner', r.soft <= 3 && r.col <= 5, J(r));
+    check('a moved cut leaves a hole', r.hole === 0 && r.there === 255, J(r));
+    check(
+      'undo takes a cut back whole, redo does it again',
+      r.back === 2 && r.state.join() === '1,false' && r.un.al === 0 && r.un.col === 0 && r.re.al === 0 && r.re.col === 0,
+      J(r),
+    );
+    const kept = await page.evaluate(() => [...window.__moved.at(0.7, 0.4), window.__moved.at(0.3, 0.4)[3]]);
+    await sleep(1500);
+    await page.reload({ waitUntil: 'load' });
+    await until(() => page.evaluate(() => !!(window.__app.libReady() && window.__app.S.cur && window.__app.S.cur.name === 'piece' && window.__app.S.cur.src)));
+    await helpers(page);
+    r = await page.evaluate(async () => {
+      await window.__app.idle();
+      const o = await window.__c.out(),
+        L = window.__app.P.layers[0];
+      return { px: [...o.at(0.7, 0.4), o.at(0.3, 0.4)[3]], piece: L.piece, x: L.x };
+    });
+    check('a moved cut is the same after a reload', r.piece === true && r.px.join() === kept.join(), J(r) + ' was ' + J(kept));
+
+    // ---- what gives no layer, and what happens meanwhile ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+        ring = o => c.newMask('radial', { c: [0.3, 0.4], r: [0.25, 0.25], ...o }),
+        none = async (masks, layers, cut) => {
+          await c.set(masks, layers);
+          const n = a.S.cur.hist.length,
+            l = a.P.layers.length,
+            q = await selectionToLayer(0, { cut });
+          return !q.layer && a.P.layers.length === l && a.S.cur.hist.length === n && !a.P.masks[0]?.cut ? q.why : 'made a layer or a step';
+        },
+        empty = await none([c.newMask('brush', { raster: new Uint8Array(a.MASK_RES ** 2) })], [], true),
+        hidden = await none([ring({ on: false })]),
+        layers = await none([ring({ layer: 1 })], [c.shape()]),
+        nothing = await none([]);
+      await c.set([ring()]);
+      const two = await Promise.all([selectionToLayer(0), selectionToLayer(0)]),
+        twice = [two.filter(q => q.layer).length, a.P.layers.length];
+      await c.set([ring()]);
+      const edit = selectionToLayer(0, { cut: true });
+      a.P.masks[0].invert = true;
+      const edited = [(await edit).why, a.P.layers.length, !!a.P.masks[0].cut];
+      const was = a.S.cur;
+      await c.photo('next');
+      const next = a.S.imgs.indexOf(a.S.cur);
+      a.selectImage(a.S.imgs.indexOf(was));
+      await c.set([ring()]);
+      const going = selectionToLayer(0, { cut: true });
+      a.selectImage(next);
+      const gone = await going;
+      return {
+        empty,
+        hidden,
+        layers,
+        nothing,
+        twice,
+        edited,
+        gone: gone.why,
+        next: [a.S.cur.name, a.P.layers.length, a.P.masks.length],
+        left: [was.P.layers.length, !!was.P.masks[0].cut],
+      };
+    });
+    check(
+      'an empty, hidden or layer mask gives a message and no layer',
+      /empty/.test(r.empty) && /hidden/.test(r.hidden) && /shapes a layer/.test(r.layers) && /Select a mask/.test(r.nothing),
+      J(r),
+    );
+    check('a double click makes one layer', r.twice.join() === '1,1', J(r.twice));
+    check('a mask changed meanwhile is not cut', /changed/.test(r.edited[0]) && r.edited[1] === 0 && !r.edited[2], J(r.edited));
+    check('opening another photo meanwhile changes neither', /another photo/.test(r.gone) && r.next.join() === 'next,0,0' && r.left.join() === '0,false', J(r));
+
+    // the mask goes while the piece is made: a copy does not need it, a cut does
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+        go = async cut => {
+          await c.set([c.newMask('radial', { c: [0.3, 0.4], r: [0.25, 0.25], name: 'Ring' })]);
+          const p = selectionToLayer(0, { cut });
+          a.P.masks.splice(0);
+          const q = await p;
+          return [!!q.layer, a.P.layers.length, q.why, a.S.cur.hist[a.S.cur.hi].label];
+        };
+      return { copy: await go(false), cut: await go(true) };
+    });
+    check(
+      'a mask deleted meanwhile: the copy is still made, the cut is not',
+      r.copy[0] && r.copy[1] === 1 && r.copy[3] === 'Copy to layer: Ring' && !r.cut[0] && r.cut[1] === 0 && /changed/.test(r.cut[2]),
+      J(r),
+    );
+
+    // ---- the buttons, then an agent, on photos of other kinds ----
+    await page.evaluate(async () => {
+      const c = window.__c;
+      await c.photo('faint2', (u, v) => (v < 0.4 ? 255 : 128));
+      window.__app.setMode('pro');
+      (await import('/js/ui/layout.js')).showMasksPanel();
+      await c.set([c.newMask('radial', { c: [0.3, 0.4], r: [0.25, 0.25], feather: 40 })]);
+      window.__a0 = await c.out();
+    });
+    const copyB = page.locator('#mask-copy');
+    check('the Masks panel offers both', (await copyB.isVisible()) && (await page.locator('#mask-cut-layer').isVisible()));
+    await copyB.click();
+    await until(() => page.evaluate(() => window.__app.P.layers.length === 1));
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c;
+      await a.idle();
+      const o = await c.out();
+      let more = 0,
+        col = 0;
+      for (let i = 0; i < o.d.length; i += 4) {
+        more = Math.max(more, window.__a0.d[i + 3] - o.d[i + 3]);
+        for (let j = 0; j < 3; j++) col = Math.max(col, Math.abs(o.d[i + j] - window.__a0.d[i + j]));
+      }
+      return {
+        more,
+        col,
+        thick: o.at(0.3, 0.42)[3],
+        tool: a.S.tool,
+        name: a.P.layers[0].name,
+        shown: !!document.querySelector('#layer-list .li.on[data-layer="1"]')?.offsetParent,
+      };
+    });
+    check('Copy to layer shows the new layer, ready to move', r.tool === 'layer' && r.shown && / copy$/.test(r.name), J(r));
+    check('a copy of a half-transparent photo keeps its colours', r.more <= 0 && r.col <= 8 && Math.abs(r.thick - 192) <= 2, J(r));
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        i = a.S.imgs.findIndex(q => q.kind === 'sample' || q.kind === 'demo');
+      a.selectImage(i);
+      for (let n = 0; n < 100 && (a.S.cur.upgrading || !a.S.cur.src); n++) await new Promise(q => setTimeout(q, 100));
+      await a.idle();
+      a.P.layers = [];
+      a.P.masks = [];
+      const T = Object.fromEntries(window.__vignetteAgent.tools().map(t => [t.name, q => t.execute(q).catch(e => ({ error: e.message }))])),
+        m = await T.add_mask({ type: 'radial', center: [0.5, 0.5], radius: [0.2, 0.2] }),
+        small = { size: { mode: 'long', long: 900 } },
+        before = await c.out(),
+        before2 = await c.out(small),
+        made = await T.copy_to_layer({ index: m.index, name: 'Twin' }),
+        after = await c.out(),
+        after2 = await c.out(small),
+        cut = await T.copy_to_layer({ index: m.index, cut: true }),
+        state = await T.get_photo_state(),
+        moved = await T.update_layer({ index: 0, center: [0.2, 0.2] }),
+        bad = await T.copy_to_layer({ index: 9 });
+      a.P.masks = [];
+      a.P.layers = [];
+      a.commit('clean');
+      return {
+        kind: a.S.cur.kind,
+        made,
+        d: c.diff(before, after),
+        small: c.diff(before2, after2),
+        cut,
+        masks: state.masks,
+        n: state.layers.map(l => l.name),
+        moved: moved.applied,
+        bad,
+      };
+    });
+    check(
+      'an agent copies and cuts with copy_to_layer, on a built-in photo too',
+      r.made.applied?.index === 0 &&
+        r.made.applied.name === 'Twin' &&
+        r.d.col <= 3 &&
+        r.small.mean <= 0.5 && // drawn smaller, fine detail comes from smaller copies of each, which do not line up to the pixel
+        r.cut.photo_transparent_there &&
+        r.masks[0].make_transparent &&
+        r.n.length === 2 &&
+        r.n[1] === 'Twin' &&
+        r.moved.center[0] === 0.2 &&
+        /no mask/.test(r.bad.error),
+      J(r),
+    );
+
+    // ---- a photo larger than the working copy, at export size: the copy is as sharp as the photo ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        W = 5000,
+        H = 2400,
+        cv = new OffscreenCanvas(W, H),
+        x = cv.getContext('2d'),
+        im = x.createImageData(W, 200);
+      for (let y = 0; y < 200; y++)
+        for (let i = 0; i < W; i++) {
+          const o = (y * W + i) * 4;
+          im.data[o] = 60 + ((i ^ y) & 1) * 120;
+          im.data[o + 1] = 90 + (i % 3) * 40;
+          im.data[o + 2] = 40 + (160 * i) / W;
+          im.data[o + 3] = 255;
+        }
+      for (let y = 0; y < H; y += 200) x.putImageData(im, 0, y);
+      await a.openFiles([new File([await cv.convertToBlob({ type: 'image/png' })], 'large.png', { type: 'image/png' })]);
+      for (let i = 0; i < 300 && a.S.cur.name !== 'large'; i++) await new Promise(q => setTimeout(q, 100));
+      await a.idle();
+      const wide = c.newMask('radial', { c: [0.5, 0.5], r: [0.95, 0.4], feather: 30 }),
+        size = { size: { mode: 'full' } };
+      await c.set([wide]);
+      const e0 = await c.out(size),
+        { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+        { layer: L } = await selectionToLayer(0),
+        e1 = await c.out(size),
+        d = c.diff(e0, e1),
+        { dbGet } = await import('/js/app/library.js'),
+        piece = await createImageBitmap(await dbGet('blobs', L.src)),
+        { layerTexes } = await import('/js/app/layer-tex.js');
+      return { shown: layerTexes.get(L.src).src.w, d, w: e1.w, h: e1.h, work: a.S.cur.w, piece: [piece.width, piece.height] };
+    });
+    // its one-pixel checks differ by 120 levels, so a piece resampled or half a pixel off would show at once; 3 is rounding
+    check(
+      'a large photo: the copy is pixel for pixel at full size',
+      r.w === 5000 && r.work < 5000 && r.piece[0] > 3072 && r.d.al === 0 && r.d.col <= 3 && r.d.mean <= 0.3,
+      J(r),
+    );
+    check('and the view decodes it as large as the photo beside it', r.shown === Math.min(r.work, r.piece[0]), J(r));
+
+    // ---- pictures added as layers: their size, their edges and how they blend ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        c = window.__c,
+        { VL } = await import('/js/layers.js'),
+        { E } = await import('/js/app/gl.js'),
+        { layerSource, sharpLayersAt } = await import('/js/app/layer-tex.js'),
+        { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+        png = async (w, h, f, name) => {
+          const cv = new OffscreenCanvas(w, h),
+            x = cv.getContext('2d');
+          f(x);
+          return new File([await cv.convertToBlob({ type: 'image/png' })], name, { type: 'image/png' });
+        },
+        // an uncompressed 8-bit RGBA TIFF with straight alpha, all of one colour
+        tiff = (w, h, px) => {
+          const tags = [
+              [256, 3, 1, w],
+              [257, 3, 1, h],
+              [258, 3, 4, 0],
+              [259, 3, 1, 1],
+              [262, 3, 1, 2],
+              [273, 4, 1, 0],
+              [277, 3, 1, 4],
+              [278, 4, 1, h],
+              [279, 4, 1, w * h * 4],
+              [338, 3, 1, 2],
+            ],
+            bits = 8 + 2 + tags.length * 12 + 4,
+            data = bits + 8,
+            u = new Uint8Array(data + w * h * 4),
+            v = new DataView(u.buffer);
+          tags[2][3] = bits;
+          tags[5][3] = data;
+          u.set([0x49, 0x49, 42, 0, 8]);
+          v.setUint16(8, tags.length, true);
+          tags.forEach(([t, k, n, val], i) => {
+            v.setUint16(10 + i * 12, t, true);
+            v.setUint16(12 + i * 12, k, true);
+            v.setUint32(14 + i * 12, n, true);
+            v.setUint32(18 + i * 12, val, true);
+          });
+          for (let i = 0; i < 4; i++) v.setUint16(bits + i * 2, 8, true);
+          for (let i = 0; i < w * h; i++) u.set(px, data + i * 4);
+          return new File([u], 'half.tif', { type: 'image/tiff' });
+        },
+        line = await layerSource(
+          await png(
+            1000,
+            2,
+            x => {
+              x.fillStyle = '#fff';
+              x.fillRect(0, 0, 1000, 2);
+            },
+            'line.png',
+          ),
+        ),
+        tif = await layerSource(tiff(64, 48, [200, 100, 50, 128])),
+        // the texture's own colour and alpha, as the layer shader reads them
+        fb = E.gl.createFramebuffer(),
+        got = new Uint8Array(4),
+        out = { line: [line.w, line.h], tif: [tif.w, tif.h, tif.premul] };
+      E.gl.bindFramebuffer(E.gl.FRAMEBUFFER, fb);
+      E.gl.framebufferTexture2D(E.gl.FRAMEBUFFER, E.gl.COLOR_ATTACHMENT0, E.gl.TEXTURE_2D, tif.tex, 0);
+      E.gl.readPixels(5, 5, 1, 1, E.gl.RGBA, E.gl.UNSIGNED_BYTE, got);
+      E.gl.bindFramebuffer(E.gl.FRAMEBUFFER, null);
+      E.gl.deleteFramebuffer(fb);
+      const lin = x => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4),
+        enc = x => (x <= 0.0031308 ? x * 12.92 : 1.055 * x ** (1 / 2.4) - 0.055);
+      out.want = [200, 100, 50].map(x => Math.round(255 * enc((lin(x / 255) * 128) / 255)));
+      out.got = [...got];
+      E.freeTex(line.tex);
+      E.freeTex(tif.tex);
+      // bold checks, on their side, with lens distortion and a fringing correction, which moves red and blue apart: a copy moves
+      // them by as much, along the same axes
+      await a.openFiles([
+        await png(
+          1200,
+          900,
+          x => {
+            for (let j = 0; j < 900; j += 10)
+              for (let i = 0; i < 1200; i += 10) {
+                x.fillStyle = (i + j) % 20 ? '#c8c8c8' : '#303030';
+                x.fillRect(i, j, 10, 10);
+              }
+          },
+          'checks.png',
+        ),
+      ]);
+      for (let i = 0; i < 150 && !(a.S.cur.name === 'checks' && a.S.cur.src); i++) await new Promise(q => setTimeout(q, 100));
+      await a.idle();
+      Object.assign(a.P.geo, { rot: 1, crop: [0.1, 0.1, 0.6, 0.5], aspect: 'free' });
+      Object.assign(a.P, { lensDist: 30, ca: 100 });
+      out.fringe = await c.inPlace([c.newMask('lum', { lo: 0, hi: 100, smooth: 0 })]);
+      // white at half alpha under white in Multiply is white
+      await a.openFiles([
+        await png(
+          400,
+          300,
+          x => {
+            x.fillStyle = 'rgba(255,255,255,0.5)';
+            x.fillRect(0, 0, 400, 300);
+          },
+          'veil.png',
+        ),
+      ]);
+      for (let i = 0; i < 150 && !(a.S.cur.name === 'veil' && a.S.cur.src); i++) await new Promise(q => setTimeout(q, 100));
+      await a.idle();
+      await c.set([], [VL.make({ kind: 'shape', id: 1, name: 'Block', fill: '#ffffff', w: 4, h: 4, blend: 'multiply' })]);
+      out.white = (await c.out()).at(0.5, 0.5);
+      // a piece the view already has whole is not decoded again for an export, however large it is drawn
+      await c.photo('again');
+      await c.set([c.newMask('radial', { c: [0.3, 0.4], r: [0.1, 0.1] })]);
+      const { layer: L } = await selectionToLayer(0);
+      L.scale *= 4;
+      const again = await sharpLayersAt(a.S.cur, a.P, 1);
+      out.again = again.size;
+      for (const t of new Set(again.values())) E.freeTex(t.tex);
+      return out;
+    });
+    still('bold checks on their side, with lens distortion and a colour fringing correction', r.fringe);
+    check('a thin picture keeps its size as a layer', r.line.join() === '1000,2', J(r.line));
+    check(
+      'a transparent TIFF layer is readied for filtering, its alpha counted once',
+      r.tif[2] === true && r.want.every((v, i) => Math.abs(v - r.got[i]) <= 3) && Math.abs(r.got[3] - 128) <= 1,
+      J(r),
+    );
+    check(
+      'Multiply over a half-transparent white photo: white stays white',
+      r.white.every(v => v >= 254),
+      J(r.white),
+    );
+    check('an export does not decode again a piece that is whole already', r.again === 0, J(r.again));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

@@ -39,6 +39,8 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
 It also checks Before, thumbnails and library tiles, groups, hidden and layer masks, layers over and behind the gap, a transparent original, undo, a recipe code, a reload, and the agent's `make_transparent`.
 The rest covers framed PNGs, balancing a set, the Before side after a histogram read, the soft edge coming back when it is turned off, and masks made by pointing.
+Then Copy to layer and Cut to layer: a copy in place changes neither the view nor the export, with every kind of mask group, crop, turn, lens and perspective correction, heals and clean-ups, and at full size on a photo larger than the working copy.
+A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reload keep both, and an empty mask, a double click, a mask edited or a photo switched meanwhile add nothing wrong.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.

@@ -440,6 +440,7 @@ const TOOL_SAY = {
   apply_look: 'Applying a look',
   add_mask: 'Drawing a mask',
   update_mask: 'Refining a mask',
+  copy_to_layer: 'Lifting a layer off the photo',
   set_geometry: 'Reframing',
 };
 export function showTools(tools) {

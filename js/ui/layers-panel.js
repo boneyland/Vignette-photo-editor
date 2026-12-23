@@ -6,16 +6,17 @@ import { MASK_TYPES, maskGroupEnd, newMask, subjectMask } from '../core/model.js
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { coarse, isPhone, syncers, syncAll, invalidate, schedule } from '../app/render.js';
+import { coarse, isPhone, syncers, syncAll, invalidate, schedule, settleAnims } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
-import { dropMask, setTool, scr2src, src2scr } from './masks.js';
+import { cutEdge, dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
-import { layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
+import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
 import { addingLayers } from '../app/layer-blobs.js';
+import { liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
 import { hooks } from '../core/hooks.js';
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n =>
@@ -30,7 +31,7 @@ function layerRoom(image) {
   return !max;
 }
 // A picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name, on: the photo it is for, the
-// open one by default }. Resolves the layer, or null. When another photo is open by the time the picture is decoded and
+// open one by default; piece: { place, still, then } for a piece of the photo itself (selectionToLayer) }. Resolves the layer, or null. When another photo is open by the time the picture is decoded and
 // stored, it is dropped: the masks a preset makes need the photo's pixels, which a photo that is not open may not have.
 export async function addLayer(file, o) {
   o = o || {};
@@ -43,7 +44,7 @@ export async function addLayer(file, o) {
   const name = layerName(o.name || file.name),
     key = 'layer:' + uid();
   const fits = () => {
-    if (S.cur === I) return layerRoom(true);
+    if (S.cur === I) return (!o.piece || o.piece.still()) && layerRoom(true);
     toast(name + ' was not added: another photo was opened meanwhile', 4200);
     return false;
   };
@@ -54,7 +55,7 @@ export async function addLayer(file, o) {
   busy(true, 'Adding ' + name, 0.4);
   addingLayers.add(key); // the clean-up of unused originals leaves it alone until the recipe has it
   try {
-    src = await layerSource(file);
+    src = await layerSource(file, layerMax(o.piece));
     if (!fits()) return null;
     stored = true;
     await dbPut('blobs', file, key);
@@ -74,7 +75,11 @@ export async function addLayer(file, o) {
   }
   layerTexes.set(key, { src, t: performance.now() });
   const L = VL.make({ id: Math.max(0, ...state.P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
-  state.P.layers.push(L);
+  if (o.piece) {
+    // right above the photo, under the other layers: where it came from, so nothing changes until it is moved
+    state.P.layers.unshift(Object.assign(L, o.piece.place, { piece: true }));
+    o.piece.then();
+  } else state.P.layers.push(L);
   S.layerSel = L.id;
   if (o.preset) applyLayerPreset(L, o.preset);
   if (o.blend && VL.BLENDS.some(b => b[0] === o.blend)) L.blend = o.blend;
@@ -83,10 +88,79 @@ export async function addLayer(file, o) {
   trimLayerTex();
   syncAll();
   invalidate(0);
-  commit('Add layer: ' + L.name + (o.preset ? ' (' + (VL.PRESETS.find(p => p.id === o.preset) || {}).name + ')' : ''));
+  commit(o.label || 'Add layer: ' + L.name + (o.preset ? ' (' + (VL.PRESETS.find(p => p.id === o.preset) || {}).name + ')' : ''));
   if (!hooks.rtabIs('layers') && !isPhone()) hooks.setRightTab('layers');
+  else if (o.piece && isPhone()) hooks.setMobileTab('layers');
   else if (S.tool !== 'layer') setTool('layer', true);
   return L;
+}
+// Copy to layer and Cut to layer: what the group of mask i selects in the photo becomes an image layer in its own place, and
+// a cut makes the photo transparent there too (Make transparent), in one step. o: { cut, name, who: the agent, for the History }.
+// Resolves { layer }, or { why } when there is none, which has been shown as a toast
+let lifting = false;
+export async function selectionToLayer(i, o = {}) {
+  const no = why => {
+    toast(why, 3200);
+    return { layer: null, why };
+  };
+  if (!GL) return no('Layers need WebGL2, which this browser does not have');
+  const I = S.cur;
+  if (!I) return no('Open a photo first');
+  if (lifting) return { layer: null, why: 'Another selection is still being copied' }; // a double click
+  settleAnims();
+  const { head, why } = liftHead(state.P.masks, i);
+  if (why) return no(why);
+  if (I.upgrading || !I.src) return no('The photo is still loading: try again in a moment');
+  if (!layerRoom(true)) return { layer: null, why: 'this photo already has as many layers as it can carry' };
+  const live = watchGroup(state.P.masks, head),
+    p = liftRecipe(state.P),
+    m = p.masks[head], // its own copy: the photo's mask can change or go while the piece is made
+    name = o.name || m.name + (o.cut ? ' cut' : ' copy');
+  // the piece takes the edge that Make transparent would give the photo: a soft Sky or Subject mask carries a rim of what is beside it
+  if (!m.cut) {
+    m.cut = true;
+    cutEdge(m);
+  }
+  const edge = { feather: m.feather, raster: state.P.masks[head].raster === m.raster ? null : m.raster, softFeather: m.softFeather };
+  lifting = true;
+  busy(true, (o.cut ? 'Cutting ' : 'Copying ') + m.name, 0.2);
+  try {
+    const src = I.src,
+      got = await liftSelection(I, p, head, () => S.cur === I && I.src === src);
+    if (S.cur !== I) return no(name + ' was not added: another photo was opened meanwhile');
+    if (I.src !== src) return no('The photo was still loading: try again');
+    if (!got) return no('Nothing is selected: the mask is empty');
+    let changed = false;
+    const L = await addLayer(new File([got.blob], name + '.png', { type: 'image/png' }), {
+      name,
+      on: I,
+      label: (o.who ? o.who + ': ' : '') + (o.cut ? 'Cut to layer: ' : 'Copy to layer: ') + m.name,
+      piece: {
+        place: got.place,
+        still() {
+          changed = !!o.cut && !live(state.P.masks);
+          if (changed) toast('The mask was changed meanwhile: nothing was cut', 3200);
+          return !changed;
+        },
+        then() {
+          S.overlay = false; // the red overlay would cover the piece
+          const at = o.cut && live(state.P.masks);
+          if (!at) return;
+          at.cut = true;
+          if (edge.raster) Object.assign(at, edge); // with the feather it had, for when it no longer cuts
+        },
+      },
+    });
+    if (!L) return { layer: null, why: changed ? 'the mask was changed meanwhile' : 'the layer could not be added' };
+    if (got.small) toast('The original could not be read: the layer was made from the working copy, at ' + I.w + ' × ' + I.h, 4200);
+    return { layer: L, why: '' };
+  } catch (e) {
+    console.warn('copy to layer', e);
+    return no('Could not make the layer');
+  } finally {
+    lifting = false;
+    busy(false);
+  }
 }
 // a text or shape layer on top; o: the layer's own fields (kind, text, shape, colours, x, y, scale, ...) and blend,
 // opacity; validated like a stored layer. Returns the layer, or null.
@@ -655,7 +729,7 @@ export function buildLayers() {
     id: 'layer-scale',
     label: 'Scale',
     name: 'Layer scale',
-    min: 5,
+    min: 1, // for a piece of the photo; other layers stop at 5 (VL.scaleRange)
     max: 400,
     def: 100,
     get: () => (selLayer() ? Math.round(selLayer().scale * 100) : 100),

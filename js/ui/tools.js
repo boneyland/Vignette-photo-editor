@@ -26,7 +26,7 @@ import { E, GL } from '../app/gl.js';
 import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { cutEdge, uncutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
-import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, setLayerMask } from './layers-panel.js';
+import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
 import { stateForClaude, ADJ_DOC } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
 import { growRegion } from '../core/region.js';
@@ -581,6 +581,28 @@ export function makeTools(log, who = 'Claude') {
         syncAll();
         commit(who + ': mask ' + m.name + (cut === true ? ' made transparent' : cut === false ? ' no longer transparent' : ''));
         return { applied: a, ...(typeof cut === 'boolean' ? { make_transparent: cut } : {}) };
+      }),
+    },
+    {
+      name: 'copy_to_layer',
+      description:
+        'Copies what a mask selects in the photo (the mask at index with the masks combined with it) to a new image layer, exactly in place, so nothing looks different until the layer is moved, scaled or changed with update_layer: duplicate a thing, move it, or put it over a text layer. cut: true moves it instead: the photo becomes transparent where it was (as make_transparent does), which a layer with blend behind can fill. The layer goes right above the photo, at index 0 under the other layers, whose indexes each go up by one; use order in update_layer to raise it. It holds the photo without the develop settings, which apply to the photo and its layers together. Needs no file: make the mask first with add_mask or select_region. Returns the layer with its index.',
+      inputSchema: {
+        type: 'object',
+        properties: { index: { type: 'number' }, cut: { type: 'boolean' }, name: { type: 'string' } },
+        required: ['index'],
+      },
+      execute: q(async i => {
+        const ix = Math.round(Number(i.index)),
+          m = state.P.masks[ix];
+        if (!m) throw new Error('no mask at that index');
+        log((i.cut === true ? 'Cut to layer: ' : 'Copy to layer: ') + m.name);
+        const r = await selectionToLayer(ix, { cut: i.cut === true, name: typeof i.name === 'string' && i.name.trim() ? i.name.trim() : '', who });
+        if (!r.layer) throw new Error(r.why);
+        return {
+          applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(r.layer)),
+          ...(i.cut === true ? { photo_transparent_there: true } : {}),
+        };
       }),
     },
     {

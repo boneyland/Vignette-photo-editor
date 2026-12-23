@@ -37,6 +37,7 @@ It can be installed as an app and works offline.
   Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
 - **Cutouts**: a mask's Make transparent erases the photo where the mask selects it: remove a background with Subject inverted, or a sky with Sky and put a new one under it as a layer with the blend mode Behind.
+  Copy to layer puts what the mask selects on a layer of its own, in place, ready to move, scale or duplicate; Cut to layer leaves the photo transparent there.
   Hair, leaves and other fine edges are approximate.
 - **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools). Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
@@ -123,7 +124,7 @@ The ones most often run alone:
 - `test:superres` checks super-resolution without a browser on a synthetic burst with detail past one frame's resolution: alignment, closeness to the true scene against one frame enlarged and against the stack, moiré, ghosts, the TIFF. `test:superres-e2e` checks in the browser that the WebGL2 merge matches the JavaScript one, and runs it through the agent tool and the Library.
 - `test:library` checks the Library picks up added and removed photos.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
-- `test:cutout` checks masks that make the photo transparent; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
+- `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.
 - `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back, one sRGB profile). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.
 - `test:svg` opens SVG files (the size dialog, default sizes, the photos folder), checks transparency (grey checks in the view, alpha in PNG exports, white in JPEG, a transparent PNG too) and that an SVG layer stays transparent and sharp in a large export.

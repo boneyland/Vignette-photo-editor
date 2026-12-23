@@ -10,6 +10,7 @@ import { commit, redo, undo } from '../app/history.js';
 import { SEC } from './components.js';
 import { setTool, zoom100, zoomFit, selMask } from './masks.js';
 import { addDetected, refineSel, setOvMode } from './refine.js';
+import { liftHead } from '../app/lift.js';
 import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
 import { openCarousel } from './templates.js';
@@ -555,6 +556,7 @@ window.addEventListener(
 );
 
 // the Masks commands (refine.js cannot import this module: palette.js reaches it through simple.js and interactions.js)
+const canLift = () => !!selMask() && !liftHead(state.P.masks, S.sel).why;
 CMD_EXTRA.push(() =>
   S.cur && !hooks.libVisible() && appEl.dataset.mode === 'pro' && GL
     ? [
@@ -583,6 +585,8 @@ CMD_EXTRA.push(() =>
           },
         },
         { g: 'Masks', name: 'Refine mask edge', keys: '', run: refineSel, when: () => !!(selMask() && selMask().raster) },
+        { g: 'Masks', name: 'Copy selection to layer', keys: '', run: () => hooks.selectionToLayer(S.sel), when: canLift },
+        { g: 'Masks', name: 'Cut selection to layer', keys: '', run: () => hooks.selectionToLayer(S.sel, { cut: true }), when: canLift },
         { g: 'Masks', name: 'Overlay: red', keys: '', run: () => setOvMode('red') },
         { g: 'Masks', name: 'Overlay: white on black', keys: '', run: () => setOvMode('bw') },
         { g: 'Masks', name: 'Overlay: marching edge', keys: '', run: () => setOvMode('edge') },

@@ -1,10 +1,11 @@
 import { VL } from '../layers.js';
 import { S } from '../core/state.js';
+import { ctx2d } from '../core/util.js';
 import { E, GL } from './gl.js';
 import { invalidate, syncAll, queueThumb } from './render.js';
-import { dbGet, smallCanvas } from './library.js';
+import { dbGet } from './library.js';
 import { sourceOfDecoded } from './raw.js';
-import { decodeOriginal, isSvgFile, svgMax } from './formats.js';
+import { decodeOriginal, isSvgFile, mayHaveAlpha, svgMax } from './formats.js';
 import { SRC_MAX } from './photos.js';
 // ============================================================================
 // Image layers: pictures over the photo with blend modes, opacity, placement and a mask (see js/layers.js). The
@@ -12,6 +13,8 @@ import { SRC_MAX } from './photos.js';
 // carry layers like any other setting.
 // ============================================================================
 const LAYER_MAX = Math.min(SRC_MAX, 3072); // a layer's working size (long edge); kept smaller than a photo to spare GPU memory
+// a piece of the photo is decoded as large as the photo beside it, or it would look softer in place
+export const layerMax = piece => (piece ? SRC_MAX : LAYER_MAX);
 export const layerTexes = new Map(); // blob key -> { src: {tex, w, h}, t } once decoded, { loading } meanwhile, { missing } if it is gone
 // vector layers (text, shapes): drawn at the resolution they cover in the working copy (twice it, so zooming in past
 // 100% stays sharp), and drawn again at an export's size by sharpLayersAt
@@ -129,10 +132,10 @@ export function layerTex(L, img, shown) {
     e.t = performance.now();
     return e.src;
   }
-  if (!e) loadLayer(L.src);
+  if (!e) loadLayer(L.src, L.piece);
   return null;
 }
-function loadLayer(key) {
+function loadLayer(key, piece) {
   const had = layerTexes.get(key);
   if (had) return had.loading || Promise.resolve();
   /** @type {{ loading?: Promise<void> | null, src?: any, missing?: boolean, t?: number }} */
@@ -142,7 +145,7 @@ function loadLayer(key) {
     try {
       const blob = await dbGet('blobs', key);
       if (!blob) ent.missing = true;
-      else ent.src = await layerSource(blob);
+      else ent.src = await layerSource(blob, layerMax(piece));
     } catch (e) {
       console.warn('layer', e);
       ent.missing = true;
@@ -158,7 +161,7 @@ function loadLayer(key) {
   })();
   return ent.loading;
 }
-// long: the long edge to decode at, LAYER_MAX unless an export asks for an SVG layer larger (sharpLayersAt); o.alpha keeps the bitmap's own transparency (straight alpha, which the layer shader multiplies by L.a), not matted on black
+// long: the long edge to decode at, LAYER_MAX unless it is a piece of the photo (layerMax) or an export asks for one or an SVG layer larger (sharpLayersAt); alpha: true keeps the bitmap's own transparency, not matted on black, and E.premul() readies it for filtering
 export async function layerSource(blob, long) {
   if (!GL) throw new Error('needs WebGL2');
   const lim = long || LAYER_MAX,
@@ -169,18 +172,25 @@ export async function layerSource(blob, long) {
     if (dec.bmp && dec.bmp.close) dec.bmp.close();
     return fsrc.src;
   }
-  const bmp = dec.bmp;
-  let w = bmp.width,
-    h = bmp.height,
-    src = bmp;
-  if (Math.max(w, h) > lim) {
-    src = smallCanvas(bmp, w, h, lim);
-    w = src.width;
-    h = src.height;
+  const bmp = dec.bmp,
+    k = Math.min(1, lim / Math.max(bmp.width, bmp.height)),
+    w = Math.max(1, Math.round(bmp.width * k)),
+    h = Math.max(1, Math.round(bmp.height * k));
+  let src = bmp;
+  // a transparent picture goes through a canvas: WebGL takes a bitmap's colours as they are kept, already times the alpha, but
+  // gives a canvas's straight, as E.premul() needs them
+  const clear = svg || dec.transparent || (await mayHaveAlpha(blob));
+  if (clear || k < 1) {
+    src = document.createElement('canvas');
+    src.width = w;
+    src.height = h;
+    const x = ctx2d(src);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(bmp, 0, 0, w, h);
   }
   const t = E.sourceFrom(src, w, h);
   if (bmp.close) bmp.close();
-  return t;
+  return Object.assign(clear ? E.premul(t) : t, { whole: k === 1 && !svg }); // whole: all the pixels it has
 }
 // at most eight decoded layers stay on the GPU; the least recently drawn that neither the open photo nor one being rendered uses go first
 export function trimLayerTex() {
@@ -195,7 +205,7 @@ export function trimLayerTex() {
   }
 }
 // An export draws each SVG layer again at the size it covers there (layers otherwise stop at LAYER_MAX), so a logo or
-// watermark stays sharp. s: output px per working-copy px. Gives blob key -> texture, for renderWith's o.layerTex.
+// watermark stays sharp, and so does a piece copied out of the photo, which is as sharp as the photo beside it. s: output px per working-copy px. Gives blob key -> texture, for renderWith's o.layerTex.
 // Vector layers are drawn again too, at the export's own resolution. Gives layer -> texture, all to be freed after; when it
 // throws, it has freed them itself. They are all held at once, as each of the export's tiles draws every layer.
 export async function sharpLayersAt(img, p, s) {
@@ -213,19 +223,22 @@ export async function sharpLayersAt(img, p, s) {
       }
       const e = layerTexes.get(L.src);
       if (!e || !e.src) continue;
+      if (L.piece && e.src.whole) continue;
       const px = Math.ceil(Math.max(...VL.size(L, img.w / img.h)) * img.h * s);
-      if (px > Math.max(e.src.w, e.src.h) * 1.05) want.set(L.src, Math.max(want.get(L.src) || 0, Math.min(svgMax(), px)));
+      // a piece: a little over, so one that fits the export pixel for pixel is not resampled for a rounding
+      const lim = L.piece ? Math.min(E.maxTex || 4096, Math.ceil(px * 1.02)) : Math.min(svgMax(), px);
+      if (px > Math.max(e.src.w, e.src.h) * (L.piece ? 1 : 1.05)) want.set(L.src, Math.max(want.get(L.src) || 0, lim));
     }
     for (const [key, px] of want) {
       try {
         const blob = await dbGet('blobs', key),
           users = p.layers.filter(L => L.src === key);
-        if (blob && users.length && (await isSvgFile(blob))) {
+        if (blob && users.length && (users[0].piece || (await isSvgFile(blob)))) {
           const t = await layerSource(blob, px);
           for (const L of users) out.set(L, t);
         }
       } catch (e) {
-        console.warn('svg layer', e);
+        console.warn('layer at export size', e);
       }
     }
   } catch (e) {
