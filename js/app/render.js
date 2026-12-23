@@ -310,6 +310,9 @@ export function impulseFailed(img, p) {
   const o = cpuOpts(p);
   return !!o && impulseUsable(img) && !impulseDone(img, o.key);
 }
+// the recipe without them, for a picture made in tiles once they failed: every tile would ask again, and one that then got its
+// clean-up would not match its neighbours
+export const withoutImpulse = p => Object.assign({}, p, { impulse: 0, descreen: 0 });
 export function freeImpulse(img) {
   if (img && img.imp) {
     if (GL) E.freeTex(img.imp.out.tex);

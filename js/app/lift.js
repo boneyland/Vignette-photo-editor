@@ -7,7 +7,7 @@ import { state } from '../core/state.js';
 import { buildUniforms, cloneP, frameOverPhoto, maskGroupEnd, newP } from '../core/model.js';
 import { ctx2d } from '../core/util.js';
 import { VL } from '../layers.js';
-import { freeDeblock, freeImpulse, freeStripes, freeTone, impulseFailed, impulseReady, sourceFor, syncMasks } from './render.js';
+import { freeDeblock, freeImpulse, freeStripes, freeTone, impulseFailed, impulseReady, sourceFor, syncMasks, withoutImpulse } from './render.js';
 import { canvasBlob, originalSource } from './export.js';
 
 const MAX_PX = 50e6, // the whole photo at the size the piece is cut from: more is cut from a smaller copy
@@ -40,6 +40,7 @@ export async function liftSelection(img, p, head, alive) {
     if (!alive()) return null;
     await impulseReady(srcImg, p);
     uncleaned = impulseFailed(srcImg, p);
+    if (uncleaned) p = withoutImpulse(p);
     const lens = frameOverPhoto(img, p.geo),
       flat = Object.assign({}, p, { geo: newP().geo });
     for (let y0 = 0; y0 < H; y0 += T)

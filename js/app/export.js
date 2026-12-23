@@ -4,7 +4,7 @@ import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, isClear, newP, outSize } from '../core/model.js';
 import { frameLayout, fitFramed } from '../core/frame-layout.js';
-import { syncMasks, settleAnims, impulseReady, impulseFailed, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
+import { syncMasks, settleAnims, impulseReady, impulseFailed, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith, withoutImpulse } from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
@@ -177,6 +177,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
   try {
     await impulseReady(srcImg, p);
     uncleaned = impulseFailed(srcImg, p);
+    if (uncleaned) p = withoutImpulse(p);
     await layersReady(p);
     sharpL = await sharpLayersAt(img, p, s);
     const lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;

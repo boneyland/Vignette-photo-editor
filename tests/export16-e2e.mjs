@@ -357,6 +357,17 @@ async function run(name) {
       };
       try {
         out.png = flags(await a.renderExport({ fmt: 'png', ...full }));
+        // it could be made again once the tiles are being drawn: none may ask, or it would differ from those before it
+        let asked = 0;
+        E.readSource = (src, w, h) => {
+          if (w > 4096 && ++asked <= 4) throw new Error('test: out of memory');
+          return read(src, w, h);
+        };
+        out.late = [flags(await a.renderExport({ fmt: 'png', ...full })), asked];
+        E.readSource = (src, w, h) => {
+          if (w > 4096) throw new Error('test: out of memory');
+          return read(src, w, h);
+        };
         out.deep = flags(await a.renderExport({ fmt: 'png', depth: 16, ...full }));
         out.tool = (await tool()).note;
         out.zip = await exportZip([{ img: a.S.cur, render: (img, P) => a.renderExport({ img, P, fmt: 'png', ...full }) }], {
@@ -403,6 +414,11 @@ async function run(name) {
       'a clean-up that fails: the export succeeds and says so, at 8 and 16 bits',
       failed.png === '4800,true,true,false' && failed.deep === failed.png,
       JSON.stringify([failed.png, failed.deep]),
+    );
+    check(
+      'and no tile asks for the clean-up again, which would leave tiles with it beside tiles without',
+      failed.late[0] === failed.png && failed.late[1] === 4,
+      JSON.stringify(failed.late),
     );
     check(
       'export_photo says so in its note, beside the one about an original that cannot be read',
