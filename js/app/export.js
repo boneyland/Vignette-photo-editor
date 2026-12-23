@@ -4,7 +4,19 @@ import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, isClear, newP, outSize } from '../core/model.js';
 import { frameLayout, fitFramed } from '../core/frame-layout.js';
-import { syncMasks, settleAnims, impulseReady, impulseFailed, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith, withoutImpulse } from './render.js';
+import {
+  syncMasks,
+  settleAnims,
+  floatReady,
+  impulseReady,
+  impulseFailed,
+  freeImpulse,
+  freeStripes,
+  freeDeblock,
+  freeTone,
+  renderWith,
+  withoutImpulse,
+} from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
@@ -155,7 +167,8 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
       alpha = !!(keepAlpha && img.seeThrough);
     return { w: c.width, h: c.height, ch: alpha ? 4 : 3, px: widen16(d, alpha, c.width * c.height) };
   }
-  while (img.redev) await img.redev; // its float source is on its way back after a lost context
+  await floatReady(img);
+  const gen = E.gen;
   if (deep && w * h > 100e6) throw new Error('a 16-bit export of more than 100 megapixels does not fit in memory');
   const dch = keepAlpha && isClear(img, p) ? 4 : 3,
     D = deep ? { w, h, ch: dch, px: new Uint16Array(w * h * dch) } : null;
@@ -219,7 +232,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
           longPx: long,
           layerTex: lt,
         });
-        if (E.lost || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
+        if (E.lost || E.gen !== gen || pipe.w !== rw || pipe.h !== rh) throw new Error('the graphics context was lost (out of GPU memory?) while exporting');
         if (D) {
           const t = tile16(pipe, D.ch === 4, rw, rh);
           for (let y = 0; y < th; y++) {

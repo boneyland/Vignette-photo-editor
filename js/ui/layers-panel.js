@@ -6,7 +6,7 @@ import { MASK_TYPES, maskGroupEnd, newMask, subjectMask } from '../core/model.js
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { coarse, isPhone, syncers, syncAll, invalidate, schedule, settleAnims } from '../app/render.js';
+import { coarse, isPhone, syncers, syncAll, invalidate, schedule, settleAnims, floatReady } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
@@ -125,6 +125,7 @@ export async function selectionToLayer(i, o = {}) {
   lifting = true;
   busy(true, (o.cut ? 'Cutting ' : 'Copying ') + m.name, 0.2);
   try {
+    await floatReady(I);
     const src = I.src,
       got = await liftSelection(I, p, head, () => S.cur === I && I.src === src);
     if (S.cur !== I) return no(name + ' was not added: another photo was opened meanwhile');

@@ -3,17 +3,20 @@
 import { S, state } from '../core/state.js';
 import { DEMO } from '../core/demo.js';
 import { hooks } from '../core/hooks.js';
+import { $ } from '../core/util.js';
 import { E } from './gl.js';
 import { mainPipe, thumbPipe, pipeB, snapPipe, invalidate, queueThumb, syncAll, freeDeblock, freeImpulse, freeStripes, freeTone } from './render.js';
 import { resetLayerTexes } from './layer-tex.js';
-import { asked, SRC_MAX, upgradeDemo } from './photos.js';
+import { SRC_MAX, upgradeDemo } from './photos.js';
 import { decodeOriginal, svgOpts } from './formats.js';
 import { sourceOfDecoded } from './raw.js';
 import { libOriginal } from './folders.js';
 
+let chain = Promise.resolve(); // the originals being decoded again, across restores: two at once would double the memory
 // Everything on the GPU that can be made at once. A float source (a RAW or 16-bit TIFF) is not kept in memory, so its photo
 // shows from its 8-bit bitmap until the original is decoded again.
 export function restoreContext() {
+  // these are read between renders too; any other pipe empties itself at its next render (E.gen)
   for (const p of [mainPipe, thumbPipe, pipeB, snapPipe]) E.forgetPipe(p);
   E.progLayer = null;
   resetLayerTexes();
@@ -36,7 +39,6 @@ export function restoreContext() {
   if (S.cur && S.cur.kind === 'demo') upgradeDemo(S.cur);
   if (failed.length) hooks.toast('Could not restore ' + (failed.length > 1 ? failed.length + ' photos' : failed[0].name) + '. Reload the page.', 8000);
   // one at a time, the open photo (first in the set) before the others
-  let chain = Promise.resolve();
   for (const img of floats) {
     const standIn = img.src;
     /** @type {Promise<void>} */
@@ -69,8 +71,10 @@ function remake(img) {
 async function redevelop(img, standIn) {
   const still = () => img.src === standIn && !E.lost; // not let go of, nor lost again (which makes another stand-in, and asks again)
   if (!still()) return;
-  const show = S.cur === img && !(asked && asked.bar); // the busy bar is not about another photo being opened
-  if (show) hooks.busy(true, 'Developing ' + img.name + ' again', 0.5);
+  // the busy bar is used only when free, and taken away only if it is still this one
+  const label = 'Developing ' + img.name + ' again',
+    show = S.cur === img && $('#busy').hidden;
+  if (show) hooks.busy(true, label, 0.5);
   try {
     const blob = img.lib ? await libOriginal(img, true) : null;
     if (!still()) return;
@@ -101,6 +105,6 @@ async function redevelop(img, standIn) {
     console.warn('float source of ' + img.name, e);
     if (still()) hooks.toast('The graphics context was lost, and ' + img.name + ' could not be developed again: it is at 8 bits until you open it again', 6000);
   } finally {
-    if (show && !(asked && asked.bar)) hooks.busy(false);
+    if (show && $('#busy-t').textContent === label) hooks.busy(false);
   }
 }

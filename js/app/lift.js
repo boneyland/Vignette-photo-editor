@@ -23,8 +23,8 @@ export function liftRecipe(P) {
 // p: liftRecipe()'s; head: the first mask of the group; alive(): false when the photo went meanwhile. Resolves null when nothing
 // is selected (or the photo went), else { blob: a PNG, place: where it goes (VL.pieceAt), small: the original was not to be had, uncleaned: a clean-up of the source failed }
 export async function liftSelection(img, p, head, alive) {
-  while (img.redev) await img.redev; // its float source is on its way back after a lost context
   if (!GL || !img.src) return null;
+  const gen = E.gen;
   const k = Math.max(1, (img.origW || img.w) / img.w),
     big = k > 1.001 ? await originalSource(img) : null,
     srcImg = big ? Object.assign({}, img, { src: big, alphaTex: big.alpha || img.alphaTex, dbk: null, stp: null, imp: null, impQ: null, tmo: null }) : img,
@@ -60,6 +60,7 @@ export async function liftSelection(img, p, head, alive) {
         u.tile = [fx + r[0] * fw, fy + r[1] * fh, r[2] * fw, r[3] * fh];
         [u.fullW, u.fullH] = lens.size;
         u.M5[head * 4 + 1] = 2;
+        if (E.gen !== gen) throw new Error('the graphics context was lost');
         const got = cropped(E.lift(pipe, sourceFor(srcImg, p), u, rw, rh), rw, x0 - rx, y0 - ry, tw, th);
         if (got) parts.push({ ...got, x: x0 + got.x, y: y0 + got.y });
         await new Promise(res => setTimeout(res, 0)); // keep the page responsive between tiles

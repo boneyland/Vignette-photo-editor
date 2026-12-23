@@ -399,6 +399,13 @@ export function freeTone(img) {
     img.tmo = null;
   }
 }
+// after a lost context a RAW or 16-bit TIFF shows at 8 bits until its float source is made again (restore.js): what leaves the
+// editor waits for that, and stops if the photo was closed meanwhile
+export async function floatReady(img) {
+  if (!img || !img.redev) return;
+  while (img.redev) await img.redev;
+  if (!img.src) throw new Error('the photo was closed meanwhile');
+}
 // every source pass, in order: impulse noise and descreen, stripes, JPEG blocks and halos, then the HDR look
 export const sourceFor = (img, p) => toneSrc(img, p, deblockSrc(img, p));
 // true when the develop and finish passes would change nothing: no look, every tone, colour, detail and effect setting

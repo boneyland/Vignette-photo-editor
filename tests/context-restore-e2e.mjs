@@ -190,6 +190,46 @@ async function run(name) {
         return { cur: !!c.S.cur.src.hdr, other: !!other.src.hdr, name: c.S.cur.name, seen: c.seen.filter(t => /8 bits|Could not restore/.test(t)) };
       });
       check('lost again during the decode, every open float photo still comes back', r.cur && r.other && !r.seen.length, J(r));
+      // the first decode ends while the context is lost again: the bar must go on saying so
+      r = await page.evaluate(async () => {
+        const c = window.__c,
+          text = () => document.querySelector('#busy-t').textContent;
+        await c.lose();
+        await c.restore();
+        const label = text(),
+          p = c.S.cur.redev;
+        await c.lose();
+        await p;
+        await c.wait(50);
+        const during = c.busy() && text();
+        await c.restore();
+        await c.again();
+        return { label, during, busy: c.busy() };
+      });
+      check('lost again, the bar says so until the restore', /^Developing/.test(r.label) && /was lost/.test(r.during) && !r.busy, J(r));
+      r = await page.evaluate(async () => {
+        const c = window.__c,
+          { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+          bytes = async b => {
+            const bmp = await createImageBitmap(b),
+              x = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
+            x.drawImage(bmp, 0, 0);
+            return x.getImageData(0, 0, bmp.width, bmp.height).data;
+          },
+          preview = async () => bytes(await window.__vignetteAgent.preview(401)),
+          before = await preview();
+        await c.lose();
+        await c.restore();
+        const after = await preview();
+        const m = c.a.addMask('linear', true);
+        await c.lose();
+        await c.restore();
+        const waiting = !!c.S.cur.redev,
+          got = await selectionToLayer(c.a.P.masks.indexOf(m));
+        return { preview: c.differ(before, after), waiting, layer: !!got.layer, why: got.why, hdr: !!c.S.cur.src.hdr, busy: c.busy() };
+      });
+      check("an agent's preview asked for at once waits for the float source", r.preview === 0, J(r));
+      check('Copy to layer asked for at once waits, and makes the layer', r.waiting && r.layer && r.hdr && !r.busy, J(r));
       r = await page.evaluate(async () => {
         const c = window.__c,
           lib = c.S.cur.lib,
@@ -258,12 +298,24 @@ async function run(name) {
       S.scrub = { a: looks[0].id, b: looks[1].id, amt: 100, t: 0.5 };
       await cycle('scrub', R.pipeB);
       S.scrub = null;
+      // a pipe that some other module keeps, as the loupe does
+      const own = c.E.pipe(),
+        shot = () => {
+          R.renderWith(own, img, c.a.P, 120, 80, 0, { scale: 0.2, sel: -1, seed: 0 });
+          return c.E.readFinal(own);
+        },
+        o0 = shot();
+      await c.lose();
+      await c.restore();
+      const o1 = shot();
+      out.own = { lit: lit(o0), differ: c.differ(o0, o1), gl: c.E.gl.getError() };
       return out;
     });
     for (const [k, label] of [
       ['snapshot', 'a compared snapshot'],
       ['base', 'the base shot of a super-resolution'],
       ['scrub', 'the second Look of a scrub'],
+      ['own', 'a pipe kept elsewhere (the loupe)'],
     ])
       check(label + ' is drawn again', r[k].lit && r[k].differ === 0 && r[k].gl === 0, J(r[k]));
 

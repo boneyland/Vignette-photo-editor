@@ -430,11 +430,12 @@ export function Engine(canvas, force) {
       step(0, h);
       return finish();
     }
+    const gen = E.gen;
     return new Promise(res => {
       let y = 0,
         rows = 24;
       const tick = () => {
-        if (E.lost) return;
+        if (E.lost || E.gen !== gen) return;
         const t0 = performance.now();
         while (y < h && performance.now() - t0 < 14) {
           const y1 = Math.min(h, y + rows);
@@ -470,8 +471,9 @@ export function Engine(canvas, force) {
   };
 
   // ---- pipeline targets ---------------------------------------------------
+  E.gen = 0; // goes up with each restored context: what was made under another number belongs to a dead one
   E.pipe = function () {
-    return { w: 0, h: 0, D: [], B: [], Uc: [] };
+    return { w: 0, h: 0, D: [], B: [], Uc: [], gen: E.gen };
   };
   // after a lost context: what the pipe holds went with it, so it starts empty (p.deep, set by an export, stays)
   E.forgetPipe = function (p) {
@@ -916,6 +918,7 @@ export function Engine(canvas, force) {
   // (a transparent original, or a mask that makes the photo transparent), and p.clearB, the Before frame is
   E.render = function (p, src, u, w, h, stage, share) {
     if (E.lost) return;
+    if (p.gen !== E.gen) E.forgetPipe(p);
     if (share) {
       if (!share.base) return;
       ensureShared(p, share);
@@ -1409,6 +1412,7 @@ export function Engine(canvas, force) {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     E.lost = false;
+    E.gen++;
     for (const k in demoProgs) delete demoProgs[k];
     try {
       init();
