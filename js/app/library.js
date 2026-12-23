@@ -75,7 +75,7 @@ function openDB() {
     try {
       r = indexedDB.open(STORE_SLUG + '-library', 3);
     } catch (e) {
-      fail(e);
+      queueMicrotask(() => fail(e)); // once `opening` is set, which it clears
       return;
     }
     r.onupgradeneeded = e => {

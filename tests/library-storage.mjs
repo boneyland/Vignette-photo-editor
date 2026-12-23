@@ -389,6 +389,7 @@ const cases = {
     const ids = await one.evaluate(async () => {
       const o = {};
       for (const n of ['stored', 'unsaved', 'plain']) o[n] = await T.add(n, false);
+      await T.add('room', false);
       await T.idle();
       return o;
     });
@@ -426,6 +427,16 @@ const cases = {
       return o.join();
     });
     check('the copies made there open, the one it could not save too', opens === 'stored (copy),unsaved (copy)', opens);
+    const told = await one.evaluate(async () => {
+      T.fail('put', () => 'QuotaExceededError');
+      await T.add('too much', false);
+      await T.remove('room');
+      const ok = await T.until(() => T.toasts.some(t => /Close the other tabs/.test(t)), 5000);
+      T.mend();
+      await T.remove('too much');
+      return ok;
+    });
+    check('on a full disk it says that the other tab keeps the room of deleted photos', told);
     // the second tab is closed without having saved that copy; this tab never heard of the other one
     await two.close();
     const next = await one.evaluate(async () => {
@@ -663,7 +674,7 @@ const cases = {
       out.opens = [A.S.cur === I, A.P.exposure];
       T.toasts.length = 0;
       await T.remove('a');
-      out.del = [A.lib().length, T.toasts.includes('Deleted'), LIB.memRecs.size, LIB.failed.size];
+      out.del = [A.lib().length, T.toasts.includes('Deleted'), LIB.memRecs.size, LIB.memBlobs.size];
       return out;
     });
     check(
