@@ -260,7 +260,7 @@ Records that cannot be read set `LIB.unread`: the Library says so, and no folder
 A write that fails is listed in `LIB.failed` with its reason, `LIB.note` says what is wrong, and `libRetry()` writes it again: after a deletion, after a later save that succeeds, when the page comes back into view, and on a timer that backs off from 5 seconds to 5 minutes.
 A photo's record waits until its original is stored, so a photo never comes back without one.
 Each record holds the time it was written (`at`), so that a retry leaves a record alone that another tab has changed or deleted since.
-`libFlush()` starts every waiting save when the page is hidden, before the event is over, so `recOf()` must stay synchronous.
+`libFlush()` starts every waiting save when the page is hidden or about to close (`beforeunload`, as Firefox breaks off the later events of a closing tab), before the event is over, so `recOf()` must stay synchronous.
 
 `dbDropPhotos()` deletes photos' records, histories and base photos in one transaction; when it fails, they are tried again while the page is open, and the person is told that they may be back.
 The copy from the old database (`safelight-library`) is marked as due by a key in `blobs` (`meta:migrate`), which is deleted in the transaction that makes the copy; `libMigrated` in localStorage keeps it from being made again after the library was deleted.

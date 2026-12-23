@@ -837,6 +837,9 @@ if (typeof document !== 'undefined') {
     if (document.hidden) libFlush();
     else if (toRetry() && Date.now() - retryAt > RETRY_MIN) libRetry();
   });
+  // Firefox breaks off the handlers of the two events around this one when they are still running as the tab closes, and the save
+  // with them. For this one it waits, about a second. A phone may close a page without it, so the others stay
+  window.addEventListener('beforeunload', libFlush);
   window.addEventListener('pagehide', libFlush);
 }
 // the object URL of a photo's tile, made once; '' while there is none (a linked photo not read yet, or one that cannot be)
