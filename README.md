@@ -36,6 +36,8 @@ It can be installed as an app and works offline.
   It also spots impulse noise, stripes, RAW sharpening needs and tilt, and Fix it applies those.
   Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
+- **Selections** (Pro): drag a rectangle or an ellipse, or draw around something with the lasso; Shift adds, Alt subtracts, both intersect.
+  Then adjust what is inside, copy or cut it to a layer, or erase it, with an edge that stays sharp at full size.
 - **Cutouts**: a mask's Make transparent erases the photo where the mask selects it: remove a background with Subject inverted, or a sky with Sky and put a new one under it as a layer with the blend mode Behind.
   Copy to layer puts what the mask selects on a layer of its own, in place, ready to move, scale or duplicate; Cut to layer leaves the photo transparent there.
   Hair, leaves and other fine edges are approximate.
@@ -126,7 +128,7 @@ The ones most often run alone:
 - `test:library-sidecars` checks the sidecar files next to the photos of a linked folder: which edits are the newer, open photos, reloads, paused and failing folders, damaged files.
 - `test:library-storage` checks what happens when the Library's storage is full or fails, the page is closed in the middle of an edit, a second tab shares a photo, or the database opens late.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
-- `test:area` checks drawn selections: sharp at any size, with no seams between export tiles.
+- `test:area` checks drawn selections: sharp at any size, with no seams between export tiles. `test:selection` drives the selection tools; `test:outline` checks their geometry without a browser.
 - `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.
 - `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back, one sRGB profile). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.

@@ -8,7 +8,9 @@ import { commit } from '../app/history.js';
 export const lumHist = new Float32Array(256);
 
 // ---- slider ---------------------------------------------------------------------------
+// o.commit: what records a change instead of a History step
 export function slider(o) {
+  const record = o.commit || commit;
   const min = o.min,
     max = o.max,
     step = o.step || 1,
@@ -108,7 +110,7 @@ export function slider(o) {
       o.set(def);
       sync();
       o.end && o.end();
-      commit((o.name || o.label) + ' reset');
+      record((o.name || o.label) + ' reset');
       root.classList.add('sprung');
       setTimeout(() => root.classList.remove('sprung'), 300);
     };
@@ -191,7 +193,7 @@ export function slider(o) {
       invalidate(0);
     }
     o.end && o.end();
-    if (m) commit(lbl(o.get()));
+    if (m) record(lbl(o.get()));
     schedule();
   };
   tr.addEventListener('pointerup', up);
@@ -227,7 +229,7 @@ export function slider(o) {
         o.set(def);
         sync();
         o.end && o.end();
-        commit((o.name || o.label) + ' reset');
+        record((o.name || o.label) + ' reset');
       }
       return;
     }
@@ -241,7 +243,7 @@ export function slider(o) {
       o.set(v);
       sync();
       o.end && o.end();
-      commit(lbl(v), 'k:' + o.label);
+      record(lbl(v), 'k:' + o.label);
     }
   });
   inp.addEventListener('focus', () => inp.select());
@@ -261,7 +263,7 @@ export function slider(o) {
         o.start && o.start();
         o.set(v);
         o.end && o.end();
-        commit(lbl(v));
+        record(lbl(v));
       }
     }
     sync();

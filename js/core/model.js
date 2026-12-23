@@ -3050,7 +3050,7 @@ export function b62dec(str) {
 const rnd = v => Math.round(v * 1000) / 1000;
 const AREA_UNIT = 1e5; // a stored recipe holds an outline's points as whole numbers of this part of the photo: three decimals would be 6 px of 6000
 // how many points the drawn selections among these masks have
-const areaPts = masks => masks.reduce((n, m) => n + (m.type === 'area' ? m.parts.reduce((k, p) => k + p.pts.length, 0) : 0), 0);
+export const areaPts = masks => masks.reduce((n, m) => n + (m.type === 'area' ? m.parts.reduce((k, p) => k + p.pts.length, 0) : 0), 0);
 // the mask groups whose drawn selections fit in so many points, each whole or not at all
 function fitAreas(groups, room) {
   return groups.filter(g => {

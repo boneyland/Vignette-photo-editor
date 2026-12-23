@@ -2,7 +2,7 @@
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { MASK_TYPES, maskGroupEnd, newMask, subjectMask } from '../core/model.js';
+import { MASK_TYPES, isCut, maskGroupEnd, newMask, subjectMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
@@ -16,7 +16,7 @@ import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
 import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
 import { addingLayers } from '../app/layer-blobs.js';
-import { liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
+import { groupHead, liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
 import { hooks } from '../core/hooks.js';
 const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n =>
@@ -95,7 +95,8 @@ export async function addLayer(file, o) {
   return L;
 }
 // Copy to layer and Cut to layer: what the group of mask i selects in the photo becomes an image layer in its own place, and
-// a cut makes the photo transparent there too (Make transparent), in one step. o: { cut, name, who: the agent, for the History }.
+// a cut makes the photo transparent there too (Make transparent), in one step. o: { cut, name, who: the agent, for the
+// History, region: the selection (app/selection.js) to take instead of a mask }.
 // Resolves { layer }, or { why } when there is none, which has been shown as a toast
 let lifting = false;
 export async function selectionToLayer(i, o = {}) {
@@ -108,12 +109,20 @@ export async function selectionToLayer(i, o = {}) {
   if (!I) return no('Open a photo first');
   if (lifting) return { layer: null, why: 'Another selection is still being copied' }; // a double click
   settleAnims();
-  const { head, why } = liftHead(state.P.masks, i);
+  const R = o.region,
+    full = () => (R && o.cut ? hooks.noRoomFor(R) : '');
+  let { head, why } = R ? { head: -1, why: full() } : liftHead(state.P.masks, i);
   if (why) return no(why);
   if (I.upgrading || !I.src) return no('The photo is still loading: try again in a moment');
   if (!layerRoom(true)) return { layer: null, why: 'this photo already has as many layers as it can carry' };
-  const live = watchGroup(state.P.masks, head),
-    p = liftRecipe(state.P),
+  const p = liftRecipe(state.P);
+  if (R) {
+    // only the masks that make the photo transparent matter to the piece, and the selection goes after them
+    p.masks = p.masks.filter((_, k) => isCut(p.masks, groupHead(p.masks, k)));
+    if (p.masks.length >= MAXM) return no('This photo is erased by ' + MAXM + ' masks: delete one first');
+    head = p.masks.push(hooks.regionMask(R)) - 1;
+  }
+  const live = R ? null : watchGroup(state.P.masks, head),
     m = p.masks[head], // its own copy: the photo's mask can change or go while the piece is made
     name = o.name || m.name + (o.cut ? ' cut' : ' copy');
   // the piece takes the edge that Make transparent would give the photo: a soft Sky or Subject mask carries a rim of what is beside it
@@ -121,7 +130,7 @@ export async function selectionToLayer(i, o = {}) {
     m.cut = true;
     cutEdge(m);
   }
-  const edge = { feather: m.feather, raster: state.P.masks[head].raster === m.raster ? null : m.raster, softFeather: m.softFeather };
+  const edge = { feather: m.feather, raster: R || state.P.masks[head].raster === m.raster ? null : m.raster, softFeather: m.softFeather };
   lifting = true;
   busy(true, (o.cut ? 'Cutting ' : 'Copying ') + m.name, 0.2);
   try {
@@ -130,7 +139,7 @@ export async function selectionToLayer(i, o = {}) {
       got = await liftSelection(I, p, head, () => S.cur === I && I.src === src);
     if (S.cur !== I) return no(name + ' was not added: another photo was opened meanwhile');
     if (I.src !== src) return no('The photo was still loading: try again');
-    if (!got) return no('Nothing is selected: the mask is empty');
+    if (!got) return no(R ? 'There is nothing of the photo in the selection' : 'Nothing is selected: the mask is empty');
     let changed = false;
     const L = await addLayer(new File([got.blob], name + '.png', { type: 'image/png' }), {
       name,
@@ -139,13 +148,15 @@ export async function selectionToLayer(i, o = {}) {
       piece: {
         place: got.place,
         still() {
-          changed = !!o.cut && !live(state.P.masks);
-          if (changed) toast('The mask was changed meanwhile: nothing was cut', 3200);
+          const gone = full();
+          changed = !!o.cut && (live ? !live(state.P.masks) : !!gone);
+          if (changed) toast(gone || 'The mask was changed meanwhile: nothing was cut', 3200);
           return !changed;
         },
         then() {
           S.overlay = false; // the red overlay would cover the piece
-          const at = o.cut && live(state.P.masks);
+          if (R && o.cut) S.sel = state.P.masks.push(hooks.regionMask(R, { cut: true })) - 1;
+          const at = o.cut && live && live(state.P.masks);
           if (!at) return;
           at.cut = true;
           if (edge.raster) Object.assign(at, edge); // with the feather it had, for when it no longer cuts

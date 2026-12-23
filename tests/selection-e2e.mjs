@@ -1,0 +1,493 @@
+// The selection tools in the browser, with real pointer and key events: Rectangle, Ellipse and Lasso, the operations by button and by
+// key, shaping keys, moving and nudging, the marching edge, the selection's own undo among edits, Adjust, Copy, Cut and Erase
+// against exported alpha, touch and pinch, and what drops a selection (another photo, Simple mode).
+// usage: node tests/selection-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
+import { startServer, tmpDir } from './serve-helper.mjs';
+import fs from 'node:fs';
+import { chromium, firefox } from 'playwright';
+import { CHROME_GL } from './chrome-gl.mjs';
+import { exposeHooks } from './hooks.mjs';
+
+const PORT = +process.env.PORT || 8080,
+  ORIGIN = `http://localhost:${PORT}`,
+  HEADED = !!process.env.HEADED;
+const which = process.argv.slice(2).filter(a => /^(chromium|firefox)$/.test(a));
+const results = [];
+let current = '';
+const check = (name, ok, info) => {
+  results.push(!!ok);
+  console.log((ok ? 'PASS ' : 'FAIL ') + '[' + current + '] ' + name + (info !== undefined ? '  ' + JSON.stringify(info) : ''));
+};
+const launch = name =>
+  name === 'chromium'
+    ? chromium.launch({ headless: !HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] })
+    : firefox.launch({
+        headless: !HEADED,
+        firefoxUserPrefs: { 'webgl.force-enabled': true },
+        ...(process.env.FIREFOX ? { channel: 'moz-firefox', executablePath: process.env.FIREFOX } : {}),
+      });
+
+async function run(name) {
+  current = name;
+  const PHOTOS = tmpDir('vignette-sel-'),
+    EXPORTS = tmpDir('vignette-sel-exports-');
+  let srv, browser;
+  try {
+    srv = await startServer({ port: PORT, photos: PHOTOS, exports: EXPORTS });
+    browser = await launch(name);
+    const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    const errs = [];
+    page.on('pageerror', e => errs.push(String(e)));
+    await exposeHooks(page);
+    await page.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await page.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await page.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    await page.evaluate(async () => {
+      const a = window.__app,
+        [outline, { newMask }, render, masks] = await Promise.all(
+          ['core/outline.js', 'core/model.js', 'app/render.js', 'ui/masks.js'].map(f => import('/js/' + f)),
+        );
+      const GEO = JSON.stringify(a.P.geo);
+      window.__s = {
+        async photo(name, w, h) {
+          const cv = new OffscreenCanvas(w, h),
+            x = cv.getContext('2d');
+          x.fillStyle = '#7a8a94';
+          x.fillRect(0, 0, w, h);
+          await a.openFiles([new File([await cv.convertToBlob({ type: 'image/png' })], name + '.png', { type: 'image/png' })]);
+          for (let i = 0; i < 200 && !(a.S.cur.name === name && a.S.cur.src); i++) await new Promise(r => setTimeout(r, 100));
+          a.setMode('pro');
+          await a.idle();
+        },
+        // a clean photo with no selection
+        async fresh(geo) {
+          a.setTool('view', true);
+          a.S.selOp = 'new';
+          a.S.selFeather = 0;
+          a.S.region = null;
+          a.P.masks = [];
+          a.P.layers = [];
+          Object.assign(a.P.geo, JSON.parse(GEO), geo);
+          a.zoomFit();
+          render.syncAll();
+          render.invalidate(0);
+          a.commit('fresh');
+          await a.idle();
+        },
+        // is each of these points of the frame (0..1) selected
+        at: ps => (a.S.region ? ps.map(p => (outline.inRegion(a.S.region, masks.scr2src(...masks.out2scr(p[0], p[1]))) ? 1 : 0)).join('') : null),
+        // the selection's bounds in the frame
+        box() {
+          const ps = a.S.region.parts
+              .flatMap(p => p.pts)
+              .map(p => masks.src2scr(p))
+              .map(p => masks.scr2out(p[0], p[1])),
+            c = i => ps.map(p => p[i]);
+          return [Math.min(...c(0)), Math.min(...c(1)), Math.max(...c(0)), Math.max(...c(1))].map(v => +v.toFixed(4));
+        },
+        // where the marching edge is drawn: white or black pixels of the overlay in a box of the frame
+        ink(x0, y0, x1, y1) {
+          const cv = document.querySelector('#ov'),
+            d = cv.width / cv.clientWidth,
+            p = masks.out2scr(x0, y0).map(v => v * d),
+            q = masks.out2scr(x1, y1).map(v => v * d),
+            px = cv.getContext('2d').getImageData(p[0], p[1], Math.max(1, q[0] - p[0]), Math.max(1, q[1] - p[1])).data;
+          let n = 0;
+          for (let i = 3; i < px.length; i += 4) if (px[i] > 60) n++;
+          return n;
+        },
+        async alpha(ps) {
+          const e = await a.renderExport({ fmt: 'png', sharp: 0, frame: false, keepCanvas: true, size: { mode: 'full' } }),
+            k = e.canvas,
+            d = k.getContext('2d').getImageData(0, 0, k.width, k.height).data;
+          if (ps) return ps.map(([x, y]) => d[(Math.floor(y * k.height) * k.width + Math.floor(x * k.width)) * 4 + 3]);
+          const all = {};
+          for (let i = 3; i < d.length; i += 4) all[d[i]] = (all[d[i]] || 0) + 1;
+          return all;
+        },
+        newMask,
+      };
+    });
+    const on = (body, arg) => page.evaluate(`(async (arg) => { const a = window.__app, s = window.__s, S = a.S; ${body} })(${JSON.stringify(arg ?? null)})`),
+      idle = () => on('await a.idle()'),
+      m = page.mouse,
+      key = k => page.keyboard.press(k);
+    // the photo's rectangle on the page, and points of the frame in it
+    let R;
+    const place = async () => {
+        R = await page.evaluate(() => {
+          const v = document.querySelector('#view').getBoundingClientRect(),
+            r = window.__app.viewRect();
+          return [v.left + r[0], v.top + r[1], r[2], r[3]];
+        });
+      },
+      pt = (x, y) => [R[0] + x * R[2], R[1] + y * R[3]];
+    const drag = async (from, to, held = [], during = []) => {
+      for (const k of held) await page.keyboard.down(k);
+      await m.move(...pt(...from));
+      await m.down();
+      for (const k of held) if (during !== 'keep') await page.keyboard.up(k);
+      for (const k of during === 'keep' ? [] : during) await page.keyboard.down(k);
+      const via = Array.isArray(to[0]) ? to : [to];
+      for (const p of via) await m.move(...pt(...p), { steps: 3 });
+      await m.up();
+      for (const k of during === 'keep' ? held : during) await page.keyboard.up(k);
+    };
+    const fresh = async (geo, tool = 'rect') => {
+      await on('await s.fresh(arg)', geo);
+      await place();
+      await on('a.setTool(arg, true)', tool);
+    };
+    const at = ps => on('return s.at(arg)', ps),
+      state = () =>
+        on(
+          `return { hi: S.cur.hi, n: S.cur.hist.length, masks: a.P.masks.map(q => q.type + (q.cut ? ':cut' : '')).join(), layers: a.P.layers.length, sel: !!S.region }`,
+        );
+    const close = (p, q, e = 0.004) => p.length === q.length && p.every((v, i) => Math.abs(v - q[i]) <= e);
+
+    await on(`await s.photo('one', 1500, 1000)`);
+    await fresh();
+
+    // ---- the shapes and the operations ----
+    await on(`a.setTool('view', true)`);
+    await key('s');
+    let r = await on(`const v = document.querySelector('#toolbar2'); return [S.tool, !v.hidden, document.querySelector('#sel-erase').disabled]`);
+    check('S takes the Rectangle, with its options bar and nothing to act on yet', r.join() === 'rect,true,true', r);
+    const h0 = await state();
+    await drag([0.2, 0.2], [0.5, 0.6]);
+    r = await on('return s.box()');
+    check('a drag selects a rectangle', close(r, [0.2, 0.2, 0.5, 0.6]), r);
+    r = await on(`const p = S.region.parts[0].pts.flatMap(q => [q[0] * 1500, q[1] * 1000]); return p.map(v => Math.abs(v - Math.round(v)))`);
+    check('its sides are on whole pixels of the photo', Math.max(...r) < 1e-6, r);
+    r = await on(`await a.idle(); return [s.ink(0.19, 0.3, 0.21, 0.5), s.ink(0.3, 0.19, 0.4, 0.21), s.ink(0.25, 0.25, 0.45, 0.55), s.ink(0.6, 0.1, 0.9, 0.9)]`);
+    check('the marching edge is on its outline only', r[0] > 40 && r[1] > 40 && !r[2] && !r[3], r);
+    await drag([0.4, 0.4], [0.8, 0.8], ['Shift']);
+    const P = [
+      [0.3, 0.3],
+      [0.45, 0.5],
+      [0.7, 0.7],
+      [0.6, 0.3],
+    ];
+    check('Shift adds', (await at(P)) === '1110', await at(P));
+    r = await on(`await a.idle(); return [s.ink(0.42, 0.42, 0.48, 0.58), s.ink(0.79, 0.5, 0.81, 0.7)]`);
+    check('two shapes that overlap have one edge', !r[0] && r[1] > 40, r);
+    await drag([0.42, 0.45], [0.48, 0.55], ['Alt']);
+    check('Alt subtracts', (await at(P)) === '1010', await at(P));
+    await drag([0.1, 0.1], [0.35, 0.9], ['Shift', 'Alt']);
+    check('Shift and Alt intersect', (await at(P)) === '1000', await at(P));
+    for (const [i, op, want] of [
+      [1, 'Add', '1011'],
+      [2, 'Subtract', '1010'],
+      [3, 'Intersect', '1000'],
+    ]) {
+      await on(`document.querySelectorAll('#sel-ops button')[arg].click()`, i);
+      await drag(
+        ...(i === 1
+          ? [
+              [0.55, 0.2],
+              [0.75, 0.75],
+            ]
+          : i === 2
+            ? [
+                [0.55, 0.2],
+                [0.65, 0.4],
+              ]
+            : [
+                [0.1, 0.1],
+                [0.35, 0.9],
+              ]),
+      );
+      check(op + ' by its button', (await at(P)) === want, await at(P));
+    }
+    await on(`document.querySelectorAll('#sel-ops button')[0].click()`);
+    const h1 = await state();
+    check('none of it is an edit', h1.hi === h0.hi && h1.n === h0.n && !h1.masks, [h0, h1]);
+
+    await fresh();
+    await drag([0.2, 0.2], [0.5, 0.3], ['Shift'], 'keep');
+    r = await on('return s.box()');
+    check('with nothing selected, Shift keeps it square', close([(r[2] - r[0]) * 1500, r[0], r[1]], [(r[3] - r[1]) * 1000, 0.2, 0.2], 2), r);
+    await fresh({}, 'ellipse');
+    await drag([0.5, 0.5], [0.6, 0.7], [], ['Alt']);
+    r = await on('return s.box()');
+    check('Alt draws an ellipse from its centre', close(r, [0.4, 0.3, 0.6, 0.7]), r);
+    const E = [
+      [0.5, 0.31],
+      [0.41, 0.31],
+      [0.59, 0.69],
+    ];
+    check('and it is one', (await at(E)) === '100');
+    await fresh({}, 'lasso');
+    await drag(
+      [0.2, 0.2],
+      [
+        [0.8, 0.2],
+        [0.5, 0.8],
+      ],
+    );
+    const L = [
+      [0.5, 0.4],
+      [0.25, 0.6],
+      [0.75, 0.6],
+    ];
+    check('a lasso closes when it is let go', (await at(L)) === '100', await at(L));
+    await fresh();
+    await drag([0.7, 0.7], [1.2, 1.2]);
+    r = await on('return s.box()');
+    check('a drag past the photo ends at its edge', close(r, [0.7, 0.7, 1, 1]), r);
+    for (const [what, geo] of [
+      ['turned and straightened', { rot: 1, flipH: true, angle: 9, crop: [0.25, 0.25, 0.5, 0.5] }],
+      ['perspective-corrected', { perspV: 60, perspH: -30, crop: [0.2, 0.2, 0.6, 0.6] }],
+    ]) {
+      await fresh(geo);
+      await drag([0.2, 0.3], [0.6, 0.7]);
+      const got = await at([
+        [0.21, 0.31],
+        [0.59, 0.31],
+        [0.59, 0.69],
+        [0.19, 0.5],
+        [0.4, 0.71],
+      ]);
+      check('on a photo that is ' + what + ' it is a rectangle where it was drawn', got === '11100', got);
+    }
+
+    // ---- moving it ----
+    await fresh();
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await m.move(...pt(0.3, 0.3));
+    r = await on(`return getComputedStyle(document.querySelector('#view')).cursor`);
+    check('inside it the pointer says it moves', r === 'move', r);
+    await drag([0.3, 0.3], [0.5, 0.4]);
+    r = await on('return s.box()');
+    check('a drag inside it moves it', close(r, [0.4, 0.3, 0.6, 0.5]), r);
+    const cur = await on('return S.cur.name');
+    await key('ArrowRight');
+    await key('Shift+ArrowDown');
+    r = await on(`const q = S.region.parts[0].pts[0]; return [q[0] * 1500, q[1] * 1000, S.cur.name]`);
+    check('the arrows move it by a pixel, with Shift by ten, and keep the photo', close(r.slice(0, 2), [601, 310], 1.5) && r[2] === cur, r);
+    await key('Control+z');
+    r = await on('return s.box()');
+    check('and are taken back as one', close(r, [0.4, 0.3, 0.6, 0.5]), r);
+    await m.click(...pt(0.8, 0.8));
+    check('a click deselects', !(await state()).sel);
+    await key('Control+Shift+d');
+    check('Ctrl Shift D brings it back', close(await on('return s.box()'), [0.4, 0.3, 0.6, 0.5]));
+
+    // ---- commands and keys: Ctrl D, I, J and A are the browser's too ----
+    await on(
+      `window.__taken = []; window.addEventListener('keydown', e => e.ctrlKey && e.key.length === 1 && window.__taken.push(e.key + (e.defaultPrevented ? 1 : 0)))`,
+    );
+    await key('Control+i');
+    check(
+      'Ctrl I selects everything else',
+      (await at([
+        [0.5, 0.4],
+        [0.1, 0.1],
+      ])) === '01',
+    );
+    await drag([0.1, 0.1], [0.2, 0.2], ['Alt']);
+    check(
+      'which can be drawn on too',
+      (await at([
+        [0.5, 0.4],
+        [0.15, 0.15],
+        [0.05, 0.05],
+      ])) === '001',
+    );
+    await key('Control+d');
+    check('Ctrl D deselects', !(await state()).sel);
+    await key('Control+a');
+    r = await on(`await a.idle(); return [s.at([[0.001, 0.001], [0.999, 0.999]]), s.ink(0, 0.2, 0.004, 0.8)]`);
+    check('Ctrl A selects the photo, to its edge', r[0] === '11' && r[1] > 40, r);
+    await key('Control+i');
+    check('and nothing is left when that is inverted', !(await state()).sel);
+    r = await on('return window.__taken.join()');
+    check('the browser does not get these keys', r === 'i1,d1,a1,i1', r);
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await drag([0.1, 0.1], [0.5, 0.5], ['Alt']);
+    check('subtracting all of it leaves no selection', !(await state()).sel);
+
+    // ---- undo: the selection's changes, then the edits ----
+    await fresh();
+    await on(`a.set('exposure', 0.5)`);
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await drag([0.6, 0.6], [0.8, 0.8], ['Shift']);
+    r = [await on(`return document.querySelector('#b-undo').getAttribute('aria-label')`)];
+    const Q = [
+        [0.3, 0.3],
+        [0.7, 0.7],
+      ],
+      now = async () => ((await at(Q)) || 'none') + ':' + (await on('return a.P.exposure'));
+    for (const k of ['z', 'z', 'z', 'Shift+z']) {
+      await key('Control+' + k);
+      r.push(await now());
+    }
+    check('Undo takes back the selection first, then the edit', r.slice(1).join() === '10:0.5,none:0.5,none:0,none:0.5' && /Add to selection/.test(r[0]), r);
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await key('Control+z');
+    await key('Control+Shift+z');
+    check('Redo puts a selection back', (await now()) === '10:0.5');
+    await on(`a.set('contrast', 20)`);
+    await key('Control+z');
+    check('an edit after it is taken back alone', (await now()) === '10:0.5' && (await on('return a.P.contrast')) === 0);
+    const n0 = await state();
+    await on(`const f = document.querySelector('#sl-sel-feather'); f.value = '12'; f.dispatchEvent(new Event('change'))`);
+    r = [await on('return S.region.feather'), (await state()).n === n0.n];
+    await key('Control+z');
+    r.push(await on('return S.region.feather'));
+    check('Feather changes the selection, with no History step, and is undone', r.join() === '12,true,0', r);
+
+    // ---- what it becomes ----
+    await fresh();
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    // its pixels as drawn: a browser that rounds the pointer to whole pixels can be one or two of the photo's off
+    const pixels = () => on('const [x0, y0, x1, y1] = s.box(); return Math.round((x1 - x0) * 1500) * Math.round((y1 - y0) * 1000)');
+    let drawn = await pixels();
+    const e0 = await state();
+    await key('Delete');
+    await idle();
+    let e1 = await state();
+    r = await on('return s.alpha()');
+    check(
+      'Delete makes the photo transparent there, to the pixel, in one step',
+      e1.masks === 'area:cut' && e1.n === e0.n + 1 && r[0] === drawn && r[255] === 1500 * 1000 - drawn,
+      [e1, r],
+    );
+    check('and the selection stays', e1.sel);
+    await key('Control+z');
+    check('which Undo takes back', !(await state()).masks);
+    await page.click('#sel-adjust');
+    await idle();
+    e1 = await state();
+    r = await on(`return [S.sel, document.querySelector('#mask-edit').offsetParent !== null, S.tool]`);
+    check('Adjust makes a mask, opens Masks and spends the selection', e1.masks === 'area' && !e1.sel && r.join() === '0,true,view', [e1, r]);
+
+    await fresh();
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    drawn = await pixels();
+    await key('Control+j');
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
+    await idle();
+    e1 = await state();
+    const tool = await on('return S.tool');
+    // the photo erased whole, so that the layer alone is left
+    await key('Control+a');
+    await key('Delete');
+    r = await state();
+    check('Delete leaves the photo alone while a layer is being moved', !r.masks && r.n === e1.n && r.sel, r);
+    await on(`a.setTool('rect', true)`);
+    await key('Delete');
+    await idle();
+    r = await on('return [await s.alpha(), await s.alpha([[0.201, 0.201], [0.399, 0.399], [0.199, 0.3], [0.401, 0.3]])]');
+    check(
+      'Ctrl J copies it to a layer in its place, to the pixel, with no mask',
+      !e1.masks && !e1.sel && tool === 'layer' && r[0][255] === drawn && r[0][0] === 1500 * 1000 - drawn && r[1].join() === '255,255,0,0',
+      [e1, tool, r],
+    );
+    await fresh();
+    await on(`a.P.masks = Array.from({ length: 9 }, () => s.newMask('radial')); a.commit('nine masks')`);
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    const c0 = await state();
+    await key('Control+Shift+j');
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
+    await idle();
+    e1 = await state();
+    r = await on(`a.P.layers[0].on = false; return s.alpha([[0.3, 0.3], [0.1, 0.1], [0.41, 0.3]])`);
+    check('Ctrl Shift J cuts it to a layer, in one step', e1.n === c0.n + 1 && /area:cut$/.test(e1.masks) && r.join() === '0,255,255', [e1, r]);
+    await on(`a.P.layers = []; a.commit('no layer'); a.setTool('rect', true)`);
+    await drag([0.5, 0.5], [0.7, 0.7]);
+    const f0 = await state();
+    await key('Delete');
+    await key('Control+Shift+j');
+    await page.waitForTimeout(300);
+    r = [await state(), await on(`return document.querySelector('#toast').textContent`)];
+    check(
+      'with ten masks it says why it cannot erase or cut, and keeps the selection',
+      r[0].n === f0.n && !r[0].layers && r[0].sel && /10 masks/.test(r[1]),
+      r,
+    );
+    await key('Control+j');
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
+    check('but can still copy', (await state()).layers === 1);
+
+    // ---- touch, a second finger, Esc ----
+    await fresh();
+    await page.evaluate(() => {
+      const v = document.querySelector('#view');
+      v.setPointerCapture = () => {};
+      v.releasePointerCapture = () => {};
+    });
+    const ptr = (type, id, x, y) =>
+      page.evaluate(
+        ([type, id, x, y]) =>
+          document.querySelector('#view').dispatchEvent(
+            new PointerEvent(type, {
+              pointerId: id,
+              pointerType: 'touch',
+              isPrimary: id === 1,
+              clientX: x,
+              clientY: y,
+              button: 0,
+              buttons: 1,
+              bubbles: true,
+              cancelable: true,
+            }),
+          ),
+        [type, id, x, y],
+      );
+    await ptr('pointerdown', 1, ...pt(0.2, 0.2));
+    await ptr('pointermove', 1, ...pt(0.5, 0.5));
+    await ptr('pointerup', 1, ...pt(0.5, 0.5));
+    check('a finger draws one', close(await on('return s.box()'), [0.2, 0.2, 0.5, 0.5]));
+    await ptr('pointerdown', 1, ...pt(0.6, 0.6));
+    await ptr('pointermove', 1, ...pt(0.7, 0.7));
+    await ptr('pointerdown', 2, ...pt(0.8, 0.8));
+    await ptr('pointerup', 2, ...pt(0.8, 0.8));
+    await ptr('pointerup', 1, ...pt(0.7, 0.7));
+    check('a second finger drops the shape and keeps the selection', close(await on('return s.box()'), [0.2, 0.2, 0.5, 0.5]));
+    await on('a.zoomFit(); await a.idle()');
+    await m.move(...pt(0.6, 0.6));
+    await m.down();
+    await m.move(...pt(0.8, 0.8), { steps: 3 });
+    await key('Escape');
+    await m.up();
+    r = [await on('return S.tool'), close(await on('return s.box()'), [0.2, 0.2, 0.5, 0.5])];
+    check('so does Esc, and the tool stays', r.join() === 'rect,true', r);
+
+    // ---- what drops it, and where it does nothing ----
+    await on(`a.setTool('crop', true); await a.idle()`);
+    const seen = () => on(`a.setTool('view', true); await a.idle(); return s.ink(0.19, 0.25, 0.21, 0.45)`);
+    check('it is there again after the crop tool', (await seen()) > 20);
+    await on(`await s.photo('two', 1200, 900)`);
+    check('another photo has none', !(await state()).sel);
+    await place();
+    await on(`a.setTool('rect', true)`);
+    await key('Control+Shift+d');
+    check('nor one to bring back', !(await state()).sel);
+    await drag([0.2, 0.2], [0.5, 0.5]);
+    await on(`a.setMode('simple'); await a.idle()`);
+    await key('Control+a');
+    check('Simple mode has none', !(await state()).sel);
+    await on(`a.setMode('pro')`);
+    check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
+  } finally {
+    if (browser) await browser.close();
+    if (srv) await srv.stop();
+    fs.rmSync(PHOTOS, { recursive: true, force: true });
+    fs.rmSync(EXPORTS, { recursive: true, force: true });
+  }
+}
+for (const b of which.length ? which : ['chromium', 'firefox']) {
+  try {
+    await run(b);
+  } catch (e) {
+    check('suite ran', false, String((e && e.stack) || e));
+  }
+}
+const bad = results.filter(r => !r).length;
+console.log(bad ? bad + ' of ' + results.length + ' checks failed' : 'All ' + results.length + ' checks passed');
+process.exit(bad ? 1 : 0);

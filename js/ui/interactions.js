@@ -50,6 +50,7 @@ import {
   dragCrop,
 } from './masks.js';
 import { snapStroke } from './refine.js';
+import { selCancel, selDown, selHover, selMove, selUp } from './selection.js';
 import { drawLayerBox, layerDown, layerMove } from './layers-panel.js';
 import { commit } from '../app/history.js';
 import { repainted } from '../app/mask-px.js';
@@ -84,7 +85,7 @@ viewEl.addEventListener('pointerdown', e => {
   ptrs.set(e.pointerId, p);
   if (ptrs.size === 2) {
     // pinch: end what one finger had started, keeping what it already changed as a History step
-    if (gest && !directUp(gest)) endEdit(gest);
+    if (gest && !selCancel(gest) && !directUp(gest)) endEdit(gest);
     S.panV = null;
     const [a, b] = [...ptrs.values()];
     gest = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), z0: curZoom(), mid: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] };
@@ -199,6 +200,7 @@ viewEl.addEventListener('pointermove', e => {
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
   if (!gest) {
     if (e.pointerType === 'mouse' && S.cur) {
+      selHover(p[0], p[1], e);
       const o = scr2out(p[0], p[1]);
       hooks.readoutAt(cropMode() ? null : o[0], o[1]);
       if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule();
@@ -337,6 +339,7 @@ function endPtr(e) {
     return;
   }
   gest = null;
+  if (e.type === 'pointercancel' && selCancel(g)) return;
   if (directUp(g)) {
     schedule();
     return;
@@ -1284,7 +1287,9 @@ function drawTiltGuide(x) {
 
 // ---- gesture dispatch, called from the photo's pointer handlers --------------------------------------
 function directDown(e, x, y) {
-  const simple = appEl.dataset.mode === 'simple';
+  const simple = appEl.dataset.mode === 'simple',
+    sel = selDown(e, x, y);
+  if (sel) return sel;
   if (S.tool === 'layer') return layerDown(x, y);
   if (S.tool === 'target') {
     if (!GL) return { kind: 'none' };
@@ -1360,6 +1365,9 @@ function directMove(g, x, y, e) {
     return true;
   }
   switch (g.kind) {
+    case 'select':
+      selMove(g, x, y, e);
+      return true;
     case 'wipe':
       wipeMove(x, y);
       return true;
@@ -1431,6 +1439,9 @@ function directUp(g) {
     return true;
   }
   switch (g.kind) {
+    case 'select':
+      selUp(g);
+      return true;
     case 'wipe':
     case 'wipe2':
       wipeEnd();

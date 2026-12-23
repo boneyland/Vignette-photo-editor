@@ -23,6 +23,7 @@ import { syncModDots } from './ui/components.js';
 import { composeFrame } from './ui/frames.js';
 import { setTool } from './ui/masks.js';
 import { selectionToLayer } from './ui/layers-panel.js';
+import { noRoomFor, regionMask, selBar } from './ui/selection.js';
 import { addDetected, buildMaskEdge, refineRaster } from './ui/refine.js';
 import { lightUp, shimmer } from './ui/interactions.js';
 import { showAsk } from './ui/claude.js';
@@ -136,6 +137,9 @@ const filled = {
   composeFrame,
   selectionToLayer,
   setTool,
+  selBar,
+  noRoomFor,
+  regionMask,
   addDetected,
   buildMaskEdge,
   refineRaster,

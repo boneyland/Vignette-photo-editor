@@ -48,6 +48,7 @@ jobs:
       - run: npm run test:subject
       - run: npm run test:curve-edit
       - run: npm run test:mask-geo
+      - run: npm run test:outline
       - run: npm run test:frame-no
       - run: npm run test:frame-size
       - run: npm run test:colour
@@ -131,6 +132,9 @@ jobs:
       - name: Drawn selections
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/area-e2e.mjs ${{ matrix.browser }}
+      - name: Selection tools
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/selection-e2e.mjs ${{ matrix.browser }}
       - name: Text and shape layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/vector-layers-e2e.mjs ${{ matrix.browser }}

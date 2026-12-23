@@ -1,0 +1,98 @@
+// The open photo's selection (S.region): temporary, outside its recipe, and gone when another photo opens. Its own short undo list
+// holds the changes made since the last History step; Undo takes those back first, and the next edit forgets them.
+import { S } from '../core/state.js';
+import { drawOutlines } from '../gpu/area.js';
+import { schedule, syncAll } from './render.js';
+
+/** @typedef {import('../core/outline.js').Region} Region */
+/** @typedef {{ was: Region | null, label: string, key?: string, t: number }} Step what the selection was before (in `redone`: after) a change */
+/** @type {Step[]} */
+let steps = [],
+  /** @type {Step[]} */
+  redone = [],
+  /** @type {Region | null} for Reselect */
+  last = null,
+  /** @type {Region | null | undefined} the selection before a slider began to change it */
+  held;
+S.region = null;
+
+const STEPS = 50;
+function show() {
+  syncAll();
+  schedule();
+}
+function put(r) {
+  if (!r && S.region) last = S.region;
+  S.region = r;
+}
+// key: changes of the same kind in quick succession are one step (the arrow keys)
+/** @param {Region | null} r @param {string} label @param {string} [key] */
+export function setRegion(r, label, key) {
+  const was = held === undefined ? S.region || null : held,
+    top = steps[steps.length - 1],
+    now = Date.now();
+  held = undefined;
+  if (r === was) return;
+  if (key && top && top.key === key && now - top.t < 1000) top.t = now;
+  else steps.push({ was, label, key, t: now });
+  if (steps.length > STEPS) steps.shift();
+  redone = [];
+  put(r);
+  show();
+}
+// while a slider moves: setRegion(S.region, …) then makes one step of it
+export function previewRegion(r) {
+  if (held === undefined) held = S.region || null;
+  S.region = r;
+  schedule();
+}
+// the selection became a mask or a layer, by a step of the History: nothing for its own list
+export function spendRegion() {
+  put(null);
+  forgetSteps();
+  show();
+}
+export function forgetSteps() {
+  steps = [];
+  redone = [];
+  held = undefined;
+}
+// another photo, or Simple mode, which has no selections
+export function dropRegion() {
+  S.region = last = null;
+  forgetSteps();
+}
+export const lastRegion = () => last;
+export const nextUndo = () => (steps.length ? steps[steps.length - 1].label : '');
+export const nextRedo = () => (redone.length ? redone[redone.length - 1].label : '');
+function travel(from, to) {
+  const s = from.pop();
+  if (!s) return '';
+  to.push({ was: S.region || null, label: s.label, t: 0 });
+  held = undefined;
+  put(s.was);
+  show();
+  return s.label;
+}
+// each returns what it took or put back, or '' when there is nothing of the selection's own
+export const undoRegion = () => travel(steps, redone);
+export const redoRegion = () => travel(redone, steps);
+
+// does a selection leave nothing of the photo inside: a shape subtracted that covered it all, or two that do not meet
+/** @param {Region} r */
+export function selectsNothing(r) {
+  const N = 256,
+    from = r.invert ? [] : r.parts.filter(p => p.op === 'add').flatMap(p => p.pts),
+    side = (c, f, d) => (r.invert ? d : from.reduce((v, p) => f(v, p[c]), 1 - d)),
+    x = side(0, Math.min, 0),
+    y = side(1, Math.min, 0),
+    w = side(0, Math.max, 1) - x,
+    h = side(1, Math.max, 1) - y;
+  if (!(w > 0 && h > 0)) return true;
+  const px = drawOutlines(
+    r.parts.map(p => ({ op: p.op, pts: p.pts.map(q => [((q[0] - x) / w) * N, ((q[1] - y) / h) * N]) })),
+    N,
+    N,
+  );
+  return px.every(v => (r.invert ? 255 - v : v) < 8);
+}

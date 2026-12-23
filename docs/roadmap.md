@@ -14,9 +14,9 @@ On 20 December 2026 the two possible bugs were ruled out: the banding and HDR ra
 **Selections and layers that feel familiar** to GIMP and Photoshop users, in Pro mode, one pull request per step.
 The design, with every step and its open questions, is in [selections-and-layers.md](selections-and-layers.md).
 
-1. **Sharp outline masks**, the base for drawn selections: done, but nothing makes one yet.
+1. **Sharp outline masks**, the base for drawn selections: done.
    Release it before step 2 merges, so that open tabs on an older version cannot drop such a mask.
-2. **A real selection**: rectangle, ellipse and lasso with add, subtract and intersect, then adjust, copy, cut or erase it.
+2. **A real selection**: rectangle, ellipse and lasso with add, subtract and intersect, then adjust, copy, cut or erase it: done.
 3. **A familiar Layers panel**: the photo as Background, thumbnails, drag to reorder, rename and duplicate.
 
 Try it with a GIMP or Photoshop user here, before the steps under Next.

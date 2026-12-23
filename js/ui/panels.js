@@ -26,7 +26,7 @@ import { exifLine } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
 import { coarse, DPR, syncers, syncAll, invalidate, HDR_KEYS, HDR_ONE_CLICK, tweenTo, cancelTweens, queueThumb } from '../app/render.js';
 import { closeImage, askFor } from '../app/photos.js';
-import { commit, setP, goHist, persist } from '../app/history.js';
+import { commit, setP, goHist, persist, syncUndoTips } from '../app/history.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, SEC, lumHist } from './components.js';
 import { setTool, zoom100 } from './masks.js';
 import { LEAK_NAMES } from './simple.js';
@@ -1265,8 +1265,7 @@ export function renderHistory() {
     li.onclick = () => goHist(i);
     hl.appendChild(li);
   }
-  $('#b-undo').disabled = I.hi <= 0;
-  $('#b-redo').disabled = I.hi >= I.hist.length - 1;
+  syncUndoTips();
 }
 export function renderSnaps() {
   const sl = $('#snap-list');

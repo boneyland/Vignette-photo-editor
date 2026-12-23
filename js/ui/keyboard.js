@@ -13,6 +13,7 @@ import { cap } from './onboarding.js';
 import { renderSnaps, stripList, openImg } from './panels.js';
 import { setCull, cullFlash, syncCullBadge } from './cull.js';
 import { endIntro } from './intro.js';
+import { selKey } from './selection.js';
 import { hooks } from '../core/hooks.js';
 
 // ---- keyboard ----------------------------------------------------------------------------------------------------
@@ -174,10 +175,15 @@ window.addEventListener('keydown', e => {
     pasteSettings();
     return;
   }
+  const onControl = t !== clicked && !!t?.closest?.(CONTROL);
+  if (!typing && selKey(e, k, onControl)) {
+    e.preventDefault();
+    return;
+  }
   if (typing || mod || e.altKey) return;
   // A control reached with the keyboard keeps Enter, Space and the arrows for itself (a keyboard user's "click").
   // Not one clicked with the mouse, which keeps focus: Space must still mean before/after then.
-  if ((k === 'Enter' || k === ' ' || k.startsWith('Arrow')) && t !== clicked && t?.closest?.(CONTROL)) return;
+  if ((k === 'Enter' || k === ' ' || k.startsWith('Arrow')) && onControl) return;
   // Space: a tap toggles before/after, a hold shows the original only while held
   if (k === ' ') {
     e.preventDefault();
@@ -203,12 +209,15 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.repeat) return;
+  const pickTool = t => setTool(S.tool === t ? 'view' : t);
   const map = {
     v: () => setTool('view'),
     r: () => setTool(S.tool === 'crop' ? 'view' : 'crop'),
     w: () => setTool(S.tool === 'wb' ? 'view' : 'wb'),
     k: () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
     m: () => setTool(e.shiftKey ? 'radial' : 'linear'),
+    s: () => pickTool(e.shiftKey ? 'ellipse' : 'rect'),
+    l: () => pickTool('lasso'),
     y: () => setSplit(!S.splitOn),
     j: () => setClip(S.clip ? 0 : 3),
     o: () => {
