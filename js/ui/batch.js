@@ -6,7 +6,7 @@ import { S, state, __last, dlgBox } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { syncAll, syncers, invalidate, cancelTweens } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
-import { libSave, libDirty, libCanvas, blobOf, thumbUrl, uid } from '../app/library.js';
+import { libSave, libDirty, libCanvas, storedRecipes, blobOf, thumbUrl, uid } from '../app/library.js';
 import { histReady, histIn, histSave, histFreeAll } from '../app/hist-store.js';
 import { drawableP, packAll, restMasks } from '../app/mask-px.js';
 import { renderExport, exportZip } from '../app/export.js';
@@ -464,14 +464,19 @@ export function batchUndo() {
 }
 let undoing = Promise.resolve();
 async function undoEdits(u, kept) {
+  const unread = [];
   for (const it of u.items) {
     const img = it.img;
     if (!it.dev || img.lib.gone) continue;
-    const P = await drawableP(cloneP(it.P));
+    const P = await drawableP(cloneP(it.P), storedRecipes(img)).catch(e => console.warn('batch undo', e));
     // the photo has let go of its steps since the batch, and may be doing so right now
-    do await histReady(img);
-    while (!histIn(img));
+    let ready = !!P;
+    while (ready && !((ready = await histReady(img)) && histIn(img)));
     if (img.lib.gone) continue;
+    if (!ready) {
+      unread.push(img.name); // without its steps it cannot be told whether the batch is the last of them
+      continue;
+    }
     const at = stepState(img, u.key);
     if (at === 'later') kept.add(img);
     if (at !== 'current') continue;
@@ -491,14 +496,14 @@ async function undoEdits(u, kept) {
   }
   histFreeAll(u.items.filter(it => it.dev).map(it => it.img));
   hooks.renderLibrary();
-  const names = [...kept].map(i => i.name);
+  const names = [...kept].map(i => i.name),
+    few = a => a.slice(0, 3).join(', ') + (a.length > 3 ? ' and ' + (a.length - 3) + ' more' : '');
   toast(
     'Undone: ' +
       u.label +
-      (names.length
-        ? '. Changed since, so later changes were kept: ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '')
-        : ''),
-    names.length ? 7000 : 2400,
+      (names.length ? '. Changed since, so later changes were kept: ' + few(names) : '') +
+      (unread.length ? '. Could not be read just now, so their edits were left: ' + few(unread) : ''),
+    names.length || unread.length ? 7000 : 2400,
   );
 }
 function syncLibUndo() {

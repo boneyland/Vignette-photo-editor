@@ -297,6 +297,159 @@ async function masks(browser) {
   await page.context().close();
 }
 
+// Stored bytes that cannot be read now, but may be the next time: nothing is written over them
+async function unread(browser) {
+  const { page, load, errs } = await fresh(browser, () =>
+    window.T.seed(8, k => (k < 7 ? { exposure: 0.1, masks: [window.T.brush(1, window.T.px(k)), window.T.brush(2, window.T.px(k + 50), { op: 'add' })] } : {})),
+  );
+  await page.evaluate(async () => {
+    const T = window.T,
+      A = window.__app;
+    await T.packOld();
+    await A.libOpen(T.img('p7')); // the next start opens this one
+    // each has a stored history
+    (await T.mod('ui/library-bar')).libQuick(
+      [0, 1, 2, 3, 4, 5, 6].map(k => T.img('p' + k)),
+      t => (t.contrast = 10),
+      'Before',
+    );
+    await (await T.mod('app/hist-store')).histFreeAll([]);
+    await T.until(() => !A.LIB.saveT.size);
+    await T.sleep(300);
+  });
+  await load();
+  const r = await page.evaluate(async () => {
+    const T = window.T,
+      A = window.__app,
+      L = await T.mod('app/library'),
+      H = await T.mod('app/hist-store'),
+      B = await T.mod('ui/library-bar'),
+      [a, b, c, d, e, f, g] = [0, 1, 2, 3, 4, 5, 6].map(k => T.img('p' + k)),
+      out = {},
+      fault = () => {
+        throw new DOMException('The requested file could not be read', 'NotReadableError');
+      },
+      said = () => document.querySelector('#toast').textContent,
+      whole = (P, k) => T.kinds(P) === 'aa' && T.same(P.masks[0].raster, T.px(k)) && T.same(P.masks[1].raster, T.px(k + 50)),
+      labels = async i => JSON.parse(await H.histText(await A.dbGet('blobs', i.dbid + '.hist'))).map(h => h.label),
+      steps = i => i.hist.map(h => h.label);
+    // a Blob that fails once: the record has another of the same pixels
+    const sig = L.recipeSig(a.P);
+    let n = 0;
+    a.P.masks[0].raster.stream = function () {
+      return n++ ? Blob.prototype.stream.call(this) : fault();
+    };
+    await A.libOpen(a);
+    out.once = { n, cur: A.S.cur === a, px: whole(A.P, 0), same: L.recipeSig(A.P) === sig, steps: steps(a) };
+    await A.libSave(a, true);
+    await A.libOpen(T.img('p7'));
+
+    // one whose record was painted on in another tab: those pixels are not taken for these
+    await L.libTx('photos', 'readwrite', st => {
+      const q = st.get(g.dbid);
+      q.onsuccess = () => {
+        q.result.P.masks[0].raster = new Blob([new Uint8Array(g.P.masks[0].raster.size + 1)]);
+        st.put(q.result);
+      };
+    });
+    g.P.masks[0].raster.stream = fault;
+    await A.libOpen(g);
+    out.other = { cur: A.S.cur === g, kinds: T.kinds(g.P) };
+
+    // and Blobs that fail always, in the record too
+    const real = Blob.prototype.stream,
+      broken = new Set();
+    for (const i of [b, c, d, e]) for (const m of i.P.masks) broken.add(m.raster.size);
+    Blob.prototype.stream = function () {
+      return broken.has(this.size) ? fault() : real.call(this);
+    };
+    await A.libOpen(b);
+    out.shut = { cur: A.S.cur === b, loaded: !!(b.src || b.bitmap), said: said(), kinds: T.kinds(b.P) };
+    // a rating, a bulk edit, a batch and its undo, and Reset, meanwhile
+    A.libSetMeta([b, c], m => (m.rating = 4));
+    B.libQuick([b, c], t => (t.contrast = 20), 'Meanwhile');
+    const rows = await A.batchPreview(A.batchValidate({ ops: [{ op: 'set', photos: [1], values: { exposure: 0.5 } }] }, 1), [d]);
+    await A.batchApply(rows, 'batch');
+    out.undo = await Promise.race([A.batchUndo().then(() => said()), T.sleep(5000).then(() => 'stuck')]);
+    (await T.mod('ui/photo-menu')).resetMany([e]);
+    document.querySelector('#lib-reset-go').click();
+    await T.until(() => !document.querySelector('#lib-reset-go'), 5000);
+    out.reset = { said: said(), masks: e.P.masks.length };
+    await H.histFreeAll([]);
+    for (const i of [b, c, d, e]) await A.libSave(i, true);
+    out.kept = [b, c, d, e].map(i => T.kinds(i.P)).join();
+    out.stored = [];
+    for (const i of [b, c, d, e]) out.stored.push(T.kinds((await T.rec(i.name)).P) + (await A.dbGet('blobs', i.dbid + '.hist')).ras.length);
+    out.steps = steps(b);
+    // the fault is gone, with no reload between
+    Blob.prototype.stream = real;
+    out.disk = await labels(b);
+    await A.libOpen(b);
+    out.after = { cur: A.S.cur === b, px: whole(A.P, 1), steps: steps(b) };
+
+    // a history that cannot be read: the photo opens, and the stored steps are not written over
+    const h = await A.dbGet('blobs', f.dbid + '.hist');
+    Blob.prototype.stream = function () {
+      return this.size === h.steps.size ? fault() : real.call(this);
+    };
+    await A.libOpen(f);
+    out.hist = { cur: A.S.cur === f, px: whole(A.P, 5) };
+    A.P.exposure = 1;
+    A.commit('New');
+    await H.histSave(f, true);
+    Blob.prototype.stream = real;
+    out.hist.disk = await labels(f);
+    await H.histSave(f, true);
+    out.hist.then = await labels(f);
+    await A.libOpen(T.img('p7'));
+    await T.until(() => !A.LIB.saveT.size);
+    await T.sleep(900);
+    return out;
+  });
+  check(
+    'a mask that could not be read once comes from the record, and is no edit',
+    r.once.n && r.once.cur && r.once.px && r.once.same && r.once.steps.includes('Before'),
+    r.once,
+  );
+  check('but not from one painted on since', !r.other.cur && r.other.kinds === 'zz', r.other);
+  check(
+    'a photo whose masks cannot be read is not opened, with a message, and keeps them',
+    !r.shut.cur && !r.shut.loaded && /could not be read/.test(r.shut.said) && r.shut.kinds === 'zz',
+    r.shut,
+  );
+  check('a bulk edit, a batch, its undo and Reset leave the masks too, here and stored', r.kept === 'zz,zz,zz,zz' && r.stored.every(s => s === 'zz2'), r);
+  check(
+    'the undo and Reset say what they left',
+    /Could not be read just now.*p3/.test(r.undo) && /Could not be read just now.*p4/.test(r.reset.said) && r.reset.masks === 2,
+    [r.undo, r.reset],
+  );
+  check(
+    'the stored steps are not written over, and the new ones join them once they can be read',
+    r.steps.includes('Meanwhile') && r.disk.includes('Before') && r.after.cur && r.after.px && ['Before', 'Meanwhile'].every(l => r.after.steps.includes(l)),
+    [r.steps, r.disk, r.after],
+  );
+  check(
+    'with only the history out of reach the photo opens, and its steps join the stored ones later',
+    r.hist.cur && r.hist.px && r.hist.disk.join() === r.hist.then.slice(0, -1).join() && r.hist.disk.includes('Before') && r.hist.then.at(-1) === 'New',
+    r.hist,
+  );
+  await load();
+  const later = await page.evaluate(async () => {
+    const T = window.T,
+      A = window.__app,
+      out = [];
+    for (const k of [0, 1, 2, 3, 4, 5]) {
+      await A.libOpen(T.img('p' + k));
+      const m = A.P.masks;
+      out.push(A.S.cur === T.img('p' + k) && m.length === 2 && T.same(m[0].raster, T.px(k)) && T.same(m[1].raster, T.px(k + 50)));
+    }
+    return { px: out, rating: T.img('p2').lib.rating, contrast: T.img('p2').P.contrast };
+  });
+  check('after a reload with the fault gone every mask is there, and the edits', later.px.every(Boolean) && later.rating === 4 && later.contrast === 20, later);
+  check('unread: no page errors', !errs.length, errs);
+  await page.context().close();
+}
+
 async function grid(browser) {
   const { page, errs } = await fresh(browser, () => window.T.seed(300, null, k => ({ flag: 1, rating: k % 5 })));
   const keys = await page.evaluate(async () => {
@@ -751,7 +904,7 @@ async function run(name) {
   const srv = await startServer({ port: PORT, photos: tmpDir('vignette-scale-'), exports: tmpDir('vignette-scale-exports-') }),
     browser = await launch(name);
   try {
-    for (const part of [masks, grid, bulk, compare])
+    for (const part of [masks, unread, grid, bulk, compare])
       try {
         await part(browser);
       } catch (e) {

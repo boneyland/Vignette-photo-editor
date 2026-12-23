@@ -32,9 +32,18 @@ import { hooks } from '../core/hooks.js';
 const LAST_PHOTO = store.get('lastPhoto', null); // read before boot selects a built-in photo
 // decode the stored original back into a working image; quiet: say nothing and ask for nothing if it is out of reach
 export async function libLoad(img, quiet) {
-  if (!(img.src || img.bitmap || (await decodeInto(img, quiet)))) return false;
-  await wakePhoto(img); // now that it counts as open, so its masks stay awake (hist-store.js)
-  return true;
+  const had = img.src || img.bitmap;
+  if (!(had || (await decodeInto(img, quiet)))) return false;
+  try {
+    await wakePhoto(img); // now that it counts as open, so its masks stay awake (hist-store.js)
+    return true;
+  } catch (e) {
+    // opened without them, the next save would store the photo without them
+    console.warn('mask pixels', e);
+    if (!had && img !== S.cur && !S.imgs.includes(img)) libUnload(img);
+    if (!quiet) toast('The masks of ' + img.name + ' could not be read just now, so it was not opened. Try again.', 5200);
+    return false;
+  }
 }
 async function decodeInto(img, quiet) {
   const blob = await libOriginal(img, quiet);

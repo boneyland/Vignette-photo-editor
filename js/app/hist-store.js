@@ -7,8 +7,8 @@
 import { clamp } from '../core/util.js';
 import { S, LIB } from '../core/state.js';
 import { DEF, cloneP } from '../core/model.js';
-import { dbGet, libTx, restoreP, packRecord, markSeen } from './library.js';
-import { Z, deflate, inflate, pxId, pack, packAll, markPacked, isPx, samePx, arraysOf, recipesOf, restMasks, wakeMasks } from './mask-px.js';
+import { libTx, restoreP, packRecord, markSeen, storedRecipes } from './library.js';
+import { Z, deflate, inflate, pxId, pack, packAll, markPacked, isPx, samePx, arraysOf, recipesOf, restMasks, wakeMasks, unread } from './mask-px.js';
 import { hooks } from '../core/hooks.js';
 
 export const HIST_MAX = 80;
@@ -42,7 +42,7 @@ function sameP(a, b) {
   return x.rs.every((r, i) => samePx(r, y.rs[i]));
 }
 
-/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, t?: any }} HistState */
+/** @typedef {{ ready?: Promise<boolean>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, t?: any }} HistState */
 /** @type {WeakMap<object, HistState>} */
 const states = new WeakMap();
 const stOf = img => {
@@ -54,12 +54,13 @@ const stOf = img => {
 // is it open, being opened or being rendered? Then its masks' pixels are arrays, or about to be
 export const openNow = img => S.cur === img || S.rendering === img || S.imgs.includes(img) || !!img.src || !!img.bitmap;
 // Every mask of the photo gets its pixels as an array: before it is drawn or edited, and before its history is read. They stay so while
-// it is open or its history is in memory (maskRest); whoever needs them calls libLoad() or histReady(), which wait for this
+// it is open or its history is in memory (maskRest); whoever needs them calls libLoad() or histReady(), which wait for this.
+// Throws if some could not be read just now: the photo must not be opened then, and keeps the Blobs
 export async function wakePhoto(img) {
-  const lost = await wakeMasks(() => recipesOf(img));
+  const lost = await wakeMasks(() => recipesOf(img), storedRecipes(img));
   if (!lost) return;
   if (img.lib && img.lib.sig) markSeen(img); // not an edit
-  hooks.toast((lost === 1 ? 'A mask' : lost + ' masks') + ' of ' + img.name + ' could not be read and ' + (lost === 1 ? 'is' : 'are') + ' empty now', 5200);
+  hooks.toast((lost === 1 ? 'A mask' : lost + ' masks') + ' of ' + img.name + (lost === 1 ? ' is' : ' are') + ' damaged and empty now', 5200);
 }
 // a photo that is not open keeps its masks deflated
 export async function maskRest(img) {
@@ -85,14 +86,28 @@ export async function packOldMasks() {
 
 // has the photo its stored steps in memory? Asked with no wait before they are used: histFree() may run during one
 export const histIn = img => !!stOf(img).ready;
-// read a photo's stored history once, and put it under the steps it has now
+// Read a photo's stored history once, and put it under the steps it has now. False if it, or a mask of the photo, could not be read just
+// now: the steps there are stay in memory, nothing is written over the stored ones (histSave asks here first), and the next call tries again
+/** @returns {Promise<boolean>} */
 export function histReady(img) {
-  if (!img || !img.dbid) return Promise.resolve();
+  if (!img || !img.dbid) return Promise.resolve(true);
   const s = stOf(img);
   if (!s.ready)
-    s.ready = histLoad(img).catch(e => {
-      console.warn('history read', e);
-    });
+    s.ready = histLoad(img)
+      .catch(e => {
+        if (!e.unread) throw e;
+        return histLoad(img); // once more, from a record read afresh
+      })
+      .then(
+        () => true,
+        e => {
+          console.warn('history read', e);
+          if (!e.unread) return true;
+          s.ready = undefined;
+          s.saved = false;
+          return false;
+        },
+      );
   return s.ready;
 }
 // a stored history's steps as their JSON; '' for none, and it throws for one this version cannot read (app/layer-blobs.js)
@@ -103,12 +118,18 @@ export async function histText(v) {
 }
 async function histLoad(img) {
   await wakePhoto(img); // the steps are compared with the photo's recipe, and undo needs their pixels at once
-  const v = await dbGet('blobs', keyOf(img));
-  if (!Z || !v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;
+  if (!Z || !LIB.db) return;
+  const v = await libTx('blobs', 'readonly', st => st.get(keyOf(img))).catch(e => {
+    throw unread(e);
+  });
+  if (!v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;
   const own = arraysOf(recipesOf(img)),
     ras = await Promise.all(
       (Array.isArray(v.ras) ? v.ras : []).map(async b => {
-        const r = await inflate(b).catch(e => console.warn('history mask', e)); // only that mask is lost, not the history
+        const r = await inflate(b).catch(e => {
+          if (e.unread) throw e;
+          console.warn('history mask', e); // damaged: only that mask is lost, not the history
+        });
         if (!r) return;
         const same = own.find(o => samePx(o, r)); // the photo's own array, so one mask is not in memory, and stored again, twice
         if (!same) markPacked(r, b);
@@ -181,8 +202,7 @@ export function histSave(img, now) {
     try {
       do {
         s.again = false;
-        await histReady(img);
-        if (s.dropped) break;
+        if (!(await histReady(img)) || s.dropped) break;
         await histWrite(img);
       } while (s.again && !s.dropped);
     } catch (e) {

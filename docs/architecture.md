@@ -249,7 +249,10 @@ A mask's pixels are 768 × 768 bytes (590 KB), and a photo can hold several, in 
 - `recOf()` does not wait, so that a hidden page can save at once: a mask not deflated yet is stored as it is, and `packRecord()` replaces it in the record a moment later.
   It changes only those pixels, so it is no edit and writes over nothing stored meanwhile.
 - Records from before this are made small one at a time on a quiet page, a quarter of a minute after the start.
-- Pixels that cannot be read leave that mask empty, with a message; the photo and its other masks open as usual.
+- Damaged pixels (they were read, but do not inflate to a mask) leave that mask empty, with a message; the photo and its other masks open as usual.
+- Pixels that could not be read, which may be a passing fault, are never replaced by an empty mask.
+  They are taken from the photo's record read afresh; if that fails too, the photo is not opened, with a message, and keeps its `Blob`s, so a save stores what was there.
+- The same goes for a stored history: until it can be read, `histReady()` gives false, new steps stay in memory and the stored ones are not written over.
 - A browser without `CompressionStream` stores the arrays.
 
 ## Sidecar files

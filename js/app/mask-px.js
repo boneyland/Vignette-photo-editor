@@ -7,9 +7,12 @@ import { cloneP } from '../core/model.js';
 
 export const Z = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 export const deflate = u8 => new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
+// Two ways to fail. Stored bytes that could not be read (the disk, a handle, no memory) may be there the next time: `unread` is set on
+// the error, and nothing may be written over them. Bytes that were read and make no sense are damaged for good.
+export const unread = e => Object.assign(new Error('could not be read: ' + ((e && e.message) || e)), { unread: true });
 // read chunk by chunk: with Response.arrayBuffer() Firefox also reports damaged data as an error of the page, though it is caught
-export async function inflate(blob) {
-  const rd = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),
+async function bytesOf(stream) {
+  const rd = stream.getReader(),
     parts = [];
   for (let c; !(c = await rd.read()).done;) parts.push(c.value);
   const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
@@ -19,6 +22,21 @@ export async function inflate(blob) {
     at += p.length;
   }
   return out;
+}
+/** @param {Blob} blob @returns {Promise<Uint8Array>} */
+export async function inflate(blob) {
+  let z;
+  try {
+    z = await bytesOf(blob.stream()); // first on its own, to tell the two failures apart
+    if (z.length !== blob.size) throw new Error('cut short');
+  } catch (e) {
+    throw unread(e);
+  }
+  try {
+    return await bytesOf(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw')));
+  } catch (e) {
+    throw e instanceof TypeError ? e : unread(e); // damaged data is a TypeError
+  }
 }
 
 const SIZE = MASK_RES * MASK_RES,
@@ -92,36 +110,71 @@ export function packedP(P) {
 // the arrays give way to their Blobs, in place, wherever those are ready
 export const restMasks = recipes => eachPx(recipes, (m, k, r) => (m[k] = small(r)));
 
-/** Blobs to arrays; one that cannot be read is left out @param {Blob[]} blobs @returns {Promise<Map<Blob, Uint8Array>>} */
-async function unpack(blobs) {
-  const got = new Map();
-  await Promise.all(
-    blobs.map(async b => {
-      try {
-        const r = await inflate(b);
-        if (!isPx(r)) throw new Error('wrong size');
-        markPacked(r, b);
-        got.set(b, r);
-      } catch (e) {
-        console.warn('mask pixels', e);
-      }
-    }),
-  );
-  return got;
+/** The pixels, or null if they are damaged; throws if they could not be read @param {Blob} b @returns {Promise<Uint8Array | null>} */
+async function readPx(b) {
+  try {
+    const r = await inflate(b);
+    if (isPx(r)) return r;
+    throw new Error('wrong size');
+  } catch (e) {
+    if (e.unread) throw e;
+    console.warn('mask pixels', e);
+    return null;
+  }
 }
-/** The recipes with every mask's pixels as an array, in place; resolves how many could not be read. Such a mask is empty: only it is lost.
- * @param {() => any[]} recipes read again after each wait, as they may be replaced meanwhile */
-export async function wakeMasks(recipes) {
+// The same pixels from the photo's stored recipes, read afresh: the mask with the same id, and as many bytes deflated, since another tab
+// may have painted on it. Undefined if there are none
+async function readStored(b, recipes, stored) {
+  const at = new Set();
+  eachPx(recipes, (m, k, r) => r === b && at.add(m.id + k));
+  const found = [];
+  eachPx(stored, (m, k, r) => at.has(m.id + k) && found.push(r));
+  for (const r of found) {
+    const c = await pack(r);
+    if (c.size !== b.size) continue;
+    const px = await readPx(c);
+    ids.set(c, pxId(b)); // no edit
+    if (px) markPacked(px, c);
+    return px;
+  }
+}
+/** The recipes with every mask's pixels as an array, in place; resolves how many were damaged. Such a mask is empty: only it is lost.
+ * Throws, with nothing changed, if some could not be read, not from the stored recipes either: their Blobs stay, to be saved as they are.
+ * @param {() => any[]} recipes read again after each wait, as they may be replaced meanwhile
+ * @param {() => Promise<any[]>} stored the photo's recipes from the database (storedRecipes() in library.js) */
+export async function wakeMasks(recipes, stored) {
   let lost = 0;
   for (;;) {
     const blobs = /** @type {Blob[]} */ (pxOf(recipes(), Blob));
     if (!blobs.length) return lost;
-    const got = await unpack(blobs),
-      bad = new Set(blobs.filter(b => !got.has(b)));
-    lost += bad.size;
-    eachPx(recipes(), (m, k, r) => {
-      if (got.has(r)) m[k] = got.get(r);
-      else if (!bad.has(r)) return;
+    /** @type {Map<Blob, Uint8Array | null>} */
+    const got = new Map(),
+      /** @type {Map<Blob, any>} */
+      failed = new Map();
+    await Promise.all(
+      blobs.map(async b => {
+        try {
+          const r = await readPx(b);
+          if (r) markPacked(r, b);
+          got.set(b, r);
+        } catch (e) {
+          failed.set(b, e);
+        }
+      }),
+    );
+    if (failed.size) {
+      const kept = await stored();
+      for (const [b, e] of failed) {
+        const r = await readStored(b, recipes(), kept);
+        if (r !== undefined) got.set(b, r);
+        else if (pxOf(recipes(), Blob).includes(b)) throw e;
+      }
+    }
+    for (const r of got.values()) if (!r) lost++;
+    eachPx(recipes(), (m, k, b) => {
+      if (!got.has(b)) return;
+      const r = got.get(b);
+      if (r) m[k] = r;
       else if (k === 'raster' && m.type === 'brush') m[k] = new Uint8Array(SIZE);
       else delete m[k];
     });
@@ -129,10 +182,11 @@ export async function wakeMasks(recipes) {
 }
 export const asleep = P => pxOf([P], Blob).length > 0;
 /** A recipe to draw or to take back: with mask pixels in it a copy, where they are arrays. A photo that is not open keeps its deflated
- * ones, and the copy keeps its arrays if the photo's are let go of during a wait. @param {any} P */
-export async function drawableP(P) {
+ * ones, and the copy keeps its arrays if the photo's are let go of during a wait. Throws as wakeMasks() does.
+ * @param {any} P @param {() => Promise<any[]>} stored */
+export async function drawableP(P, stored) {
   if (!pxOf([P], Object).length) return P;
   const c = cloneP(P);
-  await wakeMasks(() => [c]);
+  await wakeMasks(() => [c], stored);
   return c;
 }

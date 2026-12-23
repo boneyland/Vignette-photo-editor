@@ -306,6 +306,11 @@ function recOf(img) {
   };
 }
 const recipesIn = r => [r.P, ...(Array.isArray(r.snaps) ? r.snaps.map(s => s && s.P) : [])];
+// the photo's recipes as they are stored now, for mask pixels that could not be read (wakeMasks() in mask-px.js)
+export const storedRecipes = img => async () => {
+  const r = img.dbid && (await dbGet('photos', img.dbid));
+  return r ? recipesIn(r) : [];
+};
 // A record that holds pixels as they are, from before they were deflated or because that was not done yet, gets those deflated. In the
 // record there is, like saveSizes() (folders.js), and only where its pixels are these: no edit, here or in another tab, is written over.
 /** @param {string} id @param {Uint8Array[]} arrays */
@@ -534,7 +539,13 @@ function libPump() {
 // masks show for the open photo, and with rasters, for a loaded one whose own recipe p is. A transparent picture is put over
 // grey checks, or with alpha, keeps its transparency
 export async function libCanvas(img, p, long, rasters = false, alpha = false) {
-  if (rasters || img === S.cur || cutsOut(p)) p = await drawableP(p); // before the rest, which reads p without a wait
+  if (rasters || img === S.cur || cutsOut(p))
+    try {
+      p = await drawableP(p, storedRecipes(img)); // before the rest, which reads p without a wait
+    } catch (e) {
+      console.warn('mask pixels', e); // no picture rather than one without the mask
+      return null;
+    }
   const [ow, oh] = outSize(img, p.geo),
     s = long / Math.max(ow, oh),
     w = Math.max(8, Math.round(ow * s)),
