@@ -91,6 +91,8 @@ export function setClip(on) {
   $('#b-clip').classList.toggle('on', !!S.clip);
   schedule();
 }
+// the mask and selection tools: Simple mode has no controls for them
+const PRO_KEYS = new Set(['k', 'm', 's', 'l']);
 // controls that take Enter, Space or the arrows for themselves when they have keyboard focus
 const CONTROL =
   'button,a[href],select,summary,[role=button],[role=link],[role=menuitem],[role=tab],[role=radio],[role=checkbox],[role=switch],[role=option],[role=slider]';
@@ -319,6 +321,7 @@ window.addEventListener('keydown', e => {
       return;
     }
   }
+  if (PRO_KEYS.has(k) && appEl.dataset.mode !== 'pro') return;
   if (map[k]) {
     e.preventDefault();
     map[k]();

@@ -77,9 +77,9 @@ Instead, the outlines are drawn at the resolution being rendered:
 - An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
 - With a selection tool, dragging inside the selection in New mode moves the outline only; a click deselects.
+  Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
 - The options bar has buttons for the commands too, as touch users have no keys, and the Masks panel has the tools, as phones have no toolbar.
-  Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - The marching edge is a line on the view's overlay canvas, traced round what the shapes come to together.
   The mask overlay's own (`uOvMode` 2 in `js/gpu/shaders.js`) needs a mask in the recipe, and one of its 10 places.
   It stands still when reduced motion is set.

@@ -3,7 +3,7 @@
 import { AREA_ALL_PTS, AREA_PTS, MAXM } from '../core/constants.js';
 import { $, ctx2d, el, icon } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { areaPts, m3inv, newMask } from '../core/model.js';
+import { areaPts, isCut, m3inv, maskGroupEnd, newMask } from '../core/model.js';
 import { combine, countPts, dragBox, ellipsePts, inRegion, moveRegion, rectPts, simplify, toPhoto, traceEdges } from '../core/outline.js';
 import { drawOutlines, placeOutline } from '../gpu/area.js';
 import { GL } from '../app/gl.js';
@@ -11,7 +11,7 @@ import { appEl, cropMode, DPR, fullOut, invalidate, ovc, schedule, settleAnims, 
 import { commit } from '../app/history.js';
 import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
 import { seg, slider } from './components.js';
-import { Hcur, scr2out, scr2src, setTool } from './masks.js';
+import { Hcur, out2scr, scr2out, scr2src, setTool } from './masks.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 
@@ -21,10 +21,11 @@ S.selOp = 'new';
 S.selFeather = 0;
 
 // ---- drawing on the photo --------------------------------------------------------------------------------
-/** @type {any} the drag in progress */
+/** @type {any} the drag in progress. Where it began and a lasso's points are places in the frame (0..1), as the view can zoom
+ * under it; b, the pointer, is in the view's pixels */
 let live = null;
 export function selDown(e, x, y) {
-  if (!isSelTool(S.tool) || !GL) return null;
+  if (!isSelTool(S.tool) || !canSelect()) return null;
   const r = S.region,
     held = r && (e.shiftKey || e.altKey) ? (e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : 'sub') : '',
     op = r ? held || S.selOp : 'new',
@@ -37,9 +38,9 @@ export function selDown(e, x, y) {
     img: S.cur,
     r,
     op,
-    a: [x, y],
+    a: scr2out(x, y),
     b: [x, y],
-    pts: [[x, y]],
+    pts: [scr2out(x, y)],
     used: { shift: !!held && e.shiftKey, alt: !!held && e.altKey },
   };
   modifiers(live, e);
@@ -55,13 +56,14 @@ function modifiers(g, e) {
 export function selMove(g, x, y, e) {
   if (g !== live) return;
   g.b = [x, y];
+  if (over) over.at = g.b;
   modifiers(g, e);
   if (g.tool === 'lasso' && !g.move) {
     const v = viewEl.getBoundingClientRect(),
       all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
     for (const q of all.length ? all.map(c => [c.clientX - v.left, c.clientY - v.top]) : [g.b]) {
-      const l = g.pts[g.pts.length - 1];
-      if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1) g.pts.push(q);
+      const l = inView(g.pts[g.pts.length - 1]);
+      if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1) g.pts.push(scr2out(q[0], q[1]));
     }
   }
   schedule();
@@ -75,10 +77,11 @@ export function selCancel(g) {
 }
 // how many pixels of the original photo one of the frame's is
 const origScale = () => (curPhoto().origW || curPhoto().w) / curPhoto().w;
+const inView = p => out2scr(p[0], p[1]);
 // the shape of a drag, in the view's pixels
 function shapeOf(g) {
-  if (g.tool === 'lasso') return g.pts;
-  const box = /** @type {[number, number, number, number]} */ (dragBox(g.a, g.b, g.shift, g.alt)),
+  if (g.tool === 'lasso') return g.pts.map(inView);
+  const box = /** @type {[number, number, number, number]} */ (dragBox(inView(g.a), g.b, g.shift, g.alt)),
     [vx, vy, w, h] = viewRect(),
     [W, H] = fullOut().map(v => Math.round(v * origScale()));
   if (g.tool === 'ellipse') return ellipsePts(box, (Math.max(box[2] - box[0], box[3] - box[1]) / 2 / w) * W);
@@ -90,16 +93,16 @@ export function selUp(g) {
   if (g !== live) return;
   live = null;
   schedule();
-  if (S.cur !== g.img || S.region !== g.r) return;
-  const pts = g.tool === 'lasso' && !g.move ? g.pts : [g.a, g.b],
+  if (S.cur !== g.img || S.region !== g.r || !canSelect()) return;
+  const pts = g.tool === 'lasso' && !g.move ? g.pts.map(inView) : [inView(g.a), g.b],
     far = [0, 1].some(c => Math.max(...pts.map(p => p[c])) - Math.min(...pts.map(p => p[c])) >= 3);
   if (!far) {
     if (g.op === 'new' && g.r) deselect(); // a click
     return;
   }
   if (g.move) {
-    const v = viewRect();
-    nudge([(g.b[0] - g.a[0]) / v[2], (g.b[1] - g.a[1]) / v[3]]);
+    const to = scr2out(g.b[0], g.b[1]);
+    nudge([to[0] - g.a[0], to[1] - g.a[1]]);
     return;
   }
   const img = curPhoto(),
@@ -126,20 +129,31 @@ function put(r, label, key) {
 }
 function nudge(d, key) {
   const M = Hcur();
-  if (S.region) put(moveRegion(S.region, d, M, m3inv(M)), 'Move selection', key);
+  // all of the photo, with no shapes, has nothing to move
+  if (S.region && S.region.parts.length) put(moveRegion(S.region, d, M, m3inv(M)), 'Move selection', key);
 }
-// the pointer over the photo with no button down: inside the selection a drag would move it
+/** @type {{ at: number[], held: boolean } | null} where the mouse last was over the photo, and whether it was with Shift or Alt */
+let over = null;
+// the pointer over the photo with no button down
 export function selHover(x, y, e) {
-  const r = S.region;
-  viewEl.classList.toggle(
-    'selmove',
-    !!(r && r.parts.length && isSelTool(S.tool) && S.selOp === 'new' && !e.shiftKey && !e.altKey && inRegion(r, scr2src(x, y))),
-  );
+  over = { at: [x, y], held: e.shiftKey || e.altKey };
+  moveCursor();
+}
+// inside the selection a drag would move it. Also looked at with each frame, as the selection can change under a mouse at rest
+function moveCursor() {
+  const r = S.region,
+    can = !!(over && r && r.parts.length && isSelTool(S.tool) && canSelect());
+  viewEl.classList.toggle('selmove', live ? live.move : can && S.selOp === 'new' && !over?.held && inRegion(r, scr2src(over?.at[0], over?.at[1])));
 }
 for (const t of ['keydown', 'keyup'])
   window.addEventListener(t, ev => {
     const e = /** @type {KeyboardEvent} */ (ev);
-    if (!live || (e.key !== 'Shift' && e.key !== 'Alt')) return;
+    if (e.key !== 'Shift' && e.key !== 'Alt') return;
+    if (over) {
+      over.held = e.shiftKey || e.altKey;
+      moveCursor();
+    }
+    if (!live) return;
     e.preventDefault(); // Alt would open the browser's menu
     modifiers(live, e);
     schedule();
@@ -186,7 +200,8 @@ function edgePath(r) {
 }
 export function drawSelection() {
   clearTimeout(ants);
-  if (!S.cur || !GL || cropMode() || appEl.dataset.mode !== 'pro' || (!S.region && !live)) return;
+  moveCursor();
+  if (!canSelect() || (!S.region && !live)) return; // when it can be seen again, a frame is drawn
   const x = ctx2d(ovc),
     d = DPR(),
     still = state.reduceMotion,
@@ -205,7 +220,10 @@ export function drawSelection() {
   };
   if (S.region && !(g && g.op === 'new' && !g.move)) {
     x.save();
-    if (g && g.move) x.translate(g.b[0] - g.a[0], g.b[1] - g.a[1]);
+    if (g && g.move) {
+      const a = inView(g.a);
+      x.translate(g.b[0] - a[0], g.b[1] - a[1]);
+    }
     march(edgePath(S.region));
     x.restore();
   }
@@ -216,11 +234,14 @@ export function drawSelection() {
     march(path);
   }
   x.restore();
-  if (!still) ants = setTimeout(schedule, 120);
+  // only the overlay is drawn again for it, not the photo; a frame that is due draws both
+  if (!still) ants = setTimeout(() => requestAnimationFrame(() => !state.raf && hooks.drawOver()), 120);
 }
 
 // ---- commands ------------------------------------------------------------------------------------------------
-export const canSelect = () => !!(S.cur && GL && appEl.dataset.mode === 'pro' && !hooks.libVisible() && !S.cull);
+const inEditor = () => !!(S.cur && GL && appEl.dataset.mode === 'pro' && !hooks.libVisible() && !S.cull);
+// not while cropping, where the selection is not shown
+export const canSelect = () => inEditor() && !cropMode();
 export const hasRegion = () => canSelect() && !!S.region;
 export const selectAll = () => canSelect() && setRegion({ parts: [], invert: true, feather: S.selFeather || 0 }, 'Select all');
 export const deselect = () => S.region && setRegion(null, 'Deselect');
@@ -228,6 +249,7 @@ export const canReselect = () => canSelect() && !S.region && !!lastRegion();
 export const reselect = () => canReselect() && setRegion(lastRegion(), 'Reselect');
 export const invertRegion = () => S.region && put({ ...S.region, invert: !S.region.invert }, 'Invert selection');
 const need = () => {
+  settleAnims(); // the Feather slider's reset may still be on its way: it changes the selection
   if (S.region) return S.region;
   toast('Select part of the photo first', 2200);
   return null;
@@ -245,11 +267,15 @@ function addArea(r, extra) {
     toast(why, 4200);
     return null;
   }
+  return pushRegion(r, extra);
+}
+// the selection as the photo's last mask, under a name no other has; the caller knows there is room, and commits
+export function pushRegion(r, extra) {
   const m = regionMask(r, extra),
-    same = state.P.masks.filter(q => q.type === 'area').length;
-  if (same) m.name += ' ' + (same + 1);
-  state.P.masks.push(m);
-  S.sel = state.P.masks.length - 1;
+    { masks } = state.P,
+    base = m.name;
+  for (let n = 2; masks.some(q => q.name === m.name); n++) m.name = base + ' ' + n;
+  S.sel = masks.push(m) - 1;
   return m;
 }
 export const regionMask = (r, extra) => newMask('area', { parts: r.parts, invert: r.invert, feather: r.feather, ...extra });
@@ -257,7 +283,6 @@ export const regionMask = (r, extra) => newMask('area', { parts: r.parts, invert
 export function adjustRegion() {
   const r = need();
   if (!r) return;
-  settleAnims();
   const m = addArea(r);
   if (!m) return;
   S.overlay = true;
@@ -272,7 +297,10 @@ export function adjustRegion() {
 export function eraseRegion() {
   const r = need();
   if (!r) return;
-  settleAnims();
+  const { masks } = state.P,
+    done = (m, i) =>
+      m.parts === r.parts && m.invert === r.invert && m.feather === r.feather && m.opacity === 100 && isCut(masks, i) && maskGroupEnd(masks, i) === i + 1;
+  if (masks.some(done)) return toast('This is already erased', 1600);
   if (!addArea(r, { cut: true })) return;
   S.overlay = false; // the red overlay would cover what was just erased
   syncAll();
@@ -288,16 +316,16 @@ export async function liftRegion(cut) {
 // the keys of the selection, before the editor's plain ones; true when it took the key. onControl: a control has the keyboard
 export function selKey(e, k, onControl) {
   if (e.key === 'Escape' && live) return selCancel(live);
-  if (!canSelect() || e.altKey) return false;
+  if (!inEditor() || e.altKey) return false;
   if (e.metaKey || e.ctrlKey) {
     const run = { a: selectAll, d: deselect, i: invertRegion, j: () => liftRegion(false), D: reselect, J: () => liftRegion(true) }[
       e.shiftKey ? k.toUpperCase() : k
     ];
     if (!run) return false;
-    if (!e.repeat) run();
+    if (!e.repeat && canSelect()) run();
     return true; // also when there is nothing to do: the browser's own Ctrl D and Ctrl J would be a surprise
   }
-  if (!S.region) return false;
+  if (!hasRegion()) return false;
   if (k === 'Delete' || k === 'Backspace') {
     if (e.repeat) return true;
     // with a layer in hand, it would be a surprise to lose part of the photo under it
@@ -339,7 +367,7 @@ function buildBar() {
         S.selFeather = v;
         if (S.region) previewRegion({ ...S.region, feather: v });
       },
-      commit: () => S.region && setRegion(S.region, 'Feather selection'),
+      commit: (label, key) => S.region && setRegion(S.region, 'Feather selection', key),
     });
   ops.id = 'sel-ops';
   ops.setAttribute('role', 'group');

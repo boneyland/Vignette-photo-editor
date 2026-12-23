@@ -23,7 +23,7 @@ import { syncModDots } from './ui/components.js';
 import { composeFrame } from './ui/frames.js';
 import { setTool } from './ui/masks.js';
 import { selectionToLayer } from './ui/layers-panel.js';
-import { noRoomFor, regionMask, selBar } from './ui/selection.js';
+import { noRoomFor, pushRegion, regionMask, selBar } from './ui/selection.js';
 import { addDetected, buildMaskEdge, refineRaster } from './ui/refine.js';
 import { lightUp, shimmer } from './ui/interactions.js';
 import { showAsk } from './ui/claude.js';
@@ -118,7 +118,7 @@ import { SET_MAX, warmOf, cloneV, setSheet, openSet } from './ui/set.js';
 import './ui/palette.js';
 import { toast, busy } from './ui/toast.js';
 import { hint, openedHint, endIntro } from './ui/intro.js';
-import { frame, compareSnap, compareBase, readoutAt, scopeFresh, setScope } from './ui/view.js';
+import { frame, drawOver, compareSnap, compareBase, readoutAt, scopeFresh, setScope } from './ui/view.js';
 import { svgSizeDialog } from './ui/svg-size.js';
 import './ui/heal.js';
 import { fillHooks } from './core/hooks.js';
@@ -140,6 +140,7 @@ const filled = {
   selBar,
   noRoomFor,
   regionMask,
+  pushRegion,
   addDetected,
   buildMaskEdge,
   refineRaster,
@@ -261,6 +262,7 @@ const filled = {
   openedHint,
   endIntro,
   frame,
+  drawOver,
   compareSnap,
   compareBase,
   readoutAt,

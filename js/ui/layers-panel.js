@@ -155,7 +155,7 @@ export async function selectionToLayer(i, o = {}) {
         },
         then() {
           S.overlay = false; // the red overlay would cover the piece
-          if (R && o.cut) S.sel = state.P.masks.push(hooks.regionMask(R, { cut: true })) - 1;
+          if (R && o.cut) hooks.pushRegion(R, { cut: true });
           const at = o.cut && live && live(state.P.masks);
           if (!at) return;
           at.cut = true;

@@ -309,6 +309,7 @@ It is outside the recipe, so it changes no picture and adds no History step; ano
   Intersecting one that was intersected before it was inverted cannot be written as a list of parts, and is refused with a message.
 - The marching edge is traced round what `drawOutlines()` fills at the view's size, so overlapping shapes show one edge.
   It is made again only when the selection or the view changes, and stands still in instant mode and with reduced motion.
+  Its animation redraws the overlay canvas only (`drawOver()` in `js/ui/view.js`), and rests while the photo is covered.
 - Adjust and Erase add an `area` mask; Copy to layer hands the selection to `selectionToLayer()` with no mask in the recipe, and Cut to layer adds one that makes the photo transparent.
 
 ## Mask pixels at rest
