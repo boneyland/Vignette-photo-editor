@@ -36,6 +36,12 @@ function tools() {
       return v;
     },
     mod: n => import('/js/' + n + '.js'),
+    // On code from before masks were deflated these two do nothing, so that each check below passes or fails there by itself
+    packOld: async () => (await T.mod('app/hist-store')).packOldMasks?.(),
+    async wake(P) {
+      const M = await T.mod('app/mask-px').catch(() => null);
+      return M ? M.drawableP(P, async () => []) : P;
+    },
     img: n => window.__app.lib().find(i => i.name === n),
     cur: n => (n === undefined ? window.__app.S.cur : T.img(n)),
     // a painted mask, another for each seed
@@ -116,17 +122,16 @@ async function masks(browser) {
     const T = window.T,
       A = window.__app,
       L = await T.mod('app/library'),
-      H = await T.mod('app/hist-store'),
       out = { read: T.kinds(T.img('p0').P) };
     // another tab rates p1 meanwhile
     await L.libTx('photos', 'readwrite', st => {
       const q = st.get('seed1');
       q.onsuccess = () => st.put({ ...q.result, rating: 5 });
     });
-    await H.packOldMasks();
+    await T.packOld();
     const r = await T.rec('p0');
     out.stored = T.kinds(r.P) + T.kinds(r.snaps[0].P);
-    out.bytes = r.P.masks.reduce((n, m) => n + m.raster.size, 0);
+    out.bytes = r.P.masks.reduce((n, m) => n + (m.raster.size || m.raster.length), 0);
     out.rated = (await T.rec('p1')).rating;
     out.memory = A.lib()
       .map(i => T.kinds(i.P))
@@ -135,7 +140,7 @@ async function masks(browser) {
     await A.libOpen(T.img('p1'));
     A.P.masks[0].raster = T.px(90);
     await A.libSave(A.S.cur, true);
-    out.now = T.same((await T.mod('app/mask-px')) && (await T.rec('p1')).P.masks[0].raster, T.px(90)) || T.kinds((await T.rec('p1')).P)[0] === 'z';
+    out.now = T.same((await T.rec('p1')).P.masks[0].raster, T.px(90)) || T.kinds((await T.rec('p1')).P)[0] === 'z';
     out.soon = !!(await T.until(async () => T.kinds((await T.rec('p1')).P) === 'zz'));
     A.P.masks[0].raster = T.px(1);
     await A.libSave(A.S.cur, true);
@@ -152,7 +157,6 @@ async function masks(browser) {
   const used = await page.evaluate(async () => {
     const T = window.T,
       A = window.__app,
-      M = await T.mod('app/mask-px'),
       H = await T.mod('app/hist-store'),
       out = {
         start: A.lib()
@@ -161,7 +165,7 @@ async function masks(browser) {
       },
       [a, b, c, d, e, f] = [0, 1, 2, 3, 4, 5].map(k => T.img('p' + k)),
       holds = async (P, k, n = 2) => {
-        const m = (await M.drawableP(P)).masks;
+        const m = (await T.wake(P)).masks;
         return m.length === n && T.same(m[0].raster, T.px(k)) && (n < 2 || T.same(m[1].raster, T.px(k + 50)));
       };
     // everything that touches a photo that is not open
@@ -180,7 +184,7 @@ async function masks(browser) {
     await A.batchApply(rows, 'batch');
     await A.batchUndo(); // at once, while the histories are being let go of
     out.undone = [c, d].map(i => i.P.exposure).join();
-    await H.histFreeAll([]);
+    await H.histFreeAll?.([]);
     await T.until(() => !A.LIB.jobs.length && !A.LIB.pumping);
     await T.sleep(900);
     out.closed = A.lib()
@@ -594,6 +598,8 @@ async function bulk(browser) {
     return out;
   });
   check('Sync, Match look and Quick develop let go of the histories', r.sync && r.match && r.quick, r);
+  // the next one, 'two batches are still undone in turn' and 'after a reload' hold on the old code too, by keeping every history in memory:
+  // they are there for what letting go of them could break, not as a proof of the fix
   check(
     'once each step is stored',
     r.steps.every(s => ['Synced', 'Matched to p11', 'Quick'].every(l => s.filter(x => x === l).length === 1)) &&
