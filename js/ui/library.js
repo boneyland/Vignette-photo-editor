@@ -12,7 +12,7 @@ import { histReady, histFree } from '../app/hist-store.js';
 import { dropLayerBlobs, sweepSoon } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
-import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
+import { SRC_MAX, setProxy, selectImage, addSample, addDemo, askFor, asked } from '../app/photos.js';
 import { ibtn } from './components.js';
 import { hideInvite } from './simple.js';
 import { loadSavedLooks } from './vibe.js';
@@ -30,14 +30,34 @@ import { hooks } from '../core/hooks.js';
 // memory for this visit and says so.
 // ============================================================================
 const LAST_PHOTO = store.get('lastPhoto', null); // read before boot selects a built-in photo
-// decode the stored original back into a working image; quiet: say nothing and ask for nothing if it is out of reach
-export async function libLoad(img, quiet) {
-  if (img.src || img.bitmap) return true;
-  const blob = await libOriginal(img, quiet);
-  if (!blob) {
-    if (!img.lib.fsrc && !quiet) toast('The original of ' + img.name + ' is missing from this device');
+/** @type {Map<any, { p: Promise<any[] | null>, quiet: boolean }>} the photos being decoded now: a second caller waits for the first one's */
+const loading = new Map();
+// decode the stored original back into a working image; quiet: say nothing and ask for nothing if it is out of reach.
+// say: where to put why it failed, instead of a toast
+/** @param {any} img @param {boolean} [quiet] @param {(msg: string, ms?: number) => void} [say] */
+export async function libLoad(img, quiet, say = toast) {
+  while (!img.src && !img.bitmap) {
+    const other = loading.get(img);
+    let l = other;
+    if (!l) {
+      l = { quiet: !!quiet, p: decodeInto(img, quiet).finally(() => loading.delete(img)) };
+      loading.set(img, l);
+    }
+    const why = await l.p;
+    if (!why) continue; // once more only if it was let go of meanwhile
+    if (other && other.quiet && !quiet) continue; // that one could not ask for the folder, nor say what is wrong
+    if (!quiet && why.length) say(why[0], why[1]);
     return false;
   }
+  return true;
+}
+// null when the photo is loaded, else what to say about it (nothing for one deleted meanwhile)
+async function decodeInto(img, quiet) {
+  /** @type {any[]} */
+  let why = ['The original of ' + img.name + ' is missing from this device'];
+  const blob = await libOriginal(img, quiet, (...a) => (why = a));
+  if (img.lib.gone) return [];
+  if (!blob) return why;
   try {
     const dec = await decodeOriginal(blob, SRC_MAX, svgOpts(img)),
       bmp = dec.bmp,
@@ -48,26 +68,24 @@ export async function libLoad(img, quiet) {
       img.bitmap = bmp;
       img.src = fsrc.src;
       setAlpha(img, dec);
-      img.trans = null;
-      setProxy(img);
-      return true;
-    }
-    let w = bmp.width,
-      h = bmp.height,
-      src = bmp;
-    if (Math.max(w, h) > SRC_MAX) {
-      const k = SRC_MAX / Math.max(w, h);
-      w = Math.round(w * k);
-      h = Math.round(h * k);
-      src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h));
-    }
-    img.w = w;
-    img.h = h;
-    img.bitmap = src;
-    img.seeThrough = !!dec.seeThrough;
-    if (GL) {
-      img.src = E.sourceFrom(src, w, h);
-      setAlpha(img, dec);
+    } else {
+      let w = bmp.width,
+        h = bmp.height,
+        src = bmp;
+      if (Math.max(w, h) > SRC_MAX) {
+        const k = SRC_MAX / Math.max(w, h);
+        w = Math.round(w * k);
+        h = Math.round(h * k);
+        src = smallCanvas(bmp, bmp.width, bmp.height, Math.max(w, h));
+      }
+      img.w = w;
+      img.h = h;
+      img.bitmap = src;
+      img.seeThrough = !!dec.seeThrough;
+      if (GL) {
+        img.src = E.sourceFrom(src, w, h);
+        setAlpha(img, dec);
+      }
     }
     img.trans = null;
     setProxy(img);
@@ -145,28 +163,47 @@ export function libTrimOpen(keep) {
   const open = S.imgs.filter(i => i.kind === 'user' && i !== keep && i !== S.cur);
   while (open.length > 4) libUnload(open.shift());
 }
-export async function libOpen(img) {
-  if (!img || (img.lib && img.lib.gone)) return;
-  if (S.cur === img) {
-    closeLibrary();
-    return;
+// Load a photo and show it. If another was asked for meanwhile, or the Library closed, it only joins the open photos, and
+// says nothing if it failed. fromLib: opened in the Library, which closes when the photo is ready.
+export async function openPhoto(img, fromLib) {
+  const me = askFor(img);
+  let last = false;
+  if (img.dbid && !img.src && !img.bitmap) {
+    me.bar = true;
+    busy(true, 'Opening ' + img.name, 0.4);
   }
-  busy(true, 'Opening ' + img.name, 0.4);
-  let ok = await libLoad(img);
-  if (ok) await histReady(img);
-  while (ok && !img.src && !img.bitmap) ok = await libLoad(img); // an export that had it loaded has just let go of it
-  busy(false);
-  if (!ok) return;
-  if (img.lib.gone) {
+  try {
+    do {
+      if (img.dbid && !img.src && !img.bitmap) {
+        if (!(await libLoad(img, false, (...a) => me === asked && toast(...a)))) return;
+        img.thumb = null;
+      }
+      await histReady(img); // the steps from earlier visits
+    } while (img.dbid && !img.src && !img.bitmap); // an export that had it loaded has just let go of it, and of its steps
+  } finally {
+    last = me === asked;
+    if (last) askFor(null); // answered, and the busy bar with it; for another photo, the bar is about that one
+  }
+  if (img.lib && img.lib.gone) {
     libUnload(img); // deleted while it was loading
     return;
   }
+  if (!last && S.closed.has(img) && S.cur !== img && asked?.img !== img) {
+    libUnload(img); // closed while it was loading: not in the filmstrip, so not kept open
+    return;
+  }
   if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
-  libTrimOpen(img);
-  closeLibrary();
-  selectImage(img);
+  if (img.dbid) libTrimOpen(last ? img : null);
+  if (last) {
+    if (fromLib) closeLibrary();
+    selectImage(img);
+  }
   hooks.renderStrip();
-  store.set('lastPhoto', img.dbid);
+}
+export async function libOpen(img) {
+  if (!img || (img.lib && img.lib.gone)) return;
+  if (S.cur === img) closeLibrary();
+  else await openPhoto(img, true);
 }
 // boot: read the library, reopen the photo you were last editing
 export async function libBoot() {
@@ -200,7 +237,7 @@ export async function libBoot() {
     img = last && S.lib.find(i => i.dbid === last);
   if (img && !location.hash) {
     hideInvite(true);
-    await libOpen(img);
+    await openPhoto(img); // the Library stays, if it was opened meanwhile
   }
   return S.lib.length;
 }
@@ -239,6 +276,7 @@ export function openLibrary() {
 }
 export function closeLibrary() {
   if (!LIB.el || LIB.el.hidden) return;
+  askFor(null); // back to the photo in view, also from one still loading
   LIB.el.hidden = true;
   appEl.classList.remove('lib-on');
   setLibSelecting(false);

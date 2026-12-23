@@ -599,13 +599,14 @@ export async function folderFile(fs, quiet) {
     return null;
   }
 }
-// quiet: no permission prompt and no message, for a photo the user did not ask to open
-export async function libOriginal(img, quiet) {
+// quiet: no permission prompt and no message, for a photo the user did not ask to open; say: where the message goes
+/** @param {any} img @param {boolean} [quiet] @param {(msg: string, ms?: number) => void} [say] */
+export async function libOriginal(img, quiet, say = hooks.toast) {
   if (img.lib.fsrc) {
     const f = await folderFile(img.lib.fsrc, quiet);
     if (!f && !quiet) {
       const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root);
-      hooks.toast(
+      say(
         r && r.mode === 'snapshot'
           ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.'
           : r && r.mode === 'server'

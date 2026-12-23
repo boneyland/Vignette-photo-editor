@@ -11,7 +11,7 @@ import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
 import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport, exportZip } from '../app/export.js';
-import { curP, makeImage } from '../app/photos.js';
+import { asked, curP, makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { seg } from './components.js';
 import { openDialog, closeDialog, fmtBytes, copySettings, mergeGroups } from './actions.js';
@@ -917,7 +917,7 @@ export function withPhoto(img, fn) {
       return await fn(img, curP(img));
     } finally {
       S.rendering = null;
-      if (S.imgs.indexOf(img) < 0 && S.cur !== img) libUnload(img);
+      if (S.imgs.indexOf(img) < 0 && S.cur !== img && asked?.img !== img) libUnload(img); // nor when it is about to be shown
     }
   });
 }
