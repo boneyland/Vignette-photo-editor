@@ -133,6 +133,9 @@ jobs:
       - name: Library
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/library-photos.mjs ${{ matrix.browser }}
+      - name: Library folders
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/library-folders.mjs ${{ matrix.browser }}
       - name: Library selection
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/library-select-e2e.mjs ${{ matrix.browser }}

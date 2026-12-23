@@ -5,7 +5,7 @@ import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP } from './photos.js';
-import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
+import { uid, libMeta, dbPut, dbDel, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
 import { pushStep } from './history.js';
 import { histDrop } from './hist-store.js';
 import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
@@ -28,6 +28,7 @@ import { hooks } from '../core/hooks.js';
  * @property {boolean} sidecars @property {string} [perm] the live link's permission; for the server's folders 'granted' on the one it shares now, else 'offline'
  * @property {string} [dir] a server folder's absolute path, which tells one from another (absent in records from before it was kept)
  * @property {boolean} [kept] the live link's handle is stored @property {number} [twins] JPEGs hidden beside their RAW @property {any[]} [raw] @property {number} [scanned]
+ * (a root without it was never listed in full, and is not stored)
  * @property {string | null} [busy] what a scan is doing, shown in the sidebar
  */
 export const FOLD = {
@@ -71,6 +72,24 @@ export function folderSupport() {
   __last.folderSupport = r;
   return r;
 }
+// ---- one scan at a time, and none for a folder that has left ---------------------------------------------------------
+const turns = new WeakMap();
+const SNAPSHOTS = {}; // the turn of matching a snapshot to a folder: each match needs the photos the one before added
+/** fn, once every earlier one for this key has ended: two scans of one folder side by side would each add the same photos
+ * @template T @param {object} key @param {() => Promise<T>} fn @returns {Promise<T>} */
+function inTurn(key, fn) {
+  const p = (turns.get(key) || Promise.resolve()).then(fn);
+  turns.set(
+    key,
+    p.then(
+      () => {},
+      () => {},
+    ),
+  );
+  return p;
+}
+// still in the sidebar? Asked after every wait of a scan: a folder unlinked meanwhile must not get its photos back
+const linked = root => FOLD.roots.includes(root);
 // ---- listing ----------------------------------------------------------------------------------------------------
 export const yieldNow = () => new Promise(r => setTimeout(r, 0));
 export async function listHandle(dir, prefix, out, st) {
@@ -89,11 +108,17 @@ export async function listHandle(dir, prefix, out, st) {
   return out;
 }
 export async function listEntries(entry, prefix, out, st) {
-  // a dropped folder: FileSystemDirectoryEntry, read in batches
+  // a dropped folder: FileSystemDirectoryEntry, read in batches. A folder that cannot be read ends the listing with its
+  // error, as photos left out would count as missing; one file that cannot (a dead link) is only noted in st.unread
   if (entry.isFile) {
-    const f = await new Promise((res, rej) => entry.file(res, rej)).catch(() => null);
+    const path = prefix ? prefix + '/' + entry.name : entry.name,
+      f = await new Promise((res, rej) => entry.file(res, rej)).catch(e => {
+        (st.unread = st.unread || []).push(path);
+        st.error = e;
+        return null;
+      });
     if (f) {
-      out.push({ path: prefix ? prefix + '/' + entry.name : entry.name, name: entry.name, file: f });
+      out.push({ path, name: entry.name, file: f });
       if (++st.n % 200 === 0) {
         st.tick && st.tick(st.n);
         await yieldNow();
@@ -105,11 +130,41 @@ export async function listEntries(entry, prefix, out, st) {
   const rd = entry.createReader(),
     path = prefix == null ? '' : prefix ? prefix + '/' + entry.name : entry.name;
   for (;;) {
-    const batch = await new Promise((res, rej) => rd.readEntries(res, rej)).catch(() => []);
+    const batch = await new Promise((res, rej) => rd.readEntries(res, rej));
     if (!batch.length) break;
     for (const e of batch) await listEntries(e, path, out, st);
   }
   return out;
+}
+// A root's listing by list(st), with the sidebar saying so meanwhile; null if it fails, even part-way. Then nothing may be
+// synced, as the photos not listed would be marked missing: the person is told, and a folder not linked before leaves the sidebar.
+async function listRoot(root, list) {
+  const st = /** @type {{ n: number, tick: (n: number) => void, unread?: string[], error?: any }} */ ({
+    n: 0,
+    tick: n => busyFolder(root, 'Listing ' + root.name + '… ' + n + ' files'),
+  });
+  busyFolder(root, 'Listing ' + root.name + '…');
+  try {
+    const out = await list(st);
+    if (!out.length && st.error) throw st.error; // not one file could be read: the folder is out of reach
+    return { list: out, unread: st.unread || [] };
+  } catch (e) {
+    __last.folderListError = e && (e.name || String(e));
+    if (!linked(root)) return null; // unlinked meanwhile: nothing to tell
+    if (e && e.name === 'NotAllowedError' && root.mode === 'live') root.perm = 'prompt'; // so that it offers Reconnect
+    const fresh = !root.scanned && !photosOf(root).length;
+    if (fresh) dropRoot(root);
+    hooks.toast(
+      'Could not read all of ' +
+        root.name +
+        (fresh ? ', so it was not added. ' : ', so its photos and edits were left as they are. ') +
+        'Check that its drive or card is connected, then try again.',
+      5200,
+    );
+    return null;
+  } finally {
+    busyFolder(root, null);
+  }
 }
 // ---- a root and its records --------------------------------------------------------------------------------------
 export function folderTree(paths) {
@@ -134,11 +189,14 @@ const inUnread = unread => {
   return path => s.has('') || path.split('/').some((_, i, a) => s.has(a.slice(0, i + 1).join('/')));
 };
 const photosOf = root => S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id);
+// o.unread: what the server could not read; o.unreadable: files of a dropped folder that are there, but could not be opened
 export async function syncRoot(root, list, o) {
+  if (!linked(root)) return null;
   o = o || {};
   const T = performance.now(),
     byPath = /** @type {Map<string, import('./photos.js').Photo[]>} a file's photo and its virtual copies */ (new Map()),
-    seen = new Set(),
+    seen = new Set(o.unreadable),
+    sized = [], // photos whose file size was not known, or has changed
     imgs = [],
     raw = [],
     side = new Map();
@@ -182,23 +240,37 @@ export async function syncRoot(root, list, o) {
     if (!have) {
       const img = makeImage({ name: e.name.replace(/\.[^.]+$/, '').slice(0, 80), kind: 'user', w: 1500, h: 1000 });
       img.dbid = uid();
-      img.lib = libMeta({ fsrc: { root: root.id, path: e.path }, blob: null, pending: true, added: Date.now() - k });
+      img.lib = libMeta({ fsrc: { root: root.id, path: e.path, ...(e.file && { size: e.file.size }) }, blob: null, pending: true, added: Date.now() - k });
       img.hist = [{ label: 'From folder ' + root.name, P: cloneP(img.P), t: Date.now() }];
       img.hi = 0;
       if (side.has(e.path)) img.lib.sidecar = side.get(e.path);
       S.lib.push(img);
       added++;
       FOLD.q.push(img);
-    } else
+    } else {
+      let size = e.file ? e.file.size : undefined;
+      if (e.h && have.some(i => i.lib.fsrc.size === undefined)) {
+        size = await sizeOf(e.h); // stored before sizes were kept
+        if (!linked(root)) return null;
+      }
       for (const img of have) {
+        if (size !== undefined && img.lib.fsrc.size !== size) {
+          img.lib.fsrc.size = size;
+          sized.push(img);
+        }
         if (img.lib.missing) {
           img.lib.missing = false;
           hooks.libTile(img);
         }
         if (!img.lib.thumb0) FOLD.q.push(img);
       }
-    if (++k % 400 === 0) await yieldNow();
+    }
+    if (++k % 400 === 0) {
+      await yieldNow();
+      if (!linked(root)) return null; // removeRoot() took the photos added so far with it
+    }
   }
+  saveSizes(sized);
   // a photo gone from the server's photos folder leaves the library; elsewhere, and under a folder the server could not
   // read (o.unread), the photo is kept, marked missing, in case it comes back
   const unlisted = inUnread(o.unread);
@@ -216,6 +288,7 @@ export async function syncRoot(root, list, o) {
     await dropImages(gone);
     hooks.renderStrip();
     hooks.syncLibButton();
+    if (!linked(root)) return null;
   }
   Object.assign(root, { count: imgs.length, raw: [], rawN: raw.length, twins, skipped, missing, tree: folderTree(imgs.map(e => e.path)), scanned: Date.now() });
   saveRoot(root);
@@ -236,6 +309,27 @@ export async function syncRoot(root, list, o) {
     ms: Math.round(performance.now() - T),
   };
   return __last.folderScan;
+}
+const sizeOf = async h => {
+  try {
+    return (await h.getFile()).size;
+  } catch (e) {
+    return undefined;
+  }
+};
+// Into the records there are, in one transaction. Not with libSave(): it would write a sidecar for each of these photos, and a
+// record for one still waiting for its thumbnail, whose sidecar would then never be read.
+function saveSizes(imgs) {
+  if (!LIB.db || !imgs.length) return;
+  libTx('photos', 'readwrite', st => {
+    for (const img of imgs) {
+      const rq = st.get(img.dbid);
+      rq.onsuccess = () => {
+        const r = rq.result;
+        if (r && r.fsrc) st.put({ ...r, fsrc: { ...r.fsrc, size: img.lib.fsrc.size } });
+      };
+    }
+  }).catch(e => console.warn('file sizes', e));
 }
 export function saveRoot(root) {
   const rec = {
@@ -266,10 +360,11 @@ export function saveRoot(root) {
     );
   return put;
 }
+const rootName = name => String(name || 'Folder').slice(0, 60);
 export function newRoot(name, mode, handle) {
   const r = {
     id: 'f' + uid(),
-    name: String(name || 'Folder').slice(0, 60),
+    name: rootName(name),
     mode,
     handle: handle || null,
     created: Date.now(),
@@ -283,32 +378,84 @@ export function newRoot(name, mode, handle) {
   FOLD.roots.push(r);
   return r;
 }
+// take a root with no photos out of the sidebar again
+function dropRoot(root) {
+  if (linked(root)) FOLD.roots.splice(FOLD.roots.indexOf(root), 1);
+  if (hooks.LV.folder && hooks.LV.folder.root === root.id) {
+    hooks.LV.folder = null;
+    hooks.renderLibrary();
+  }
+  hooks.syncFolders();
+}
+// How many of a root's files are in this listing, or 0 if fewer than half are: then it is another folder. A path alone does
+// not tell, as every camera card has a DCIM/100CANON/IMG_0001.jpg, so the size must be the same too, where it is known.
+function rootHits(root, list) {
+  const sizes = new Map(),
+    files = new Map(list.map(e => [e.path, e.file ? e.file.size : undefined]));
+  for (const { lib } of photosOf(root)) if (sizes.get(lib.fsrc.path) === undefined) sizes.set(lib.fsrc.path, lib.fsrc.size); // a virtual copy is no file of its own
+  let hits = 0;
+  for (const [path, size] of sizes) {
+    if (!files.has(path)) continue;
+    const now = files.get(path);
+    if (size === undefined || now === undefined || size === now) hits++;
+  }
+  return hits * 2 >= sizes.size ? hits : 0;
+}
+// the snapshot folder of this name that this listing is of, or null. One without photos has only its name to go by, and is
+// taken if none has the photos; one not scanned yet is another folder still being listed.
+function snapshotOf(name, list) {
+  let best = /** @type {FolderRoot | null} */ (null),
+    most = 0;
+  for (const r of FOLD.roots) {
+    if (r.mode !== 'snapshot' || r.name !== name) continue;
+    const n = rootHits(r, list);
+    if (n > most) {
+      best = r;
+      most = n;
+    }
+  }
+  return best || FOLD.roots.find(r => r.mode === 'snapshot' && r.name === name && r.scanned && !photosOf(r).length) || null;
+}
 // ---- the three ways in -------------------------------------------------------------------------------------------
 export async function addFolder() {
   const sup = folderSupport();
   if (sup.live && window.showDirectoryPicker) {
+    let h = null;
     try {
-      const h = await window.showDirectoryPicker({ id: STORE_SLUG, mode: 'read' });
-      return linkHandle(h);
+      h = await window.showDirectoryPicker({ id: STORE_SLUG, mode: 'read' });
     } catch (e) {
       if (e && e.name === 'AbortError') return null;
       __last.folderLiveError = e && (e.name || String(e));
     } // a frame that may not show pickers: fall back
+    if (h) return linkHandle(h); // not in the try: a folder that cannot be read is no reason for the other picker
   }
   if (sup.fallback) return pickFolderInput();
   hooks.toast('This browser cannot open a folder here. Select the photos instead.');
   return null;
 }
+// the live folder that is the same folder on disk as this handle, or null
+async function liveRootOf(h) {
+  for (const r of [...FOLD.roots]) {
+    if (r.mode !== 'live' || !r.handle) continue;
+    let same = r.handle === h;
+    try {
+      same = same || (await r.handle.isSameEntry(h));
+    } catch (e) {} // this browser cannot tell
+    if (same && linked(r)) return r;
+  }
+  return null;
+}
+const FINDING = {}; // the turn of finding a handle's root: a folder added twice at once must find the first one's
 export async function linkHandle(h, existing) {
-  const root = existing || newRoot(h.name, 'live', h);
-  root.handle = h;
-  root.mode = 'live';
-  root.perm = 'granted';
-  busyFolder(root, 'Listing ' + root.name + '…');
-  const st = { n: 0, tick: n => busyFolder(root, 'Listing ' + root.name + '… ' + n + ' files') };
-  const list = await listHandle(h, '', [], st);
-  busyFolder(root, null);
-  return syncRoot(root, list);
+  const root = existing || (await inTurn(FINDING, async () => (await liveRootOf(h)) || newRoot(h.name, 'live', h)));
+  return inTurn(root, async () => {
+    if (!linked(root)) return null;
+    root.handle = h;
+    root.mode = 'live';
+    root.perm = 'granted';
+    const got = await listRoot(root, st => listHandle(h, '', [], st));
+    return got && syncRoot(root, got.list);
+  });
 }
 export function pickFolderInput(relink) {
   return new Promise(res => {
@@ -336,9 +483,7 @@ export function pickFolderInput(relink) {
   });
 }
 export async function linkFiles(files, relink) {
-  const top = (files[0].webkitRelativePath || files[0].name).split('/')[0] || 'Folder';
-  const root = relink || FOLD.roots.find(r => r.mode === 'snapshot' && r.name === top) || newRoot(top, 'snapshot');
-  root.mode = 'snapshot';
+  const top = rootName((files[0].webkitRelativePath || files[0].name).split('/')[0]);
   const list = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i],
@@ -347,17 +492,46 @@ export async function linkFiles(files, relink) {
     list.push({ path, name: f.name, file: f });
     if (i % 2000 === 1999) await yieldNow();
   }
-  return syncRoot(root, list);
+  return inTurn(SNAPSHOTS, async () => {
+    if (relink) {
+      if (!linked(relink)) return null;
+      if (rootHits(relink, list) || !photosOf(relink).length) {
+        relink.name = top; // it may have been renamed
+        return syncSnapshot(relink, list);
+      }
+      hooks.toast(
+        'That is another folder: fewer than half of the photos of ' +
+          relink.name +
+          ' are in it. It was linked on its own, and ' +
+          relink.name +
+          ' was left as it is.',
+        5200,
+      );
+    }
+    return syncSnapshot(snapshotOf(top, list) || newRoot(top, 'snapshot'), list);
+  });
+}
+function syncSnapshot(root, list, unreadable) {
+  root.mode = 'snapshot';
+  return inTurn(root, () => syncRoot(root, list, { unreadable }));
 }
 export async function linkDropped(entries) {
   const out = [];
   for (const en of entries) {
-    const root = FOLD.roots.find(r => r.mode === 'snapshot' && r.name === en.name) || newRoot(en.name, 'snapshot');
-    root.mode = 'snapshot';
-    busyFolder(root, 'Listing ' + root.name + '…');
-    const list = await listEntries(en, null, [], { n: 0 });
-    busyFolder(root, null);
-    out.push(await syncRoot(root, list));
+    // a root of its own while it is listed: only its photos tell whether the folder is linked already
+    const own = newRoot(en.name, 'snapshot');
+    const got = await listRoot(own, st => listEntries(en, null, [], st));
+    out.push(
+      got &&
+        (await inTurn(SNAPSHOTS, async () => {
+          if (!linked(own)) return null;
+          const root = snapshotOf(own.name, got.list);
+          if (root) dropRoot(own);
+          return syncSnapshot(root || own, got.list, got.unread);
+        })),
+    );
+    const left = got ? got.unread.filter(p => IMG_EXT.test(p) || RAW_EXT.test(p)).length : 0;
+    if (left) hooks.toast(left + (left === 1 ? ' photo' : ' photos') + ' in ' + own.name + ' could not be read.', 4200);
   }
   return out;
 }
@@ -410,7 +584,7 @@ export async function folderFile(fs, quiet) {
         name = parts.pop();
       for (const p of parts) d = await d.getDirectoryHandle(p);
       h = await d.getFileHandle(name);
-      FOLD.handles.set(k, h);
+      if (linked(root)) FOLD.handles.set(k, h); // not for a folder unlinked meanwhile
     }
     return await h.getFile();
   } catch (e) {
@@ -462,6 +636,7 @@ export async function folderThumb(img) {
   if (S.lib.indexOf(img) < 0 || img.lib.thumb0) return;
   const f = await folderFile(img.lib.fsrc, true);
   if (!f) return;
+  img.lib.fsrc.size = f.size; // a live link's listing does not have it
   const isRaw = RAW_EXT.test(f.name);
   let b,
     /** @type {any} */
@@ -636,7 +811,7 @@ export async function loadFolders() {
       root.perm = 'offline';
       continue;
     } // linkServer() below rescans it
-    if (root.perm === 'granted') rescanRoot(root);
+    if (root.perm === 'granted') rescanRoot(root).catch(e => console.warn('folder', e));
   }
   hooks.syncFolders();
   linkServer();
@@ -679,7 +854,9 @@ export function hideServerFolder(root) {
   store.set('serverFolderOff', [...off.filter(d => d !== root.dir), root.dir]);
   if (root.perm === 'granted') FOLD.serverHidden = root.dir;
 }
-export function showServerFolder() {
+export async function showServerFolder() {
+  // a scan running since before Unlink would hide the folder again, and linkServer() would only wait for that one
+  if (FOLD.serverScan) await FOLD.serverScan.catch(() => {});
   const off = serverOff(),
     rest = off === true ? [] : off.filter(d => d !== FOLD.serverHidden);
   if (rest.length) store.set('serverFolderOff', rest);
@@ -710,7 +887,13 @@ async function adoptRoot(dir, name, list, unread) {
         paths = new Set(rest.map(i => i.lib.fsrc.path));
       Object.assign(other, { count: paths.size, tree: folderTree(paths) });
       await saveRoot(other); // the root first: a photo is never stored under one that is not
-      for (const img of rest) img.lib.fsrc = { root: other.id, path: img.lib.fsrc.path };
+      if (!linked(root)) {
+        // unlinked meanwhile, and all its photos with it
+        dropRoot(other);
+        dbDel('folders', other.id);
+        return root;
+      }
+      for (const img of rest) img.lib.fsrc = { ...img.lib.fsrc, root: other.id };
       await Promise.all(rest.map(img => libSave(img, true)));
     }
     root.dir = dir;
@@ -744,6 +927,15 @@ async function findServer() {
     used = r => S.lib.some(i => i.lib.fsrc && i.lib.fsrc.root === r.id),
     known = roots().filter(r => r.dir === dir);
   const root = known.find(used) || (await adoptRoot(dir, name, list, unread)) || known[0] || serverRoot(await serverId(dir), name);
+  if (!linked(root)) {
+    // unlinked while this waited: it stays so, also if its path was not known until now
+    root.dir = dir;
+    hideServerFolder(root);
+    FOLD.serverHidden = dir;
+    for (const r of roots()) r.perm = 'offline';
+    hooks.syncFolders();
+    return null;
+  }
   Object.assign(root, { name, dir });
   for (const r of roots()) {
     r.perm = r === root ? 'granted' : 'offline';

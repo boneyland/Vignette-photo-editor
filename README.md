@@ -122,7 +122,7 @@ The ones most often run alone:
 - `test:impulse`, `test:descreen` and `test:auto` are quicker checks of the impulse noise filter, Descreen and Auto's detection.
 - `test:stack` checks stacking without a browser on synthetic bursts with known motion: alignment, noise reduction, no ghosts, the 16-bit TIFF. `test:stack-e2e` stacks a burst in the browser, through the agent tool and through the Library.
 - `test:superres` checks super-resolution without a browser on a synthetic burst with detail past one frame's resolution: alignment, closeness to the true scene against one frame enlarged and against the stack, moiré, ghosts, the TIFF. `test:superres-e2e` checks in the browser that the WebGL2 merge matches the JavaScript one, and runs it through the agent tool and the Library.
-- `test:library` checks the Library picks up added and removed photos.
+- `test:library` checks the Library picks up added and removed photos; `test:library-folders` checks linking, re-linking and unlinking folders.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
 - `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.

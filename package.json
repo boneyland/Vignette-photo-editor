@@ -24,6 +24,7 @@
     "test:auto": "node tests/auto-detect.mjs",
     "test:descreen": "node tests/descreen.mjs",
     "test:library": "node tests/library-photos.mjs",
+    "test:library-folders": "node tests/library-folders.mjs",
     "test:formats": "node tests/formats.mjs",
     "test:stack": "node tests/stack.mjs",
     "test:png16": "node tests/png16.mjs",

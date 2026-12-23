@@ -311,7 +311,11 @@ export function imgFromRec(r) {
     albums: Array.isArray(r.albums) ? r.albums.map(String) : [],
     added: r.added || Date.now(),
     blob: r.fsrc ? null : r.blob || r.id,
-    fsrc: r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string' ? { root: r.fsrc.root, path: r.fsrc.path } : null,
+    // the size tells a folder from another with the same file names (rootHits() in folders.js); absent in older records
+    fsrc:
+      r.fsrc && typeof r.fsrc.root === 'string' && typeof r.fsrc.path === 'string'
+        ? { root: r.fsrc.root, path: r.fsrc.path, ...(Number.isFinite(r.fsrc.size) && { size: r.fsrc.size }) }
+        : null,
     missing: !!r.missing,
     pending: !!r.fsrc && !r.thumb0,
     vcOf: r.vcOf || null,
