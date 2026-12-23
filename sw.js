@@ -47,6 +47,7 @@ const PRECACHE = [
   'js/app/layer-blobs.js',
   'js/app/lift.js',
   'js/app/library.js',
+  'js/app/mask-px.js',
   'js/app/folders.js',
   'js/app/stacking.js',
   'js/app/raw.js',

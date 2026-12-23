@@ -8,7 +8,7 @@ import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
-import { histReady, histFree } from '../app/hist-store.js';
+import { histReady, histFree, wakePhoto, packOldMasks } from '../app/hist-store.js';
 import { dropLayerBlobs, sweepSoon } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
@@ -32,7 +32,11 @@ import { hooks } from '../core/hooks.js';
 const LAST_PHOTO = store.get('lastPhoto', null); // read before boot selects a built-in photo
 // decode the stored original back into a working image; quiet: say nothing and ask for nothing if it is out of reach
 export async function libLoad(img, quiet) {
-  if (img.src || img.bitmap) return true;
+  if (!(img.src || img.bitmap || (await decodeInto(img, quiet)))) return false;
+  await wakePhoto(img); // now that it counts as open, so its masks stay awake (hist-store.js)
+  return true;
+}
+async function decodeInto(img, quiet) {
   const blob = await libOriginal(img, quiet);
   if (!blob) {
     if (!img.lib.fsrc && !quiet) toast('The original of ' + img.name + ' is missing from this device');
@@ -194,6 +198,7 @@ export async function libBoot() {
   }
   dropLayerBlobs(); // what an earlier clean-up had to leave
   sweepSoon();
+  setTimeout(() => packOldMasks().catch(e => console.warn('masks', e)), 15000);
   syncLibNote();
   syncLibButton();
   const last = LAST_PHOTO,

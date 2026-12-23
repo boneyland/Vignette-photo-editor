@@ -13,6 +13,7 @@ import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../ap
 import { renderExport, exportZip } from '../app/export.js';
 import { curP, makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
+import { histFreeAll, maskRest } from '../app/hist-store.js';
 import { seg } from './components.js';
 import { openDialog, closeDialog, fmtBytes, copySettings, mergeGroups } from './actions.js';
 import { pasteMany, resetMany } from './photo-menu.js';
@@ -446,6 +447,7 @@ export function applySync(src, targets, groups, label) {
     libDirty(img);
     n++;
   }
+  histFreeAll(targets);
   return n;
 }
 // onIn: the groups ticked so far, kept when picking another source rebuilds the dialog
@@ -567,6 +569,7 @@ export async function matchLook(src, targets) {
     libDirty(img);
     n++;
   }
+  histFreeAll(targets);
   return n;
 }
 export function libMatchDialog(list) {
@@ -616,6 +619,7 @@ export function libQuick(list, fn, label) {
     libSave(img);
     libDirty(img);
   }
+  histFreeAll(list);
 }
 function libQuickDialog(list) {
   const b = el('div', 'lquick');
@@ -739,6 +743,7 @@ function libVirtualCopy(list) {
     });
     S.lib.splice(S.lib.indexOf(src), 0, img);
     libSave(img, true);
+    maskRest(img); // a copy of an open photo has its masks as arrays
     if (!img.lib.fsrc) continue;
     // a folder photo is stored only once its thumbnail is made: without its record, the next scan would take the copy for it
     libSave(src, true);

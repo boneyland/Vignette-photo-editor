@@ -7,7 +7,7 @@ import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP } from './photos.js';
 import { uid, libMeta, dbPut, dbDel, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, markSeen, LABELS, DAY } from './library.js';
 import { pushStep } from './history.js';
-import { histDrop } from './hist-store.js';
+import { histDrop, openNow } from './hist-store.js';
 import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
@@ -686,7 +686,6 @@ export async function folderThumb(img) {
 // written over if there are edits here to write. An open photo is never touched: a newer sidecar waits until it is closed.
 const SIDE_MAX = 16 << 20; // bytes: one from before refined masks left their pixels out may hold several MB per mask
 const isNow = (k, f) => !!k && k.m === f.lastModified && k.s === f.size; // the file is as it was last read or written
-const openNow = img => S.cur === img || S.rendering === img || S.imgs.includes(img) || !!img.src || !!img.bitmap;
 // are there edits here that the sidecar does not hold? With edits of unknown age, only when there is no sidecar yet
 const sideDue = img => {
   const m = img.lib;

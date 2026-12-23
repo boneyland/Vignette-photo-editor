@@ -19,12 +19,14 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads six names from `core/hooks.js`, such as `hooks.busy`
   - `js/app/history.js`: the undo history, with `commit()` and `pushStep()`, the one way a step is added to any photo's history;
     it reads five names from `core/hooks.js`, such as `hooks.toast`
-  - `js/app/hist-store.js`: a library photo's undo history kept between visits: `histReady()` reads it once, when the photo opens or before a batch edit or reset adds a step to it, and puts it under the steps made since, `histSave()` writes it a moment after each change, `histDrop()` deletes it with the photo, after a write in flight, and `histFree()` lets go of a closed photo's loaded steps after saving them;
+  - `js/app/hist-store.js`: a library photo's undo history kept between visits: `histReady()` reads it once, when the photo opens or before a batch edit or reset adds a step to it, and puts it under the steps made since, `histSave()` writes it a moment after each change, `histDrop()` deletes it with the photo, after a write in flight, and `histFree()` lets go of a closed photo's loaded steps after saving them, as `histFreeAll()` does one by one after an edit of many photos;
+    `wakePhoto()` and `maskRest()` there turn a photo's masks into arrays and back (see [Mask pixels at rest](#mask-pixels-at-rest)), and `packOldMasks()` makes records from before that small;
     it is stored in the `blobs` store under `<id>.hist`, each step with only the settings that differ from the defaults, the steps deflated together, and each mask's pixels once however many steps share them, deflated on their own;
     a browser without `CompressionStream` keeps no history between visits;
     it reads `hooks.renderHistory`
   - `js/app/layer-blobs.js`: deletes image layers' originals, `layer:<uid>` in the `blobs` store, once nothing refers to them: checked when the photos that used them are deleted (`dropLayerBlobs()`), and for every stored original about once a day, a minute after the library has loaded (`sweepLayerBlobs()`), against the other records and histories, this tab's photos, copied edits, batch undo and presets;
     nothing goes while another tab is open, which a Web Lock tells, and the keys skipped then are kept in localStorage and looked at again with the next deletion or at the next start
+  - `js/app/mask-px.js`: a mask's pixels, as an array or deflated: `pack()`, once per array, `wakeMasks()`, `restMasks()`, `drawableP()` and `pxId()`, the same number for both forms;
   - `js/app/library.js`: the library's storage: IndexedDB, the photo records (a linked photo's also says when it was last changed here, see [Sidecar files](#sidecar-files)), saving, and the grid thumbnail queue;
     it reads five names from `core/hooks.js`, such as `hooks.toast`;
     the grid, `libOpen`, `libLoad` and `libBoot` are in `js/ui/library.js`
@@ -234,6 +236,21 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   Each has a `VERSIONS.txt`.
   Keep the relay CLI in `package.json` on the same version as `lib/webmcp/`.
 - `samples/` sample photos, loaded by URL, so the page must be served, not opened as a file.
+
+## Mask pixels at rest
+
+A mask's pixels are 768 × 768 bytes (590 KB), and a photo can hold several, in its recipe, its snapshots and each step of its history.
+
+- In an open photo a mask's `raster` and `base` are `Uint8Array`s.
+  In a photo that is not open, and in its record, they are the same bytes deflated, as a `Blob`, which stays on disk until it is read.
+- Copying, saving, comparing by signature and counting changes work on either form, so a mask that was never inflated is stored again as it was.
+- Whatever draws, paints or compares pixels needs the arrays.
+  `libLoad()` and `histReady()` wait for them (`wakePhoto()`), and they stay arrays while the photo is open or its history is in memory; `libCanvas()` draws an unopened photo from a copy (`drawableP()`).
+- `recOf()` does not wait, so that a hidden page can save at once: a mask not deflated yet is stored as it is, and `packRecord()` replaces it in the record a moment later.
+  It changes only those pixels, so it is no edit and writes over nothing stored meanwhile.
+- Records from before this are made small one at a time on a quiet page, a quarter of a minute after the start.
+- Pixels that cannot be read leave that mask empty, with a message; the photo and its other masks open as usual.
+- A browser without `CompressionStream` stores the arrays.
 
 ## Sidecar files
 
