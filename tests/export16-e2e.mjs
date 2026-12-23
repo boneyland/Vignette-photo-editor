@@ -1,5 +1,7 @@
 // 16-bit export in the browser: a PNG with depth 16 and a TIFF come out at 16 bits from the float render (not an 8-bit render
 // widened), agree with the 8-bit export of the same edit to within its rounding, and the dialog offers them.
+// Then the source clean-ups in a full-size export of a photo wider than the working copy: the size of its JPEG blocks, a
+// clean-up that fails, and the memory that stripe removal holds.
 // usage: node tests/export16-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import zlib from 'node:zlib';
 import fs from 'node:fs';
@@ -90,6 +92,9 @@ async function run(name) {
       try {
         localStorage.setItem('lumens.inviteOff', 'true');
       } catch (e) {}
+      // a stand-in for the browser's own WebMCP, to call export_photo in the page
+      window.__tools = {};
+      Object.defineProperty(navigator, 'modelContext', { value: { registerTool: t => (window.__tools[t.name] = t) }, configurable: true });
     });
     await page.goto(ORIGIN + '/', { waitUntil: 'load' });
     await until(() =>
@@ -292,6 +297,162 @@ async function run(name) {
       return out;
     });
     check('the dialog offers TIFF, and Bit depth for PNG only', dlg.tiff && dlg.depthPng && !dlg.depthTif, JSON.stringify(dlg));
+    // the source clean-ups in a full-size export of a photo wider than the working copy: 8 px blocks 5 levels apart, 4800 x 64.
+    // Its JPEG clean-up has to go by the original's own blocks, and a clean-up that fails is reported, but loses no export
+    const wide = await page.evaluate(async () => {
+      const a = window.__app,
+        cv = new OffscreenCanvas(4800, 64),
+        x = cv.getContext('2d');
+      for (let i = 0; i < 600; i++) {
+        x.fillStyle = i & 1 ? 'rgb(125,125,125)' : 'rgb(120,120,120)';
+        x.fillRect(i * 8, 0, 8, 64);
+      }
+      await a.openFiles([new File([await cv.convertToBlob({ type: 'image/png' })], 'blocks.png', { type: 'image/png' })]);
+      for (let i = 0; i < 100 && !(a.S.cur.name === 'blocks' && a.S.cur.src); i++) await new Promise(r => setTimeout(r, 200));
+      await a.idle();
+      const step = async () => {
+        const r = await a.renderExport({ fmt: 'png', size: { mode: 'full' }, layout: 'edit' }),
+          bmp = await createImageBitmap(r.blob),
+          c = new OffscreenCanvas(bmp.width, 1),
+          y = c.getContext('2d');
+        y.drawImage(bmp, 0, -32);
+        const d = y.getImageData(0, 0, bmp.width, 1).data;
+        let s = 0,
+          n = 0;
+        for (let i = 8; i < bmp.width; i += 8, n++) s += Math.abs(d[i * 4] - d[i * 4 - 4]);
+        return { w: r.w, step: +(s / n).toFixed(2) };
+      };
+      const off = await step();
+      a.set('deblock', 100);
+      await a.idle();
+      const on = await step();
+      a.set('deblock', 0);
+      await a.idle();
+      return { name: a.S.cur.name, work: a.S.cur.w, off, on };
+    });
+    check(
+      'JPEG clean-up of a photo wider than the working copy evens out the blocks of the original in a full-size export',
+      wide.name === 'blocks' && wide.work === 4096 && wide.off.w === 4800 && wide.off.step === 5 && wide.on.step < 1.5,
+      JSON.stringify(wide),
+    );
+    const failed = await page.evaluate(async () => {
+      const a = window.__app,
+        { E } = a,
+        { exportZip } = await import('/js/app/export.js'),
+        { selectionToLayer } = await import('/js/ui/layers-panel.js'),
+        read = E.readSource,
+        bitmap = window.createImageBitmap,
+        full = { size: { mode: 'full' }, layout: 'edit' },
+        flags = r => [r.w, r.blob.size > 0, !!r.uncleaned, !!r.fromCopy].join(),
+        tool = async () => JSON.parse((await window.__tools.export_photo.execute({ name: 'blocks' })).content[0].text),
+        out = {};
+      out.unasked = flags(await a.renderExport({ fmt: 'png', ...full }));
+      a.set('impulse', 50);
+      await a.idle();
+      out.done = flags(await a.renderExport({ fmt: 'png', ...full }));
+      // the clean-up of the original fails: reading it back does
+      E.readSource = (src, w, h) => {
+        if (w > 4096) throw new Error('test: out of memory');
+        return read(src, w, h);
+      };
+      try {
+        out.png = flags(await a.renderExport({ fmt: 'png', ...full }));
+        out.deep = flags(await a.renderExport({ fmt: 'png', depth: 16, ...full }));
+        out.tool = (await tool()).note;
+        out.zip = await exportZip([{ img: a.S.cur, render: (img, P) => a.renderExport({ img, P, fmt: 'png', ...full }) }], {
+          zipName: () => 'x.zip',
+          send: async () => ({}),
+          made: () => 'Exported.',
+        });
+        // the dialog, which shows what the export said beside the picture when there is no downloads service
+        const { downloads } = a.S;
+        a.S.downloads = null;
+        a.openExport();
+        const msg = () => document.querySelector('.expbox').textContent;
+        document.querySelector('.expbox .btn.pri.big').click();
+        for (let i = 0; i < 100 && !/Rendered\.|failed/.test(msg()); i++) await new Promise(r => setTimeout(r, 100));
+        out.dialog = /clean-up failed: exported without it/.test(msg());
+        a.S.downloads = downloads;
+        document.querySelector('.expbox [aria-label="Close"]').click();
+        // Copy to layer, which cuts the piece from the original too
+        a.addMask('radial');
+        await a.idle();
+        out.layer = !!(await selectionToLayer(0)).layer;
+        out.toast = document.getElementById('toast').textContent;
+        // and with an original that cannot be read either: both are said
+        a.set('impulse', 60);
+        await a.idle();
+        E.readSource = () => {
+          throw new Error('test: out of memory');
+        };
+        a.set('impulse', 70);
+        window.createImageBitmap = () => Promise.reject(new Error('test: not a picture'));
+        out.both = (await tool()).note;
+      } finally {
+        E.readSource = read;
+        window.createImageBitmap = bitmap;
+      }
+      return out;
+    });
+    check(
+      'a full-size export with its clean-up done, or none asked for, has nothing to report',
+      failed.unasked === '4800,true,false,false' && failed.done === failed.unasked,
+      JSON.stringify([failed.unasked, failed.done]),
+    );
+    check(
+      'a clean-up that fails: the export succeeds and says so, at 8 and 16 bits',
+      failed.png === '4800,true,true,false' && failed.deep === failed.png,
+      JSON.stringify([failed.png, failed.deep]),
+    );
+    check(
+      'export_photo says so in its note, beside the one about an original that cannot be read',
+      /clean-up failed/.test(failed.tool) && !/original/.test(failed.tool) && /original could not be read.*; .*clean-up failed/.test(failed.both),
+      JSON.stringify([failed.tool, failed.both]),
+    );
+    check(
+      'and so do a zip export and the Export dialog',
+      /clean-up, which failed: blocks/.test(failed.zip.bad) && failed.dialog,
+      JSON.stringify([failed.zip.bad, failed.dialog]),
+    );
+    check('Copy to layer makes the layer without it and says so', failed.layer && /clean-up failed/.test(failed.toast), failed.toast);
+    // stripe removal: six passes over the source, with two targets of its size at most, and the source left alone
+    const held = await page.evaluate(() => {
+      const { E, S } = window.__app,
+        { gl } = E,
+        { src } = S.cur,
+        make = gl.texImage2D,
+        drop = gl.deleteTexture,
+        live = new Set();
+      if (!E.float) return null;
+      let most = 0,
+        freed = false;
+      gl.texImage2D = function (...a) {
+        make.apply(gl, a);
+        if (a[2] === gl.RGBA16F && a[3] === src.w && a[4] === src.h) live.add(gl.getParameter(gl.TEXTURE_BINDING_2D));
+        most = Math.max(most, live.size);
+      };
+      gl.deleteTexture = t => {
+        if (t === src.tex) freed = true;
+        live.delete(t);
+        drop.call(gl, t);
+      };
+      let out;
+      try {
+        out = E.destripe(src, { T: 0.03, rows: true, cols: true });
+      } finally {
+        delete gl.texImage2D;
+        delete gl.deleteTexture;
+      }
+      const left = live.size,
+        own = live.has(out.tex);
+      E.freeTex(out.tex);
+      return { most, left, own, freed, error: gl.getError() };
+    });
+    check(
+      'stripe removal holds two full-size targets at most, and leaves only its result' + (held ? '' : ' [no float targets: skipped]'),
+      !held || (held.most === 2 && held.left === 1 && held.own && !held.freed && !held.error),
+      JSON.stringify(held),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

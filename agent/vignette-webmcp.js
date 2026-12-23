@@ -363,7 +363,11 @@ import { agentLinks } from '../js/core/agent-links.js';
           const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: fmt === 'tif' || Number(bit_depth) === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
           const r = await A.render(o);
-          const note = r.fromCopy ? { note: 'the original could not be read, so this was enlarged from the smaller working copy' } : {};
+          const notes = [
+              r.fromCopy && 'the original could not be read, so this was enlarged from the smaller working copy',
+              r.uncleaned && 'the impulse noise or halftone clean-up failed, so this was exported without it',
+            ].filter(Boolean),
+            note = notes.length ? { note: notes.join('; ') } : {};
           const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
           if (!folders) {
             const file = downloadStem(base) + '.' + r.fmt,

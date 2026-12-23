@@ -1973,6 +1973,13 @@ function blotchEst(px, w, h) {
   }
   return 16;
 }
+// the 8-pixel JPEG grid in a source w px wide (the working copy, or the original in a full-size export) of a photo saved at
+// origW: B, the size of a block in the source's own pixels; blocks, false when it was shrunk so far that they are gone; and k,
+// the scale of the rings and halos
+export function blockScale(w, origW) {
+  const B = (8 * w) / (origW || w);
+  return { B, blocks: B >= 4, k: clamp(B / 8, 0.5, 1) };
+}
 // JPEG blockiness: the average brightness step across the 8-pixel grid against the steps inside the blocks, in flat-ish
 // places. About 1.0 for a photo without visible blocks; 1.4 and up for a heavily compressed JPEG. Null without enough data.
 function blockEst(px, w, h) {

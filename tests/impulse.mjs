@@ -1,7 +1,10 @@
 // Impulse noise removal (the editor's own impulseDenoise, taken from js/app/cleanup.js) on a synthetic photo-like image with
 // salt-and-pepper and random-valued impulse noise: quality (PSNR against the clean image) and speed, single thread.
+// Also the settings that the JPEG and halo clean-up (deblockSrc in js/app/render.js) hands to the GPU: they go by the size of the
+// source being cleaned, which is the full-size original in an export and the working copy in the view.
 // usage: npm run test:impulse   (node only, no browser)
 import { sourceDecls } from './source-decl.mjs';
+import { blockScale } from '../js/core/model.js';
 const decl = sourceDecls(new URL('../js/app/cleanup.js', import.meta.url));
 const impulseDenoise = new Function(decl('impulseDenoise') + '\nreturn impulseDenoise;')();
 // impulseRun as the editor runs it, with a stand-in for the worker pool (setPool)
@@ -175,6 +178,29 @@ for (const [name, fn, p, R, min] of cases) {
     );
   }
   setPool(null);
+}
+// JPEG blocks and halos: what deblockSrc asks E.cleanSrc for, with the photo's sizes and the source it is given
+{
+  const clean = new Function(
+    'blockScale',
+    'const GL = true, stripeSrc = (img, p, base) => base, impulseSrc = img => img.src;\n' +
+      'let asked; const E = { cleanSrc: (src, o) => { asked = o; return {}; }, freeTex() {} };\n' +
+      sourceDecls(new URL('../js/app/render.js', import.meta.url))('deblockSrc') +
+      '\nreturn (w, src, origW) => { asked = null; deblockSrc({ id: 1, w, origW, src: { w: src } }, { deblock: 100, halo: 50 }); return asked; };',
+  )(blockScale);
+  for (const [name, w, src, origW, B, block, k] of [
+    ['a photo at its own size', 3000, 3000, 3000, 8, 1, 1],
+    ['a photo with no original size noted', 3000, 3000, undefined, 8, 1, 1],
+    ['the working copy of a 4800 px photo', 4096, 4096, 4800, 6.827, 1, 0.853],
+    ['the original of a 4800 px photo', 4096, 4800, 4800, 8, 1, 1],
+    ['the working copy of a 10000 px photo: its blocks are gone', 4096, 4096, 10000, 3.277, 0, 0.5],
+    ['the original of a 10000 px photo', 4096, 10000, 10000, 8, 1, 1],
+    ['the original of a 20000 px photo, read at the 16384 px limit', 4096, 16384, 20000, 6.554, 1, 0.819],
+  ]) {
+    const o = clean(w, src, origW),
+      near = (a, b) => Math.abs(a - b) < 0.001;
+    check('JPEG blocks and halos, ' + name, near(o.B, B) && o.block === block && near(o.k, k) && o.halo === 0.5, JSON.stringify(o));
+  }
 }
 for (const [w, h] of [
   [1024, 1024],

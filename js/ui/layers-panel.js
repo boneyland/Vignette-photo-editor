@@ -152,7 +152,11 @@ export async function selectionToLayer(i, o = {}) {
       },
     });
     if (!L) return { layer: null, why: changed ? 'the mask was changed meanwhile' : 'the layer could not be added' };
-    if (got.small) toast('The original could not be read: the layer was made from the working copy, at ' + I.w + ' × ' + I.h, 4200);
+    const said = [
+      got.small && 'The original could not be read: the layer was made from the working copy, at ' + I.w + ' × ' + I.h,
+      got.uncleaned && 'The salt & pepper or halftone clean-up failed: the layer was made without it',
+    ].filter(Boolean);
+    if (said.length) toast(said.join('. '), 4200 * said.length);
     return { layer: L, why: '' };
   } catch (e) {
     console.warn('copy to layer', e);
