@@ -7,7 +7,19 @@ import { cloneP } from '../core/model.js';
 
 export const Z = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
 export const deflate = u8 => new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
-export const inflate = async blob => new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+// read chunk by chunk: with Response.arrayBuffer() Firefox also reports damaged data as an error of the page, though it is caught
+export async function inflate(blob) {
+  const rd = blob.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(),
+    parts = [];
+  for (let c; !(c = await rd.read()).done;) parts.push(c.value);
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out;
+}
 
 const SIZE = MASK_RES * MASK_RES,
   KEYS = ['raster', 'base'];
