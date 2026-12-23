@@ -142,7 +142,11 @@ async function copies(browser) {
         values: async function* () {
           yield file('s.png');
         },
-        getFileHandle: async n => file(n),
+        // as in a real folder, there is no sidecar until one is made
+        getFileHandle: async (n, o) => {
+          if (n !== 's.png' && !(o && o.create)) throw new DOMException('no such file', 'NotFoundError');
+          return file(n);
+        },
         queryPermission: async () => 'granted',
       };
       await A.linkHandle(dir);

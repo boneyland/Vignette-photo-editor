@@ -3,7 +3,7 @@
 import { clamp, ctx2d } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
-import { cloneP, cutsOut, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
+import { cloneP, newP, cutsOut, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
 import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith, syncMasks } from './render.js';
 import { cpuFlat } from './fallback2d.js';
@@ -236,6 +236,48 @@ export function libMeta(o) {
     o,
   );
 }
+// ---- when a linked photo was last changed here ---------------------------------------------------------------------
+// A linked photo's sidecar may be written by another computer too, and the newer of the two wins (app/folders.js), so its record keeps
+//   changed  when its recipe, rating, flag or label last changed (ms; 0: never), or the time of the sidecar they were taken from
+//   side     the sidecar as last read or written: { m, s: the file's date and size, t: the time of its edits, bad: it could not be read }
+//   legacy   it was edited before these times were kept, so whether its edits or its sidecar's are the newer is not known
+// Every edit ends in libSave(), and so do a redrawn thumbnail and a rescan. A signature of the four tells an edit from those.
+export const DAY = 864e5;
+let rasterSeq = 0;
+/** @type {WeakMap<Uint8Array, number>} painting copies a mask's pixels first, so an array stands for one state of them */
+const rasterIds = new WeakMap();
+const rasterId = r => {
+  if (!rasterIds.has(r)) rasterIds.set(r, ++rasterSeq);
+  return rasterIds.get(r);
+};
+function sigOf(P, m) {
+  const s = JSON.stringify([P, m.rating, m.flag, m.label], (k, v) => (v instanceof Uint8Array ? rasterId(v) : v));
+  let a = 5381,
+    b = 52711; // two 32-bit hashes: the text itself would be megabytes for a large library
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = (Math.imul(a, 33) ^ c) | 0;
+    b = (Math.imul(b, 31) + c) | 0;
+  }
+  return a + '.' + b + '.' + s.length;
+}
+let blankSig = '';
+const blank = () => blankSig || (blankSig = sigOf(newP(), { rating: 0, flag: 0, label: '' }));
+// take the photo as it is now as known, so that the next save does not count it as changed here
+export const markSeen = img => {
+  img.lib.sig = sigOf(img.P, img.lib);
+};
+function noteChange(img) {
+  const m = img.lib;
+  if (!m.fsrc || m.vcOf) return; // the only photos with a sidecar
+  const sig = sigOf(img.P, m);
+  if (sig === (m.sig || blank())) return;
+  m.sig = sig;
+  m.legacy = false;
+  // later than the sidecar it was made on top of, even if that computer's clock is ahead of this one's
+  m.changed = Math.max(Date.now(), (m.changed || 0) + 1, m.side ? m.side.t + 1 : 0);
+}
+const sideOf = s => (s && [s.m, s.s, s.t].every(Number.isFinite) ? { m: s.m, s: s.s, t: Math.min(s.t, Date.now() + DAY), ...(s.bad && { bad: true }) } : null);
 function recOf(img) {
   const m = img.lib;
   return {
@@ -257,6 +299,7 @@ function recOf(img) {
     thumb: m.thumb,
     thumb0: m.thumb0,
     fsrc: m.fsrc || null,
+    ...(m.fsrc && !m.vcOf && { changed: m.changed || 0, side: m.side || null, legacy: !!m.legacy }),
     missing: !!m.missing,
     base: m.base || null,
     P: cloneP(img.P),
@@ -327,10 +370,26 @@ export function imgFromRec(r) {
         ? { w: r.base.w, h: r.base.h, scale: r.base.scale, name: String(r.base.name || '').slice(0, 80) }
         : null,
   });
+  if (img.lib.fsrc && !img.lib.vcOf) {
+    const m = img.lib,
+      now = Date.now();
+    markSeen(img);
+    m.side = sideOf(r.side);
+    if (Number.isFinite(r.changed)) {
+      // a time more than a day ahead is from a clock that was wrong then: kept, it would beat every later sidecar
+      m.changed = r.changed > now + DAY ? now : r.changed;
+      m.legacy = !!r.legacy;
+    } else {
+      // a record from before these times were kept: its edits count as made now, so no sidecar already there replaces them
+      m.legacy = m.sig !== blank();
+      m.changed = m.legacy ? now : 0;
+    }
+  }
   return img;
 }
 export function libSave(img, now) {
   if (!img || !img.dbid) return;
+  noteChange(img);
   clearTimeout(LIB.saveT.get(img.dbid));
   const go = () => {
     LIB.saveT.delete(img.dbid);

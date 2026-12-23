@@ -25,6 +25,7 @@
     "test:descreen": "node tests/descreen.mjs",
     "test:library": "node tests/library-photos.mjs",
     "test:library-folders": "node tests/library-folders.mjs",
+    "test:library-sidecars": "node tests/library-sidecars.mjs",
     "test:formats": "node tests/formats.mjs",
     "test:stack": "node tests/stack.mjs",
     "test:png16": "node tests/png16.mjs",

@@ -20,7 +20,7 @@ import { moreBtn } from './photo-menu.js';
 import { batchUndo, buildLibAsk } from './batch.js';
 import { MODK } from './palette.js';
 import { toast, busy } from './toast.js';
-import { libOriginal, loadFolders } from '../app/folders.js';
+import { libOriginal, loadFolders, sidecarRetry } from '../app/folders.js';
 import { hooks } from '../core/hooks.js';
 
 // ============================================================================
@@ -92,7 +92,8 @@ export function libUnload(img) {
   img.src = null;
   img.bitmap = null;
   img.proxy = null;
-  histFree(img); // saves what is waiting, then lets go of the loaded steps; the next open reads them again
+  // saves what is waiting, then lets go of the loaded steps; the next open reads them again
+  histFree(img).then(() => sidecarRetry(img));
 }
 // One at a time, in the order asked: a render that lends S.cur to another photo (withPhoto in library-bar.js), or photos
 // leaving, which has to read and change the real S.cur. A removal so waits for the photo being rendered, not for the rest

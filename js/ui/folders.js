@@ -3,7 +3,7 @@
 import {
   saveRoot,
   SIDE_EXT,
-  sidecarQueue,
+  sidecarsResume,
   dropImages,
   FOLD,
   addFolder,
@@ -18,8 +18,6 @@ import { el, icon } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
 import { closeDialog, openDialog } from './actions.js';
 import { S, LIB } from '../core/state.js';
-import { recipeDiff } from '../core/model.js';
-import { curP } from '../app/photos.js';
 import { dbDel } from '../app/library.js';
 import { LV, syncLibButton, renderLibrary, libVisible } from './library.js';
 import { renderStrip } from './panels.js';
@@ -27,14 +25,32 @@ import { appEl } from '../app/render.js';
 import { CMD_EXTRA } from './palette.js';
 import { toast } from './toast.js';
 
-export function sidecarDialog(root) {
-  if (root.sidecars) {
-    root.sidecars = false;
-    saveRoot(root);
-    syncFolders();
-    toast('Sidecar files off. Files already written stay in the folder.');
+const sidePaused = root => !!root.sidecars && root.wperm !== undefined && root.wperm !== 'granted';
+function sidecarsOff(root) {
+  root.sidecars = false;
+  root.sideErr = null;
+  saveRoot(root);
+  syncFolders();
+  toast('Sidecar files off. Files already written stay in the folder.');
+}
+// ask for the permission again (this needs the click), then write what changed meanwhile
+async function sidecarsAgain(root) {
+  root.sideErr = null;
+  if (!root.handle) return rescanRoot(root); // this browser did not keep the link: the folder is chosen again
+  try {
+    root.wperm = await root.handle.requestPermission({ mode: 'readwrite' });
+  } catch (e) {}
+  syncFolders();
+  if (root.wperm !== 'granted') {
+    toast('Not allowed: sidecar files stay paused.');
     return;
   }
+  // a folder that was not readable either is listed first, so that newer sidecars are read; the scan then writes ours
+  if (root.perm !== 'granted') await rescanRoot(root);
+  else await sidecarsResume(root);
+}
+export function sidecarDialog(root) {
+  if (root.sidecars) return sidePaused(root) || root.sideErr ? sidecarsAgain(root) : sidecarsOff(root);
   const b = el('div');
   b.append(
     el(
@@ -75,7 +91,7 @@ export function sidecarDialog(root) {
     saveRoot(root);
     syncFolders();
     toast('Edits in ' + root.name + ' are now written next to the photos.');
-    for (const img of S.lib) if (img.lib.fsrc && img.lib.fsrc.root === root.id && Object.keys(recipeDiff(curP(img))).length) sidecarQueue(img);
+    sidecarsResume(root);
   };
   openDialog('Write sidecar files?', b, ft);
   go.focus();
@@ -199,6 +215,7 @@ export function syncFolders() {
       (r.twins ? ' (' + r.twins + ' JPEG twins hidden)' : '') +
       (r.skipped ? ' · ' + r.skipped + ' other files skipped' : '') +
       (r.missing ? ' · ' + r.missing + ' missing' : '') +
+      (r.sideBad ? ' · ' + r.sideBad + (r.sideBad === 1 ? ' sidecar' : ' sidecars') + ' not readable' : '') +
       (FOLD.q.length && FOLD.pumping ? ' · thumbnails ' + FOLD.q.length + ' to go' : '');
     if (r.busy) st.textContent = r.busy;
     box.appendChild(st);
@@ -206,6 +223,13 @@ export function syncFolders() {
     if (r.mode === 'snapshot') box.appendChild(el('p', 'ls-note', 'This browser view cannot keep a live link; choose the folder again to refresh.'));
     if (r.mode === 'live' && r.kept === false)
       box.appendChild(el('p', 'ls-note', 'This browser could not keep the link: after a reload it will need choosing again.'));
+    const paused = r.mode === 'live' && sidePaused(r),
+      failed = r.mode === 'live' && !!r.sidecars && !paused && !!r.sideErr;
+    if (paused)
+      box.appendChild(
+        el('p', 'ls-note', 'Sidecar files are paused until you allow changes in this folder again. Edits made meanwhile are kept here and written then.'),
+      );
+    if (failed) box.appendChild(el('p', 'ls-note', 'Sidecar files could not be written (' + r.sideErr + '). The edits are kept here and tried again.'));
     const acts = el('div', 'ls-acts');
     const btn = (label, fn, id) => {
       const b = el('button', 'chip', label);
@@ -220,9 +244,10 @@ export function syncFolders() {
     else if (r.mode === 'live') btn('Rescan', () => rescanRoot(r), 'folder-rescan');
     else btn('Re-link', () => pickFolderInput(r), 'folder-relink');
     if (r.mode === 'live') {
-      const sc = btn(r.sidecars ? 'Sidecars on' : 'Sidecars', () => sidecarDialog(r), 'folder-side');
-      sc.classList.toggle('on', !!r.sidecars);
-      sc.title = 'Write edits next to the photos (photo.jpg' + SIDE_EXT + ')';
+      const sc = btn(paused ? 'Sidecars paused' : failed ? 'Retry sidecars' : r.sidecars ? 'Sidecars on' : 'Sidecars', () => sidecarDialog(r), 'folder-side');
+      sc.classList.toggle('on', !!r.sidecars && !paused && !failed);
+      sc.title = paused ? 'Allow changes in this folder again and write the edits' : 'Write edits next to the photos (photo.jpg' + SIDE_EXT + ')';
+      if (paused || failed) btn('Turn sidecars off', () => sidecarsOff(r), 'folder-side-off');
     }
     btn('Unlink', () => unlinkDialog(r), 'folder-unlink');
     box.appendChild(acts);

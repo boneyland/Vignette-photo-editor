@@ -25,7 +25,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.renderHistory`
   - `js/app/layer-blobs.js`: deletes image layers' originals, `layer:<uid>` in the `blobs` store, once nothing refers to them: checked when the photos that used them are deleted (`dropLayerBlobs()`), and for every stored original about once a day, a minute after the library has loaded (`sweepLayerBlobs()`), against the other records and histories, this tab's photos, copied edits, batch undo and presets;
     nothing goes while another tab is open, which a Web Lock tells, and the keys skipped then are kept in localStorage and looked at again with the next deletion or at the next start
-  - `js/app/library.js`: the library's storage: IndexedDB, the photo records, saving, and the grid thumbnail queue;
+  - `js/app/library.js`: the library's storage: IndexedDB, the photo records (a linked photo's also says when it was last changed here, see [Sidecar files](#sidecar-files)), saving, and the grid thumbnail queue;
     it reads five names from `core/hooks.js`, such as `hooks.toast`;
     the grid, `libOpen`, `libLoad` and `libBoot` are in `js/ui/library.js`
   - `js/app/stacking.js`: the stacking glue: the worker handle, `stackJob()`, `stackPhotos()`, the super-resolution base shot, `baseFor()` and `freeBase()`;
@@ -126,11 +126,11 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/set.js`: edit a set: five to ten photos balanced to sit together as one carousel;
     `openSet()`, `setPlanRule()`, `setPlanClaude()`, `setSheet()`, `setAccept()`, `setExport()`, `SET_MAX`;
     it imports only modules
-  - `js/app/folders.js`: the Pro folders, logic: link a folder by live handle, `<input webkitdirectory>` or drop (`linkHandle()`, `linkFiles()`, `linkDropped()`), list it, the records in IndexedDB (`syncRoot()`, `saveRoot()`, `loadFolders()`), originals, thumbnails and sidecar files (`libOriginal()`, `folderFile()`, `sidecarQueue()`), the photos folders that `serve.mjs` shares (`linkServer()`: a root per folder, told apart by its path, of which only the one shared now is read), and `dropImages()`, which takes photos out of the library with what is stored for them;
+  - `js/app/folders.js`: the Pro folders, logic: link a folder by live handle, `<input webkitdirectory>` or drop (`linkHandle()`, `linkFiles()`, `linkDropped()`), list it, the records in IndexedDB (`syncRoot()`, `saveRoot()`, `loadFolders()`), originals, thumbnails and sidecar files (`libOriginal()`, `folderFile()`, `readSidecars()`, `sidecarQueue()`, `sidecarsResume()`), the photos folders that `serve.mjs` shares (`linkServer()`: a root per folder, told apart by its path, of which only the one shared now is read), and `dropImages()`, which takes photos out of the library with what is stored for them;
     a snapshot is matched to a linked folder by its photos (`rootHits()`: at least half of them, by path and by the size kept in `lib.fsrc.size`), a live folder by its handle (`liveRootOf()`);
     the scans of one folder run one after the other (`inTurn()`), a listing that fails is not synced (`listRoot()`), and a scan stops once its folder is unlinked;
     it reads ten names from `core/hooks.js`, such as `hooks.toast`
-  - `js/ui/folders.js`: the folders sidebar in the library (`buildFolderSide()`, `syncFolders()`, `inFolder()`) and the Sidecars and Unlink dialogs;
+  - `js/ui/folders.js`: the folders sidebar in the library (`buildFolderSide()`, `syncFolders()`, `inFolder()`), the Sidecars button (on, paused, retry) and the Sidecars and Unlink dialogs;
     it imports only modules
   - `js/ui/keyboard.js`: the keyboard: the one `keydown`, `keyup` and `blur` listener set, the side panels hidden with Ctrl/⌘ + .
     (Shift: the filmstrip too) (`setPanels()`), before/after, split and clipping (`setBefore()`, `setSplit()`, `setClip()`), `stepPhoto()`, `rateCur()` and the pan-by-H readers `hPanNote()` and `hHeld()`;
@@ -233,3 +233,25 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   Each has a `VERSIONS.txt`.
   Keep the relay CLI in `package.json` on the same version as `lib/webmcp/`.
 - `samples/` sample photos, loaded by URL, so the page must be served, not opened as a file.
+
+## Sidecar files
+
+A photo of a linked folder can have a sidecar next to it (`photo.jpg.vignette.json`) with its recipe, rating, flag and label, which another computer that links the folder reads back.
+`js/app/folders.js` reads them in every linked folder and writes them only in a live one with Sidecars on; virtual copies are neither read nor written.
+
+- The newer edits win.
+  The file's `saved` is when they were made, not when they were written.
+- The photo's record keeps `changed` (when its recipe, rating, flag or label last changed here, or the time of the sidecar they came from) and `side` (the file's date and size as last read or written, and its time).
+  `libSave()` in `js/app/library.js` finds a change by a signature of those four, so a redrawn thumbnail or a rescan is not one.
+- A scan reads a sidecar only if its date or size differs from `side`.
+  A newer one is taken, with its recipe as a "From sidecar" step in the photo's history; an older one is left, and written over if there are edits here to write.
+- A write looks at the file first and follows the same rule, so newer edits from another computer are taken and not written over.
+- An open photo is never touched: its newer sidecar waits until the photo is closed, and is not written over meanwhile unless the photo is edited later still.
+- A sidecar cannot carry brush masks or picture layers.
+  If its recipe differs from the photo's only in those, the photo keeps them; otherwise they go, and Undo brings them back.
+- A `saved` that is missing, or more than a day ahead, counts as the file's own date.
+  An edit made on top of a sidecar is always timed later than it, even if that computer's clock is ahead.
+- A record from before these times were kept, with edits in it, is marked `legacy`: it keeps its edits, and a sidecar that says something else is left as it is until the next change here.
+- A file that is damaged or over 16 MB is skipped, with one message per scan, and only a change made here after its date writes over it.
+- After a reload the browser usually asks again before a page may write: sidecars are then paused, the button says so, and one click asks and writes what changed meanwhile.
+  A failed write is said once per folder, and the photo stays to be written.
