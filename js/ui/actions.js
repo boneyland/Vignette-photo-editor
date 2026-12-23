@@ -11,6 +11,7 @@ import {
   cloneP,
   decodeRecipe,
   encodeRecipe,
+  layerMaskLost,
   fitCrop,
   mergeMasks,
   newMask,
@@ -539,6 +540,7 @@ export function openShare() {
     ' characters. It holds the sliders, curves, look, crop and computed masks' +
     (hasBrush ? '; painted brush masks are too large for a link and are left out' : '') +
     (bigArea ? '; detailed drawn selections are too large for a link and are left out' : '') +
+    (layerMaskLost(state.P) ? '; a painted, Sky or Subject mask on a text or shape layer is left out, so the whole layer shows' : '') +
     '. The photo itself is never in the link' +
     (curPhoto().kind === 'user' ? ', so on another device the recipe opens on a built-in photo and can be pasted onto any picture.' : '.');
   b.appendChild(n);
@@ -1092,7 +1094,7 @@ export function groupList(on, diff, onlyIn) {
       if (cb.checked) on.add(id);
       else on.delete(id);
     };
-    const used = keys.some(k => k in diff);
+    const used = keys.some(k => (k === 'masks' ? (diff.masks || []).some(m => m.layer == null) : k in diff)); // a layer's masks are never copied
     lab.append(cb, el('span', null, name), el('i', null, used ? 'set' : 'default'));
     lab.classList.toggle('used', used);
     grid.appendChild(lab);

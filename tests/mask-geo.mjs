@@ -18,6 +18,7 @@ import {
   removeMask,
   turnGeo,
   flipGeo,
+  cloneP,
 } from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
 import { areaPlan, drawOutlines, placeOutline } from '../js/gpu/area.js';
@@ -175,22 +176,41 @@ for (const [op, shown] of [
   check('a drawn selection lies where it was drawn, in any framing', off < 1e-5, off);
   const { u: q } = u({});
   check('only a drawn selection in use is drawn, in the layer its mask names', q.areas.length === 1 && q.MA[4] === 0 && q.MA[8] === 6 && q.MA[9] === 0);
-  const reach = (geo, o) => u(geo, o).u.areas[0].reach;
-  check('its feather is a part of the long edge, at the size rendered', near(reach({}), 30) && near(reach({}, { scale: 0.5 }), 15), reach({}));
-  check('a crop leaves the feather alone', Math.abs(reach({ crop: [0.3, 0.1, 0.4, 0.5] }) - 30) < 0.05, reach({ crop: [0.3, 0.1, 0.4, 0.5] }));
-  const persp = { perspV: 70, angle: 5 };
-  check('every tile of an export feathers alike', reach(persp) === reach(persp, { tile: [0.5, 0.5, 0.5, 0.5] }));
+  const area = (geo, o) => u(geo, o).u.areas[0],
+    persp = { perspV: 70, angle: 5 };
+  check(
+    'its feather is a part of the photo, whatever the framing or the size rendered',
+    [area({}), area({}, { scale: 0.5 }), area({ crop: [0.3, 0.1, 0.4, 0.5] }), area(persp)].every(a => near(a.reach, 30)),
+  );
+  check('a render at half the size takes two pixels of the photo to one', near(area({}).px, 1) && near(area({}, { scale: 0.5 }).px, 2), area({}).px);
+  // tiles of one export share their texels
+  {
+    const plan = tile => {
+        const q = u(persp, { tile }).u;
+        return areaPlan(q.areas[0], q.H, 4096);
+      },
+      all = plan(),
+      part = plan([0.5, 0.5, 0.5, 0.5]);
+    check('every tile of an export feathers alike', part.t === all.t && [part.x, part.y].every(Number.isInteger) && part.w < all.w, [all, part]);
+  }
   // a corner past the horizon is cut off, not turned inside out: x stays on its side and every point is finite
   const past = placeOutline([[0.5, 0], [1, 1], [0, 1]], [1, 0, 0, 0, 1, 1.2, 0, 0, 1]); // prettier-ignore
   check('an outline past the horizon stays finite', past.length >= 3 && past.flat().every(Number.isFinite), past);
-  const pl = areaPlan(1000, 500, 160);
-  check(
-    'a wide feather is drawn small, with its reach as margin',
-    pl.k === 10 && pl.m >= 160 && pl.w < 200 && pl.reach === 16 && areaPlan(9, 9, 0.2).k === 1,
-    pl,
-  );
+  const I = [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    plan = (reach, max, size = [1000, 500], H = I) => areaPlan({ reach, px: 1, size }, H, max),
+    pl = plan(160, 4096);
+  check('a wide feather is drawn small, with its reach as margin', pl.t === 10 && pl.x <= -16 && pl.w < 200 && pl.reach === 16 && plan(0.2, 4096) === null, pl);
+  const tight = plan(8, 4096, [4096, 2700]);
+  check('a feathered drawing fits the largest texture', tight.w <= 4096 && tight.h <= 4096 && tight.x < 0 && tight.x + tight.w > 4096 / tight.t, tight);
+  const sky = plan(20, 4096, [1000, 500], [1, 0, 0, 0, 1, 1.2, 0, 0, -0.5]);
+  check('a frame that looks past the horizon takes in the whole photo', sky.x < 0 && sky.x + sky.w > 1000 / sky.t && sky.y + sky.h > 500 / sky.t, sky);
   const c = mergeMasks([], [newMask('area', { parts: [{ op: 'add', pts: [[0, 0], [1, 0], [1, 1]] }] })]); // prettier-ignore
   check('Paste and Sync copy a drawn selection', c.length === 1 && c[0].parts[0].pts.length === 3);
+  const many = () => newMask('area', { parts: [...Array(5)].map(() => ({ op: 'add', pts: Array.from({ length: 2000 }, (_, i) => [i / 2000, (i % 7) / 7]) })) });
+  check('but not past the points one photo may have', mergeMasks([], [many(), many(), newMask('linear')]).map(m => m.type).join() === 'area,linear'); // prettier-ignore
+  const P = newP();
+  P.masks = [many()];
+  check('a history step shares the outlines instead of copying them', cloneP(P).masks[0].parts === P.masks[0].parts && cloneP(P).masks[0] !== P.masks[0]);
 }
 
 // the outlines' cover: exact at an edge, and the same whichever part of the picture is drawn
@@ -251,9 +271,28 @@ for (const [op, shown] of [
       off = Math.max(off, Math.abs(got[y * 40 + x] - (n / 256) * 255));
     }
   check('and with counting points inside, for edges that leave the frame', off < 16, off);
-  const t0 = performance.now();
-  draw([['add', ring(2000, 1300, 1200, 2000)], ['sub', ring(2100, 1300, 700, 2000)]], 4096, 2700); // prettier-ignore
-  check('a full view is drawn in well under a second', performance.now() - t0 < 1000, Math.round(performance.now() - t0));
+  // shapes with an edge in common, and an outline that crosses itself: no line, no hole
+  d = draw([['add', box(2.5, 2.5, 20.3, 20)], ['sub', box(2.5, 2.5, 20.3, 20)]]); // prettier-ignore
+  check(
+    'a shape taken from itself leaves nothing',
+    d.every(v => v === 0),
+    Math.max(...d),
+  );
+  d = draw([['add', box(2, 2, 4.5, 20)], ['add', box(4.5, 2, 9, 20)]]); // prettier-ignore
+  check('two shapes that meet leave no line between them', at(d, 4, 10) === 255, at(d, 4, 10));
+  d = draw([['add', [[1, 1], [8, 8], [8, 1], [1, 8]]]]); // prettier-ignore
+  check('an outline that crosses itself has no hole there', Math.abs(at(d, 4, 4) - 128) <= 1, at(d, 4, 4));
+  check('an empty outline selects nothing: an intersection with it is empty', draw([['add', A], ['int', []]]).every(v => v === 0)); // prettier-ignore
+  // the work is bounded, not timed: outlines no person draws end, and still select about the right part
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647,
+    comb = (n, f) => Array.from({ length: n }, (_, i) => f(i)),
+    share = q => sum(q) / q.length;
+  const teeth = draw([['add', comb(1999, i => [(i / 1998) * 400, i % 2 ? 300 : 0])], ['add', box(0, 0, 200, 300)]], 400, 300); // prettier-ignore
+  check('thousands of tall edges are drawn', Math.abs(share(teeth) - 0.75) < 0.02, share(teeth));
+  const tangle = [...Array(8)].map(() => ['add', comb(2000, () => [rand() * 400, rand() * 300])]),
+    parts = tangle.map(([op, pts]) => ({ op, pts }));
+  check('and so is a tangle, also with little work allowed', share(drawOutlines(parts, 400, 300, 1e5)) > 0.8 && share(drawOutlines(parts, 400, 300)) > 0.8);
 }
 
 // deletes: A, B with C added and D cut out, E

@@ -3,6 +3,7 @@ export const MAXM = 10; // local masks per photo (components that add to, subtra
 export const MASK_RES = 768; // raster mask layers are MASK_RES^2 over source uv
 export const AREA_PARTS = 64, // shapes in one drawn selection (a mask of type `area`), and points in one shape
   AREA_PTS = 2000,
+  AREA_ALL_PTS = 16000, // points in all of a recipe's drawn selections: what can be drawn at once, and kept in localStorage or a sidecar
   AREA_LINK_PTS = 400; // points in all of a recipe's drawn selections that still go in a share link
 export const LUT_N = 1024;
 export const FILM_W = 5.0; // scene value that maps to display white

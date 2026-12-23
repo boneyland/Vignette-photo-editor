@@ -52,6 +52,7 @@ Then Copy to layer and Cut to layer: a copy in place changes neither the view no
 A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reload keep both, and an empty mask, a double click, a mask edited or a photo switched meanwhile add nothing wrong.
 `test:area` checks drawn selections (masks of type `area`): the alpha of a full-size export larger than the working copy, and of cropped, turned and perspective-corrected ones, against the outlines themselves.
 Tiles must meet within one level of 255, with and without a feather, and the view must match an export of its size.
+A feather must be as wide on the photo in a perspective correction as without, and edits that localStorage has no room for must be reported.
 It also checks adjustments, groups, layer masks, Copy to layer, the Masks panel, undo, a lost graphics context and a reload.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.

@@ -31,10 +31,14 @@ export const store = {
       return d;
     }
   },
+  /** @returns {boolean} false when it was not kept: storage is full, or turned off */
   set(k, v) {
     try {
       localStorage.setItem(STORE_SLUG + '.' + k, JSON.stringify(v));
-    } catch (e) {}
+      return true;
+    } catch (e) {
+      return false;
+    }
   },
   del(k) {
     try {

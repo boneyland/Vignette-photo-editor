@@ -95,6 +95,7 @@ export const redo = () => {
     hooks.toast('Redo: ' + I.hist[I.hi].label, 1100);
   }
 };
+let unsaved = false; // said once, until a save works again
 export function persist() {
   const I = S.cur;
   if (I && I.dbid) {
@@ -104,10 +105,13 @@ export function persist() {
     return;
   }
   if (!I || (I.kind !== 'demo' && I.kind !== 'sample')) return;
-  store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, {
+  const ok = store.set(I.kind === 'sample' ? sampleStore(I.key) : 'img2.' + I.key, {
     P: recipeDiff(state.P),
     snaps: I.snaps.map(s => ({ name: s.name, P: recipeDiff(s.P) })),
   });
+  if (!ok && !unsaved)
+    hooks.toast('The browser’s storage is full or turned off, so edits to this sample photo will be lost on reload. Deleting snapshots may help.', 6000);
+  unsaved = !ok;
 }
 export const fmtVal = (k, v) => {
   const d = rangeOf(k)[3];

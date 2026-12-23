@@ -151,6 +151,16 @@ async function run(name) {
     await helpers(page);
     const on = (body, arg) => page.evaluate(`(async (arg) => { const a = window.__app, c = window.__c, SHAPES = ${SHAPES}; ${body} })(${JSON.stringify(arg)})`);
 
+    // ---- a built-in photo's edits are kept in localStorage: full, it says so, once ----
+    const full = await on(
+      `const real = Storage.prototype.setItem, told = [], said = () => /lost on reload/.test(document.querySelector('#toast').textContent);
+       Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); };
+       try { a.commit('one'); told.push(said()); document.querySelector('#toast').textContent = ''; a.commit('two'); told.push(said()); } finally { Storage.prototype.setItem = real; }
+       a.commit('three'); told.push(said());
+       return { kind: a.S.cur.kind, told: told.join() }`,
+    );
+    check('edits that cannot be kept are not lost in silence', ['sample', 'demo'].includes(full.kind) && full.told === 'true,false,false', full);
+
     // ---- sharp at any size and in any framing ----
     check('a photo larger than the working copy opens', await on(`return (await c.photo('large', 4600, 2600)) && a.S.cur.origW > a.S.cur.w`));
     let r = await on(`await c.set([c.area(SHAPES, { cut: true })]); return c.exact(await c.out(), SHAPES, 41)`);
@@ -192,6 +202,36 @@ async function run(name) {
       r,
     );
     check('an outline that goes past the photo does not fade at its border', r.edge === 255, r.edge);
+
+    // ---- the same feather in any framing: across an edge that a strong perspective correction shows large at one end and small at the other,
+    // each pixel is compared with the flat export's at the same place on the photo ----
+    r = await on(
+      `const box = [['add', [[0.3, 0.12], [0.7, 0.12], [0.7, 0.88], [0.3, 0.88]]]], model = await import('/js/core/model.js');
+       await c.set([c.area(box, { cut: true, feather: 40 })]);
+       const flat = await c.out(), al = (o, x, y) => o.d[(y * o.w + x) * 4 + 3];
+       await c.set(a.P.masks, { perspV: 70, crop: [0.15, 0.15, 0.7, 0.7] });
+       const o = await c.out(), M = model.geoMatrix(a.S.cur, a.P.geo);
+       let d = 0, soft = 0;
+       for (let y = 2; y < o.h; y += 9) for (let x = 2; x < o.w; x += 9) {
+         const [u, v] = model.m3ap(M, (x + 0.5) / o.w, (y + 0.5) / o.h), fx = Math.round(u * flat.w - 0.5), fy = Math.round(v * flat.h - 0.5);
+         if (fx < 0 || fy < 0 || fx >= flat.w || fy >= flat.h) continue;
+         const q = al(flat, fx, fy); if (q > 5 && q < 250) soft++;
+         d = Math.max(d, Math.abs(q - al(o, x, y)));
+       }
+       return { d, soft }`,
+    );
+    check('a feather is as wide on the photo in a perspective correction as without', r.soft > 300 && r.d <= 5, r);
+    r = await on(
+      `const E = (await import('/js/app/gl.js')).E, was = E.maxTex;
+       await c.set([c.area(SHAPES, { cut: true, feather: 2 })]);
+       E.maxTex = c.view().w + 4; try { await c.set([c.area(SHAPES, { cut: true, feather: 2 })]); const v = c.view(); let s = 0; for (const q of v.cov) s += q < 128; return { gone: s / v.cov.length }; } finally { E.maxTex = was; }`,
+    );
+    check('a feathered selection whose margin would pass the largest texture is drawn a little smaller, not lost', r.gone > 0.05, r);
+    r = await on(
+      `const n = 64, tri = i => ['add', [[-0.5, -0.5], [2, -0.5 + i / 1e4], [-0.5, 2]]];
+       const t0 = performance.now(); await c.set(Array.from({ length: 10 }, () => c.area(Array.from({ length: n }, (_, i) => tri(i))))); return Math.round(performance.now() - t0)`,
+    );
+    console.log('INFO [' + current + '] ten selections of 64 shapes that cover the frame: ' + r + ' ms');
 
     // ---- the view, adjustments, groups ----
     r = await on(
