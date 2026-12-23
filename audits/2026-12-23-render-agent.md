@@ -16,7 +16,7 @@ Each item is one branch and one pull request against main, reviewed and squash-m
 Line numbers are at commit 0f4afa9; if they have moved, find the code by the quoted evidence.
 Tick an item, with its PR number, in a commit on that PR's own branch.
 
-- [ ] 1. **Uploads after a RAW or 16-bit TIFF**: the pixel alignment put back to 1, with a test that paints and opens an odd-width transparent picture after one (covers H1) · branch `fix/render-upload-alignment` · PR: (none yet)
+- [x] 1. **Uploads after a RAW or 16-bit TIFF**: the pixel alignment put back to 1, with a test that paints and opens an odd-width transparent picture after one (covers H1) · branch `fix/render-upload-alignment` · PR: #TBD
 - [ ] 2. **Source clean-ups at the size of their source**: block size and halo scale from the picture being cleaned, stripes with two targets, a failed clean-up reported by the export (covers H2, M6, L2) · branch `fix/render-source-cleanup` · PR: (none yet)
 - [ ] 3. **Agent steps stay on their photo and finish in a hidden tab** (covers M7, M8, M9, L12, part of L26) · branch `fix/agent-steps` · PR: (none yet)
 - [ ] 4. **The page side of the relay**: retry after a temporary refusal, drop queued calls when the connection ends, a Reconnect for a tab that was taken over (covers M10, M11, L19, L20, L21, L22) · branch `fix/agent-relay-connection` · PR: (none yet)

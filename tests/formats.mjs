@@ -700,6 +700,91 @@ async function alphaChecks2D(browser, exp, offRamp, rowOf, XS) {
   }
 }
 
+// ---- after a float source --------------------------------------------------------------------------------------------
+// A 16-bit TIFF is uploaded as a float source. The one-byte textures made after it (a brush dab, a dehaze map, an alpha) have
+// rows of any length, so they need the pixel store left at an alignment of 1
+async function uploadChecks(page, gl) {
+  const png = (w, h, fill, stem) =>
+    page.evaluate(
+      async ([w, h, fill, stem]) => {
+        const c = new OffscreenCanvas(w, h),
+          x = c.getContext('2d');
+        x.fillStyle = fill;
+        x.fillRect(0, 0, w, h);
+        await window.__app.openFiles([new File([await c.convertToBlob({ type: 'image/png' })], stem + '.png', { type: 'image/png' })]);
+        return window.__t.opened(stem + '.png');
+      },
+      [w, h, fill, stem],
+    );
+  await page.setInputFiles('#file', { ...pick('rgb16-le.tif'), name: 'float-first.tif' });
+  const float = await page.evaluate(async () => (await window.__t.opened('float-first.tif')) && !!window.__app.S.cur.src.hdr);
+  check('a 16-bit TIFF opens as a float source, where the GPU has them', float === gl.float, JSON.stringify({ float, gl }));
+
+  // dabs of several widths on another photo: the view must be what the whole mask, uploaded again, gives
+  const base = await png(303, 480, '#606060', 'after-float'),
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        g = a.E.gl,
+        { stamp } = await import('/js/ui/masks.js'),
+        { state } = await import('/js/core/state.js'),
+        { mainPipe, invalidate } = await import('/js/app/render.js'),
+        view = async () => {
+          invalidate(0);
+          await a.idle();
+          return a.E.readFinal(mainPipe);
+        },
+        differ = (p, q) => p.reduce((n, v, i) => n + (Math.abs(v - q[i]) > 2 ? 1 : 0), 0);
+      const m = a.addMask('brush', true);
+      m.adj.exposure = 2;
+      const blank = await view();
+      while (g.getError());
+      const errs = [];
+      for (const [u, v] of [
+        [0.2, 0.2],
+        [0.351, 0.4],
+        [0.502, 0.6],
+        [0.653, 0.8],
+      ]) {
+        stamp(m, a.S.sel, [u, v]);
+        errs.push(g.getError());
+      }
+      const dabbed = await view();
+      state.uploaded = [];
+      const whole = await view();
+      // the dehaze map of a photo 303 px wide and 480 tall has its width
+      while (g.getError());
+      a.P.dehaze = 50;
+      invalidate(0);
+      await a.idle();
+      return { errs, painted: differ(blank, whole), off: differ(dabbed, whole), map: a.S.cur.trans && a.S.cur.trans.w, mapErr: g.getError() };
+    });
+  check(
+    'after a float source, a brush stroke on another photo reaches the view',
+    base && r.errs.every(e => !e) && r.painted > 1000 && r.off === 0,
+    JSON.stringify(r),
+  );
+  check('after a float source, a dehaze map of odd width uploads', r.map === 303 && r.mapErr === 0, JSON.stringify(r));
+
+  // the alpha of a picture 401 px wide
+  const half = await png(401, 40, 'rgba(200, 100, 50, 0.5)', 'half-401'),
+    al = await page.evaluate(async () => {
+      const e = await window.__app.renderExport({ fmt: 'png', layout: 'edit', exif: false }),
+        bmp = await createImageBitmap(e.blob),
+        c = new OffscreenCanvas(bmp.width, bmp.height),
+        x = c.getContext('2d');
+      x.drawImage(bmp, 0, 0);
+      const d = x.getImageData(0, 0, bmp.width, bmp.height).data;
+      let sum = 0;
+      for (let i = 3; i < d.length; i += 4) sum += d[i];
+      return { w: bmp.width, mean: +(sum / (d.length / 4)).toFixed(2) };
+    });
+  check(
+    'after a float source, a half-transparent PNG 401 px wide exports at half alpha',
+    half && al.w === 401 && Math.abs(al.mean - 127.5) <= 2,
+    JSON.stringify(al),
+  );
+}
+
 async function run(name) {
   current = name;
   const PHOTOS = tmpDir('vignette-fmt-'),
@@ -1141,6 +1226,7 @@ async function run(name) {
       r.heif.binned === 5 && r.heif.w === 20 && r.heif.h === 14 && r.heif.bytes === 20 * 14 * 4 && r.heif.size[0] === 100,
       JSON.stringify(r.heif),
     );
+    await uploadChecks(page, gl);
     await limitChecks(page);
     await heifAlphaChecks(page, gl);
     await alphaChecks(page, gl);
