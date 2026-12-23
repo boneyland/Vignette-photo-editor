@@ -57,8 +57,9 @@ export const VL = (() => {
   const isVec = L => !!L && (L.kind === 'text' || L.kind === 'shape');
   const TEXT_DEF = { text: 'Your words', font: 'sans', color: '#ffffff', align: 'center', ls: 0, lh: 1.2, outline: '', outlineW: 0 };
   const SHAPE_DEF = { shape: 'rect', fill: '#ffffff', stroke: '', strokeW: 1, radius: 0 };
-  // scale limits: an image's 1 covers the photo; a text's is its type size; a shape's multiplies its box
-  const scaleRange = L => (L && L.kind === 'text' ? [0.005, 1.5] : [0.05, 8]);
+  // scale limits: an image's 1 covers the photo; a text's is its type size; a shape's multiplies its box. A piece of the photo
+  // can start near an image's least scale (pieceAt), so it may go further down
+  const scaleRange = L => (L && L.kind === 'text' ? [0.005, 1.5] : [L && !isVec(L) && L.piece === true ? 0.01 : 0.05, 8]);
 
   // a layer as the recipe keeps it; src is the key of its original in the library's blob store (image layers).
   // piece: it was copied out of the photo itself, so an export draws it at the photo's own resolution (sharpLayersAt)
@@ -195,9 +196,10 @@ export const VL = (() => {
     return la > A ? A / la : la / A;
   }
   // Where a piece cut from the photo goes. box: [x, y, w, h], what the selection covers in a render of the whole photo at
-  // W x H; A: the photo's aspect. Returns the box to keep, with a clear margin and wide enough for the smallest scale a layer
-  // can have, and the placement that puts it exactly back: w and h only give the layer its shape, so they are the whole
-  // numbers whose ratio comes nearest, as W / H can be a little off A and a large piece shows a hundredth of a pixel.
+  // W x H; A: the photo's aspect. Returns the box to keep, with a clear margin and wide enough for the smallest scale of
+  // an image layer (a piece can then be made smaller still), and the placement that puts it exactly back: w and h only give the
+  // layer its shape, so they are the whole numbers whose ratio comes nearest, as W / H can be a little off A and a large piece
+  // shows a hundredth of a pixel.
   function pieceAt(box, W, H, A) {
     const min = scaleRange(null)[0] * 1.02,
       // on a grid of 16, so the smaller copies a view is drawn from fall on the photo's own
@@ -327,13 +329,13 @@ void main(){
   if(a<=0.){ o=vec4(ST(c),b0.a); return; }
   vec3 l=L.rgb*exp2(uAdj.x);
   vec3 S=toSRGB(l); S=clamp((S-.5)*(1.+uAdj.y)+.5,0.,1.); S=clamp(mix(vec3(lum(S)),S,1.+uAdj.z),0.,1.);
-  vec3 B=toSRGB(c);
+  // a picture matted on black (uStraight: a mask made it transparent, and its colours are whole, not matted) is divided out
+  // first, so it blends and counts by its own colour, and is matted again at the end
+  bool part=uStraight<.5&&b0.a>0.&&b0.a<1.; vec3 B=toSRGB(c); if(part) B=min(B/b0.a,1.);
   vec3 r=toLin(clamp(blend(uMode,B,S),0.,1.));
   r=mix(toLin(S),r,b0.a);   // where the photo is transparent the layer shows as it is, as over nothing
   float ao=b0.a+a*(1.-b0.a);
-  // the colours count whole, each by its alpha, so a picture matted on black is divided out first and matted again. uStraight: a
-  // mask made the photo transparent and its colours are whole there, not matted
-  bool mat=uStraight<.5&&ao<1.; vec3 p=uStraight<.5&&b0.a>0.&&b0.a<1.?toLin(min(B/b0.a,1.)):c;
+  bool mat=uStraight<.5&&ao<1.; vec3 p=part?toLin(B):c;   // the colours count whole, each by its alpha
   if(uMode==12) p=p*b0.a+toLin(S)*a*(1.-b0.a);   // Behind: the picture over the layer
   else p=p*b0.a*(1.-a)+r*a;
   p/=max(ao,1e-5); o=vec4(ST(mat?toLin(toSRGB(p)*ao):p),ao);

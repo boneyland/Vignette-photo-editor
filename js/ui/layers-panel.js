@@ -14,7 +14,7 @@ import { cutEdge, dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
-import { layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
+import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
 import { addingLayers } from '../app/layer-blobs.js';
 import { liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
 import { hooks } from '../core/hooks.js';
@@ -55,7 +55,7 @@ export async function addLayer(file, o) {
   busy(true, 'Adding ' + name, 0.4);
   addingLayers.add(key); // the clean-up of unused originals leaves it alone until the recipe has it
   try {
-    src = await layerSource(file);
+    src = await layerSource(file, layerMax(o.piece));
     if (!fits()) return null;
     stored = true;
     await dbPut('blobs', file, key);
@@ -114,7 +114,7 @@ export async function selectionToLayer(i, o = {}) {
   if (!layerRoom(true)) return { layer: null, why: 'this photo already has as many layers as it can carry' };
   const live = watchGroup(state.P.masks, head),
     p = liftRecipe(state.P),
-    m = p.masks[head],
+    m = p.masks[head], // its own copy: the photo's mask can change or go while the piece is made
     name = o.name || m.name + (o.cut ? ' cut' : ' copy');
   // the piece takes the edge that Make transparent would give the photo: a soft Sky or Subject mask carries a rim of what is beside it
   if (!m.cut) {
@@ -123,7 +123,7 @@ export async function selectionToLayer(i, o = {}) {
   }
   const edge = { feather: m.feather, raster: state.P.masks[head].raster === m.raster ? null : m.raster, softFeather: m.softFeather };
   lifting = true;
-  busy(true, (o.cut ? 'Cutting ' : 'Copying ') + state.P.masks[head].name, 0.2);
+  busy(true, (o.cut ? 'Cutting ' : 'Copying ') + m.name, 0.2);
   try {
     const src = I.src,
       got = await liftSelection(I, p, head, () => S.cur === I && I.src === src);
@@ -134,7 +134,7 @@ export async function selectionToLayer(i, o = {}) {
     const L = await addLayer(new File([got.blob], name + '.png', { type: 'image/png' }), {
       name,
       on: I,
-      label: (o.who ? o.who + ': ' : '') + (o.cut ? 'Cut to layer: ' : 'Copy to layer: ') + state.P.masks[head].name,
+      label: (o.who ? o.who + ': ' : '') + (o.cut ? 'Cut to layer: ' : 'Copy to layer: ') + m.name,
       piece: {
         place: got.place,
         still() {
@@ -729,7 +729,7 @@ export function buildLayers() {
     id: 'layer-scale',
     label: 'Scale',
     name: 'Layer scale',
-    min: 5,
+    min: 1, // for a piece of the photo; other layers stop at 5 (VL.scaleRange)
     max: 400,
     def: 100,
     get: () => (selLayer() ? Math.round(selLayer().scale * 100) : 100),

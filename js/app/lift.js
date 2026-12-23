@@ -38,7 +38,7 @@ export async function liftSelection(img, p, head, alive) {
   try {
     if (!alive()) return null;
     await impulseReady(srcImg, p);
-    const lens = frameOverPhoto(img, p.geo, !p.lensDist),
+    const lens = frameOverPhoto(img, p.geo),
       flat = Object.assign({}, p, { geo: newP().geo });
     for (let y0 = 0; y0 < H; y0 += T)
       for (let x0 = 0; x0 < W; x0 += T) {

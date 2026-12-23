@@ -344,5 +344,6 @@ export async function decodeFormat(kind, file, long, o) {
     how: FMT.how,
     ms: Math.round(performance.now() - t0),
   };
-  return splitAlpha({ bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null }, long, o, !!r.transparent);
+  const transparent = !!r.transparent;
+  return splitAlpha({ bmp, exif, size, hdr, preview: false, binned: r.binned > 1, profile: r.profile || null, transparent }, long, o, transparent);
 }

@@ -118,6 +118,8 @@ for (const [op, shown] of [
     }
   check('a piece keeps its place through validation, inside the photo and around the selection', kept);
   check('a piece goes back to the pixel', off < 0.02, off);
+  const least = o => VL.sanitize([{ id: 1, src: 'layer:x', w: 4, h: 3, scale: 0, ...o }])[0].scale;
+  check('a piece can be made smaller than other layers', least({ piece: true }) === 0.01 && least({}) === 0.05, [least({ piece: true }), least({})]);
   // the lens correction of the framed photo, worked out on the whole photo: the same distance from the frame's middle
   let worst = 0;
   for (const geo of [
@@ -128,9 +130,11 @@ for (const [op, shown] of [
   ]) {
     const g = { ...newP().geo, ...geo },
       I = { w: 3000, h: 2000 },
-      { tile, size } = frameOverPhoto(I, g, false),
-      A = size[0] / size[1];
-    check('the frame over the photo has the size of the output', size.join() === outSize(I, g).join());
+      { tile, size } = frameOverPhoto(I, g),
+      out = outSize(I, g),
+      // the shader's r2 (FS_GEOM): from the frame's middle, 1 at its corners
+      r2 = (u, v, A) => (((u - 0.5) * A) ** 2 + (v - 0.5) ** 2) / (0.25 * (A * A + 1));
+    check("the frame over the photo has the output's size, in the photo's axes", size.join() === (g.rot % 2 ? out.reverse() : out).join());
     for (const [u, v] of [
       [0.5, 0.5],
       [0, 0],
@@ -138,7 +142,8 @@ for (const [op, shown] of [
       [0.3, 1],
     ]) {
       const [x, y] = m3ap(geoMatrix(I, g), u, v);
-      worst = Math.max(worst, Math.abs(Math.hypot((tile[0] + x * tile[2] - 0.5) * A, tile[1] + y * tile[3] - 0.5) - Math.hypot((u - 0.5) * A, v - 0.5)));
+      const [ow, oh] = outSize(I, g);
+      worst = Math.max(worst, Math.abs(r2(tile[0] + x * tile[2], tile[1] + y * tile[3], size[0] / size[1]) - r2(u, v, ow / oh)));
     }
   }
   check('the lens correction is centred on the frame, however it is turned', worst < 1e-3, worst);

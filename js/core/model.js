@@ -1434,11 +1434,11 @@ export function outSize(img, geo, full) {
 // The output frame of geo laid over the whole photo: [x, y, w, h] such that x + u * w, y + v * h is the frame's 0..1 position
 // of the source uv (u, v), and the frame's size [fw, fh] in the photo's own axes. The lens correction and the colour fringing
 // are worked out from the frame's middle, so a render of the whole photo (app/lift.js) gives this to the geometry pass as its
-// tile. The correction depends only on the distance from the middle: it holds for any turn (turned: a frame on its side is
-// measured in the photo's axes, for the fringing, which differs in x and y), and only a perspective correction is left out.
-export function frameOverPhoto(img, geo, turned) {
+// tile. A frame on its side is measured in the photo's axes, for the fringing, which differs in x and y; the lens correction
+// depends only on the distance from the middle, so it holds for any turn. Only a perspective correction is left out.
+export function frameOverPhoto(img, geo) {
   const [ow, oh] = outSize(img, geo),
-    [fw, fh] = turned && geo.rot % 2 ? [oh, ow] : [ow, oh],
+    [fw, fh] = geo.rot % 2 ? [oh, ow] : [ow, oh],
     [cx, cy] = m3ap(geoMatrix(img, geo), 0.5, 0.5),
     kx = img.w / fw,
     ky = img.h / fh;

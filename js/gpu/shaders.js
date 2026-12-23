@@ -40,6 +40,7 @@ vec3 src(vec2 s){ vec3 c=texture(uSrc,s).rgb;
   return c; }
 // lens: x = distortion (+ barrel correction / - pincushion), y = vignette correction, z = purple defringe, w = green defringe
 vec2 lensUv(vec2 t){ if(uLens.x==0.) return t; vec2 g=uTile.xy+t*uTile.zw; vec2 d=(g-.5)*vec2(uOutAsp,1.); float r2=dot(d,d)/(.25*(uOutAsp*uOutAsp+1.));
+  if(uLens.x>0.) r2=min(r2,1./(.54*uLens.x));   // the frame ends at 1; far outside a crop (E.lift) the curve would turn back there and mirror the photo
   vec2 g2=.5+d*(1.-uLens.x*.18*r2)/(1.-uLens.x*.09)/vec2(uOutAsp,1.); return (g2-uTile.xy)/uTile.zw; }
 vec3 defringe(vec3 c,vec2 s){
   if(uLens.z<=0.&&uLens.w<=0.) return c; vec2 px=vec2(1.5)/vec2(textureSize(uSrc,0));
