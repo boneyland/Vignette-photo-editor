@@ -297,7 +297,8 @@ async function masks(browser) {
   await page.context().close();
 }
 
-// Stored bytes that cannot be read now, but may be the next time: nothing is written over them
+// Stored bytes that cannot be read now, but may be the next time: nothing is written over them. All of it is about deflated
+// masks, so on code from before those there is nothing to judge, and the section fails as a whole
 async function unread(browser) {
   const { page, load, errs } = await fresh(browser, () =>
     window.T.seed(8, k => (k < 7 ? { exposure: 0.1, masks: [window.T.brush(1, window.T.px(k)), window.T.brush(2, window.T.px(k + 50), { op: 'add' })] } : {})),
@@ -529,8 +530,12 @@ async function grid(browser) {
       A.LV.filter = 'rejected';
       A.LV.sort = 'name';
       A.renderLibrary();
-      const two = tiles(),
-        [x, y] = [two[0]._img, two[1]._img],
+      const two = tiles();
+      if (two.length < 2) {
+        out.wait.push(false); // on older code the keys above lost the focus, and rejected fewer
+        continue;
+      }
+      const [x, y] = [two[0]._img, two[1]._img],
         was = [x, y].map(i => [i.name, i.lib.added]);
       two[0].querySelector('.lopen').focus({ preventScroll: true });
       x.lib.added = 0;
@@ -884,7 +889,7 @@ async function compare(browser) {
     await C.claudeCull(list.slice(0, 4), seen).catch(() => {});
     out.sheet = [most, small()];
     let asked = 0;
-    out.sheet.push(await C.claudeCull(list.slice(0, 4), () => ++asked < 3), small());
+    out.sheet.push(await C.claudeCull(list.slice(0, 4), () => ++asked < 3).catch(() => 'went on'), small());
     document.createElement = made;
     return out;
   });
