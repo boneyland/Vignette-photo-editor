@@ -9,3 +9,5 @@
 | masks-layers | 2026-12-20 | 4f8ce01 | 1/15/18 | [2026-12-20-state-masks-layers.md](2026-12-20-state-masks-layers.md) |
 | io | 2026-12-21 | 2602b29 | 2/11/22 | [2026-12-21-io.md](2026-12-21-io.md) |
 | library | 2026-12-22 | 26a19e5 | 5/21/24 | [2026-12-22-library.md](2026-12-22-library.md) |
+| render | 2026-12-23 | 0f4afa9 | 2/6/8 | [2026-12-23-render-agent.md](2026-12-23-render-agent.md) |
+| agent | 2026-12-23 | 0f4afa9 | 0/6/18 | [2026-12-23-render-agent.md](2026-12-23-render-agent.md) |
