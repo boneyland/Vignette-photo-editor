@@ -48,6 +48,8 @@ Also that a listing that fails changes nothing and says so, that a folder unlink
 Its live folders are real directories in the browser's private file system, or fakes; where the browser has none, those checks print SKIP.
 `test:library-sidecars` checks the sidecar files of a linked folder, using real files in the page's own file system (OPFS) with only the permission calls stubbed.
 It covers photos opened or edited while a sidecar is read, which of two edits is the newer, what is written and when, records from before the times were kept, reloads, paused and failing folders, and damaged or oversized files.
+`test:library-storage` checks the Library's storage when things go wrong, by making IndexedDB's methods fail in the page: full storage, failed writes, reads and deletions, a page closed in the middle of an edit, and originals shared with a second tab.
+It also covers a database that is blocked, slow, lost or changed by a newer version, and the copy from the old database; Chromium's real storage limit is tried too, and prints SKIP in Firefox.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
 It also checks deleting photos, zip exports in which a photo fails or cannot be opened, and photos that leave the library while another is rendered.
 `test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory) and the metadata and sRGB profile of JPEG, PNG, WebP and TIFF exports (read back with `exiftool` and `webpinfo`: CI installs both and fails without them, locally a missing one prints SKIP); also that an export given no metadata options follows the saved Export settings, that a File size limit holds with the EXIF and profile counted, and the file-name rule (`safeBase()`).
