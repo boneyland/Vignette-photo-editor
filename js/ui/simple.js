@@ -4,7 +4,7 @@
 import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
-import { rangeOf, NAMES, DEF, LOOKS, fitCrop, turnGeo, cloneP, newP, outSize, lookById } from '../core/model.js';
+import { rangeOf, NAMES, DEF, LOOKS, fitCrop, turnGeo, flipGeo, cloneP, newP, outSize, lookById } from '../core/model.js';
 import { GL } from '../app/gl.js';
 import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse, settlers } from '../app/render.js';
 import { commit, fmtVal } from '../app/history.js';
@@ -1333,11 +1333,7 @@ function buildCropPane(host) {
     commit('Rotate left');
   });
   b('fliph', 'Flip', () => {
-    const g = state.P.geo;
-    g.flipH = !g.flipH;
-    g.crop[0] = 1 - g.crop[0] - g.crop[2];
-    g.angle = -g.angle;
-    g.perspH = -g.perspH;
+    flipGeo(state.P.geo, 'h');
     syncAll();
     invalidate(0);
     commit('Flip horizontal');

@@ -9,28 +9,47 @@ import {
   HSL_BANDS,
   LOOKS,
   MASK_ADJ,
-  MASK_TYPES,
   NAMES,
-  isIdentCurve,
+  cropInside,
+  fitCrop,
+  flipGeo,
   newAdj,
+  newP,
   oklab,
   rangeOf,
   sanitizeMask,
   sanitizeRecipe,
   subjectMask,
   toLin,
+  turnGeo,
 } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
+import { checkArgs, cropRect, curvePoints, numberArg } from '../core/tool-args.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens, settlers, queueThumb } from '../app/render.js';
-import { commit } from '../app/history.js';
-import { cutEdge, uncutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
+import {
+  syncAll,
+  invalidate,
+  schedule,
+  impulseReady,
+  deblockSrc,
+  hdrOpts,
+  sourceFor,
+  tweenTo,
+  cancelTweens,
+  settleAnims,
+  settlers,
+  queueThumb,
+} from '../app/render.js';
+import { commit, goHist, setP } from '../app/history.js';
+import { histReady } from '../app/hist-store.js';
+import { cutEdge, uncutEdge, dropMask, manualCrop, maxCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
-import { stateForClaude, ADJ_DOC } from './claude.js';
+import { stateForClaude, geoForClaude, ADJ_DOC, ADJ_MORE } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
 import { growRegion } from '../core/region.js';
 import { renderStrip } from './panels.js';
+import { edited } from './photo-menu.js';
 
 // the editor's own functions, offered to Claude. Every call is validated, animated and lands in History.
 // a text or shape layer's drawing as the agent tools name it (sizes in the photo's 0..1 coordinates where they can be)
@@ -113,6 +132,13 @@ function lineFrom(a, b) {
     rot: (Math.atan2(P1[1] - P0[1], (P1[0] - P0[0]) * A) * 180) / Math.PI,
   };
 }
+// a point or a size in an inputSchema
+const PAIR = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 };
+const POINTS = { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 2 } };
+// a zone of the colour grading
+const ZONE = { type: 'object', properties: { hue: { type: 'number' }, saturation: { type: 'number' }, luminance: { type: 'number' } } };
+const MASK_ADJ_DOC =
+  'exposure (-4..4), contrast, highlights, shadows, whites, blacks, temp, tint, hue, saturation, texture, clarity, dehaze, sharpen (all -100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it), blur (0..100 lens blur: on type subject with invert true it blurs the background)';
 /** who: the History label's prefix, the name of the AI in the panel (agents keep the default) */
 export function makeTools(log, who = 'Claude') {
   let chain = Promise.resolve();
@@ -195,12 +221,17 @@ export function makeTools(log, who = 'Claude') {
   const adjIn = (src, lim) => {
     const out = {};
     for (const k in src) {
-      if (!(k in lim)) continue;
+      if (!Object.hasOwn(lim, k)) continue;
       const v = Number(src[k]);
       if (!Number.isFinite(v)) continue;
       out[k] = clamp(v, lim[k][0], lim[k][1]);
     }
     return out;
+  };
+  // the names that are no slider, for the agent to hear of
+  const strays = (src, lim) => {
+    const ignored = Object.keys(src || {}).filter(k => !Object.hasOwn(lim, k));
+    return ignored.length ? { ignored } : {};
   };
   const scal = {};
   for (const k in DEF) if (typeof DEF[k] === 'number') scal[k] = rangeOf(k);
@@ -217,11 +248,32 @@ export function makeTools(log, who = 'Claude') {
       .slice(0, 5)
       .map(([k, v]) => (NAMES[k] || k) + ' ' + (v > 0 ? '+' : '') + (Math.abs(v) < 10 && v % 1 ? v.toFixed(2) : Math.round(v)))
       .join(', ') + (Object.keys(o).length > 5 ? ' …' : '');
-  return [
+  // undo and redo: dir -1 or 1. A slider still moving lands first, as its own step
+  const travel = async (steps, dir) => {
+    const img = curPhoto(),
+      what = dir < 0 ? 'undo' : 'redo';
+    if (steps != null && steps < 1) throw new Error('steps must be 1 or more');
+    await histReady(img); // a library photo's steps from earlier visits
+    stay(img, 'nothing was changed');
+    settleAnims();
+    const have = dir < 0 ? img.hi : img.hist.length - 1 - img.hi,
+      n = Math.min(steps ?? 1, have);
+    if (!n) throw new Error('nothing to ' + what);
+    const to = img.hi + dir * n,
+      labels = (dir < 0 ? img.hist.slice(to + 1, img.hi + 1).reverse() : img.hist.slice(img.hi + 1, to + 1)).map(h => h.label);
+    log((dir < 0 ? 'Undo: ' : 'Redo: ') + labels[0] + (n > 1 ? ' and ' + (n - 1) + ' more' : ''));
+    goHist(to);
+    await impulseReady(img, state.P); // so that the next look at the photo shows its clean-up
+    stay(img);
+    invalidate(0);
+    return { [dir < 0 ? 'undone' : 'redone']: labels, undo_steps_left: img.hi, redo_steps_left: img.hist.length - 1 - img.hi };
+  };
+  /** @type {{ name: string, description: string, inputSchema: any, alias?: (i: any) => any, execute: (input: any, ctx?: any) => Promise<any> }[]} */
+  const tools = [
     {
       name: 'get_photo_state',
       description:
-        'Returns the current settings, the list of masks and tonal statistics of the rendered result (luminance percentiles, mean colour, clipping). Use it to check your work after changes.',
+        'Returns the current settings, the framing (crop, straightening with positive as anticlockwise, turns, then the flips made after them, perspective), the masks with their place, amount and how they combine, the layers, and tonal statistics of the rendered result (luminance percentiles, mean colour, clipping). Use it to check your work after changes.',
       inputSchema: { type: 'object', properties: {} },
       execute: q(async () => {
         await new Promise(r => setTimeout(r, 260));
@@ -230,17 +282,24 @@ export function makeTools(log, who = 'Claude') {
     },
     {
       name: 'set_adjustments',
-      description: 'Sets global sliders. Pass only the ones you want to change, as absolute values. Returns the values applied. Sliders: ' + ADJ_DOC + '.',
+      description:
+        'Sets global sliders. Pass only the ones you want to change, as absolute values. Returns the values applied. Sliders: ' +
+        ADJ_DOC +
+        '. Finer controls and effects: ' +
+        ADJ_MORE +
+        '.',
       inputSchema: {
         type: 'object',
         properties: { values: { type: 'object', description: 'slider name to number', additionalProperties: { type: 'number' } } },
         required: ['values'],
       },
+      alias: i => (i.values == null ? { values: i } : i), // the sliders themselves, without values around them
       execute: q(async i => {
-        const v = adjIn(i.values && typeof i.values === 'object' ? i.values : i, scal);
-        if (!Object.keys(v).length) throw new Error('no known slider names in values');
+        const v = adjIn(i.values, scal),
+          no = strays(i.values, scal);
+        if (!Object.keys(v).length) throw new Error(no.ignored ? 'no known slider names in values: ' + no.ignored.join(', ') : 'values has no slider values');
         await done(short(v), v);
-        return { applied: v };
+        return { applied: v, ...no };
       }),
     },
     {
@@ -250,7 +309,7 @@ export function makeTools(log, who = 'Claude') {
       inputSchema: { type: 'object', properties: { strength: { type: 'number' }, window: { type: 'number', enum: [3, 5] } }, required: ['strength'] },
       execute: q(async i => {
         const s = num(i.strength, 0, 100, 50),
-          win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : state.P.impulseWin;
+          win = i.window ?? state.P.impulseWin;
         state.P.impulse = Math.round(s);
         state.P.impulseWin = win;
         const r = await doneReady(s > 0 ? 'Impulse noise ' + state.P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
@@ -330,13 +389,14 @@ export function makeTools(log, who = 'Claude') {
         },
         required: ['strength'],
       },
+      alias: i => (i.colour == null ? { ...i, colour: i.color } : i),
       execute: q(async i => {
         const v = {
           hdr: Math.round(num(i.strength, 0, 100, 65)),
           hdrDetail: Math.round(num(i.detail, -100, 100, state.P.hdrDetail)),
           hdrBright: Math.round(num(i.brightness, -100, 100, state.P.hdrBright)),
           hdrContrast: Math.round(num(i.contrast, -100, 100, state.P.hdrContrast)),
-          hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, state.P.hdrColor)),
+          hdrColor: Math.round(num(i.colour, -100, 100, state.P.hdrColor)),
         };
         Object.assign(state.P, v); // a source pass, made once per setting: set at once, not tweened
         await doneReady(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off'); // map the cleaned source, not the one it replaces
@@ -381,14 +441,13 @@ export function makeTools(log, who = 'Claude') {
         type: 'object',
         properties: {
           channel: { type: 'string', enum: ['rgb', 'r', 'g', 'b'] },
-          points: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
+          points: { type: 'array', items: PAIR, minItems: 2, maxItems: 8 },
         },
         required: ['channel', 'points'],
       },
       execute: q(async i => {
-        const ch = ['rgb', 'r', 'g', 'b'].includes(i.channel) ? i.channel : 'rgb';
-        const t = sanitizeRecipe({ curve: { [ch]: i.points } });
-        if (isIdentCurve(t.curve[ch]) && !(Array.isArray(i.points) && i.points.length === 2)) throw new Error('points must be 2..8 pairs of numbers in 0..1');
+        const ch = i.channel,
+          t = sanitizeRecipe({ curve: { [ch]: curvePoints(i.points) } });
         state.P.curve[ch] = t.curve[ch];
         S.curveCh = ch;
         await done('Tone curve ' + ch.toUpperCase());
@@ -422,9 +481,9 @@ export function makeTools(log, who = 'Claude') {
       inputSchema: {
         type: 'object',
         properties: {
-          shadows: { type: 'object' },
-          midtones: { type: 'object' },
-          highlights: { type: 'object' },
+          shadows: ZONE,
+          midtones: ZONE,
+          highlights: ZONE,
           blending: { type: 'number' },
           balance: { type: 'number' },
         },
@@ -471,16 +530,18 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'add_mask',
       description:
-        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: exposure (-4..4), contrast, highlights, shadows, temp, tint, saturation, clarity, dehaze, sharpen (-100..100), noise (0..100 local noise reduction), moire (0..100 local colour moiré removal: paint it over the fabric or screen that shows it). make_transparent: true erases the photo to transparency where the mask selects it: background removal is type subject with invert true, and sky replacement is type sky plus a layer (add_layer) with blend behind, which shows only where the picture is transparent. A PNG, WebP or TIFF export keeps the transparency, a JPEG puts it on white.',
+        'Adds a local mask with its own adjustments and returns its index and how much of the frame it covers. type: sky, subject (both computed from the photo), linear (from: [x,y] full effect, to: [x,y] no effect, in 0..1 image coordinates with y down), radial (center [x,y], radius [rx,ry] as fractions of image height, feather 0..100), luminance (range_from, range_to 0..100), color (color "#rrggbb", tolerance 1..100). invert flips it. adjustments: ' +
+        MASK_ADJ_DOC +
+        '. make_transparent: true erases the photo to transparency where the mask selects it: background removal is type subject with invert true, and sky replacement is type sky plus a layer (add_layer) with blend behind, which shows only where the picture is transparent. A PNG, WebP or TIFF export keeps the transparency, a JPEG puts it on white.',
       inputSchema: {
         type: 'object',
         properties: {
           type: { type: 'string', enum: ['sky', 'subject', 'linear', 'radial', 'luminance', 'color'] },
           name: { type: 'string' },
-          from: { type: 'array', items: { type: 'number' } },
-          to: { type: 'array', items: { type: 'number' } },
-          center: { type: 'array', items: { type: 'number' } },
-          radius: { type: 'array', items: { type: 'number' } },
+          from: PAIR,
+          to: PAIR,
+          center: PAIR,
+          radius: PAIR,
           feather: { type: 'number' },
           range_from: { type: 'number' },
           range_to: { type: 'number' },
@@ -492,14 +553,14 @@ export function makeTools(log, who = 'Claude') {
         },
         required: ['type'],
       },
+      alias: i => ({ ...i, type: { lum: 'luminance', colour: 'color' }[i.type] || i.type }),
       execute: q(async i => {
         if (!GL) throw new Error('masks are unavailable in this browser');
         if (state.P.masks.length >= MAXM) throw new Error('this photo already has ' + MAXM + ' masks; update or remove one');
-        const type = { luminance: 'lum', colour: 'color' }[i.type] || i.type;
-        if (!Object.hasOwn(MASK_TYPES, type) || type === 'brush') throw new Error('unknown mask type');
+        const type = i.type === 'luminance' ? 'lum' : i.type;
         const spec = {
           type,
-          name: typeof i.name === 'string' ? i.name : undefined,
+          name: i.name,
           invert: !!i.invert,
           p0: i.from,
           p1: i.to,
@@ -545,23 +606,28 @@ export function makeTools(log, who = 'Claude') {
             });
           }),
         );
-        return { index: state.P.masks.indexOf(m), coverage_percent: cover, applied: adj, ...(m.cut ? { make_transparent: true } : {}) };
+        return {
+          index: state.P.masks.indexOf(m),
+          coverage_percent: cover,
+          applied: adj,
+          ...strays(i.adjustments, madj),
+          ...(m.cut ? { make_transparent: true } : {}),
+        };
       }),
     },
     {
       name: 'select_region',
       description:
-        'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
+        'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. name: a word or two for it. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
       inputSchema: {
         type: 'object',
         properties: {
           name: { type: 'string' },
-          boxes: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
-          inside: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
-          outside: { type: 'array', items: { type: 'array', items: { type: 'number' } } },
-          adjustments: { type: 'object' },
+          boxes: { type: 'array', items: { type: 'array', items: { type: 'number' }, minItems: 4 } },
+          inside: POINTS,
+          outside: POINTS,
+          adjustments: { type: 'object', additionalProperties: { type: 'number' } },
         },
-        required: ['name'],
       },
       execute: q(async i => {
         if (!GL) throw new Error('masks are unavailable in this browser');
@@ -599,7 +665,7 @@ export function makeTools(log, who = 'Claude') {
             }),
           );
         }
-        return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
+        return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj, ...strays(i.adjustments, madj) };
       }),
     },
     {
@@ -609,7 +675,7 @@ export function makeTools(log, who = 'Claude') {
       inputSchema: {
         type: 'object',
         properties: {
-          index: { type: 'number' },
+          index: { type: 'integer' },
           adjustments: { type: 'object', additionalProperties: { type: 'number' } },
           amount: { type: 'number' },
           invert: { type: 'boolean' },
@@ -619,7 +685,7 @@ export function makeTools(log, who = 'Claude') {
         required: ['index'],
       },
       execute: q(async i => {
-        const ix = Math.round(Number(i.index)),
+        const ix = i.index,
           m = state.P.masks[ix];
         if (!m) throw new Error('no mask at that index');
         if (i.remove) {
@@ -649,7 +715,7 @@ export function makeTools(log, who = 'Claude') {
             commit(who + ': mask ' + m.name + (cut === true ? ' made transparent' : cut === false ? ' no longer transparent' : ''));
           }),
         );
-        return { applied: a, ...(typeof cut === 'boolean' ? { make_transparent: cut } : {}) };
+        return { applied: a, ...strays(i.adjustments, madj), ...(typeof cut === 'boolean' ? { make_transparent: cut } : {}) };
       }),
     },
     {
@@ -658,11 +724,11 @@ export function makeTools(log, who = 'Claude') {
         'Copies what a mask selects in the photo (the mask at index with the masks combined with it) to a new image layer, exactly in place, so nothing looks different until the layer is moved, scaled or changed with update_layer: duplicate a thing, move it, or put it over a text layer. cut: true moves it instead: the photo becomes transparent where it was (as make_transparent does), which a layer with blend behind can fill. The layer goes right above the photo, at index 0 under the other layers, whose indexes each go up by one; use order in update_layer to raise it. It holds the photo without the develop settings, which apply to the photo and its layers together. Needs no file: make the mask first with add_mask or select_region. Returns the layer with its index.',
       inputSchema: {
         type: 'object',
-        properties: { index: { type: 'number' }, cut: { type: 'boolean' }, name: { type: 'string' } },
+        properties: { index: { type: 'integer' }, cut: { type: 'boolean' }, name: { type: 'string' } },
         required: ['index'],
       },
       execute: q(async i => {
-        const ix = Math.round(Number(i.index)),
+        const ix = i.index,
           m = state.P.masks[ix];
         if (!m) throw new Error('no mask at that index');
         log((i.cut === true ? 'Cut to layer: ' : 'Copy to layer: ') + m.name);
@@ -693,7 +759,7 @@ export function makeTools(log, who = 'Claude') {
           outline: { type: 'string' },
           outline_width: { type: 'number' },
           name: { type: 'string' },
-          center: { type: 'array', items: { type: 'number' } },
+          center: PAIR,
           rotation: { type: 'number' },
           blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) },
           opacity: { type: 'number' },
@@ -732,14 +798,14 @@ export function makeTools(log, who = 'Claude') {
           shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) },
           width: { type: 'number' },
           height: { type: 'number' },
-          from: { type: 'array', items: { type: 'number' } },
-          to: { type: 'array', items: { type: 'number' } },
+          from: PAIR,
+          to: PAIR,
           fill: { type: 'string' },
           stroke: { type: 'string' },
           stroke_width: { type: 'number' },
           corner_radius: { type: 'number' },
           name: { type: 'string' },
-          center: { type: 'array', items: { type: 'number' } },
+          center: PAIR,
           rotation: { type: 'number' },
           blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) },
           opacity: { type: 'number' },
@@ -784,11 +850,11 @@ export function makeTools(log, who = 'Claude') {
       inputSchema: {
         type: 'object',
         properties: {
-          index: { type: 'number' },
+          index: { type: 'integer' },
           blend: { type: 'string', enum: VL.BLENDS.map(b => b[0]) },
           opacity: { type: 'number' },
           visible: { type: 'boolean' },
-          center: { type: 'array', items: { type: 'number' } },
+          center: PAIR,
           scale: {},
           rotation: { type: 'number' },
           flip: { type: 'boolean' },
@@ -813,8 +879,8 @@ export function makeTools(log, who = 'Claude') {
           shape: { type: 'string', enum: VL.SHAPES.map(x => x[0]) },
           width: { type: 'number' },
           height: { type: 'number' },
-          from: { type: 'array', items: { type: 'number' } },
-          to: { type: 'array', items: { type: 'number' } },
+          from: PAIR,
+          to: PAIR,
           fill: { type: 'string' },
           stroke: { type: 'string' },
           stroke_width: { type: 'number' },
@@ -823,7 +889,7 @@ export function makeTools(log, who = 'Claude') {
         required: ['index'],
       },
       execute: q(async i => {
-        const ix = Math.round(Number(i.index)),
+        const ix = i.index,
           L = state.P.layers[ix];
         if (!L) throw new Error('no layer at that index (' + state.P.layers.length + ' layers)');
         if (i.remove) {
@@ -831,6 +897,7 @@ export function makeTools(log, who = 'Claude') {
           await done('Remove layer ' + L.name);
           return { removed: true };
         }
+        const scale = i.scale == null || i.scale === 'fit' ? 0 : numberArg(i.scale, 'scale'); // before anything is changed
         S.layerSel = L.id;
         const notes = [];
         if (i.preset != null) {
@@ -870,7 +937,7 @@ export function makeTools(log, who = 'Claude') {
         {
           const r = VL.scaleRange(L);
           if (i.scale === 'fit') L.scale = VL.fitScale(L, curPhoto().w / curPhoto().h);
-          else if (i.scale != null) L.scale = num(i.scale, r[0], r[1], L.scale);
+          else if (i.scale != null) L.scale = clamp(scale, r[0], r[1]);
         }
         if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);
         for (const k of ['exposure', 'contrast', 'saturation']) if (i[k] != null) L[k] = k === 'exposure' ? num(i[k], -3, 3, L[k]) : num(i[k], -100, 100, L[k]);
@@ -890,24 +957,102 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'set_geometry',
       description:
-        'Straightens or reframes. straighten: degrees -45..45 (positive rotates the picture clockwise). aspect: one of orig, free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16 (centred crop).',
-      inputSchema: { type: 'object', properties: { straighten: { type: 'number' }, aspect: { type: 'string' } } },
+        'Reframes the photo: one call is one History step, and what it changes is done in this order. rotate: left or right a quarter turn, or 180, from how the photo is now; it takes off a crop. flip: horizontal (mirrored left to right) or vertical, as the photo is seen; the same flip again takes it back. straighten: degrees -45..45, absolute (positive turns the picture anticlockwise, negative clockwise). Then either aspect: one of ' +
+        ASPECTS.map(a => a[0]).join(', ') +
+        ' (the largest centred crop; orig and free take a crop off), or crop: [x, y, width, height], a free crop in fractions 0..1 of the whole frame (y down) as it is after the turn, flip and straightening, not of the current crop. A crop that reaches past the edges of a straightened picture is made smaller about its middle. Returns the framing now in force.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          rotate: { type: 'string', enum: ['left', 'right', '180'] },
+          flip: { type: 'string', enum: ['horizontal', 'vertical'] },
+          straighten: { type: 'number' },
+          aspect: { type: 'string', enum: ASPECTS.map(a => a[0]) },
+          crop: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 },
+        },
+      },
+      alias: i => (typeof i.rotate === 'number' ? { ...i, rotate: String(i.rotate) } : i),
       execute: q(async i => {
-        const g = state.P.geo;
-        let manual = manualCrop(); // straightening keeps a crop someone placed; an aspect asks for a new one
-        if (i.aspect != null) {
-          if (!ASPECTS.some(a => a[0] === i.aspect)) throw new Error('unknown aspect');
-          g.aspect = i.aspect;
-          manual = null;
+        const names = [];
+        if (i.crop && i.aspect && i.aspect !== 'free') throw new Error('give crop or aspect, not both');
+        const crop = i.crop && cropRect(i.crop),
+          img = curPhoto(),
+          g = JSON.parse(JSON.stringify(state.P.geo)); // the recipe changes only once all of it is known to work
+        let placed = manualCrop(); // straightening and a flip keep a crop someone placed; a turn or an aspect asks for a new one
+        if (i.rotate) {
+          for (let n = i.rotate === '180' ? 2 : 1; n > 0; n--) turnGeo(g, i.rotate === 'left' ? -1 : 1);
+          placed = null;
+          names.push(i.rotate === '180' ? 'Rotate 180°' : 'Rotate ' + i.rotate);
         }
-        if (i.straighten != null) g.angle = num(i.straighten, -45, 45, g.angle);
-        refitCrop(manual);
-        await done('Geometry');
+        if (i.flip) {
+          flipGeo(g, i.flip === 'vertical' ? 'v' : 'h');
+          if (placed) placed = g.crop.slice();
+          names.push('Flip ' + i.flip);
+        }
+        if (i.straighten != null) {
+          g.angle = clamp(i.straighten, -45, 45);
+          names.push('Straighten ' + g.angle.toFixed(1) + '°');
+        }
+        if (crop) {
+          g.aspect = 'free';
+          placed = crop;
+          names.push('Crop');
+        } else if (i.aspect) {
+          g.aspect = i.aspect;
+          placed = null;
+          names.push('Aspect ' + i.aspect);
+        }
+        if (!names.length) throw new Error('give at least one of rotate, flip, straighten, aspect and crop');
+        g.crop = fitCrop(img, g, placed || maxCrop(img, g));
+        if (crop && (!cropInside(img, g, g.crop) || Math.min(g.crop[2], g.crop[3]) < Math.min(0.02, crop[2], crop[3])))
+          throw new Error('that crop is outside the straightened picture, or only a sliver of it is inside; crop nearer the middle');
+        state.P.geo = g;
+        await done(names.join(', '));
         renderStrip();
-        return { applied: { straighten: g.angle, aspect: g.aspect } };
+        return {
+          applied: { straighten: g.angle, aspect: g.aspect, ...geoForClaude() },
+          ...(crop && g.crop[2] < crop[2] - 1e-3 ? { note: 'the crop was made smaller to stay inside the straightened picture' } : {}),
+        };
+      }),
+    },
+    {
+      name: 'undo',
+      description:
+        'Takes back the last steps in the History of the photo, as the Undo button does: steps (default 1) is how many. The person editing makes steps too, and theirs are taken back like yours, so check the labels it returns (steps made with these tools start with "' +
+        who +
+        ':"). redo puts them back, until a new edit is made.',
+      inputSchema: { type: 'object', properties: { steps: { type: 'integer' } } },
+      execute: q(i => travel(i.steps, -1)),
+    },
+    {
+      name: 'redo',
+      description: 'Puts back steps that undo took back: steps (default 1) is how many. Only until a new edit is made. Returns their labels.',
+      inputSchema: { type: 'object', properties: { steps: { type: 'integer' } } },
+      execute: q(i => travel(i.steps, 1)),
+    },
+    {
+      name: 'reset_edits',
+      description:
+        'Puts the photo back the way it came in, as one History step that undo takes back: every slider, look, mask, layer, heal spot, crop, frame and text goes, the edits of the person included. To take back only your last steps, use undo.',
+      inputSchema: { type: 'object', properties: {} },
+      execute: q(async () => {
+        const img = curPhoto();
+        await histReady(img);
+        stay(img, 'nothing was reset');
+        settleAnims();
+        if (!edited(img)) return { reset: false, note: 'this photo has no edits' };
+        setP(newP());
+        S.textSel = -1;
+        await done('Reset edits');
+        renderStrip();
+        return { reset: true };
       }),
     },
   ];
+  // every call is held to the tool's own schema first; alias: other spellings that are taken too
+  return tools.map(({ alias, ...t }) => ({
+    ...t,
+    execute: async (input, ctx) => t.execute(checkArgs(t.inputSchema, alias && input ? alias(input) : input), ctx),
+  }));
 }
 // no animation: instant mode or reduced motion, or a hidden tab, which gets no frames
 const still = () => state.reduceMotion || document.hidden;

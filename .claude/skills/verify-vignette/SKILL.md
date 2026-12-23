@@ -29,7 +29,7 @@ Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, 
 - **Browser tests run on the maintainer's machine through Remote Control.** If this session is already on the maintainer's machine (a local or Remote Control session), run them directly.
   If it is a cloud or project-thread session, start one Remote Control session on the repo folder and give it the exact commands below (worktree path, ports, browser order, resource rules, where to write screenshots).
   One Remote Control session at a time.
-- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:export-data`, `test:serve-paths`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
+- **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:export-data`, `test:serve-paths`, `test:superres`, `test:tool-args`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`).
   Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:library-scale`, `test:palette`, `test:photo-info`) can run there after `npm ci`.
   It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
@@ -98,7 +98,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/app/library.js`, `js/app/hist-store.js`, `js/app/mask-px.js`, `js/ui/cull.js`, `js/app/folders.js`, `js/ui/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder, sidecar files | `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:library-scale` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
-| `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:agent-steps` (a photo switched or the tab hidden during a step), then `test:chromium` (drives every MCP tool through the relay) |
+| `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:tool-args` (`js/core/tool-args.js`, no browser), `test:agent-steps` (a photo switched or the tab hidden during a step; undo, redo, reset, framing and refused arguments), then `test:chromium` (drives every MCP tool through the relay) |
 | The automatic masks: `skyMask()` (`js/core/analysis.js`), `subjectMask()` (`js/core/model.js`) | `test:sky`, `test:subject`, then `test:layers` (the double exposure preset) and `test:chromium` |
 | Mask groups, the masks Paste and Sync copy, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |

@@ -53,3 +53,4 @@ It cannot be copied to another photo or filled as a GIMP or Photoshop selection 
 | Feature | Size | Status | Notes |
 | --- | --- | --- | --- |
 | Folder tools on the hosted site | Medium | By design | On a static host, `list_photos`, `open_photo`, `add_layer` and `stack_photos` are not offered (`agent/vignette-webmcp.js`); the agent edits only the open photo. |
+| Core edits without a tool | Medium | Idea | Agents can undo, redo, reset, rotate, flip and crop, but not Auto tone, perspective, frames, heal spots, moving or combining masks, or switching between open photos (M12 in the [2026-12-23 audit](../audits/2026-12-23-render-agent.md)). |

@@ -442,6 +442,9 @@ const TOOL_SAY = {
   update_mask: 'Refining a mask',
   copy_to_layer: 'Lifting a layer off the photo',
   set_geometry: 'Reframing',
+  undo: 'Taking a step back',
+  redo: 'Putting a step back',
+  reset_edits: 'Starting again from the photo',
 };
 export function showTools(tools) {
   return tools.map(t => {

@@ -328,5 +328,6 @@ if (typeof document !== 'undefined') {
     }
   };
   document.addEventListener('visibilitychange', () => document.hidden && flush());
+  window.addEventListener('beforeunload', flush); // as libFlush(), which says why
   window.addEventListener('pagehide', flush);
 }

@@ -481,14 +481,24 @@ const cases = {
       window.dispatchEvent(new Event('pagehide'));
       out.pagehide = LIB.saveT.size;
       await T.idle();
+      T.edit('a', 3.5);
+      window.dispatchEvent(new Event('beforeunload'));
+      out.beforeunload = LIB.saveT.size;
+      await T.idle();
       return out;
     });
-    check('hiding the page starts the waiting saves before the event is over', r.waiting.join() === '1,1' && r.pagehide === 0, r);
+    check('hiding the page starts the waiting saves before the event is over', r.waiting.join() === '1,1' && r.pagehide === 0 && r.beforeunload === 0, r);
     check('and writes nothing when nothing changed', r.nothing === 0, r.nothing);
     check('a slider still held is saved as it is', r.held.join() === '1,2,1', r.held);
     check('a running animation lands, and is saved', r.moving === 1 && r.landed.join() === '1,4,Moved', [r.moving, r.landed]);
-    // for real: the tab is closed right after the edit
-    await page.evaluate(() => T.edit('a', -1.5));
+    // for real: the tab is closed right after the edit, on a computer so busy that the save takes a while. Firefox breaks off a
+    // pagehide or visibilitychange handler that is still running as the tab closes
+    await page.evaluate(() => {
+      T.fail('put', store => {
+        if (store === 'photos') for (const t = performance.now(); performance.now() - t < 300;);
+      });
+      T.edit('a', -1.5);
+    });
     await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })]); // as a person closes it, which does not wait
     page = await tab(() => {
       window.puts = 0; // records this tab writes itself: one could replace the closed tab's

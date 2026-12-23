@@ -17,6 +17,7 @@ import {
   outSize,
   removeMask,
   turnGeo,
+  flipGeo,
 } from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
 import { VL } from '../js/layers.js';
@@ -250,6 +251,43 @@ for (const flipH of [false, true])
   turnGeo(g, 1);
   check('a fixed aspect turns with the picture, Original stays', a === '5:4' && g.aspect === 'orig', [a, g.aspect]);
 }
+// straightening: a positive angle turns the picture anticlockwise (set_geometry tells agents so), and rot 1 clockwise
+{
+  const seen = (geo, u, v) => {
+    // where in the frame the photo's own point (u, v) is seen, by search
+    const M = geoMatrix(img, Object.assign(newP().geo, geo));
+    let best = [0, 0, 9];
+    for (let y = 0; y <= 100; y++)
+      for (let x = 0; x <= 100; x++) {
+        const s = m3ap(M, x / 100, y / 100),
+          d = Math.hypot(s[0] - u, s[1] - v);
+        if (d < best[2]) best = [x / 100, y / 100, d];
+      }
+    return best;
+  };
+  check('a positive angle lifts the right side: anticlockwise', seen({ angle: 10 }, 0.7, 0.5)[1] < 0.48, seen({ angle: 10 }, 0.7, 0.5));
+  check('a turn right takes the right side down: clockwise', seen({ rot: 1 }, 0.7, 0.5)[1] > 0.6, seen({ rot: 1 }, 0.7, 0.5));
+}
+// a flip mirrors what is seen, crop, angle and perspective included, and the same flip again takes it back
+for (const axis of ['h', 'v'])
+  for (const rot of [0, 1]) {
+    const g = Object.assign(newP().geo, { rot, angle: 7, perspV: 20, perspH: -30, crop: [0.1, 0.2, 0.5, 0.4] }),
+      start = JSON.stringify(g),
+      before = geoMatrix(img, g);
+    flipGeo(g, axis);
+    const after = geoMatrix(img, g),
+      ok = [
+        [0.2, 0.1],
+        [0.7, 0.4],
+      ].every(([u, v]) => {
+        const a = m3ap(after, u, v),
+          b = axis === 'h' ? m3ap(before, 1 - u, v) : m3ap(before, u, 1 - v);
+        return near(a[0], b[0]) && near(a[1], b[1]);
+      });
+    flipGeo(g, axis);
+    g.crop = g.crop.map(v => +v.toFixed(9));
+    check(`flip ${axis === 'h' ? 'across' : 'down'}, turned ${rot}`, ok && JSON.stringify(g) === start, JSON.stringify(g));
+  }
 if (bad) {
   console.log(bad + ' failed');
   process.exit(1);

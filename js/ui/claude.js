@@ -315,6 +315,33 @@ function renderedStats() {
     clipped_shadows_percent: +((cl / n) * 100).toFixed(2),
   };
 }
+const r4 = v => +v.toFixed(4);
+const pt4 = p => p.map(r4);
+// a mask's place or range, under the names add_mask takes them by
+const maskShape = m =>
+  m.type === 'linear'
+    ? { from: pt4(m.p0), to: pt4(m.p1) }
+    : m.type === 'radial'
+      ? { center: pt4(m.c), radius: pt4(m.r), rotation: r4(m.rot), feather: m.feather }
+      : m.type === 'sky' || m.type === 'subject'
+        ? { feather: m.feather }
+        : m.type === 'lum'
+          ? { range_from: m.lo, range_to: m.hi, smoothness: m.smooth }
+          : m.type === 'color'
+            ? { tolerance: m.tol }
+            : {};
+/** the framing as the tools name it: the crop is a part of the whole frame as it is turned, flipped and straightened */
+export function geoForClaude() {
+  const g = state.P.geo;
+  return {
+    crop: pt4(g.crop),
+    rotated_clockwise_degrees: g.rot * 90, // before the flips
+    flipped_horizontal: g.flipH,
+    flipped_vertical: g.flipV,
+    perspective_vertical: g.perspV,
+    perspective_horizontal: g.perspH,
+  };
+}
 export function stateForClaude() {
   const d = recipeDiff(state.P),
     o = {};
@@ -323,12 +350,17 @@ export function stateForClaude() {
     settings_changed_from_neutral: o,
     crop_aspect: state.P.geo.aspect,
     straighten_degrees: state.P.geo.angle,
+    ...geoForClaude(),
     masks: state.P.masks.map((m, i) => ({
       index: i,
       type: m.type,
       name: m.name,
       on: m.on,
       invert: m.invert,
+      amount: m.opacity,
+      ...maskShape(m),
+      // combined with the masks above it, up to the first one that is not
+      ...(i > 0 && m.op ? { combined: { add: 'add', sub: 'subtract', int: 'intersect' }[m.op] } : {}),
       ...(isCut(state.P.masks, i) ? { make_transparent: true } : {}),
       ...(m.layer != null
         ? { shapes_layer: state.P.layers.findIndex(l => l.id === m.layer) }
@@ -361,6 +393,9 @@ export function stateForClaude() {
 }
 export const ADJ_DOC =
   'exposure (-5..5 stops), contrast, highlights, shadows, whites, blacks, fade (0..100, lifts the blacks and softens the whites like faded film), temp (+ warmer, - cooler), tint (+ magenta, - green), vibrance, saturation, texture, clarity, dehaze (all -100..100), sharpen (0..150), sharpMask (0..100), nr and nrColor (noise reduction 0..100), impulse (0..100 salt-and-pepper / impulse noise removal; remove_impulse_noise reports what it did), moire (0..100 colour moiré removal), stripes (0..100 row and column stripe removal; remove_stripe_noise reports what it did), deband (0..100 smooths posterised steps in smooth gradients such as skies; remove_banding), descreen (0..100 removes the halftone dot screen of a scanned printed picture and its moiré; remove_halftone reports what it found), hdr (0..100 HDR look: local tone mapping that pulls detail out of blown highlights and blocked shadows), hdrDetail, hdrBright, hdrContrast, hdrColor (-100..100, its detail and S-curves; apply_hdr_look sets them together), vignette (-100 darkens the corners), grain (0..100), grainSize, grainRough (0..100), halation (0..100, red glow around lights), bloom (0..100), ca (-100..100 colour fringing), lookAmt (0..100 strength of the film look)';
+// the sliders set_adjustments takes besides those in ADJ_DOC, which other prompts share: finer controls and effects
+export const ADJ_MORE =
+  'sharpRadius (0.5..3 px), sharpDetail (0..100), mottle (0..100 brightness mottling), deblock (0..100 JPEG blocks), halo (0..100 sharpening halos), impulseWin (3 or 5, the window of impulse), stripeDir (0 both, 1 rows, 2 columns), lensDist and lensVig (-100..100 lens distortion and vignetting), defringeP and defringeG (0..100 purple and green fringes), the parametric curve pcHi, pcLi, pcDa, pcSh (-100..100 highlights, lights, darks, shadows) with its splits pcS1 (5..45), pcS2 (30..70), pcS3 (55..95), vigMid and vigFeather (0..100) and vigRound (-100..100) shape the vignette, lookMood (-100..100 mood of the film look), dust, scratches, diffuse, glow (0..100), leak (0..100 light leak) with leakType (0..5 shape), leakRot (0..360 degrees), leakMode (0 screen, 1 add, 2 soft light), tilt (0..100 tilt-shift blur) with tiltPos (0..100 down the frame), tiltWidth (0..100), tiltAngle (-90..90), motion (0..100 motion blur) with motionAngle (0..180), fxSeed (0..999 another random pattern)';
 function buildPrompt(text, withImage, withTools) {
   const I = curPhoto(),
     st = I.stats;
@@ -439,7 +474,7 @@ export async function askClaude(text) {
   const steps = [],
     t0 = Date.now(),
     img0 = curPhoto(),
-    hi0 = img0.hi;
+    top0 = img0.hist[img0.hi]; // the step itself, not its place: an undo by a tool, or the cap on steps, can put another one there
   const log = s => {
     steps.push(s);
     askUI({ busy: true, text: stream || 'Working…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
@@ -486,7 +521,7 @@ export async function askClaude(text) {
       const res = await sample(prompt, opts);
       reply = res.text + (res.truncated ? ' (cut short)' : '');
       // look at the result: a second, short round with the rendered edit, so Claude can check its work and correct it
-      if (blob && S.cur === img0 && S.cur.hi > hi0 && !ctl.signal.aborted) {
+      if (blob && S.cur === img0 && img0.hist[img0.hi] !== top0 && !ctl.signal.aborted) {
         askUI({ busy: true, text: 'Checking the result…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
         hooks.cap(AI() + ' is checking the result');
         try {
@@ -539,19 +574,21 @@ export async function askClaude(text) {
     askRepairs = 0;
     rec.outcome = 'done';
     rec.reply = reply;
-    const n = S.cur === img0 ? S.cur.hi - hi0 : 0;
+    const at0 = img0.hist.indexOf(top0),
+      n = S.cur === img0 && at0 >= 0 ? Math.abs(img0.hi - at0) : 0;
     askUI({
       text: reply,
       steps: steps.length
-        ? steps.join('  ·  ') + '   (' + Math.round((Date.now() - t0) / 1000) + ' s, ' + n + ' history step' + (n === 1 ? '' : 's') + ')'
+        ? steps.join('  ·  ') + '   (' + Math.round((Date.now() - t0) / 1000) + ' s' + (at0 < 0 ? '' : ', ' + n + ' history step' + (n === 1 ? '' : 's')) + ')'
         : 'No changes were needed.',
       btn: n
         ? [
             'Undo all',
             () => {
               if (S.cur === img0) {
-                goHist(hi0);
-                askUI({ text: 'Reverted to how it was before you asked.', steps: '' });
+                const at = img0.hist.indexOf(top0); // gone once someone undid past it and made another edit
+                if (at >= 0) goHist(at);
+                askUI({ text: at >= 0 ? 'Reverted to how it was before you asked.' : 'How it was before you asked is no longer in History.', steps: '' });
               }
             },
           ]

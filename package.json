@@ -51,6 +51,7 @@
     "test:pwa": "node tests/pwa-e2e.mjs",
     "test:share-codes": "node tests/share-codes.mjs",
     "test:hist-steps": "node tests/hist-steps.mjs",
+    "test:tool-args": "node tests/tool-args.mjs",
     "test:sync-groups": "node tests/sync-groups.mjs",
     "test:sky": "node tests/sky-mask.mjs",
     "test:subject": "node tests/subject-mask.mjs",

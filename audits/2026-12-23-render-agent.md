@@ -22,9 +22,9 @@ Tick an item, with its PR number, in a commit on that PR's own branch.
 - [x] 4. **The page side of the relay**: retry after a temporary refusal, drop queued calls when the connection ends, a Reconnect for a tab that was taken over (covers M10, M11, L19, L20, L21, L22, L23) · branch `fix/agent-relay-connection` · PR: #163
 - [x] 5. **Restore after a lost context**: alpha, float sources, all four pipes, and an error that clears the overlay (covers M1, M2, M3, L4) · branch `fix/render-context-restore` · PR: #165
 - [x] 6. **Comparisons**: the snapshot side drawn again when its clean-up or layers arrive, Before without WebGL2, the waveform (covers M4, M5, L3, L5) · branch `fix/render-compare` · PR: #166
-- [ ] 7. **Agent tools for the core edits that have none**, starting with undo, redo, reset, rotate, flip and free crop, and strict arguments (covers M12, L9, L10, L24, L25) · branch `feature/agent-core-edits` · PR: (none yet)
+- [x] 7. **Agent tools for the core edits that have none**, starting with undo, redo, reset, rotate, flip and free crop, and strict arguments (covers L9, L10, L24, L25 and part of M12) · branch `feature/agent-core-edits` · PR: #167
 
-M12's tool names and arguments need agreeing first.
+Item 7 did undo, redo, reset, rotate, flip and free crop; the rest of M12 is in [docs/missing-features.md](../docs/missing-features.md).
 The rest can ride along with a branch that touches the same code, or wait for the next audit.
 
 ## Leads from PR reviews

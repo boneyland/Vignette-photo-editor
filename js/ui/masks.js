@@ -18,6 +18,7 @@ import {
   removeMask,
   subjectMask,
   turnGeo,
+  flipGeo,
 } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
@@ -842,21 +843,13 @@ export function buildGeo() {
   gb('rotl', 'Rotate left', () => rot(-1));
   gb('rotr', 'Rotate right', () => rot(1));
   gb('fliph', 'Flip horizontal', () => {
-    const g = state.P.geo;
-    g.flipH = !g.flipH;
-    g.crop[0] = 1 - g.crop[0] - g.crop[2];
-    g.angle = -g.angle;
-    g.perspH = -g.perspH;
+    flipGeo(state.P.geo, 'h');
     syncAll();
     invalidate(0);
     commit('Flip horizontal');
   });
   gb('flipv', 'Flip vertical', () => {
-    const g = state.P.geo;
-    g.flipV = !g.flipV;
-    g.crop[1] = 1 - g.crop[1] - g.crop[3];
-    g.angle = -g.angle;
-    g.perspV = -g.perspV;
+    flipGeo(state.P.geo, 'v');
     syncAll();
     invalidate(0);
     commit('Flip vertical');

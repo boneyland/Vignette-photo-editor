@@ -38,6 +38,7 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 It also exports a photo wider than the working copy at full size: its JPEG blocks are evened out, a source clean-up that fails is reported by the export, its dialog, a zip, `export_photo` and Copy to layer, and stripe removal holds two full-size targets at most.
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
 `test:agent-steps` opens another photo, hides the tab or presses Undo while an agent's step waits or animates.
+It also checks the tools that undo, redo, reset and reframe, that malformed arguments are refused and change nothing, and that the tools list every slider they take.
 The step must land and commit on the photo it began on, the agent must be told, and `get_photo_state` must describe the edit in a hidden tab.
 `test:context-restore` loses the WebGL context and restores it: transparent, RAW and 16-bit photos, a compared snapshot, a super-resolution's base shot and a Look scrub must come back as they were.
 An export, an agent's preview and Copy to layer asked for meanwhile wait for the float source, and a restore that fails says so.
@@ -85,6 +86,8 @@ It also reads `js/gpu/shaders.js` as text and fails, naming the constant, when t
 `test:exif` checks EXIF reading in `js/core/analysis.js` (no browser): `readExif` on TIFF and JPEG headers it builds (both byte orders, a tag of the wrong type dropped, a zero denominator, lying offsets and counts, every truncation of a valid file) and `exifLine` on strings, NaN, Infinity, zero and negative values.
 
 `test:hist-steps` checks the rule for adding a history step (`addStep()` in `js/core/steps.js`, behind `pushStep()`): the undone steps are cut, the length stays within the cap, and `hi` points at the new step.
+
+`test:tool-args` checks how an agent's arguments are held to a tool's schema (`js/core/tool-args.js`, no browser): `null` counts as not given, an empty text or a boolean is never a number, whole numbers for an index, required arguments and choices, and what a tone curve's points and a crop may be.
 
 `test:sync-groups` checks that every develop key is in exactly one of the copy/paste and Library Sync groups (`SYNC_GROUPS` in `js/ui/library-bar.js`), so a new slider is not silently left out of both, and that every key the panels list is in a group.
 `test:serve-paths` starts `serve.mjs` on a free port and sends raw HTTP: `..` in every spelling, hidden files, a symlink out of the photos folder, hostile, long and non-ASCII `export` names, nothing written outside the exports folder or overwritten, a listing that outlives a photo it cannot read, a photo deleted as it is asked for, and stale upload files removed at start-up.
