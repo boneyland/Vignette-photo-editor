@@ -231,9 +231,12 @@ async function impulsePump(img) {
   const q = img.impQ;
   if (q.busy) return;
   q.busy = true;
+  /** @type {{ key: string, im: any, ds: any } | null} */
+  let job = null;
   try {
     while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
-      const { key, im, ds } = q.want,
+      const now = (job = q.want);
+      const { key, im, ds } = now,
         src = img.src,
         w = src.w,
         h = src.h;
@@ -264,17 +267,25 @@ async function impulsePump(img) {
       const out = px0 ? E.sourceDelta(src, px0, px) : E.sourceFrom(new ImageData(new Uint8ClampedArray(px.buffer), w, h), w, h);
       if (img.imp) E.freeTex(img.imp.out.tex);
       img.imp = { src, key, out, n, ds: dsr, w, h, ms };
-      if (S.cur === img) invalidate(0);
+      if (S.cur === img) {
+        // the compared snapshot asks again, for its own setting too when this one was the current edit's
+        if (snapWaits) state.snapKey = '';
+        invalidate(0);
+      } else if (S.baseCmp && S.baseCmp.b === img) invalidate(0);
       q.waiters.splice(0).forEach(r => r());
     }
   } catch (e) {
     console.warn('source clean-up (descreen, impulse noise) failed', e);
-    q.want = null;
+    if (q.want && job && q.want.key === job.key) q.want = null; // another setting, asked for meanwhile, is still made below
   } finally {
     q.busy = false;
     q.waiters.splice(0).forEach(r => r());
   }
+  if (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) impulsePump(img);
 }
+// the compared snapshot's side was drawn before its clean-up was made. A photo keeps one result, so when the snapshot and the
+// edit ask for different ones each takes the place of the other; a side that has been drawn with its own does not ask again
+let snapWaits = false;
 const impQ = img => img.impQ || (img.impQ = { busy: false, want: null, waiters: [] });
 function impulseAsk(img, o) {
   const q = impQ(img);
@@ -524,7 +535,8 @@ export function renderMain(stage) {
     lastCut = cutsOut(state.P);
   }
   // a snapshot compared in the split: its own full render, at the same size and in the current framing, made again only
-  // when the snapshot, the size or the framing changes; it may evict the source clean-up caches, so After then starts over
+  // when the snapshot, the size or the framing changes, or when a clean-up or a layer it was drawn without lands; it may
+  // evict the source clean-up caches, so After then starts over
   if (S.cmpSnap && S.cmpSnap.base && S.splitOn) hooks.baseFor(img);
   else if (S.baseCmp) hooks.freeBase();
   const sp = cmpSnapP();
@@ -542,6 +554,7 @@ export function renderMain(stage) {
     if (sk !== state.snapKey) {
       syncMasks(img, sp);
       renderWith(snapPipe, img, sp, w, h, 0, { full: cropMode(), sel: -1, scale: s, seed: 0 });
+      snapWaits = impulseFailed(img, sp); // not made yet
       state.lutKey = '';
       state.snapKey = sk;
       stage = 0;

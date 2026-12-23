@@ -54,6 +54,12 @@ export async function liftSelection(img, p, head, alive) {
           rw = Math.min(W, x0 + tw + MARGIN) - rx,
           rh = Math.min(H, y0 + th + MARGIN) - ry,
           r = [rx / W, ry / H, rw / W, rh / H];
+        await impulseReady(srcImg, p); // the view, or a snapshot compared in it, may have put another clean-up in its place
+        if (!alive()) return null;
+        if (impulseFailed(srcImg, p)) {
+          uncleaned = true;
+          p = withoutImpulse(p);
+        }
         syncMasks(img, p); // the view may have put its own masks there between two tiles
         const u = buildUniforms(srcImg, flat, { scale: s, sel: -1, seed: 0, tile: r }),
           [fx, fy, fw, fh] = lens.tile;

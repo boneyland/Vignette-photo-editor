@@ -196,7 +196,18 @@ export function render2D() {
     s = Math.min(1, 900 / Math.max(ow, oh));
   state.r2d = cpuRender(S.cur, state.P, Math.round(ow * s), Math.round(oh * s), cropMode());
 }
-export function view2D(r, split) {
+// adds the pool of the original that hold-to-compare opens to the path, outlined as in FS_VIEW. w: wipeUniform()
+function poolPath(x, r, w) {
+  const [u, v, rad, t] = w;
+  for (let i = 0; i < 180; i++) {
+    const an = (i / 90) * Math.PI,
+      e = rad * r[3] * (1 + 0.055 * Math.sin(an * 5 + t * 2.6) + 0.035 * Math.sin(an * 9 - t * 3.9) + 0.02 * Math.sin(an * 14 + t * 5.3));
+    x[i ? 'lineTo' : 'moveTo'](r[0] + u * r[2] + e * Math.cos(an), r[1] + v * r[3] + e * Math.sin(an));
+  }
+  x.closePath();
+}
+/** @param {number[]} r the photo's place @param {number} split Before is shown left of it (0 to 1; 2: all of it) @param {number[] | null} [wipe] wipeUniform() */
+export function view2D(r, split, wipe) {
   if (!x2d) x2d = ctx2d(glc);
   const d = DPR(),
     x = x2d;
@@ -206,12 +217,14 @@ export function view2D(r, split) {
   if (!state.r2d) return;
   x.imageSmoothingQuality = 'high';
   x.drawImage(state.r2d.after, r[0], r[1], r[2], r[3]);
-  if (split > 0) {
-    const sw = Math.min(1, split) * r[2];
+  const pool = wipe && wipe[2] > 0 ? wipe : null;
+  if (split > 0 || pool) {
     x.save();
     x.beginPath();
-    x.rect(r[0], r[1], sw, r[3]);
+    if (split > 0) x.rect(r[0], r[1], Math.min(1, split) * r[2], r[3]);
+    if (pool) poolPath(x, r, pool); // both turn clockwise, so where they overlap is still inside
     x.clip();
+    x.fillRect(r[0], r[1], r[2], r[3]); // or After would show through a transparent photo
     x.drawImage(state.r2d.before, r[0], r[1], r[2], r[3]);
     x.restore();
   }

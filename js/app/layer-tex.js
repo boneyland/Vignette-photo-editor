@@ -1,5 +1,5 @@
 import { VL } from '../layers.js';
-import { S } from '../core/state.js';
+import { S, state } from '../core/state.js';
 import { ctx2d } from '../core/util.js';
 import { E, GL } from './gl.js';
 import { invalidate, syncAll, queueThumb } from './render.js';
@@ -109,12 +109,16 @@ if (document.fonts && document.fonts.addEventListener)
     if (!GL) return;
     VL.clearMetrics();
     dropVecTexes();
-    if (S.cur && S.cur.P.layers.some(VL.isVec)) {
+    const inSnap = snapLayers().some(VL.isVec);
+    if (inSnap) state.snapKey = '';
+    if (S.cur && (inSnap || S.cur.P.layers.some(VL.isVec))) {
       invalidate(0);
       queueThumb(S.cur);
       syncAll();
     }
   });
+// the layers of the snapshot compared in the split: its side is drawn once, so what lands late clears its key
+const snapLayers = () => (S.cmpSnap && S.cmpSnap.snap && S.cmpSnap.snap.P.layers) || [];
 // shown: the photo's height in the pixels of the view being drawn, when a draft will do
 export function layerTex(L, img, shown) {
   if (VL.isVec(L)) {
@@ -154,6 +158,7 @@ function loadLayer(key, piece) {
     if (ent.src) {
       ent.t = performance.now();
       trimLayerTex();
+      if (snapLayers().some(l => l.src === key)) state.snapKey = '';
       invalidate(0);
       if (S.cur) queueThumb(S.cur);
       syncAll();
@@ -192,9 +197,14 @@ export async function layerSource(blob, long) {
   if (bmp.close) bmp.close();
   return Object.assign(clear ? E.premul(t) : t, { whole: k === 1 && !svg }); // whole: all the pixels it has
 }
-// at most eight decoded layers stay on the GPU; the least recently drawn that neither the open photo nor one being rendered uses go first
+// at most eight decoded layers stay on the GPU; the least recently drawn that neither the open photo, the snapshot compared with it nor one being rendered uses go first
 export function trimLayerTex() {
-  const used = new Set([S.cur, S.rendering].flatMap(i => (i ? i.P.layers.map(l => l.src) : []))),
+  const used = new Set(
+      [S.cur, S.rendering]
+        .flatMap(i => (i ? i.P.layers : []))
+        .concat(snapLayers())
+        .map(l => l.src),
+    ),
     ready = [...layerTexes].filter(([k, e]) => e.src && !used.has(k)).sort((a, b) => a[1].t - b[1].t);
   let n = [...layerTexes.values()].filter(e => e.src).length;
   for (const [k, e] of ready) {

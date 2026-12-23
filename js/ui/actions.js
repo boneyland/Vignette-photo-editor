@@ -271,7 +271,11 @@ export function openAbout() {
     return a;
   };
   para('', 'A photo editor that runs in your browser. Edits are saved as settings, and your original photos are never changed.');
-  if (!GL) para('Reduced mode.', 'This browser has no WebGL2, so masks, the colour mixer, detail and optics are not available.');
+  if (!GL)
+    para(
+      'Reduced mode.',
+      'This browser has no WebGL2. The view and exports show light, white balance, saturation, curves, the vignette, grain and the main part of a look. They leave out masks, layers, healing, the colour mixer, colour grading, detail, dehaze, the HDR look, clean-ups, lens and perspective corrections, and the other film effects.',
+    );
   para(
     'Privacy.',
     'Your photos stay on this device unless you use AI or connect an agent. Asking Claude, or a provider you choose, sends it small copies of the photo with your request. An agent connected through More > Agent relay can get previews and exports. Share links carry only the edit settings.',

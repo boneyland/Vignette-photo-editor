@@ -112,6 +112,9 @@ jobs:
       - name: Restore after a lost graphics context
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/context-restore-e2e.mjs ${{ matrix.browser }}
+      - name: Comparisons in the view
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/compare-e2e.mjs ${{ matrix.browser }}
       - name: TIFF and HEIC formats
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}

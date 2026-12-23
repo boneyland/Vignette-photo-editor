@@ -37,6 +37,7 @@
     "test:layers": "node tests/layers-e2e.mjs",
     "test:agent-steps": "node tests/agent-steps-e2e.mjs",
     "test:context-restore": "node tests/context-restore-e2e.mjs",
+    "test:compare": "node tests/compare-e2e.mjs",
     "test:cutout": "node tests/cutout-e2e.mjs",
     "test:vector-layers": "node tests/vector-layers-e2e.mjs",
     "test:superres": "node tests/superres.mjs",

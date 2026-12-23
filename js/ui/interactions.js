@@ -627,7 +627,8 @@ function wipeFar(w) {
     asp = r[2] / r[3],
     u = w.u,
     v = w.v;
-  return Math.max(Math.hypot(u * asp, v), Math.hypot((1 - u) * asp, v), Math.hypot(u * asp, 1 - v), Math.hypot((1 - u) * asp, 1 - v)) + 0.04;
+  // the pool's outline wavers (FS_VIEW): it can come in by up to 10.5% of the radius, and must still reach the furthest corner
+  return (Math.max(Math.hypot(u * asp, v), Math.hypot((1 - u) * asp, v), Math.hypot(u * asp, 1 - v), Math.hypot((1 - u) * asp, 1 - v)) + 0.04) / 0.895;
 }
 export function wipeStart(x, y, full) {
   // x, y: CSS px inside #view
