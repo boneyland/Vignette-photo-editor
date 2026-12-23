@@ -100,7 +100,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/library-bar.js`: the selection bar `renderLibFoot()` with `libFootFit()` and `libPop()`, and the dialogs behind it: album, Sync settings (`SYNC_GROUPS`, `applySync()`, `libSyncDialog()`), Match look (`libStats()`, `matchLook()`), Quick develop (`libQuick()`), virtual copy, stack, delete, export as zip and info;
     also `withPhoto()`, which renders any library photo through the full pipeline, and `deliver()`, the one way out for generated files, both used by batch and templates;
     it reads `hooks.SET_MAX` and `hooks.openSet` from `core/hooks.js`
-  - `js/ui/cull.js`: compare and survey for culling: `focusSharp()`, `sharpBadges()`, `claudeCull()`, the shared overlay `cmpShell()` and `closeCmp()`, `openCompare()` and `openSurvey()`;
+  - `js/ui/cull.js`: compare and survey for culling: `focusSharp()`, `sharpBadges()`, `claudeCull()`, the shared overlay `cmpShell()` and `closeCmp()`, `openCompare()`, which holds the previews on screen and those one arrow key away until it closes, and `openSurvey()`;
     and the one-at-a-time cull, `setCull()`, its bar `syncCullBadge()` and `cullFlash()`;
     it reads `hooks.withPhoto`, `hooks.setSheet` and `hooks.rateCur` from `core/hooks.js`
   - `js/ui/batch.js`: conversational batch editing in the library: `buildLibAsk()`, `openBatch()`, the plan by Claude (`batchPlanClaude()`) or the phrase reader (`batchRules()`), `batchValidate()`, `batchPreview()`, `batchApply()` and the library undo `batchUndo()` with `LIBU`, which finds the batch's own step in each history by its key and leaves a photo edited since as it is; the exported zip's link stays under the ask box;
