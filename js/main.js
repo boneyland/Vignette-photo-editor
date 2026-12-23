@@ -407,7 +407,7 @@ function boot() {
     )
     .then(() => {
       const first = S.imgs.find(i => i.key === (isPhone() ? 'portrait' : 'skyline')) || S.imgs[0];
-      if (!asked) selectImage(first); // else a photo was opened meanwhile
+      if (!asked || !S.cur) selectImage(first); // else a photo was opened meanwhile
       renderStrip();
       if (h && /^#r[0-9u]-/.test(h)) fromHash = applyCode(h, true);
       if (h && /^#p-/.test(h)) {
