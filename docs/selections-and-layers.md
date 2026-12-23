@@ -1,6 +1,7 @@
 # Selections and layers that feel familiar
 
-Status: **proposed, nothing built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+Status: **step 1 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+How step 1 works is in [architecture.md](architecture.md#drawn-selections).
 Order and scope are in the [roadmap](roadmap.md); the gaps this closes are in [missing-features.md](missing-features.md#selections-and-cutouts).
 
 ## Goal
@@ -10,13 +11,13 @@ Existing edits must render exactly as they do now, and every edit stays a recipe
 
 ## Why it feels different today
 
-| | GIMP and Photoshop | Vignette today |
-| --- | --- | --- |
-| Selection | One temporary selection that any command can act on | Each selection is a saved mask with its own sliders |
-| Combining | Shift adds, Alt subtracts, while drawing | Add, Subtract and Intersect join whole masks in the Masks panel, and each part uses one of 10 masks |
-| Photo | The bottom layer in the list | Not in the list |
-| Layer mask | Moves with its layer, and has a thumbnail | Stays where it is on the photo, and is a dropdown |
-| Adjustments | Act where they sit in the stack | Develop always applies to the photo and all layers together |
+|             | GIMP and Photoshop                                  | Vignette today                                                                                      |
+| ----------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Selection   | One temporary selection that any command can act on | Each selection is a saved mask with its own sliders                                                 |
+| Combining   | Shift adds, Alt subtracts, while drawing            | Add, Subtract and Intersect join whole masks in the Masks panel, and each part uses one of 10 masks |
+| Photo       | The bottom layer in the list                        | Not in the list                                                                                     |
+| Layer mask  | Moves with its layer, and has a thumbnail           | Stays where it is on the photo, and is a dropdown                                                   |
+| Adjustments | Act where they sit in the stack                     | Develop always applies to the photo and all layers together                                         |
 
 ## Decisions
 
@@ -41,8 +42,10 @@ S.region = { parts: [{ op: 'add' | 'sub' | 'int', pts: [[x, y], …] }], raster?
 - `raster` holds a pixel selection (wand, Subject, Sky) at `MASK_RES`, under the polygons.
   A pixel part added after outlines goes underneath them if every part so far is an addition; otherwise all of them are flattened into the raster, and those edges soften to its resolution.
 - Lasso points are simplified to about half a source pixel, with at most 2,000 points in a part and 64 parts.
+- All of a photo's drawn selections together have at most 16,000 points (`AREA_ALL_PTS`): reading a recipe drops a group past that, so step 2 must not let anyone draw more.
 
 A command that keeps the selection makes a mask of a new type, `area`, with the same fields.
+Step 1 reads `parts`, `invert` and `feather` only: `raster` is first made by step 5 and `grow` by step 6, and the reading of each must be released before that.
 However many shapes it was drawn with, it is one mask, so it uses one of the 10 places.
 
 ### Sharp edges
@@ -52,22 +55,24 @@ Raising it for everything costs memory in every photo and is still soft at 24 MP
 
 Instead, the outlines are drawn at the resolution being rendered:
 
-- For each view or export tile (`EXPORT_TILE` is 1,536 px), draw the polygons on a 2D canvas over only the part of the source that tile shows, then upload it.
+- For each view or export tile (`EXPORT_TILE` is 1,536 px), move the polygons into that frame and draw them there, one texel for each pixel.
+  The framing keeps straight lines straight, so this works for any crop, turn or perspective, and is sharper than drawing them in source coordinates.
+- Draw them with exact cover (`drawOutlines()`), not on a 2D canvas: a canvas rounds long edges, and tiles did not meet.
 - These go in a second texture array, allocated only when a photo has an `area` mask or a selection.
-  A window for each mask (`x, y, w, h` in source coordinates) maps the sample position into it.
-- Feather is a blur of that drawing, with a margin of its reach around the tile so that tiles meet without a seam.
+- Feather is a blur of the outlines drawn flat on the photo, then read through the framing, so that it is as wide in every crop and perspective.
+  A margin of its reach around the tile lets tiles meet without a seam.
 - The mask code is in two places, `GLSL_MASKW` in `js/gpu/shaders.js` and its copy in `js/layers.js`, and both need it.
 - Pixel parts stay at 768 until the "Cleaner cutout edges" work in the roadmap.
 
 ### Tools
 
-| Tool | Notes |
-| --- | --- |
-| Rectangle, Ellipse | Shift while dragging keeps it square or round; Alt draws from the centre. |
-| Lasso | Freehand; closes on release. |
-| Polygon | Click for corners; Enter, a double-click or the first point closes it, Backspace takes the last corner back, Esc cancels. |
-| Magic wand | Tolerance and Contiguous. New code: today's object tool grows to edges and has no tolerance. |
-| Object, Subject, Sky, Skin | Today's detectors, giving a selection rather than a mask. |
+| Tool                       | Notes                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Rectangle, Ellipse         | Shift while dragging keeps it square or round; Alt draws from the centre.                                                 |
+| Lasso                      | Freehand; closes on release.                                                                                              |
+| Polygon                    | Click for corners; Enter, a double-click or the first point closes it, Backspace takes the last corner back, Esc cancels. |
+| Magic wand                 | Tolerance and Contiguous. New code: today's object tool grows to edges and has no tolerance.                              |
+| Object, Subject, Sky, Skin | Today's detectors, giving a selection rather than a mask.                                                                 |
 
 - An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
@@ -78,17 +83,17 @@ Instead, the outlines are drawn at the resolution being rendered:
 
 ### Commands
 
-| Command | Keys | Result |
-| --- | --- | --- |
-| Select all, Deselect, Invert | Ctrl A, Ctrl D, Ctrl I | As in the Library. |
-| Reselect | Ctrl Shift D | Brings back the last selection. |
-| Feather, Grow, Shrink, Refine edge | | Change the selection. Refine makes it a pixel selection. |
-| Adjust | | A new `area` mask, with the Masks panel open. |
-| Copy to layer, Cut to layer | Ctrl J, Ctrl Shift J | `liftSelection()`, from the photo. |
-| Mask layer | | The selection becomes the active layer's mask. |
-| Fill | Shift F5 | A solid colour layer above the active one, masked by the selection. |
-| Erase | Delete | On the Background, Make transparent. On a layer, takes the area out of the layer's mask. |
-| Load | Ctrl click on a mask thumbnail | Makes a selection of that mask. |
+| Command                            | Keys                           | Result                                                                                   |
+| ---------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
+| Select all, Deselect, Invert       | Ctrl A, Ctrl D, Ctrl I         | As in the Library.                                                                       |
+| Reselect                           | Ctrl Shift D                   | Brings back the last selection.                                                          |
+| Feather, Grow, Shrink, Refine edge |                                | Change the selection. Refine makes it a pixel selection.                                 |
+| Adjust                             |                                | A new `area` mask, with the Masks panel open.                                            |
+| Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                                       |
+| Mask layer                         |                                | The selection becomes the active layer's mask.                                           |
+| Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.                      |
+| Erase                              | Delete                         | On the Background, Make transparent. On a layer, takes the area out of the layer's mask. |
+| Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                          |
 
 Commands act on the active layer, as in Photoshop.
 Copy to layer can only cut from the photo at first; on another layer it duplicates the layer with the selection as its mask.
@@ -160,31 +165,31 @@ Layer masks do not need them: giving each layer pass only its own group separate
 
 ## What else must change
 
-| Part | Change |
-| --- | --- |
-| Saved edits | `sanitizeMask()` validates `area`: numbers, point and part counts. `isRaster()` and the places that test `type === 'brush'` need to know an `area` may have pixels. |
-| Mask pixels | An `area` with a raster goes through `js/app/mask-px.js` like any other. |
-| Share links | An outline-only `area` can go in a link if it is small (about 400 points); one with pixels is left out, with its whole group, as brush masks are. |
-| Older tabs | A tab still running an older version drops a mask type it does not know, and could write a sidecar without it. Ship the reading of `area` one release before anything makes one. |
-| Agents | `add_mask` gets type `area` with a rectangle, ellipse or points; `update_layer` gets linking and duplicating. A temporary selection has no use for them. |
-| Without WebGL2 | The tools stay hidden, as Masks and Layers are. |
+| Part           | Change                                                                                                                                                                           |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Saved edits    | `sanitizeMask()` validates `area`: numbers, point and part counts. `isRaster()` and the places that test `type === 'brush'` need to know an `area` may have pixels.              |
+| Mask pixels    | An `area` with a raster goes through `js/app/mask-px.js` like any other.                                                                                                         |
+| Share links    | An outline-only `area` can go in a link if it is small (400 points in all of them); one with pixels is left out, with its whole group, as brush masks are.                       |
+| Older tabs     | A tab still running an older version drops a mask type it does not know, and could write a sidecar without it. Ship the reading of `area` one release before anything makes one. |
+| Agents         | `add_mask` gets type `area` with a rectangle, ellipse or points; `update_layer` gets linking and duplicating. A temporary selection has no use for them.                         |
+| Without WebGL2 | The tools stay hidden, as Masks and Layers are.                                                                                                                                  |
 
 ## Steps
 
 Each is one pull request, and each is useful alone.
 Existing edits must stay pixel-exact after every one.
 
-| Step | What | Size | Needs |
-| --- | --- | --- | --- |
-| [ ] 1 | `area` masks: the model, validation, the sharp drawing in view and export | L | |
-| [ ] 2 | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L | 1 |
-| [ ] 3 | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate | M | |
-| [ ] 4 | Linked layer masks | M | |
-| [ ] 5 | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask | M | 2, 3, 4 |
-| [ ] 6 | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine | M | 2 |
-| [ ] 7 | Right-click menu | M | 3 |
-| [ ] 8 | Photoshop shortcuts setting, and separate limits for layer masks | M | 2, 3 |
-| [ ] 9 | Adjustment layers, then groups | L | 3, 8 |
+| Step  | What                                                                                                                                    | Size | Needs   |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
+| [x] 1 | `area` masks: the model, validation, the sharp drawing in view and export                                                               | L    |         |
+| [ ] 2 | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
+| [ ] 3 | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                               | M    |         |
+| [ ] 4 | Linked layer masks                                                                                                                      | M    |         |
+| [ ] 5 | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                            | M    | 2, 3, 4 |
+| [ ] 6 | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                           | M    | 2       |
+| [ ] 7 | Right-click menu                                                                                                                        | M    | 3       |
+| [ ] 8 | Photoshop shortcuts setting, and separate limits for layer masks                                                                        | M    | 2, 3    |
+| [ ] 9 | Adjustment layers, then groups                                                                                                          | L    | 3, 8    |
 
 After steps 2 and 3, try it with someone who uses GIMP or Photoshop before building the rest.
 

@@ -329,7 +329,9 @@ const maskShape = m =>
           ? { range_from: m.lo, range_to: m.hi, smoothness: m.smooth }
           : m.type === 'color'
             ? { tolerance: m.tol }
-            : {};
+            : m.type === 'area'
+              ? { feather: m.feather, outlines: m.parts.length }
+              : {};
 /** the framing as the tools name it: the crop is a part of the whole frame as it is turned, flipped and straightened */
 export function geoForClaude() {
   const g = state.P.geo;

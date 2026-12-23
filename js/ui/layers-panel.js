@@ -799,6 +799,10 @@ export function buildLayers() {
     o.value = v;
     mk.appendChild(o);
   });
+  const drawn = el('option', null, MASK_TYPES.area); // shown for a layer that has one, not offered: it is drawn on the photo
+  drawn.value = 'area';
+  drawn.hidden = drawn.disabled = true;
+  mk.appendChild(drawn);
   mk.onchange = () => {
     const L = selLayer();
     if (!L) return;

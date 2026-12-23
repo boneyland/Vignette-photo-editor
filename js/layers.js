@@ -287,7 +287,7 @@ export const VL = (() => {
   // one pass per layer, ping-ponging between two targets. The mask evaluation mirrors maskW() in FS_DEV of vignette.js:
   // the same uniforms (uMA, uMB, uMC) and the same group arithmetic, over the group [uMH, uME)
   const fs = MAXM => `
-uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex; uniform mat3 uH; uniform float uSrcAspect;
+uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex,uAreaTex; uniform mat3 uH; uniform float uSrcAspect;
 uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight,uPremul; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
 uniform int uMH,uME; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
@@ -302,6 +302,7 @@ float maskW(int i,vec2 s,vec3 lab,float lg){
   else if(ty==3){ vec2 q=p-b.xy*asp; float cs=cos(c.x),sn=sin(c.x); q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/max(b.zw,vec2(1e-4)); w=1.-smoothstep(1.-clamp(c.y,0.01,1.),1.,length(q)); }
   else if(ty==4){ w=smoothstep(b.x-b.z-1e-4,b.x,lg)*(1.-smoothstep(b.y,b.y+b.z+1e-4,lg)); }
   else if(ty==5){ float d=length((lab-b.xyz)*vec3(.6,1.,1.)); w=1.-smoothstep(c.x*.55,c.x,d); }
+  else if(ty==6){ w=texture(uAreaTex,vec3(vUv,a.y)).r; w*=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.); }
   if(a.z>.5) w=1.-w;
   return w*a.w; }
 float groupW(vec2 s,vec3 c){ vec3 lab=oklab(c); float lg=pow(max(luma(c),0.),1./2.2); float gw=0.;
@@ -359,6 +360,7 @@ void main(){
       U.t('uLay', 1, L.tex);
       E.sharpAt(L.texW / (L.size[0] * u.srcH * u.scale));
       U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
+      U.t('uAreaTex', 3, p.area ? p.area.tex : E.maskTex, gl.TEXTURE_2D_ARRAY);
       U.m3('uH', u.H);
       U.f('uSrcAspect', u.srcAspect);
       U.v2('uLC', L.c[0], L.c[1]);

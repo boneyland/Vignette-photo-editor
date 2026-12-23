@@ -416,7 +416,7 @@ uniform sampler2D uT; uniform sampler2D uAdd; uniform vec2 uPx; uniform float uM
 void main(){ vec3 a=tent(uT,vUv,uPx); vec3 b=rd(uAdd,vUv).rgb; o=vec4(ST(mix(b,a,uMix)),1.); }`;
 
 // shared by the develop pass and the cut-out pass: a colour in OKLab, and one mask's weight at a source position
-// (uniforms uMaskTex, uSrcAspect, uMA, uMB, uMC)
+// (uniforms uMaskTex, uAreaTex, uSrcAspect, uMA, uMB, uMC)
 const GLSL_OKLAB = `vec3 oklab(vec3 c){
   float l=0.4122214708*c.r+0.5363325363*c.g+0.0514459929*c.b;
   float m=0.2119034982*c.r+0.6806995451*c.g+0.1073969566*c.b;
@@ -432,6 +432,7 @@ const GLSL_MASKW = `float maskW(int i,vec2 s,vec3 lab,float lg){
   else if(ty==3){ vec2 q=p-b.xy*asp; float cs=cos(c.x),sn=sin(c.x); q=vec2(cs*q.x+sn*q.y,-sn*q.x+cs*q.y)/max(b.zw,vec2(1e-4)); w=1.-smoothstep(1.-clamp(c.y,0.01,1.),1.,length(q)); }
   else if(ty==4){ w=smoothstep(b.x-b.z-1e-4,b.x,lg)*(1.-smoothstep(b.y,b.y+b.z+1e-4,lg)); }
   else if(ty==5){ float d=length((lab-b.xyz)*vec3(.6,1.,1.)); w=1.-smoothstep(c.x*.55,c.x,d); }
+  else if(ty==6){ w=texture(uAreaTex,vec3(vUv,a.y)).r; w*=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.); }   // a drawn selection, made for this very frame (gpu/area.js)
   if(a.z>.5) w=1.-w;
   return w*a.w;
 }
@@ -442,7 +443,7 @@ const GLSL_MASKW = `float maskW(int i,vec2 s,vec3 lab,float lg){
 // it was, so no dark or light rim forms along the cut, and the finish pass mats the finished colours by this alpha.
 // A group marked 2 is being copied to a layer (E.lift): only what it selects is left, of what the other groups leave
 export const FS_CUT = `
-uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA;
+uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex,uAreaTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA;
 uniform int uNM; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM5[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 ${GLSL_OKLAB}${GLSL_MASKW}void main(){
@@ -458,7 +459,7 @@ ${GLSL_OKLAB}${GLSL_MASKW}void main(){
 }`;
 
 export const FS_DEV = `
-uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans,uMoT; uniform sampler2DArray uMaskTex; uniform vec2 uSharpD; uniform float uHasT,uCut;
+uniform sampler2D uBase,uBf,uBm,uBc,uLut,uSharpB,uTrans,uMoT; uniform sampler2DArray uMaskTex,uAreaTex; uniform vec2 uSharpD; uniform float uHasT,uCut;
 uniform vec2 uPxF,uPxM,uPxC;
 uniform mat3 uH; uniform float uSrcAspect; uniform float uHi;
 uniform vec4 uLight; uniform vec3 uWB; uniform vec4 uDetail; uniform float uSharpMask; uniform vec3 uAir;

@@ -39,6 +39,7 @@
     "test:context-restore": "node tests/context-restore-e2e.mjs",
     "test:compare": "node tests/compare-e2e.mjs",
     "test:cutout": "node tests/cutout-e2e.mjs",
+    "test:area": "node tests/area-e2e.mjs",
     "test:vector-layers": "node tests/vector-layers-e2e.mjs",
     "test:superres": "node tests/superres.mjs",
     "test:superres-e2e": "node tests/superres-e2e.mjs",

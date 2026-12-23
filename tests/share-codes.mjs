@@ -4,7 +4,8 @@
 // clamped or ignored, junk is rejected, a recipe survives the round trip, and mask groups go whole or not at all.  usage: node tests/share-codes.mjs
 import fs from 'node:fs';
 globalThis.self = globalThis;
-const { newP, newMask, DEF, b62enc, b62dec, decodeRecipe, encodeRecipe, sanitizeRecipe, recipeDiff } = await import('../js/core/model.js');
+const { newP, newMask, DEF, b62enc, b62dec, decodeRecipe, encodeRecipe, sanitizeRecipe, recipeDiff, areasFitLink, layerMaskLost } =
+  await import('../js/core/model.js');
 
 let fails = 0;
 const check = (name, ok, info) => {
@@ -465,6 +466,87 @@ check(
   plain.masks[1].adj.exposure = 1.5;
   plain.masks[3].invert = true;
   check('mask groups: every value of the plain groups comes back', bare(applyLike('#r1-' + encodeRecipe(plain)).masks) === bare(plain.masks));
+}
+// a drawn selection: checked, exact to a fraction of a pixel, and too large a one only left out of links
+{
+  const ring = (n, r = 0.3) => Array.from({ length: n }, (_, i) => [0.5 + r * Math.cos((i / n) * 6.283), 0.5 + r * Math.sin((i / n) * 6.283)]),
+    area = (parts, o) => newMask('area', { parts, ...o }),
+    of = (...masks) => Object.assign(newP(), { masks });
+  const P = of(area([{ op: 'add', pts: ring(200) }, { op: 'sub', pts: ring(100, 0.1) }], { feather: 2.5 })), // prettier-ignore
+    r = applyLike('#r1-' + encodeRecipe(P)).masks[0],
+    off = Math.max(...r.parts.flatMap((p, i) => p.pts.flatMap((q, k) => q.map((v, c) => Math.abs(v - P.masks[0].parts[i].pts[k][c])))));
+  check(
+    'a drawn selection survives a share-code round trip',
+    r.type === 'area' && r.feather === 2.5 && r.parts.map(p => p.op + p.pts.length).join() === 'add200,sub100',
+  );
+  check('its points stay within a tenth of a pixel of 10,000', off <= 1e-5, off);
+  const big = of(newMask('linear', { name: 'A' }), area([{ op: 'add', pts: ring(401) }]), newMask('radial', { op: 'sub' }), newMask('lum', { name: 'Z' }));
+  check(
+    'one with too many points is left out of a link, with its group',
+    recipeDiff(big, true)
+      .masks.map(m => m.type)
+      .join() === 'linear,lum',
+  );
+  check('and the Share dialog says so', !areasFitLink(big) && areasFitLink(P));
+  const side = recipeDiff(big);
+  check('but not of a sidecar', side.masks.length === 4 && sanitizeRecipe(JSON.parse(JSON.stringify(side))).masks[1].parts[0].pts.length === 401);
+  check('writing it again changes nothing', JSON.stringify(recipeDiff(sanitizeRecipe(side))) === JSON.stringify(side));
+  const huge = () => area([...Array(5)].map(() => ({ op: 'add', pts: ring(2000) }))),
+    full = sanitizeRecipe({ masks: [huge(), newMask('linear'), huge(), newMask('radial', { op: 'sub' }), newMask('lum')] });
+  check('a recipe has a limit for all its points: a group past it goes whole', full.masks.map(m => m.type).join() === 'area,linear,lum');
+  const size = JSON.stringify(recipeDiff(full), null, 1).length;
+  check('the points take little room, also in an indented sidecar', size < 10000 * 12, size);
+  const cut = sanitizeRecipe({ masks: [area([{ op: 'add', pts: ring(9) }, { op: 'int', pts: [[0, 0], [1, 1]] }, { op: 'sub', pts: [] }])] }); // prettier-ignore
+  const ops = Q => Q.masks[0].parts.map(p => p.op + p.pts.length).join();
+  check('an intersection without an outline is kept, as nothing', ops(cut) === 'add9,int0' && ops(sanitizeRecipe(recipeDiff(cut))) === 'add9,int0', ops(cut));
+  const bad = parts => sanitizeRecipe({ masks: [{ type: 'area', feather: 1e9, parts }] }).masks[0];
+  for (const x of [
+    undefined,
+    null,
+    'x',
+    5,
+    {},
+    [
+      null,
+      3,
+      'x',
+      {},
+      { pts: 'x' },
+      { pts: '1 2 x 4 5 6 7 8' },
+      { pts: '1' },
+      { pts: {} },
+      {
+        pts: [
+          [0, 0],
+          [1, 1],
+        ],
+      },
+    ],
+  ])
+    // prettier-ignore
+    check('hostile outlines select nothing: ' + JSON.stringify(x), bad(x).parts.length === 0 && bad(x).feather === 100);
+  const m = bad([...Array(100)].map(() => ({ op: '__proto__', pts: [[NaN, 0], ['x', 1], null, [1e9, -1e9], ...ring(200)] })).concat({ pts: ring(9) })),
+    long = bad([{ pts: ring(3000) }]).parts[0].pts.length;
+  check(
+    'outlines are capped, their points finite and near the photo',
+    long === 2000 && m.parts.length === 64 && m.parts.every(p => p.op === 'add' && p.pts.flat().every(v => v >= -1 && v <= 2)),
+  );
+}
+// the mask of a text or shape layer goes with it, unless it needs pixels; one of a picture layer stays behind with the layer
+{
+  const P = sanitizeRecipe({
+    layers: [
+      { id: 1, kind: 'text', text: 'Hello' },
+      { id: 2, kind: 'shape', shape: 'ellipse' },
+      { id: 3, src: 'layer:abc', w: 10, h: 10 },
+    ],
+  });
+  P.masks = [newMask('radial', { layer: 1 }), newMask('lum', { op: 'sub', layer: 1 }), newMask('linear', { layer: 3 })];
+  const r = applyLike('#r1-' + encodeRecipe(P));
+  check('a layer mask survives a share-code round trip', r.masks.map(m => m.type + m.layer).join() === 'radial1,lum1' && r.masks[1].op === 'sub');
+  check('nothing is said to be left out then', !layerMaskLost(P));
+  P.masks.push(newMask('subject', { layer: 2 }));
+  check('a layer mask that needs pixels is left out, and the dialog can say so', recipeDiff(P).masks.length === 2 && layerMaskLost(P));
 }
 // a refined Sky mask holds its pixels twice, 590 KB each: as JSON they were 7.5 MB, more than localStorage takes, so a sample photo's edits were lost
 {

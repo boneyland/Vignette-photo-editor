@@ -483,7 +483,7 @@ export function renderWith(pipe, img, p, w, h, stage, o) {
   return u;
 }
 // what the masks of the first stage look like now, those of layers and those that make the photo transparent (their shapes,
-// which raster, and every brush dab), so a change re-runs it
+// which raster or outlines, and every brush dab), so a change re-runs it
 const rasterIds = new WeakMap();
 state.stampGen = 0;
 let rasterSeq = 0,
@@ -499,7 +499,11 @@ function firstMaskState(p) {
   return JSON.stringify([
     [...ix].map(i => {
       const m = p.masks[i];
-      return [JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' || k === 'adj' ? undefined : v)), rasterId(m.raster)];
+      return [
+        JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' || k === 'adj' || k === 'parts' ? undefined : v)),
+        rasterId(m.raster),
+        rasterId(m.parts),
+      ];
     }),
     state.stampGen,
   ]);

@@ -9,10 +9,11 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   the editor and the agent script, then holds the wiring and boot: `wire()` (the toolbar, drop, paste and resize handlers), `openMenu()` (the ⋯ menu) and `boot()`
 - The editor's modules, which replaced the single `js/vignette.js` (step 4.11 of `docs/es-modules-migration.md` deleted it):
   - `js/core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon`, `sub`, and `ctx2d()`, a canvas's 2D context, typed as never null
-  - `js/core/constants.js`: `MAXM`, `MASK_RES`, `LUT_N`, `FILM_W`, `PIVOT`, shared with the shaders, `APP_NAME` and `APP_SLUG`
+  - `js/core/constants.js`: `MAXM`, `MASK_RES`, the limits of a drawn selection (`AREA_PARTS`, `AREA_PTS`, `AREA_ALL_PTS`, `AREA_LINK_PTS`), `LUT_N`, `FILM_W`, `PIVOT`, shared with the shaders, `APP_NAME` and `APP_SLUG`
   - `js/gpu/shaders.js`: the GLSL sources
   - `js/gpu/engine.js`: `Engine()`, the WebGL2 pipeline;
     it imports nothing above `gpu/`, `core/` leaves and `js/layers.js`
+  - `js/gpu/area.js`: drawn selections at the size being rendered (see [Drawn selections](#drawn-selections)): `placeOutline()`, `drawOutlines()`, `areaPlan()` and `areaDrawer()`, which gives the engine `E.areas()`
   - `js/app/gl.js`: the editor's engine instance `E`, `GL` and the `#gl` canvas
   - `js/app/cleanup.js`: the CPU source clean-ups, descreen and impulse noise, with their worker pool
   - `js/app/render.js`: render scheduling, the view's geometry, the CPU-cleaned source passes, tweens and the thumbnail queue;
@@ -265,6 +266,30 @@ Each record holds the time it was written (`at`), so that a retry leaves a recor
 `dbDropPhotos()` deletes photos' records, histories and base photos in one transaction; when it fails, they are tried again while the page is open, and the person is told that they may be back.
 The copy from the old database (`safelight-library`) is marked as due by a key in `blobs` (`meta:migrate`), which is deleted in the transaction that makes the copy; `libMigrated` in localStorage keeps it from being made again after the library was deleted.
 The browser is asked to keep the library (`navigator.storage.persist()`) once, after the first photo is added.
+
+## Drawn selections
+
+A mask of type `area` is a list of closed outlines (`parts`), points in the 0..1 source coordinates that the other masks use, combined in order by add, subtract and intersect.
+Nothing in the interface makes one yet; the design is in [selections-and-layers.md](selections-and-layers.md).
+
+- It has no pixels at rest, and is not in the 768 × 768 mask texture.
+  `E.areas()` draws it for each frame or export tile, one texel for each pixel, so its edge is as sharp in a full-size export as in the view.
+- Turning, straightening and correcting perspective keep straight lines straight, so `placeOutline()` moves the points into the frame, and the shaders (mask type 6 in `maskW()`) read the drawing at `vUv`, not at the source position.
+- `drawOutlines()` works out the share of each texel that is inside, on the CPU.
+  A 2D canvas rounds a long edge by where the canvas begins, which moved outlines by a sixth of a pixel where two tiles met.
+- It goes down the drawing once for all shapes together, and only the edges that bound the result count.
+  So the time hardly depends on how many shapes there are, and shapes that share an edge leave no line.
+- Its work has a limit, shared by the selections of a frame: outlines no person draws, such as those of a hostile link, are drawn coarser past it instead of holding the page up.
+- The feather is a distance on the photo, in thousandths of its long edge, so it is the same in every crop, turn, perspective, tile and piece cut to a layer.
+  `areaPlan()` picks the part of the photo the frame shows; the outlines are drawn and blurred there, flat, and the last pass of the blur reads it through the frame's matrix.
+- That drawing is made coarser when the feather is wide, or when it would pass the largest texture.
+  Its texels lie on a grid counted from the photo's corner, so export tiles share them.
+- Each pipe keeps the drawings of its own frame (`p.area`) until the outlines, the feather or the framing change.
+  It knows the outlines by identity: replace `parts` to edit them, never change them in place.
+- Recipes store an outline as one short text, each point as its distance from the one before in 1/100,000 of the photo (`recipeDiff()`).
+  All of a recipe's drawn selections together have at most 16,000 points (`AREA_ALL_PTS`); a group past that is dropped whole when the recipe is read, and is not pasted.
+- A share link leaves out drawn selections once they have more than 400 points in all, each with its whole group; sidecars and the Library keep them all.
+- A sample photo's edits are kept in localStorage; `persist()` says so when it is full.
 
 ## Mask pixels at rest
 

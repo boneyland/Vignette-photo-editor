@@ -91,6 +91,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `serve.mjs` | `test:serve-paths`, then `test:chromium` |
 | `js/superres.js` | `test:superres`, then `test:superres-e2e` (compares WebGL2 with JavaScript) |
 | `js/layers.js`, `js/app/layer-tex.js`, `js/app/lift.js`, `js/ui/layers-panel.js` | `test:layers`, `test:vector-layers`, `test:cutout` |
+| Drawn selections: `js/gpu/area.js`, masks of type `area` | `test:mask-geo`, `test:share-codes`, then `test:area` in both browsers |
 | Make transparent: `FS_CUT`, `isCut()`, `cutEdge()`, and anything that decides whether a frame is transparent (`pipe.clear`, `applyCov()`) | `test:mask-geo`, `test:cutout`, `test:svg`, `test:formats` |
 | `js/app/layer-blobs.js` (deleting unused originals), `js/app/hist-store.js` | `test:library`, `test:library-storage`, `test:library-select` |
 | `js/core/frame-layout.js`, `js/ui/frames.js` | `test:frame-size`, `test:frame-no`, then `test:chromium` |

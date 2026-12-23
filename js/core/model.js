@@ -1,5 +1,5 @@
 // The edit recipe, looks, colour maths, geometry, curves, image statistics and automatic masks (docs/es-modules-migration.md, step 1.7).
-import { MAXM, MASK_RES, LUT_N, FILM_W } from './constants.js';
+import { MAXM, MASK_RES, AREA_PARTS, AREA_PTS, AREA_ALL_PTS, AREA_LINK_PTS, LUT_N, FILM_W } from './constants.js';
 import { clamp, ctx2d } from './util.js';
 import { state, __last } from './state.js';
 import { VL } from '../layers.js';
@@ -275,11 +275,13 @@ export const NAMES = {
 /** @param {Recipe} p @returns {Recipe} */
 export function cloneP(p) {
   const rs = p.masks.map(m => m.raster),
-    bs = p.masks.map(m => m.base);
-  const c = JSON.parse(JSON.stringify(p, (k, v) => (k === 'raster' || k === 'base' ? undefined : v)));
+    bs = p.masks.map(m => m.base),
+    ps = p.masks.map(m => m.parts); // shared like the pixels: a drawn selection's outlines are replaced, never changed in place
+  const c = JSON.parse(JSON.stringify(p, (k, v) => (k === 'raster' || k === 'base' || k === 'parts' ? undefined : v)));
   c.masks.forEach((m, i) => {
     if (rs[i]) m.raster = rs[i];
     if (bs[i]) m.base = bs[i];
+    if (ps[i]) m.parts = ps[i];
   });
   return c;
 }
@@ -1551,19 +1553,30 @@ function maskGroups(masks) {
 }
 // Paste and Sync: the masks a photo has after taking those of another. Groups stay whole, as part of one selects something else:
 // the photo keeps each group with a mask of its own in it, the rest give way to copies of the source's groups that have none.
-// A copied group that would pass MAXM is left out. The kept masks are the same objects, so a selection can follow them
+// A copied group that would pass MAXM, or AREA_ALL_PTS, is left out. The kept masks are the same objects, so a selection can follow them
 export function mergeMasks(masks, from) {
   const out = maskGroups(masks)
     .filter(g => g.some(isOwnMask))
     .flat();
+  let room = AREA_ALL_PTS - areaPts(out);
   for (const g of maskGroups(from)) {
-    if (g.some(isOwnMask) || out.length + g.length > MAXM) continue;
+    if (g.some(isOwnMask) || out.length + g.length > MAXM || areaPts(g) > room) continue;
+    room -= areaPts(g);
     const c = JSON.parse(JSON.stringify(g));
     delete c[0].op; // a list's first mask starts a group even when marked as combined; here it would join the group above
     for (const m of c) m.id = state.maskSeq++;
     out.push(...c);
   }
   return out;
+}
+// how many pixels of the photo one pixel of the render takes, in the middle of the frame
+function srcPerOut(img, geo, o, M) {
+  const [ow, oh] = outSize(img, geo, o.full),
+    [x, y] = m3ap(M, 0.5, 0.5),
+    z = M[6] * 0.5 + M[7] * 0.5 + M[8],
+    d = (r, c) => (M[r * 3 + c] - [x, y][r] * M[6 + c]) / z,
+    area = Math.abs(d(0, 0) * d(1, 1) - d(0, 1) * d(1, 0)) * img.w * img.h; // of the photo, under the frame
+  return Math.sqrt(Math.max(area, 1e-9) / (ow * oh)) / (o.scale || 1);
 }
 // ---- uniforms for one render ------------------------------------------------------
 // o: {full (ignore crop), sel (mask index for overlay), scale, outSharp, seed}
@@ -1573,8 +1586,10 @@ export function buildUniforms(img, P, o) {
     a = e._a,
     u = {};
   const geo = P.geo;
+  let srcPx = 1;
   {
     let GM = geoMatrix(img, geo, o.full);
+    srcPx = srcPerOut(img, geo, o, GM); // of the whole frame, so that every tile of an export is drawn alike
     if (o.tile) GM = m3mul(GM, [o.tile[2], 0, o.tile[0], 0, o.tile[3], o.tile[1], 0, 0, 1]);
     u.H = m3gl(GM);
   }
@@ -1658,6 +1673,7 @@ export function buildUniforms(img, P, o) {
   u.M4 = new Float32Array(MAXM * 4);
   u.M5 = new Float32Array(MAXM * 4);
   u.nm = n;
+  u.areas = []; // the drawn selections in use, each in its own layer of the pipe's drawings (js/gpu/area.js)
   u.sel = o.sel == null ? -1 : o.sel;
   let headOff = false; // the group's first mask is hidden: its adjustments are the group's, so the whole group is off
   for (let i = 0; i < n; i++) {
@@ -1665,7 +1681,7 @@ export function buildUniforms(img, P, o) {
       k = i * 4,
       op = i > 0 ? { add: 1, sub: 2, int: 3 }[m.op] || 0 : 0,
       raster = m.type === 'brush' || m.type === 'sky' || m.type === 'subject';
-    const ty = raster ? 1 : m.type === 'linear' ? 2 : m.type === 'radial' ? 3 : m.type === 'lum' ? 4 : 5;
+    const ty = raster ? 1 : m.type === 'linear' ? 2 : m.type === 'radial' ? 3 : m.type === 'lum' ? 4 : m.type === 'area' ? 6 : 5;
     if (!op) headOff = !m.on;
     const dead = !m.on || headOff || (raster && (!m.raster || o.noRaster));
     u.MA.set([dead ? 0 : ty, i, m.invert ? 1 : 0, m.opacity / 100], k);
@@ -1681,6 +1697,9 @@ export function buildUniforms(img, P, o) {
     else if (ty === 5) {
       u.MB.set([m.lab[0], m.lab[1], m.lab[2], 0], k);
       u.MC.set([0.03 + (m.tol / 100) * 0.3, 0, 0, 0], k);
+    } else if (ty === 6 && !dead) {
+      u.MA[k + 1] = u.areas.length;
+      u.areas.push({ parts: m.parts, reach: (m.feather / 1000) * Math.max(img.w, img.h), px: srcPx, size: [img.w, img.h] }); // in the photo's pixels
     }
     const A = m.layer != null ? ZERO_ADJ : m.adj; // a layer's mask shapes the layer (js/layers.js), not the develop
     u.M1.set([A.exposure, A.contrast / 100, A.highlights / 100, A.shadows / 100], k);
@@ -2955,6 +2974,7 @@ export const MASK_TYPES = {
   subject: 'Subject',
   lum: 'Luminance range',
   color: 'Colour range',
+  area: 'Selection',
 };
 state.maskSeq = 1;
 export function newMask(type, extra) {
@@ -2978,6 +2998,12 @@ export function newMask(type, extra) {
   if (type === 'color') {
     m.lab = [0.6, 0, 0];
     m.tol = 30;
+  }
+  if (type === 'area') {
+    // a drawn selection: closed outlines in source uv, each { op: 'add' | 'sub' | 'int', pts: [[x, y], …] }, combined in order.
+    // The list is replaced when it is edited, never changed in place: what was drawn from it is kept by it (js/gpu/area.js)
+    m.parts = [];
+    m.feather = 0; // how far the edge fades to each side of the outline, in thousandths of the photo's long edge
   }
   return Object.assign(m, extra || {});
 }
@@ -3022,30 +3048,74 @@ export function b62dec(str) {
   return new Uint8Array(out);
 }
 const rnd = v => Math.round(v * 1000) / 1000;
-export function recipeDiff(P) {
-  // only what differs from the defaults; painted masks, image layers and layers' masks are left out (a link cannot carry the pictures); text and shape
-  // layers stay. A mask group with one of those masks in it goes whole, as its other masks would join the group above. Sky and Subject masks stay,
+const AREA_UNIT = 1e5; // a stored recipe holds an outline's points as whole numbers of this part of the photo: three decimals would be 6 px of 6000
+// how many points the drawn selections among these masks have
+const areaPts = masks => masks.reduce((n, m) => n + (m.type === 'area' ? m.parts.reduce((k, p) => k + p.pts.length, 0) : 0), 0);
+// the mask groups whose drawn selections fit in so many points, each whole or not at all
+function fitAreas(groups, room) {
+  return groups.filter(g => {
+    const n = areaPts(g);
+    if (n > room) return false;
+    room -= n;
+    return true;
+  });
+}
+// an outline as one short text, "x y dx dy dx dy …": each point as its distance from the one before
+function packPts(pts) {
+  let x = 0,
+    y = 0;
+  return pts
+    .map(p => {
+      const [u, v] = p.map(c => Math.round(c * AREA_UNIT)),
+        s = u - x + ' ' + (v - y);
+      [x, y] = [u, v];
+      return s;
+    })
+    .join(' ');
+}
+function unpackPts(s) {
+  const v = s.split(' ', AREA_PTS * 2),
+    out = [];
+  for (let i = 0, x = 0, y = 0; i + 1 < v.length; i += 2) out.push([(x += +v[i]) / AREA_UNIT, (y += +v[i + 1]) / AREA_UNIT]);
+  return out;
+}
+// link: for a share link, which leaves out drawn selections with more points than one can carry, each with its whole group
+export function recipeDiff(P, link) {
+  // only what differs from the defaults; painted masks and image layers are left out (a link cannot carry the pictures), and the masks of a
+  // layer that is left out; text and shape layers stay, with their masks unless those need pixels. A mask group with one of those masks in it goes whole, as its other masks would join the group above. Sky and Subject masks stay,
   // without their pixels (raster, and base, the refined ones the edge sliders start from): Recompute finds them again
   const d = {};
   for (const k in DEF) {
     if (k === 'masks' || k === 'layers') continue;
     if (JSON.stringify(P[k]) !== JSON.stringify(DEF[k])) d[k] = P[k];
   }
-  const ms = maskGroups(P.masks)
-    .filter(g => !g.some(m => m.type === 'brush' || m.layer != null))
+  const vl = (P.layers || []).filter(L => L.kind === 'text' || L.kind === 'shape'),
+    kept = new Set(vl.map(L => L.id));
+  const ms = fitAreas(
+    maskGroups(P.masks).filter(g => !g.some(m => m.type === 'brush' || (m.layer != null && (!kept.has(m.layer) || isRaster(m))))),
+    link ? AREA_LINK_PTS : Infinity,
+  )
     .flat()
     .map(m => {
-      const c = JSON.parse(JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' ? undefined : typeof v === 'number' ? rnd(v) : v)));
+      const c = JSON.parse(
+        JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' ? undefined : k === 'pts' ? packPts(v) : typeof v === 'number' ? rnd(v) : v)),
+      );
       delete c.id;
       return c;
     });
   if (ms.length) d.masks = ms;
-  const vl = (P.layers || []).filter(L => L.kind === 'text' || L.kind === 'shape');
   if (vl.length) d.layers = vl;
   return JSON.parse(JSON.stringify(d, (k, v) => (typeof v === 'number' ? rnd(v) : v)));
 }
+// does a link carry every drawn selection a sidecar would
+export const areasFitLink = P => (recipeDiff(P, true).masks || []).length === (recipeDiff(P).masks || []).length;
+// does a text or shape layer go in a recipe without its mask, which needs pixels
+export const layerMaskLost = P => {
+  const own = new Set((recipeDiff(P).masks || []).map(m => m.layer));
+  return (P.layers || []).some(L => (L.kind === 'text' || L.kind === 'shape') && !own.has(L.id) && P.masks.some(m => m.layer === L.id));
+};
 export function encodeRecipe(P) {
-  return b62enc(new TextEncoder().encode(JSON.stringify(recipeDiff(P))));
+  return b62enc(new TextEncoder().encode(JSON.stringify(recipeDiff(P, true))));
 }
 // Validate anything that arrives from outside (a link, Claude, storage) against the schema; unknown keys are dropped.
 export function sanitizeRecipe(d, base) {
@@ -3146,6 +3216,7 @@ export function sanitizeRecipe(d, base) {
       const m = sanitizeMask(s);
       if (m) P.masks.push(m);
     }
+    P.masks = fitAreas(maskGroups(P.masks), AREA_ALL_PTS).flat();
   }
   return P;
 }
@@ -3190,11 +3261,30 @@ export function sanitizeMask(s, brush) {
     if (Array.isArray(s.lab)) m.lab = [num(s.lab[0], 0, 1, 0.6), num(s.lab[1], -0.5, 0.5, 0), num(s.lab[2], -0.5, 0.5, 0)];
     m.tol = num(s.tol, 1, 100, 30);
   }
+  if (m.type === 'area') {
+    m.feather = num(s.feather, 0, 100, 0);
+    m.parts = areaParts(s.parts);
+  }
   if (s.adj && typeof s.adj === 'object')
     for (const k of MASK_ADJ)
       if (k in s.adj)
         m.adj[k] = num(s.adj[k], k === 'exposure' ? -4 : k === 'noise' || k === 'moire' || k === 'blur' ? 0 : -100, k === 'exposure' ? 4 : 100, 0);
   return m;
+}
+// the outlines of a drawn selection, checked: points as pairs, or as the text recipeDiff() writes
+function areaParts(parts) {
+  const out = [];
+  for (const p of Array.isArray(parts) ? parts.slice(0, AREA_PARTS) : []) {
+    const list = p && (typeof p.pts === 'string' ? unpackPts(p.pts) : p.pts);
+    if (!Array.isArray(list)) continue;
+    const op = ['sub', 'int'].includes(p.op) ? p.op : 'add',
+      pts = [];
+    for (const q of list.slice(0, AREA_PTS))
+      if (Array.isArray(q) && Number.isFinite(q[0]) && Number.isFinite(q[1])) pts.push([clamp(q[0], -1, 2), clamp(q[1], -1, 2)]);
+    if (pts.length > 2) out.push({ op, pts });
+    else if (op === 'int') out.push({ op, pts: [] }); // no outline to be inside of: it still leaves nothing selected
+  }
+  return out;
 }
 export function decodeRecipe(str) {
   try {
