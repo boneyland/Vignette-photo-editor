@@ -39,6 +39,8 @@ It also exports a photo wider than the working copy at full size: its JPEG block
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
 `test:agent-steps` opens another photo, hides the tab or presses Undo while an agent's step waits or animates.
 The step must land and commit on the photo it began on, the agent must be told, and `get_photo_state` must describe the edit in a hidden tab.
+`test:context-restore` loses the WebGL context and restores it: transparent, RAW and 16-bit photos, a compared snapshot, a super-resolution's base shot and a Look scrub must come back as they were.
+An export, an agent's preview and Copy to layer asked for meanwhile wait for the float source, and a restore that fails says so.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
 `test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
 It also checks Before, thumbnails and library tiles, groups, hidden and layer masks, layers over and behind the gap, a transparent original, undo, a recipe code, a reload, and the agent's `make_transparent`.

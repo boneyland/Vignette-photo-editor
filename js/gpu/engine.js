@@ -430,11 +430,12 @@ export function Engine(canvas, force) {
       step(0, h);
       return finish();
     }
+    const gen = E.gen;
     return new Promise(res => {
       let y = 0,
         rows = 24;
       const tick = () => {
-        if (E.lost) return;
+        if (E.lost || E.gen !== gen) return;
         const t0 = performance.now();
         while (y < h && performance.now() - t0 < 14) {
           const y1 = Math.min(h, y + rows);
@@ -470,8 +471,14 @@ export function Engine(canvas, force) {
   };
 
   // ---- pipeline targets ---------------------------------------------------
+  E.gen = 0; // goes up with each restored context: what was made under another number belongs to a dead one
   E.pipe = function () {
-    return { w: 0, h: 0, D: [], B: [], Uc: [] };
+    return { w: 0, h: 0, D: [], B: [], Uc: [], gen: E.gen };
+  };
+  // after a lost context: what the pipe holds went with it, so it starts empty (p.deep, set by an export, stays)
+  E.forgetPipe = function (p) {
+    for (const k of Object.keys(p)) if (k !== 'deep') delete p[k];
+    Object.assign(p, E.pipe());
   };
   E.freePipe = function (p) {
     if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LC, p.LY0, p.LY1].forEach(freeTarget);
@@ -911,6 +918,7 @@ export function Engine(canvas, force) {
   // (a transparent original, or a mask that makes the photo transparent), and p.clearB, the Before frame is
   E.render = function (p, src, u, w, h, stage, share) {
     if (E.lost) return;
+    if (p.gen !== E.gen) E.forgetPipe(p);
     if (share) {
       if (!share.base) return;
       ensureShared(p, share);
@@ -1276,7 +1284,7 @@ export function Engine(canvas, force) {
   };
   // a transparent original's alpha ({ data: one byte a pixel, w, h }) as a one-channel texture
   E.alphaFrom = function (al) {
-    return { tex: tex2d(al.w, al.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, al.data), w: al.w, h: al.h };
+    return { tex: tex2d(al.w, al.h, gl.R8, gl.RED, gl.UNSIGNED_BYTE, gl.LINEAR, al.data), w: al.w, h: al.h, data: al.data };
   };
   E.readFinal = function (p) {
     bind(p.fin);
@@ -1404,12 +1412,15 @@ export function Engine(canvas, force) {
   });
   canvas.addEventListener('webglcontextrestored', () => {
     E.lost = false;
+    E.gen++;
     for (const k in demoProgs) delete demoProgs[k];
     try {
       init();
       E.onrestored && E.onrestored();
     } catch (err) {
       console.warn(err);
+      E.lost = true; // nothing here can draw; should the context be lost and restored once more, this runs again
+      if (!gl.isContextLost()) E.onrestorefail && E.onrestorefail(err);
     }
   });
   return E;

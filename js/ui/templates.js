@@ -5,6 +5,7 @@ import { clamp, el, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
 import { outSize } from '../core/model.js';
 import { E } from '../app/gl.js';
+import { floatReady } from '../app/render.js';
 import { canvasBlob, safeBase, savedMeta } from '../app/export.js';
 import { withExif } from '../app/export-data.js';
 import { sendZips } from '../app/zip.js';
@@ -70,6 +71,7 @@ function drawCover(x, img, cx, cy, cw, ch, r) {
 }
 async function renderPhotoCanvas(img, long) {
   return hooks.withPhoto(img, async (img, P) => {
+    await floatReady(img);
     const [ow, oh] = outSize(img, P.geo),
       full = Math.max(ow, oh),
       l = Math.min(long, full),

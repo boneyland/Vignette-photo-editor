@@ -9,10 +9,10 @@ import { buildLeft, buildDevelop, renderPresets, renderStrip, importPresetCode }
 import { buildTabs, layout, setTheme } from './ui/layout.js';
 import { openLibrary, libVisible, libBoot } from './ui/library.js';
 import { setCull } from './ui/cull.js';
-import { asked, openFiles, upgradeDemo, addSamples, addDemo, selectImage } from './app/photos.js';
+import { asked, openFiles, addSamples, addDemo, selectImage } from './app/photos.js';
 import { linkDropped } from './app/folders.js';
 import { $, el, icon } from './core/util.js';
-import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedule, mainPipe, thumbPipe } from './app/render.js';
+import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedule } from './app/render.js';
 import { setTool, zoomFit, zoom100, buildMasks, buildGeo } from './ui/masks.js';
 import { S, state, store, LIB } from './core/state.js';
 import { runAuto, copySettings, pasteSettings, openShare, openAbout, openExport, openRelay, applyCode } from './ui/actions.js';
@@ -22,10 +22,9 @@ import { openKeys, openPalette, MODK } from './ui/palette.js';
 import { setMode, setSound, SFX, buildSimple, showInvite } from './ui/simple.js';
 import { toggleClaude, askShown, askDetails, askDismiss, placeFix, askClaude, askIsBusy, showAsk } from './ui/claude.js';
 import { GL, E } from './app/gl.js';
-import { DEMO } from './core/demo.js';
 import { resetEdits, edited, deletePhoto } from './ui/photo-menu.js';
 import { buildLayers } from './ui/layers-panel.js';
-import { resetLayerTexes } from './app/layer-tex.js';
+import { restoreContext } from './app/restore.js';
 import { buildFrameSection } from './ui/frames.js';
 import { pwa } from './pwa.js';
 import { agentLinks } from './core/agent-links.js';
@@ -285,32 +284,12 @@ function wire() {
     };
     E.onrestored = () => {
       drawView.key = '';
-      for (const p of [mainPipe, thumbPipe]) {
-        p.L0 = p.L1 = p.LDb = p.L2 = p.LMo = p.LMl = p.LB = p.LY0 = p.LY1 = p.bfin = p.before = p.S1 = p.S2 = p.dev = p.fin = null;
-        p.G = [];
-        p.D = [];
-        p.B = [];
-        p.Uc = [];
-        p.w = p.h = 0;
-      }
-      E.progLayer = null;
-      resetLayerTexes();
-      state.uploaded = [];
-      state.lutKey = '';
-      state.lastPipeKey = '';
-      for (const img of S.imgs) {
-        img.dbk = img.stp = img.imp = img.tmo = null;
-        if (img.kind === 'demo') {
-          const d = DEMO[img.key],
-            s = 384 / Math.max(d.w, d.h);
-          img.src = E.renderScene(img.key, d.fs, Math.round(d.w * s), Math.round(d.h * s), true);
-          img.full = false;
-          img.upgrading = false;
-        } else img.src = E.sourceFrom(img.bitmap, img.w, img.h);
-      }
       busy(false);
-      invalidate(0);
-      if (S.cur && S.cur.kind === 'demo') upgradeDemo(S.cur);
+      restoreContext();
+    };
+    E.onrestorefail = () => {
+      busy(false);
+      toast('The graphics could not be restored. Reload the page to go on editing.', 15000);
     };
   }
 }

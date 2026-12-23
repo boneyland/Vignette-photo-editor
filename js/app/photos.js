@@ -26,8 +26,9 @@ let imgSeq = 1;
  * Set later:
  * @property {any} [lib] its library record (app/library.js) @property {string} [dbid] its library id (uid()) @property {string} [key] a built-in photo's DEMO key
  * @property {ImageBitmap | (HTMLCanvasElement & { close?: () => void }) | null} [bitmap] the decoded original (2D fallback; a canvas for a built-in photo) @property {number} [origW] @property {number} [origH] the original's size, when src is smaller
- * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha @property {boolean} [seeThrough] a transparent original without WebGL2
+ * @property {any} [exif] @property {any[]} [claudeLooks] looks Claude made for this photo (ui/vibe.js) @property {any} [alphaTex] a transparent original's alpha, with its bytes to make it again after a lost context @property {boolean} [seeThrough] a transparent original without WebGL2
  * @property {any} [imp] @property {any} [dbk] @property {any} [stp] @property {any} [tmo] cached clean-up and tone passes (app/render.js)
+ * @property {Promise<void> | null} [redev] after a lost context: its float source is being made again (app/restore.js)
  * @property {boolean} [fresh] just opened (app/photos.js) @property {boolean} [upgrading] the full-size source is loading @property {boolean} [ghosted] the idle suggestion ran (ui/assist.js)
  */
 /** @returns {Photo} */

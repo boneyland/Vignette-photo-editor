@@ -5,7 +5,7 @@ import { $, el, icon, ctx2d } from '../core/util.js';
 import { S, store, __last, state, curPhoto } from '../core/state.js';
 import { isCut, outSize, recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
-import { appEl, coarse, isPhone, invalidate, impulseReady, renderWith, syncMasks } from '../app/render.js';
+import { appEl, coarse, isPhone, invalidate, floatReady, impulseReady, renderWith, syncMasks } from '../app/render.js';
 import { canvasBlob } from '../app/export.js';
 import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
@@ -257,6 +257,7 @@ export async function renditionBlob(long) {
     s = Math.min(1, long / Math.max(ow, oh)),
     w = Math.round(ow * s),
     h = Math.round(oh * s);
+  await floatReady(img);
   await impulseReady(img, P);
   await layersReady(P);
   const pipe = E.pipe();
