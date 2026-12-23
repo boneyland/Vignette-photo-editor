@@ -11,6 +11,7 @@ import {
   cropInside,
   fitCrop,
   frameSize,
+  freeName,
   geoMatrix,
   m3ap,
   m3inv,
@@ -254,8 +255,7 @@ export function addMask(type, quiet) {
     toast((type === 'sky' ? 'Sky' : 'Subject') + ' mask covers ' + Math.round(r.cover * 100) + '% of the frame');
   } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
   else m = newMask(type);
-  const same = state.P.masks.filter(x => x.type === type).length;
-  if (same) m.name += ' ' + (same + 1);
+  m.name = freeName(state.P.masks, m.name);
   state.P.masks.push(m);
   S.sel = state.P.masks.length - 1;
   S.overlay = true;

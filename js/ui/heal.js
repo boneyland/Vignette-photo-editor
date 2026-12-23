@@ -5,7 +5,7 @@ import { S, state, curPhoto } from '../core/state.js';
 import { MAX_SPOTS } from '../core/model.js';
 import { healSource } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
-import { ovc, viewEl, DPR, invalidate, schedule } from '../app/render.js';
+import { appEl, ovc, viewEl, DPR, invalidate, schedule } from '../app/render.js';
 import { setTool, scr2src, src2scr } from './masks.js';
 import { adoptPtr, ptrsDown } from './interactions.js';
 import { commit } from '../app/history.js';
@@ -162,7 +162,7 @@ export function drawExtra() {
   }
   x.restore();
 }
-// Q heal, P soft proof
+// Q heal (Simple mode has no controls for it), P soft proof
 window.addEventListener('keydown', e => {
   if (
     e.ctrlKey ||
@@ -174,6 +174,6 @@ window.addEventListener('keydown', e => {
   )
     return;
   const k = e.key.toLowerCase();
-  if (k === 'q') setTool(S.tool === 'heal' ? 'view' : 'heal');
+  if (k === 'q' && appEl.dataset.mode === 'pro') setTool(S.tool === 'heal' ? 'view' : 'heal');
   else if (k === 'p' && GL) setProof(!S.proof);
 });

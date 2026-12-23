@@ -611,6 +611,96 @@ async function run(name) {
       state.reduceMotion = true;
       return [mid, a.P.masks[0].feather, S.region.feather]`);
     check('Erase during a Feather reset takes where it ends', r[0] !== 0 && r[0] !== 40 && r[1] === 0 && r[2] === 0, r);
+    // each of these comes 80 ms into the reset
+    const midReset = body =>
+      on(`const { state } = await import('/js/core/state.js'), f = document.querySelector('#sl-sel-feather'), v = document.querySelector('#view'), b = v.getBoundingClientRect(), r = a.viewRect(),
+        send = (type, x, y) => v.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, shiftKey: true, button: 0, buttons: 1, bubbles: true, cancelable: true, clientX: b.left + r[0] + x * r[2], clientY: b.top + r[1] + y * r[3] }));
+      f.value = '40'; f.dispatchEvent(new Event('change'));
+      state.reduceMotion = false;
+      f.closest('.sl').querySelector('.tr').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await new Promise(q => setTimeout(q, 80));
+      const mid = S.region.feather;
+      ${body}
+      await new Promise(q => setTimeout(q, 500));
+      state.reduceMotion = true;
+      return [mid > 0 && mid < 40, S.region?.parts.length, S.region?.feather, S.region?.invert]`);
+    const one = async () => {
+      await fresh();
+      await drag([0.2, 0.2], [0.4, 0.4]);
+    };
+    await one();
+    r = await midReset(`send('pointerdown', 0.6, 0.6); await new Promise(q => setTimeout(q, 60)); send('pointermove', 0.8, 0.8); send('pointerup', 0.8, 0.8);`);
+    check('a shape begun during a Feather reset is kept', r.join() === 'true,2,0,false', r);
+    await one();
+    r = await midReset(`document.querySelector('#sel-invert').click();`);
+    check('Invert during one takes where it ends', r.join() === 'true,1,0,true', r);
+    await key('Control+z');
+    r = await on('return [S.region?.invert, S.region?.feather]');
+    check('and is a step of its own', r.join() === 'false,0', r);
+    await one();
+    await midReset(`document.querySelector('#sel-none').click();`);
+    await key('Control+Shift+d');
+    r = await on('return S.region?.feather');
+    check('Deselect during one, then Reselect, too', r === 0, r);
+
+    // ---- the move pointer after Alt went up in another window ----
+    await one();
+    await m.move(...pt(0.3, 0.3));
+    const moves = () => on(`return document.querySelector('#view').classList.contains('selmove')`);
+    r = [await moves()];
+    await page.keyboard.down('Alt');
+    r.push(await moves());
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    r.push(await moves());
+    await page.keyboard.up('Alt');
+    check('the move pointer is back after another window took the Alt key', r.join() === 'true,false,true', r);
+
+    // ---- keys while culling, and in Simple mode ----
+    await fresh({}, 'view');
+    await key('c');
+    r = [await on('return S.cull')];
+    for (const k of ['s', 'Shift+s', 'l']) {
+      await key(k);
+      r.push(await on('return S.tool'));
+    }
+    await key('c');
+    await key('s');
+    r.push(await on('return S.tool'));
+    check('culling, the selection keys take no tool', r.join() === 'true,view,view,view,rect', r);
+    await on(`a.setTool('view', true); a.setMode('simple')`);
+    await key('q');
+    r = [await on('return S.tool')];
+    await on(`a.setMode('pro')`);
+    await key('q');
+    r.push(await on('return S.tool'));
+    check('Q takes the Heal tool in Pro only', r.join() === 'view,heal', r);
+
+    // ---- names of masks from the Masks panel ----
+    await fresh({}, 'view');
+    r = await on(`const { addMask } = await import('/js/ui/masks.js');
+      addMask('radial', true); addMask('radial', true);
+      const two = a.P.masks.map(q => q.name);
+      a.P.masks.shift();
+      addMask('radial', true);
+      return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
+    check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
+
+    // ---- the top bar on a phone held sideways ----
+    const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
+    const pp = await phone.newPage();
+    await exposeHooks(pp);
+    await pp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await pp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    r = await pp.evaluate(() => {
+      window.__app.setMode('pro');
+      return [
+        matchMedia('(pointer:coarse) and (max-height:500px)').matches,
+        [...new Set([...document.querySelectorAll('#top .ib')].filter(b => b.offsetParent).map(b => getComputedStyle(b).width))].join(),
+      ];
+    });
+    await phone.close();
+    // a browser that does not call this pointer coarse shows the desktop bar
+    check('on a phone held sideways the bar has its wide buttons', r[1] === (r[0] ? '34px' : '27px'), r);
     check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();

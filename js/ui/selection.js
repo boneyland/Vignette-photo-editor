@@ -3,7 +3,7 @@
 import { AREA_ALL_PTS, AREA_PTS, MAXM } from '../core/constants.js';
 import { $, ctx2d, el, icon } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { areaPts, isCut, m3inv, maskGroupEnd, newMask } from '../core/model.js';
+import { areaPts, freeName, isCut, m3inv, maskGroupEnd, newMask } from '../core/model.js';
 import { combine, countPts, dragBox, ellipsePts, inRegion, moveRegion, rectPts, simplify, toPhoto, traceEdges } from '../core/outline.js';
 import { drawOutlines, placeOutline } from '../gpu/area.js';
 import { GL } from '../app/gl.js';
@@ -11,7 +11,7 @@ import { appEl, cropMode, DPR, fullOut, invalidate, ovc, schedule, settleAnims, 
 import { commit } from '../app/history.js';
 import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
 import { seg, slider } from './components.js';
-import { Hcur, out2scr, scr2out, scr2src, setTool } from './masks.js';
+import { Hcur, scr2out, scr2src, setTool } from './masks.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 
@@ -26,6 +26,7 @@ S.selFeather = 0;
 let live = null;
 export function selDown(e, x, y) {
   if (!isSelTool(S.tool) || !canSelect()) return null;
+  settleAnims(); // as in need(): the drag is dropped if the selection changes under it
   const r = S.region,
     held = r && (e.shiftKey || e.altKey) ? (e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : 'sub') : '',
     op = r ? held || S.selOp : 'new',
@@ -61,10 +62,11 @@ export function selMove(g, x, y, e) {
   if (g.tool === 'lasso' && !g.move) {
     const v = viewEl.getBoundingClientRect(),
       all = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const q of all.length ? all.map(c => [c.clientX - v.left, c.clientY - v.top]) : [g.b]) {
-      const l = inView(g.pts[g.pts.length - 1]);
-      if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1) g.pts.push(scr2out(q[0], q[1]));
-    }
+    const at = all.length ? all.map(c => [c.clientX - v.left, c.clientY - v.top]) : [g.b],
+      far = [];
+    let [l] = inView([g.pts[g.pts.length - 1]]);
+    for (const q of at) if (Math.hypot(q[0] - l[0], q[1] - l[1]) >= 1) far.push((l = q));
+    g.pts.push(...inFrame(far));
   }
   schedule();
 }
@@ -77,11 +79,19 @@ export function selCancel(g) {
 }
 // how many pixels of the original photo one of the frame's is
 const origScale = () => (curPhoto().origW || curPhoto().w) / curPhoto().w;
-const inView = p => out2scr(p[0], p[1]);
+// points of the frame in the view's pixels, and back: out2scr() and scr2out() for many, as a lasso can have thousands
+const inView = ps => {
+  const [x, y, w, h] = viewRect();
+  return ps.map(p => [x + p[0] * w, y + p[1] * h]);
+};
+const inFrame = ps => {
+  const [x, y, w, h] = viewRect();
+  return ps.map(p => [(p[0] - x) / w, (p[1] - y) / h]);
+};
 // the shape of a drag, in the view's pixels
 function shapeOf(g) {
-  if (g.tool === 'lasso') return g.pts.map(inView);
-  const box = /** @type {[number, number, number, number]} */ (dragBox(inView(g.a), g.b, g.shift, g.alt)),
+  if (g.tool === 'lasso') return inView(g.pts);
+  const box = /** @type {[number, number, number, number]} */ (dragBox(inView([g.a])[0], g.b, g.shift, g.alt)),
     [vx, vy, w, h] = viewRect(),
     [W, H] = fullOut().map(v => Math.round(v * origScale()));
   if (g.tool === 'ellipse') return ellipsePts(box, (Math.max(box[2] - box[0], box[3] - box[1]) / 2 / w) * W);
@@ -94,7 +104,7 @@ export function selUp(g) {
   live = null;
   schedule();
   if (S.cur !== g.img || S.region !== g.r || !canSelect()) return;
-  const pts = g.tool === 'lasso' && !g.move ? g.pts.map(inView) : [inView(g.a), g.b],
+  const pts = g.tool === 'lasso' && !g.move ? inView(g.pts) : [...inView([g.a]), g.b],
     far = [0, 1].some(c => Math.max(...pts.map(p => p[c])) - Math.min(...pts.map(p => p[c])) >= 3);
   if (!far) {
     if (g.op === 'new' && g.r) deselect(); // a click
@@ -107,10 +117,7 @@ export function selUp(g) {
   }
   const img = curPhoto(),
     size = [img.w * origScale(), img.h * origScale()];
-  let to = toPhoto(
-    shapeOf(g).map(p => scr2out(p[0], p[1])),
-    Hcur(),
-  );
+  let to = toPhoto(inFrame(shapeOf(g)), Hcur());
   if (g.tool === 'lasso' || to.length > AREA_PTS) to = simplify(to, size, 0.5);
   if (to.length < 3) {
     if (g.op === 'add' || g.op === 'sub') return; // beside the photo
@@ -158,6 +165,13 @@ for (const t of ['keydown', 'keyup'])
     modifiers(live, e);
     schedule();
   });
+
+// the key can come up in another window (Alt Tab), which tells this one nothing
+window.addEventListener('blur', () => {
+  if (!over) return;
+  over.held = false;
+  moveCursor();
+});
 
 // ---- the marching edge ---------------------------------------------------------------------------------------
 const edge = { r: /** @type {any} */ (null), key: '', path: /** @type {Path2D | null} */ (null) };
@@ -221,7 +235,7 @@ export function drawSelection() {
   if (S.region && !(g && g.op === 'new' && !g.move)) {
     x.save();
     if (g && g.move) {
-      const a = inView(g.a);
+      const [a] = inView([g.a]);
       x.translate(g.b[0] - a[0], g.b[1] - a[1]);
     }
     march(edgePath(S.region));
@@ -244,10 +258,16 @@ const inEditor = () => !!(S.cur && GL && appEl.dataset.mode === 'pro' && !hooks.
 export const canSelect = () => inEditor() && !cropMode();
 export const hasRegion = () => canSelect() && !!S.region;
 export const selectAll = () => canSelect() && setRegion({ parts: [], invert: true, feather: S.selFeather || 0 }, 'Select all');
-export const deselect = () => S.region && setRegion(null, 'Deselect');
+export const deselect = () => {
+  settleAnims(); // as in need(), here and in invertRegion()
+  if (S.region) setRegion(null, 'Deselect');
+};
 export const canReselect = () => canSelect() && !S.region && !!lastRegion();
 export const reselect = () => canReselect() && setRegion(lastRegion(), 'Reselect');
-export const invertRegion = () => S.region && put({ ...S.region, invert: !S.region.invert }, 'Invert selection');
+export const invertRegion = () => {
+  settleAnims();
+  if (S.region) put({ ...S.region, invert: !S.region.invert }, 'Invert selection');
+};
 const need = () => {
   settleAnims(); // the Feather slider's reset may still be on its way: it changes the selection
   if (S.region) return S.region;
@@ -272,9 +292,8 @@ function addArea(r, extra) {
 // the selection as the photo's last mask, under a name no other has; the caller knows there is room, and commits
 export function pushRegion(r, extra) {
   const m = regionMask(r, extra),
-    { masks } = state.P,
-    base = m.name;
-  for (let n = 2; masks.some(q => q.name === m.name); n++) m.name = base + ' ' + n;
+    { masks } = state.P;
+  m.name = freeName(masks, m.name);
   S.sel = masks.push(m) - 1;
   return m;
 }

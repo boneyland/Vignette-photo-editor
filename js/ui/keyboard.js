@@ -322,6 +322,7 @@ window.addEventListener('keydown', e => {
     }
   }
   if (PRO_KEYS.has(k) && appEl.dataset.mode !== 'pro') return;
+  if (S.cull && (k === 's' || k === 'l')) return; // culling hides the selection and its bar
   if (map[k]) {
     e.preventDefault();
     map[k]();
