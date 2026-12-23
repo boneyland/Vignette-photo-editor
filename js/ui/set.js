@@ -1,6 +1,6 @@
 // Edit a set: five to ten photos made to sit together as one carousel (docs/es-modules-migration.md, step 4.10).
 // Moved out of vignette.js without changes.
-import { libCanvas, blobOf } from '../app/library.js';
+import { libCanvas, blobOf, thumbUrl } from '../app/library.js';
 import { libStats, libQuick, deliver } from './library-bar.js';
 import { autoParams, cloneP, DEVELOP_KEYS, rangeOf, toLin } from '../core/model.js';
 import { curP } from '../app/photos.js';
@@ -304,7 +304,8 @@ export async function openSet(list) {
     if (img) {
       const im = el('img');
       im.alt = '';
-      im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
+      const u = thumbUrl(img);
+      if (u) im.src = u;
       x.appendChild(im);
     } else {
       x.classList.add('med');

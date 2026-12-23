@@ -791,6 +791,8 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .laskw{flex:none;padding:0 var(--gutr) 8px var(--gut)}
 .lask{display:flex;gap:6px;align-items:center;max-width:760px}
 .lask .tin{flex:1;min-width:0;height:32px}
+.lask-out{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.lask-out:empty{display:none}
 .batch .b-ops{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
 .b-rows{display:flex;flex-direction:column;gap:4px;max-height:52vh;overflow:auto}
 .b-row{display:grid;grid-template-columns:18px 72px 14px 72px minmax(0,1fr);gap:8px;align-items:center;padding:4px;border-radius:5px;cursor:pointer}

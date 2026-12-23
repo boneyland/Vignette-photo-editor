@@ -1,7 +1,7 @@
-// The rule for adding a step to a photo's history (js/core/steps.js, used by pushStep in js/app/history.js):
-// the steps that were undone are cut, the length stays within the cap, and `hi` points at the new step.
+// The rules for a photo's history steps (js/core/steps.js). addStep, used by pushStep in js/app/history.js: the steps that were
+// undone are cut, the length stays within the cap, and `hi` points at the new step. stepState, used by the library's Undo batch.
 // usage: npm run test:hist-steps   (node only, no browser)
-import { addStep } from '../js/core/steps.js';
+import { addStep, stepState } from '../js/core/steps.js';
 
 const errors = [];
 const check = (ok, m) => ok || errors.push(m);
@@ -33,6 +33,19 @@ check(img.hist.length === 5 && img.hist[4].label === 'N' && img.hi === 4, 'over 
 img = photo(5, 2);
 addStep(img, { label: 'N' }, 4);
 check(labels(img) === 'S0,S1,S2,N' && img.hi === 3, 'cut then cap: ' + labels(img) + ' hi ' + img.hi);
+
+// Undo batch: only a photo still at the batch's own step is taken back
+img = photo(2, 1);
+addStep(img, { label: 'Batch', key: 'b1' }, 80);
+check(stepState(img, 'b1') === 'current', 'at the step: ' + stepState(img, 'b1'));
+addStep(img, { label: 'Edit' }, 80);
+check(stepState(img, 'b1') === 'later', 'an edit on top: ' + stepState(img, 'b1'));
+img.hi = 2;
+check(stepState(img, 'b1') === 'current', 'back at the step, with a redo: ' + stepState(img, 'b1'));
+img.hi = 1;
+check(stepState(img, 'b1') === 'undone', 'gone back past it: ' + stepState(img, 'b1'));
+addStep(img, { label: 'Other' }, 80);
+check(stepState(img, 'b1') === 'later', 'cut from the history: ' + stepState(img, 'b1'));
 
 if (errors.length) {
   console.error(errors.join('\n'));

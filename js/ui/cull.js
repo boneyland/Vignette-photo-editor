@@ -5,7 +5,7 @@ import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { appEl, DPR, invalidate, schedule } from '../app/render.js';
-import { libSave, libCanvas, smallCanvas } from '../app/library.js';
+import { libSave, libCanvas, smallCanvas, thumbUrl } from '../app/library.js';
 import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/formats.js';
 import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
@@ -515,7 +515,8 @@ export async function openSurvey(list) {
     stop.setAttribute('aria-label', img.name);
     stop.setAttribute('aria-keyshortcuts', 'Delete P Enter');
     im.alt = ''; // the stop carries the name
-    im.src = img.lib.url || (img.lib.url = URL.createObjectURL(img.lib.thumb || img.lib.thumb0));
+    const u = thumbUrl(img);
+    if (u) im.src = u;
     x.classList.add('srv-x');
     const cap = el('div', 'srv-cap');
     cap.append(el('span', 'srv-nm', img.name), bad);
