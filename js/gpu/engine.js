@@ -168,7 +168,7 @@ export function Engine(canvas, force) {
   function init() {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.BLEND);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); // for good: the one-byte uploads (masks, alpha, dehaze maps) have rows of any length
     vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     const b = gl.createBuffer();
@@ -290,12 +290,10 @@ export function Engine(canvas, force) {
   // display values over log2 of each channel value in [range[0], range[1]]; developed into a w x h float source
   E.sourceFromRaw = function (rgb, sw, sh, curve, range, w, h, orient) {
     if (!E.float) return null;
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     const rt = tex2d(sw, sh, gl.RGB16F, gl.RGB, gl.HALF_FLOAT, gl.LINEAR, rgb);
     const ct = tex2d(256, 1, gl.R16F, gl.RED, gl.FLOAT, gl.LINEAR, curve);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
     const T = target(w, h, 'f');
     use(progs.rawdev);
     bind(T);
