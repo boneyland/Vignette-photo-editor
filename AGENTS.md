@@ -22,7 +22,7 @@ Details for every file and module: [docs/architecture.md](docs/architecture.md).
 - `js/layers.js`, `js/stack.js`, `js/superres.js`, `js/formats.js` (and their workers) image layers, stacking, super-resolution, TIFF/HEIF decoding: modules with few imports.
 - `serve.mjs` local server (`--help` for flags); `relay/` the hosted relay and its OAuth server; `render.yaml` the Render Blueprint.
 - `sw.js` the service worker; `lib/` vendored code, unmodified; `samples/` sample photos, loaded by URL, so the page must be served.
-- Planning: [docs/roadmap.md](docs/roadmap.md), [docs/missing-features.md](docs/missing-features.md), [docs/limits.md](docs/limits.md) (browser and hosting limits) and [docs/backlog.md](docs/backlog.md).
+- Planning: [docs/roadmap.md](docs/roadmap.md), [docs/missing-features.md](docs/missing-features.md), [docs/limits.md](docs/limits.md) (browser and hosting limits), [docs/backlog.md](docs/backlog.md) and [docs/selections-and-layers.md](docs/selections-and-layers.md) (design, not built yet).
 
 ## Making a change
 

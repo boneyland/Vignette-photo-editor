@@ -28,7 +28,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | --- | --- | --- | --- |
 | Cleaner cutout edges at export size | Feature | L | Make transparent erases by the 768 × 768 mask, so thin or hairy edges keep a rim of the old background. See Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts). |
 | Copy a selection to another photo | Feature | M | Copy to layer puts the piece on the same photo only. The piece is a PNG of its own under a `layer:` key, so pasting it needs a clipboard for layers and a placement for a photo of another size. |
-| Lasso and rectangle masks | Feature | M | Fill the brush raster; no new mask model. |
+| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse, lasso and wand selections, and a Layers panel with the photo in it: designed in [selections-and-layers.md](selections-and-layers.md), in nine steps. |
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |
 | Auto: detect mottling and purple fringing | Feature | M | Moiré and lens corrections stay manual; detection is unreliable. |
 | Stacking from 16-bit sources | Feature | M | Shots are decoded at 8 bits per channel today. |
@@ -41,7 +41,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | HSL secondary keying with a matte view | Feature | M | Colour range masks pick one colour with a tolerance and show a tinted overlay; add separate hue, saturation and luma ranges and a black and white matte view. |
 | Vertical flip for layers | Feature | S | Only `flipH` exists in the layer model (`js/layers.js`). |
 | Transform a selection or mask on its own | Feature | M | Same handles as Free Transform, applied to the mask only. |
-| Right-click context menu | Feature | M | Photo, layer, mask and Library items. |
+| Right-click context menu | Feature | M | Photo, layer, mask and Library items; step 7 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | Open OpenRaster and Krita files | Feature | M | ZIP of PNG layers; maps onto image layers. |
 | Open PSD, PSB and layered TIFF | Feature | L | Parser library; partial blend and adjustment-layer support. |
 | Animated GIF, WebP, APNG and AVIF frames, and GIF export | Feature | M | Only the first frame is imported today. WebCodecs `ImageDecoder` could read every frame where the browser has it; otherwise a WebAssembly decoder. |

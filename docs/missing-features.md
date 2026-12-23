@@ -14,12 +14,13 @@ Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine
 A mask limits its own adjustments, or a layer's visibility, or erases the photo to transparency (Make transparent).
 Copy to layer and Cut to layer make an image layer of what it selects.
 It cannot be copied to another photo or filled as a GIMP or Photoshop selection can.
+A temporary selection and a more familiar Layers panel are designed in [selections-and-layers.md](selections-and-layers.md).
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |
 | **Copy a selection to another photo** | Copy to layer or Cut to layer (Masks panel) on the photo itself. For another photo: Make transparent on the inverted mask, export a PNG, and add it there with Layers > Add image…. | The copy is made of the photo alone, without the layers over it, at 8 bits a channel: highlights a RAW keeps above white are clipped in it, and pulling the exposure down does not bring them back there. |
 | **Rectangle and ellipse select** (hard-edged) | Radial mask with feather at 0; no rectangle. | |
-| **Free and polygon lasso** | Brush mask. | Could fill the existing brush raster, so the mask model would not change. |
+| **Free and polygon lasso** | Brush mask. | Designed as outlines kept sharp at any size, not brush pixels: see [selections-and-layers.md](selections-and-layers.md). |
 | **Paths** (pen tool) | None. | |
 | **Fill a selection** with a colour, gradient or pattern | A shape layer covering the area, with a mask; a Linear mask gives a gradient. | Solid colour only, no patterns. |
 | **Content-aware fill** for large areas | Heal: round spots, its source found automatically or dragged. | Heal and clone suit dust, blemishes and small objects only. |
@@ -29,6 +30,8 @@ It cannot be copied to another photo or filled as a GIMP or Photoshop selection 
 
 | Feature | Size | Status | Notes |
 | --- | --- | --- | --- |
+| Familiar Layers panel | Medium | Designed | The photo is not in the list, there are no thumbnails, layers move by ↑ and ↓ buttons, and a mask stays put when its layer moves. See [selections-and-layers.md](selections-and-layers.md#layers-panel). |
+| Adjustment layers and groups | Large | Designed | Develop always applies to the photo and all layers together. |
 | Free Transform for layers | Large | Proposed | Layers can only move, scale, rotate and flip horizontally. Skew, four-corner distort and perspective need a corner-based placement in the layer shader and new on-photo handles, plus Transform Again, vertical flip, and transforming a selection or mask on its own. Text stays editable because the transform sits outside the drawing. |
 | Right-click context menu | Medium | Not started | There is no custom menu on the photo, layers, masks or Library; every action goes through panels, buttons and search. |
 
