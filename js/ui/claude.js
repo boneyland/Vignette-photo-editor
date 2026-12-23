@@ -474,8 +474,7 @@ export async function askClaude(text) {
   const steps = [],
     t0 = Date.now(),
     img0 = curPhoto(),
-    hi0 = img0.hi,
-    top0 = img0.hist[hi0]; // the step itself: an undo by a tool, or the cap on steps, can put another one at hi0
+    top0 = img0.hist[img0.hi]; // the step itself, not its place: an undo by a tool, or the cap on steps, can put another one there
   const log = s => {
     steps.push(s);
     askUI({ busy: true, text: stream || 'Working…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
@@ -522,7 +521,7 @@ export async function askClaude(text) {
       const res = await sample(prompt, opts);
       reply = res.text + (res.truncated ? ' (cut short)' : '');
       // look at the result: a second, short round with the rendered edit, so Claude can check its work and correct it
-      if (blob && S.cur === img0 && S.cur.hi > hi0 && !ctl.signal.aborted) {
+      if (blob && S.cur === img0 && img0.hist[img0.hi] !== top0 && !ctl.signal.aborted) {
         askUI({ busy: true, text: 'Checking the result…', steps: steps.join('  ·  '), btn: ['Stop', () => ctl.abort()] });
         hooks.cap(AI() + ' is checking the result');
         try {
@@ -580,15 +579,16 @@ export async function askClaude(text) {
     askUI({
       text: reply,
       steps: steps.length
-        ? steps.join('  ·  ') + '   (' + Math.round((Date.now() - t0) / 1000) + ' s, ' + n + ' history step' + (n === 1 ? '' : 's') + ')'
+        ? steps.join('  ·  ') + '   (' + Math.round((Date.now() - t0) / 1000) + ' s' + (at0 < 0 ? '' : ', ' + n + ' history step' + (n === 1 ? '' : 's')) + ')'
         : 'No changes were needed.',
       btn: n
         ? [
             'Undo all',
             () => {
               if (S.cur === img0) {
-                goHist(img0.hist.indexOf(top0));
-                askUI({ text: 'Reverted to how it was before you asked.', steps: '' });
+                const at = img0.hist.indexOf(top0); // gone once someone undid past it and made another edit
+                if (at >= 0) goHist(at);
+                askUI({ text: at >= 0 ? 'Reverted to how it was before you asked.' : 'How it was before you asked is no longer in History.', steps: '' });
               }
             },
           ]

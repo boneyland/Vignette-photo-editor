@@ -273,7 +273,7 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'get_photo_state',
       description:
-        'Returns the current settings, the framing (crop, straightening, turns, flips, perspective), the masks with their place, amount and how they combine, the layers, and tonal statistics of the rendered result (luminance percentiles, mean colour, clipping). Use it to check your work after changes.',
+        'Returns the current settings, the framing (crop, straightening with positive as anticlockwise, turns, then the flips made after them, perspective), the masks with their place, amount and how they combine, the layers, and tonal statistics of the rendered result (luminance percentiles, mean colour, clipping). Use it to check your work after changes.',
       inputSchema: { type: 'object', properties: {} },
       execute: q(async () => {
         await new Promise(r => setTimeout(r, 260));
@@ -618,7 +618,7 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'select_region',
       description:
-        'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
+        'Selects one thing you can see in the photo (a person, the red car, a lamp) as a mask with its own adjustments: you give where it is, the page grows an edge-aware selection from your points. name: a word or two for it. Coordinates are 0..1000 across the width and down the height of the image you were shown, origin top-left. boxes: tight boxes around it [[x0,y0,x1,y1]]; inside: 3 to 8 points on it; outside: 2 to 6 points just beside it. adjustments: same names as add_mask. Returns the coverage.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -628,7 +628,6 @@ export function makeTools(log, who = 'Claude') {
           outside: POINTS,
           adjustments: { type: 'object', additionalProperties: { type: 'number' } },
         },
-        required: ['name'],
       },
       execute: q(async i => {
         if (!GL) throw new Error('masks are unavailable in this browser');
@@ -958,9 +957,9 @@ export function makeTools(log, who = 'Claude') {
     {
       name: 'set_geometry',
       description:
-        'Reframes the photo: one call is one History step, and what it changes is done in this order. rotate: left or right a quarter turn, or 180, from how the photo is now; it takes off a crop. flip: horizontal (mirrored left to right) or vertical, as the photo is seen; the same flip again takes it back. straighten: degrees -45..45, absolute (positive rotates the picture clockwise). Then either aspect: one of ' +
+        'Reframes the photo: one call is one History step, and what it changes is done in this order. rotate: left or right a quarter turn, or 180, from how the photo is now; it takes off a crop. flip: horizontal (mirrored left to right) or vertical, as the photo is seen; the same flip again takes it back. straighten: degrees -45..45, absolute (positive turns the picture anticlockwise, negative clockwise). Then either aspect: one of ' +
         ASPECTS.map(a => a[0]).join(', ') +
-        ' (the largest centred crop; orig takes a crop off), or crop: [x, y, width, height], a free crop in fractions 0..1 of the whole frame (y down) as it is after the turn, flip and straightening, not of the current crop. A crop that reaches past the edges of a straightened picture is made smaller about its middle. Returns the framing now in force.',
+        ' (the largest centred crop; orig and free take a crop off), or crop: [x, y, width, height], a free crop in fractions 0..1 of the whole frame (y down) as it is after the turn, flip and straightening, not of the current crop. A crop that reaches past the edges of a straightened picture is made smaller about its middle. Returns the framing now in force.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1004,7 +1003,8 @@ export function makeTools(log, who = 'Claude') {
         }
         if (!names.length) throw new Error('give at least one of rotate, flip, straighten, aspect and crop');
         g.crop = fitCrop(img, g, placed || maxCrop(img, g));
-        if (crop && !cropInside(img, g, g.crop)) throw new Error('that crop is outside the straightened picture');
+        if (crop && (!cropInside(img, g, g.crop) || Math.min(g.crop[2], g.crop[3]) < Math.min(0.02, crop[2], crop[3])))
+          throw new Error('that crop is outside the straightened picture, or only a sliver of it is inside; crop nearer the middle');
         state.P.geo = g;
         await done(names.join(', '));
         renderStrip();

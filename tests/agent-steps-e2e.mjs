@@ -337,6 +337,7 @@ async function run(name) {
     );
     for (const [what, args] of [
       ['a crop outside the straightened picture', { crop: [0, 0, 0.03, 0.03] }],
+      ['a crop of which only a sliver is inside', { crop: [0, 0.1, 0.2, 0.2] }],
       ['a crop past the frame', { crop: [0.5, 0, 0.6, 1] }],
       ['a crop of three numbers', { crop: [0, 0, 1] }],
       ['a crop and an aspect', { crop: [0, 0, 0.5, 0.5], aspect: '1:1' }],
@@ -406,13 +407,46 @@ async function run(name) {
     r = await page.evaluate(async () => {
       const { DEF, MASK_ADJ } = await import('/js/core/model.js'),
         d = Object.fromEntries(window.__vignetteAgent.tools().map(t => [t.name, t.description])),
-        has = (text, k) => new RegExp('\\b' + k + '\\b').test(text);
+        // an entry starts the list or follows a comma, a full stop, "and", "with", "its splits" or a colon; not a word inside a remark
+        has = (text, k) => new RegExp('(?:^|[,:.] |\\band |\\bwith |\\bits splits |\\bcurve )' + k + '\\b').test(text.replace(/\([^)]*\)/g, ''));
       return [
         ...Object.keys(DEF).filter(k => typeof DEF[k] === 'number' && !has(d.set_adjustments, k)),
         ...MASK_ADJ.filter(k => !has(d.add_mask, k)).map(k => 'mask ' + k),
       ];
     });
     check('the tools list every slider they take', !r.length, r.join(', '));
+    // the ask bar's Undo all, when the AI itself undid something
+    const ask = script =>
+      page.evaluate(async list => {
+        const a = window.__app,
+          I = window.__s.B;
+        await window.__s.run('reset_edits', {});
+        await window.__s.run('set_adjustments', { values: { exposure: 1 } });
+        await window.__s.run('set_adjustments', { values: { contrast: 30 } });
+        const rec = a.mock({ script: list, maxTools: 64, text: 'Done.' });
+        await a.ask('take that back');
+        const btn = document.querySelector('#ask-btn'),
+          out = {
+            asked: [I.P.exposure, I.P.contrast, I.P.temp],
+            errors: rec.results.filter(r => /^Error/.test(r)),
+            btn: btn.hidden ? '' : btn.textContent,
+            checked: !!a.last.ask.checked,
+          };
+        out.steps = document.querySelector('#ask-steps').textContent;
+        if (out.btn === 'Undo') btn.click();
+        return { ...out, after: [I.P.exposure, I.P.contrast, I.P.temp] };
+      }, script);
+    r = await ask([{ tool: 'undo', args: {} }]);
+    check('Undo all after an undo by the AI puts the step back', J(r.asked) === '[1,0,0]' && r.btn === 'Undo' && J(r.after) === '[1,30,0]', J(r));
+    r = await ask([
+      { tool: 'undo', args: {} },
+      { tool: 'set_adjustments', args: { values: { temp: 20 } } },
+    ]);
+    check(
+      'an undo and an edit: checked, with no Undo all to a step that is gone',
+      J(r.asked) === '[1,0,20]' && r.btn !== 'Undo' && r.checked && !/history step/.test(r.steps),
+      J(r),
+    );
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

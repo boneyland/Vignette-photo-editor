@@ -251,6 +251,23 @@ for (const flipH of [false, true])
   turnGeo(g, 1);
   check('a fixed aspect turns with the picture, Original stays', a === '5:4' && g.aspect === 'orig', [a, g.aspect]);
 }
+// straightening: a positive angle turns the picture anticlockwise (set_geometry tells agents so), and rot 1 clockwise
+{
+  const seen = (geo, u, v) => {
+    // where in the frame the photo's own point (u, v) is seen, by search
+    const M = geoMatrix(img, Object.assign(newP().geo, geo));
+    let best = [0, 0, 9];
+    for (let y = 0; y <= 100; y++)
+      for (let x = 0; x <= 100; x++) {
+        const s = m3ap(M, x / 100, y / 100),
+          d = Math.hypot(s[0] - u, s[1] - v);
+        if (d < best[2]) best = [x / 100, y / 100, d];
+      }
+    return best;
+  };
+  check('a positive angle lifts the right side: anticlockwise', seen({ angle: 10 }, 0.7, 0.5)[1] < 0.48, seen({ angle: 10 }, 0.7, 0.5));
+  check('a turn right takes the right side down: clockwise', seen({ rot: 1 }, 0.7, 0.5)[1] > 0.6, seen({ rot: 1 }, 0.7, 0.5));
+}
 // a flip mirrors what is seen, crop, angle and perspective included, and the same flip again takes it back
 for (const axis of ['h', 'v'])
   for (const rot of [0, 1]) {
