@@ -128,12 +128,17 @@ const freeCv = cv => {
 /** @param {any[]} list @param {() => boolean} [on] asked before each photo is rendered and before anything is sent: null once it says no */
 export async function claudeCull(list, on = () => true) {
   const items = [];
-  for (const img of list) {
+  let sheet;
+  try {
+    for (const img of list) {
+      if (!on()) return null;
+      items.push({ img, p: curP(img), after: await cmpRender(img, 300) }); // p: for one that cannot be loaded, its small copy is drawn
+    }
     if (!on()) return null;
-    items.push({ img, after: await cmpRender(img, 300) });
+    sheet = await hooks.setSheet(items);
+  } finally {
+    for (const o of items) freeCv(o.after);
   }
-  if (!on()) return null;
-  const sheet = await hooks.setSheet(items);
   const r = await claudeJSON(
     'The contact sheet shows ' +
       list.length +

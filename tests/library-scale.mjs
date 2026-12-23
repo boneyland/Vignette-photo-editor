@@ -693,6 +693,18 @@ async function compare(browser) {
     await T.sleep(500);
     out.left = [...A.CVs().st.badges.keys()].map(i => i.name).join();
     A.closeCmp();
+    // Claude's contact sheet: its small canvases go once it is made, and when it is given up half-way (there is no key here to send it with)
+    const C = await T.mod('ui/cull'),
+      small = () => [...cvs].filter(c => c.width === 300 && c.height === 225).length;
+    let most = 0;
+    const seen = () => {
+      most = Math.max(most, small());
+      return true;
+    };
+    await C.claudeCull(list.slice(0, 4), seen).catch(() => {});
+    out.sheet = [most, small()];
+    let asked = 0;
+    out.sheet.push(await C.claudeCull(list.slice(0, 4), () => ++asked < 3), small());
     document.createElement = made;
     return out;
   });
@@ -702,6 +714,7 @@ async function compare(browser) {
   for (const f of ['openCompare', 'openSurvey'])
     check(f.slice(4) + ' closed early keeps no preview and measures no more photos', r[f].held === 0 && r[f].more <= 1, r[f]);
   check('Survey rates those left', r.left === 'p1,p2,p3', r.left);
+  check('Claude’s contact sheet keeps no canvases', r.sheet[0] === 4 && r.sheet[1] === 0 && r.sheet[2] === null && r.sheet[3] === 0, r.sheet);
   check('compare: no page errors', !errs.length, errs);
   await page.context().close();
 }
