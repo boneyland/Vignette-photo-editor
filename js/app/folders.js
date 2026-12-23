@@ -5,7 +5,7 @@ import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP } from './photos.js';
-import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, LABELS } from './library.js';
+import { uid, libMeta, dbPut, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, markSeen, LABELS, DAY } from './library.js';
 import { pushStep } from './history.js';
 import { histDrop } from './hist-store.js';
 import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
@@ -28,6 +28,8 @@ import { hooks } from '../core/hooks.js';
  * @property {boolean} sidecars @property {string} [perm] the live link's permission; for the server's folders 'granted' on the one it shares now, else 'offline'
  * @property {string} [dir] a server folder's absolute path, which tells one from another (absent in records from before it was kept)
  * @property {boolean} [kept] the live link's handle is stored @property {number} [twins] JPEGs hidden beside their RAW @property {any[]} [raw] @property {number} [scanned]
+ * @property {string} [wperm] a live link's permission to write; Sidecars are paused while it is not 'granted' @property {number} [sideBad] sidecars the last scan could not read
+ * @property {string | null} [sideErr] why the last sidecar write failed @property {number} [sideErrAt] when that was last said
  * @property {string | null} [busy] what a scan is doing, shown in the sidebar
  */
 export const FOLD = {
@@ -36,7 +38,8 @@ export const FOLD = {
   handles: new Map(),
   q: /** @type {import('./photos.js').Photo[]} */ ([]),
   pumping: false,
-  sideT: new Map(),
+  sideT: new Map(), // sidecar writes waiting for the edits to settle
+  sideRun: Promise.resolve(), // and the writes themselves, one after another
   /** @type {Promise<any> | null | undefined} one scan of the server's folder at a time */
   serverScan: undefined,
   /** @type {Promise<any> | null | undefined} that scan's first part: which of the folders the server shares now */
@@ -185,7 +188,6 @@ export async function syncRoot(root, list, o) {
       img.lib = libMeta({ fsrc: { root: root.id, path: e.path }, blob: null, pending: true, added: Date.now() - k });
       img.hist = [{ label: 'From folder ' + root.name, P: cloneP(img.P), t: Date.now() }];
       img.hi = 0;
-      if (side.has(e.path)) img.lib.sidecar = side.get(e.path);
       S.lib.push(img);
       added++;
       FOLD.q.push(img);
@@ -222,6 +224,7 @@ export async function syncRoot(root, list, o) {
   hooks.renderLibrary();
   folderPump();
   hooks.syncFolders();
+  await readSidecars(root, side); // now, not with the thumbnails: a reload may come before those are made
   __last.folderScan = {
     root: root.name,
     mode: root.mode,
@@ -492,59 +495,201 @@ export async function folderThumb(img) {
       img.exif = readExif(await f.slice(0, 393216).arrayBuffer());
     } catch (e) {}
   }
-  if (img.lib.sidecar) {
-    await readSidecar(img);
-    delete img.lib.sidecar;
-  }
   libSave(img);
-  if (img.lib.thumb0?.type !== 'image/jpeg') libDirty(img); // a transparent one is drawn over checks, as an open photo's tile is
+  // a transparent one is drawn over checks, as an open photo's tile is; one edited already, or with a sidecar's edits, shows them
+  if (img.lib.thumb0?.type !== 'image/jpeg' || Object.keys(recipeDiff(curP(img))).length) libDirty(img);
   hooks.libTile(img);
 }
-export async function readSidecar(img) {
+// ---- sidecars ------------------------------------------------------------------------------------------------------
+// The newer one wins, by the time of the edits (`saved` in the file, `changed` in the photo's record, app/library.js), not by the time
+// of the write. A sidecar newer than the edits made here is taken, as a step in the photo's history. One that is not is left alone, and
+// written over if there are edits here to write. An open photo is never touched: a newer sidecar waits until it is closed.
+const SIDE_MAX = 16 << 20; // bytes: one from before refined masks left their pixels out may hold several MB per mask
+const isNow = (k, f) => !!k && k.m === f.lastModified && k.s === f.size; // the file is as it was last read or written
+const openNow = img => S.cur === img || S.rendering === img || S.imgs.includes(img) || !!img.src || !!img.bitmap;
+// are there edits here that the sidecar does not hold? With edits of unknown age, only when there is no sidecar yet
+const sideDue = img => {
+  const m = img.lib;
+  return !m.vcOf && !m.missing && (m.changed || 0) > (m.side ? m.side.t : 0) && !(m.legacy && m.side);
+};
+const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+// what a sidecar can carry of a recipe, as text that compares: a mask's keys may come in another order from a file
+const sideText = r => JSON.stringify(recipeDiff(sanitizeRecipe(r)));
+/**
+ * A sidecar's text, checked: null for one that holds nothing usable.
+ * @returns {{ P: import('../core/model.js').Recipe | null, text: string, rating: number | null, flag: number | null, label: string | null, t: number } | null}
+ */
+function parseSidecar(txt, f) {
   try {
-    const e = img.lib.sidecar,
-      f = e.file || (e.h && (await e.h.getFile()));
-    if (!f) return;
-    const j = JSON.parse(await f.text());
-    if (!j || typeof j !== 'object') return;
-    if (j.recipe && typeof j.recipe === 'object') {
-      img.P = sanitizeRecipe(j.recipe);
+    const j = JSON.parse(txt);
+    if (!plain(j)) return null;
+    const now = Date.now(),
+      saved = typeof j.saved === 'string' ? Date.parse(j.saved) : NaN,
+      out = {
+        P: plain(j.recipe) ? sanitizeRecipe(j.recipe) : null,
+        text: plain(j.recipe) ? sideText(j.recipe) : '',
+        rating: Number.isFinite(j.rating) ? clamp(Math.round(j.rating), 0, 5) : null,
+        flag: [-1, 0, 1].includes(j.flag) ? j.flag : null,
+        label: typeof j.label === 'string' && LABELS.some(l => l[0] === j.label) ? j.label : null,
+        // no time, or one over a day ahead (a wrong clock, which would win for ever): the file's own date instead
+        t: saved > 0 && saved <= now + DAY ? saved : Math.min(f.lastModified, now),
+      };
+    return out.P || out.rating != null || out.flag != null || out.label != null ? out : null;
+  } catch (e) {
+    return null;
+  }
+}
+// Look at a sidecar that is not as it was last seen, and take it if it is newer. Everything about the photo is looked at after the
+// read, as it may be opened, edited or deleted meanwhile. `e` is its entry { file } or { h }, to read it again once the photo is closed.
+/** @returns {Promise<'' | 'bad' | 'kept' | 'held' | 'taken' | 'replaced'>} 'replaced': its recipe was taken over one from before */
+async function checkSidecar(img, f, e) {
+  if (!f.size) return ''; // a write that was cut short: nothing is lost by writing over it
+  const j = f.size <= SIDE_MAX ? parseSidecar(await f.text(), f) : null,
+    m = img.lib;
+  if (!S.lib.includes(img)) return '';
+  const seen = (/** @type {number} */ t, bad = false) => {
+    m.side = { m: f.lastModified, s: f.size, t, ...(bad && { bad }) };
+    m.sideWait = null;
+    libSave(img);
+  };
+  if (!j) {
+    // as if its edits were made when it was written: only a later change here writes over it
+    seen(Math.min(f.lastModified, Date.now()), true);
+    return 'bad';
+  }
+  const recipe = !!j.P && j.text !== sideText(recipeDiff(img.P)), // the same but for what a sidecar cannot carry: the one here stays
+    same = !recipe && (j.rating ?? m.rating) === m.rating && (j.flag ?? m.flag) === m.flag && (j.label ?? m.label) === m.label;
+  if (same) {
+    if (m.legacy || j.t > (m.changed || 0)) m.changed = j.t;
+    m.legacy = false;
+  } else if ((m.legacy && !m.side) || j.t <= (m.changed || 0)) {
+    // the edits here are newer, or either may be: they stay
+  } else if (openNow(img)) {
+    m.sideWait = e;
+    return 'held';
+  } else {
+    const had = !!m.changed;
+    if (recipe) {
+      img.P = /** @type {import('../core/model.js').Recipe} */ (j.P);
       pushStep(img, 'From sidecar');
-      img.lib.stale = true;
-      libDirty(img);
     }
-    if (Number.isFinite(j.rating)) img.lib.rating = clamp(Math.round(j.rating), 0, 5);
-    if (j.flag === 1 || j.flag === -1 || j.flag === 0) img.lib.flag = j.flag;
-    if (typeof j.label === 'string' && LABELS.some(l => l[0] === j.label)) img.lib.label = j.label;
+    m.rating = j.rating ?? m.rating;
+    m.flag = j.flag ?? m.flag;
+    m.label = j.label ?? m.label;
+    m.changed = j.t;
+    m.legacy = false;
+    markSeen(img); // not a change made here
+    seen(j.t);
+    if (recipe) libDirty(img);
+    hooks.libTile(img);
     __last.sidecarRead = (__last.sidecarRead || 0) + 1;
+    return had && recipe ? 'replaced' : 'taken';
+  }
+  seen(j.t);
+  return 'kept';
+}
+// a scan's sidecars: those whose file has changed since it was last read or written are read, one at a time
+async function readSidecars(root, side) {
+  let n = 0,
+    bad = 0,
+    took = 0,
+    over = 0;
+  if (side.size)
+    for (const img of photosOf(root)) {
+      const e = img.lib.vcOf ? null : side.get(img.lib.fsrc.path);
+      if (!e) continue;
+      if (++n % 100 === 0) await yieldNow();
+      try {
+        const f = e.file || (e.h && (await e.h.getFile()));
+        if (!f) continue;
+        const r = !isNow(img.lib.side, f) ? await checkSidecar(img, f, e) : img.lib.side.bad ? 'bad' : '';
+        if (r === 'bad') bad++;
+        if (r === 'taken' || r === 'replaced') took++;
+        if (r === 'replaced') over++;
+      } catch (e) {
+        if (!e || e.name !== 'NotFoundError') bad++; // else deleted since the listing
+      }
+    }
+  if (!FOLD.roots.includes(root)) return;
+  root.sideBad = bad;
+  if (took) hooks.renderLibrary();
+  if (bad || took) hooks.syncFolders();
+  const files = k => k.toLocaleString('en-US') + (k === 1 ? ' sidecar file' : ' sidecar files'),
+    say = [
+      bad && files(bad) + ' in ' + root.name + ' could not be read and ' + (bad === 1 ? 'was' : 'were') + ' skipped.',
+      over && files(over) + ' had newer edits, now used. The earlier ones are in each photo’s History.',
+    ].filter(Boolean);
+  if (say.length) hooks.toast(say.join(' '), 5200);
+  await sidecarsResume(root); // what changed while they were paused, or before a reload cut the write off
+}
+// an open photo's newer sidecar was left waiting: look again now that the photo is closed
+export async function sidecarRetry(img) {
+  const e = img.lib && img.lib.sideWait;
+  if (!e) return;
+  img.lib.sideWait = null;
+  try {
+    const f = e.file || (await e.h.getFile());
+    await checkSidecar(img, f, e);
+  } catch (e) {
+    console.warn('sidecar', e); // the next scan reads it
+  }
+}
+// may this folder be written to? Only looks: a background job has no click to ask with
+async function sidePerm(root) {
+  let p = 'prompt';
+  try {
+    p = await root.handle.queryPermission({ mode: 'readwrite' });
   } catch (e) {}
+  if (root.wperm !== p) {
+    root.wperm = p;
+    hooks.syncFolders(); // the sidebar says when they are paused
+  }
+  return p === 'granted';
+}
+// write what is still to be written, if that is allowed. False when it is not
+export async function sidecarsResume(root) {
+  if (!root.sidecars || root.mode !== 'live' || !root.handle || !(await sidePerm(root))) return false;
+  for (const img of photosOf(root)) sidecarQueue(img);
+  return true;
 }
 export function sidecarQueue(img) {
   const fs = img.lib.fsrc,
     root = fs && FOLD.roots.find(r => r.id === fs.root);
-  if (img.lib.vcOf) return; // the file next to the photo holds the original's edits; a virtual copy shares that photo
+  if (!sideDue(img)) return; // nor for a virtual copy: the file next to the photo holds the original's edits
   if (!root || !root.sidecars || root.mode !== 'live' || !root.handle) return;
   clearTimeout(FOLD.sideT.get(img.dbid));
   FOLD.sideT.set(
     img.dbid,
-    setTimeout(() => writeSidecar(img, root), 900),
+    setTimeout(() => {
+      FOLD.sideT.delete(img.dbid);
+      FOLD.sideRun = FOLD.sideRun.then(() => writeSidecar(img, root)); // one at a time: there may be thousands to catch up on
+    }, 900),
   );
 }
 export async function writeSidecar(img, root) {
+  // again after each wait: Sidecars may be turned off, the photo deleted, or a newer sidecar taken meanwhile
+  const due = () => S.lib.includes(img) && FOLD.roots.includes(root) && root.sidecars && sideDue(img);
+  if (!due() || !(await sidePerm(root))) return; // paused: it stays due
   try {
-    if (root.wperm !== 'granted') {
-      const p = await root.handle.queryPermission({ mode: 'readwrite' });
-      root.wperm = p;
-      if (p !== 'granted') return;
-    }
     let d = root.handle;
     const parts = img.lib.fsrc.path.split('/'),
-      name = parts.pop();
+      name = parts.pop() + SIDE_EXT;
     for (const p of parts) d = await d.getDirectoryHandle(p);
-    const fh = await d.getFileHandle(name + SIDE_EXT, { create: true }),
+    const old = await d.getFileHandle(name).catch(e => {
+      if (e && e.name === 'NotFoundError') return null;
+      throw e;
+    });
+    if (old) {
+      const f = await old.getFile(); // written by another computer since?
+      if (!isNow(img.lib.side, f) && (await checkSidecar(img, f, { h: old })) === 'held') return;
+    }
+    if (!due()) return;
+    const fh = old || (await d.getFileHandle(name, { create: true }));
+    let w, t, text;
+    try {
       w = await fh.createWritable();
-    await w.write(
-      JSON.stringify(
+      t = img.lib.changed;
+      text = JSON.stringify(
         {
           app: APP_NAME,
           v: 1,
@@ -552,17 +697,40 @@ export async function writeSidecar(img, root) {
           rating: img.lib.rating,
           flag: img.lib.flag,
           label: img.lib.label,
-          saved: new Date().toISOString(),
+          saved: new Date(t).toISOString(), // when they were made: written later, they must not look newer than they are
         },
         null,
         1,
-      ),
-    );
-    await w.close();
+      );
+      await w.write(text);
+      await w.close();
+    } catch (e) {
+      if (w && w.abort) await w.abort().catch(() => {});
+      if (!old && d.removeEntry) await d.removeEntry(name).catch(() => {}); // the empty file made above
+      throw e;
+    }
+    const f = await fh.getFile(),
+      s = new Blob([text]).size;
+    img.lib.side = { m: f.size === s ? f.lastModified : 0, s, t }; // another size: someone else's already, to be read
+    libSave(img);
+    if (root.sideErr) {
+      root.sideErr = null;
+      hooks.syncFolders();
+    }
     __last.sidecarWrote = (__last.sidecarWrote || 0) + 1;
   } catch (e) {
     __last.sidecarError = e && (e.name || String(e));
+    if (await sidePerm(root)) sideFailed(root, e); // else the permission was taken back: paused
   }
+}
+// said once per folder, not for each photo. The photos stay due: the next save, scan or Retry writes them
+function sideFailed(root, e) {
+  if (root.sideErr) return;
+  root.sideErr = String((e && (e.message || e.name)) || 'unknown error').slice(0, 160);
+  hooks.syncFolders();
+  if (Date.now() - (root.sideErrAt || 0) < 60000) return; // failing and working by turns
+  root.sideErrAt = Date.now();
+  hooks.toast('Sidecar files in ' + root.name + ' could not be written. Your edits are kept in this browser.', 5200);
 }
 // take photos out of the library (not the files): their records, thumbnails and open tabs
 export async function dropImages(gone) {
@@ -630,6 +798,8 @@ export async function loadFolders() {
         root.perm = 'prompt';
       }
     } else root.perm = 'none';
+    // after a reload the permission to write is usually back to asking: then sidecars are paused, and say so
+    if (root.mode === 'live' && root.sidecars) await sidePerm(root);
     root.tree = folderTree(new Set(photosOf(root).map(i => i.lib.fsrc.path))); // files: a virtual copy is not one
     FOLD.roots.push(root);
     if (root.mode === 'server') {

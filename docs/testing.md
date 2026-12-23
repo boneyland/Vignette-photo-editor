@@ -43,6 +43,8 @@ Then Copy to layer and Cut to layer: a copy in place changes neither the view no
 A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reload keep both, and an empty mask, a double click, a mask edited or a photo switched meanwhile add nothing wrong.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
+`test:library-sidecars` checks the sidecar files of a linked folder, using real files in the page's own file system (OPFS) with only the permission calls stubbed.
+It covers photos opened or edited while a sidecar is read, which of two edits is the newer, what is written and when, records from before the times were kept, reloads, paused and failing folders, and damaged or oversized files.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
 It also checks deleting photos, zip exports in which a photo fails or cannot be opened, and photos that leave the library while another is rendered.
 `test:photo-info` checks Photo info (format, sizes, print size, DPI, bit depth, memory) and the metadata and sRGB profile of JPEG, PNG, WebP and TIFF exports (read back with `exiftool` and `webpinfo`: CI installs both and fails without them, locally a missing one prints SKIP); also that an export given no metadata options follows the saved Export settings, that a File size limit holds with the EXIF and profile counted, and the file-name rule (`safeBase()`).
