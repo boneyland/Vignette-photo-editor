@@ -6,6 +6,7 @@ What already exists is in the [README](../README.md).
 
 First written 16 December 2026 at `07fcb12`; checked against `main` at `446538c` on 22 December 2026.
 The selection gaps were added on 20 December 2026.
+The Agents section was checked against the code at `b9bc8c8` on 24 December 2026, by reading only.
 
 ## Selections and cutouts
 
@@ -53,4 +54,9 @@ It cannot be copied to another photo or filled as a GIMP or Photoshop selection 
 | Feature | Size | Status | Notes |
 | --- | --- | --- | --- |
 | Folder tools on the hosted site | Medium | By design | On a static host, `list_photos`, `open_photo`, `add_layer` and `stack_photos` are not offered (`agent/vignette-webmcp.js`); the agent edits only the open photo. |
-| Core edits without a tool | Medium | Idea | Agents can undo, redo, reset, rotate, flip and crop, but not Auto tone, perspective, frames, heal spots, moving or combining masks, or switching between open photos (M12 in the [2026-12-23 audit](../audits/2026-12-23-render-agent.md)). |
+| Core edits without a tool | Medium | Idea | Auto tone, Auto level, perspective, frames, heal spots, white balance as shot, and switching between open photos (the rest of M12 in the [2026-12-23 audit](../audits/2026-12-23-render-agent.md)). |
+| Mask tools | Medium | Idea | No Brush or Skin mask, and no moving, combining, hiding, renaming or refining a mask, nor its edge feather and shift. A mask's range, colour and feather are fixed once it is made, and a radial mask's angle and a luminance mask's smoothness cannot be set at all. |
+| Preview of an area, or of Before | Small | Idea | `get_preview` returns the whole edit at up to 2048 px. `remove_moire` and `remove_halftone` tell the agent to check zoomed in, which today means cropping the photo and undoing it. |
+| Frame text and templates | Medium | Idea | The Frames panel's own text and templates, and the panorama carousel. Text layers have tools. |
+| Reusing edits | Medium | Idea | Copy and paste edits, Sync, Match look, presets, snapshots, share links, and matching a vibe or a reference picture. |
+| Library | Medium | Idea | Ratings, picks, colour labels, deleting photos, batch edits and batch export. |
