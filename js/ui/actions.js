@@ -275,7 +275,7 @@ export function openAbout() {
   para(
     'Storage.',
     'Photos you open and your edits are kept in this browser. Delete a photo in the Library to remove its copy, or clear this site\u2019s data to remove everything.' +
-      (!LIB.db || LIB.full ? ' Right now this browser is not letting the page store photos, so the Library lasts only until the page closes.' : ''),
+      (LIB.note ? ' Right now: ' + LIB.note : ''),
   );
   para('Open-source decoders.', 'FlashRaw and UTIF.js (MIT), libheif (LGPL-3.0).');
   const commit = pageCommit(),
