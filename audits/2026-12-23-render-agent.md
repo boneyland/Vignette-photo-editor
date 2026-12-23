@@ -11,12 +11,12 @@ On the agent side, a step can commit to a photo opened meanwhile, some steps han
 Hot spots (last 300 commits): `js/ui/actions.js` 27 (all sections), `agent/vignette-webmcp.js` 24, `js/ui/tools.js` 13, `js/app/render.js` 12, `js/gpu/engine.js` 9, `js/ui/view.js` 8, `js/ui/agent-hooks.js` 8.
 
 ## Fix plan
-Not started.
+In progress.
 Each item is one branch and one pull request against main, reviewed and squash-merged by the maintainer once CI passes, in this order.
 Line numbers are at commit 0f4afa9; if they have moved, find the code by the quoted evidence.
 Tick an item, with its PR number, in a commit on that PR's own branch.
 
-- [ ] 1. **Uploads after a RAW or 16-bit TIFF**: the pixel alignment put back to 1, with a test that paints and opens an odd-width transparent picture after one (covers H1) · branch `fix/render-upload-alignment` · PR: (none yet)
+- [x] 1. **Uploads after a RAW or 16-bit TIFF**: the pixel alignment put back to 1, with a test that paints and opens an odd-width transparent picture after one (covers H1) · branch `fix/render-upload-alignment` · PR: #160
 - [x] 2. **Source clean-ups at the size of their source**: block size and halo scale from the picture being cleaned, stripes with two targets, a failed clean-up reported by the export (covers H2, M6, L2) · branch `fix/render-source-cleanup` · PR: #161
 - [ ] 3. **Agent steps stay on their photo and finish in a hidden tab** (covers M7, M8, M9, L12, part of L26) · branch `fix/agent-steps` · PR: (none yet)
 - [ ] 4. **The page side of the relay**: retry after a temporary refusal, drop queued calls when the connection ends, a Reconnect for a tab that was taken over (covers M10, M11, L19, L20, L21, L22) · branch `fix/agent-relay-connection` · PR: (none yet)
