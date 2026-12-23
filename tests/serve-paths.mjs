@@ -9,6 +9,7 @@ import net from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { startServer, tmpDir } from './serve-helper.mjs';
 
@@ -93,6 +94,9 @@ try {
   check('baseline: a photo in the photos folder is served', good.status === 200 && good.body === 'PHOTO-OK', good.status);
   const idx = await req('GET', '/');
   check('baseline: the editor page is served', idx.status === 200 && /<html/i.test(idx.body), idx.status);
+  const git = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: path.dirname(SERVE), encoding: 'utf8' });
+  const head = git.status === 0 ? git.stdout.trim() : '';
+  check('the editor page names the checked-out commit', idx.body.includes(`<meta name="commit" content="${head}">`), head);
   const hostBad = await req('GET', '/', { host: 'evil.example:' + PORT });
   check('baseline: a foreign Host header is refused (421)', hostBad.status === 421, hostBad.status);
 

@@ -52,10 +52,14 @@ check(
   referenced.length,
 );
 
-function build(relayUrl) {
+function build(relayUrl, commit = '') {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'vignette-render-'));
   // the command is written for Render's checkout, where the output folder is ./public: point it at the temp folder
-  const r = spawnSync('sh', ['-c', cmd.replace(/\bpublic\b/g, out + '/public')], { cwd: ROOT, env: { ...process.env, RELAY_URL: relayUrl }, encoding: 'utf8' });
+  const r = spawnSync('sh', ['-c', cmd.replace(/\bpublic\b/g, out + '/public')], {
+    cwd: ROOT,
+    env: { ...process.env, RELAY_URL: relayUrl, RENDER_GIT_COMMIT: commit },
+    encoding: 'utf8',
+  });
   return { dir: out + '/public', status: r.status, err: r.stderr, done: () => fs.rmSync(out, { recursive: true, force: true }) };
 }
 const URL_OK = 'https://vignette-relay.onrender.com';
@@ -85,6 +89,20 @@ try {
   check('with an empty RELAY_URL the build succeeds and has no relay.json', b.status === 0 && !fs.existsSync(path.join(b.dir, 'relay.json')), b.err);
 } finally {
   b.done();
+}
+const SHA = '0123456789abcdef0123456789abcdef01234567';
+for (const [commit, want] of [
+  [SHA, html.replace('<meta name="commit" content="">', `<meta name="commit" content="${SHA}">`)],
+  ['', html],
+  ['"><script>', html],
+]) {
+  b = build(URL_OK, commit);
+  try {
+    const got = b.status === 0 && fs.readFileSync(path.join(b.dir, 'index.html'), 'utf8');
+    check('index.html names the commit only when it is a hash: ' + (commit || '(none)'), got === want && (commit !== SHA || got !== html), b.err);
+  } finally {
+    b.done();
+  }
 }
 for (const bad of ['https://x.example/"}', 'https://x.example/%s', 'https://x.example/a b']) {
   b = build(bad);

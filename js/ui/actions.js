@@ -3,10 +3,9 @@
 // Moved out of vignette.js without changes.
 import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state, LIB, __last, dlgBox, curPhoto } from '../core/state.js';
-import { MAXM, APP_NAME, APP_SLUG } from '../core/constants.js';
+import { MAXM, APP_NAME, APP_SLUG, REPO_URL } from '../core/constants.js';
 import { DEMO_ORDER } from '../core/demo.js';
 import {
-  MAX_SPOTS,
   autoParams,
   cloneP,
   decodeRecipe,
@@ -27,7 +26,7 @@ import { commit, setP } from '../app/history.js';
 import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
 import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '../app/export.js';
-import { SAMPLE_ORDER, SRC_MAX, selectImage } from '../app/photos.js';
+import { SAMPLE_ORDER, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
 import { manualCrop, refitCrop, setTool } from './masks.js';
@@ -246,48 +245,43 @@ export function closeDialog() {
     if (dlgReturn && dlgReturn.focus) dlgReturn.focus();
   }
 }
+// the commit this page was served from, in <meta name="commit">: render.yaml's build and serve.mjs fill it in; '' when unknown
+const pageCommit = () => {
+  const m = /** @type {HTMLMetaElement | null} */ (document.querySelector('meta[name="commit"]'));
+  return m && /^[0-9a-f]{40}$/.test(m.content) ? m.content : '';
+};
 export function openAbout() {
   const b = el('div');
-  const p = t => {
+  const para = (head, text) => {
     const e = el('p');
-    e.textContent = t;
+    if (head) e.append(el('b', null, head), ' ');
+    e.append(text);
     b.appendChild(e);
     return e;
   };
-  const hb = (t, rest) => {
-    const e = el('p'),
-      s = el('b', null, t);
-    e.append(s, document.createTextNode(' ' + rest));
-    b.appendChild(e);
+  const link = (text, href) => {
+    const a = el('a', null, text);
+    a.href = href;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    return a;
   };
-  hb(
-    'What is real.',
-    GL
-      ? 'Every slider drives a GPU pipeline that runs in this page: ' +
-          (E.float ? '16-bit half-float' : '8-bit (this GPU cannot render to float)') +
-          ' linear-light buffers, a filmic shoulder, OKLab colour work, a three-band detail pyramid, dark-channel dehaze, bilateral noise reduction, bloom and halation, and up to ' +
-          MAXM +
-          ' local masks that can be added, subtracted or intersected. Sky and Subject masks are computed from the picture in JavaScript. EXIF is read from the JPEG bytes here, and its orientation is honoured. Edits are a recipe; the pixels of your photo are never changed.'
-      : 'This browser has no WebGL2, so the page is running a reduced canvas pipeline: tone, white balance, curves, looks, saturation, vignette, grain and crop. Masks, the colour mixer, detail and optics need WebGL2.',
-  );
-  hb(
-    'What is simplified.',
-    'Photos open as 8-bit sRGB and are worked on at up to ' +
-      SRC_MAX +
-      " px on the long edge; camera RAW files (Canon, Nikon, Sony, Fujifilm, Panasonic, OM System and Olympus, Pentax, Leica, Hasselblad, Phase One, Samsung, Sigma and DNG) are developed with the camera's white balance by FlashRaw, an open-source RAW decoder (MIT licence) that loads only when you open one. Where the GPU renders in float, a RAW is developed in half-float: the camera-style base curve is fitted to the decoder's own look for each file and keeps rising past display white, so Highlights, Whites and Exposure can bring back what the camera rendering blew out, and shadows lifted far keep their smooth gradations. A file whose look the fit cannot match closely, and every RAW on a GPU without float, is edited as an 8-bit rendering. There is no colour management beyond sRGB. Looks are original recipes with invented names, not copies of any product. Subject selection is a saliency estimate, not a trained segmenter. The three sample photographs are ordinary 8-bit JPEGs embedded in this page; procedural shader scenes stand in only when they cannot be decoded. Heal blends a source patch into up to " +
-      MAX_SPOTS +
-      ' spots, and Clone copies one exactly; neither synthesises texture. Exports of your own photos are rendered in tiles at the original size. Lens blur uses the Subject mask as its only depth. Soft proof imitates a matte paper; it is not a measured printer profile. Auto level looks for one long horizontal edge. The edit replay is a WebM recorded from a canvas in this page.',
-  );
-  hb(
+  para('', 'A photo editor that runs in your browser. Edits are saved as settings, and your original photos are never changed.');
+  if (!GL) para('Reduced mode.', 'This browser has no WebGL2, so masks, the colour mixer, detail and optics are not available.');
+  para(
     'Privacy.',
-    'A photo you open stays in this page. Nothing is uploaded. If Claude is available and you ask it to retouch, one small rendition (768 px) of the current edit goes to Claude with your request, and the page says so at that moment. With a provider you choose (More > AI provider and key), that request goes from this page straight to that provider, and its key is kept in this tab\u2019s memory only, never saved. Share links carry the recipe only. If an agent is connected through the agent relay (More > Agent relay), what it asks for, such as a preview or an export, goes through that relay to the agent. On a site that has its own relay, this tab keeps a connection to it, with nothing sent until an agent you signed in with the code asks; Turn off there stops it.',
+    'Your photos stay on this device unless you use AI or connect an agent. Asking Claude, or a provider you choose, sends it small copies of the photo with your request. An agent connected through More > Agent relay can get previews and exports. Share links carry only the edit settings.',
   );
-  hb(
+  para(
     'Storage.',
-    'Photos you open are kept in this browser\u2019s own storage (IndexedDB) for the Library: the original file, a small thumbnail and the edit recipe, so they are there next time. They never leave this device. Delete a photo in the Library to remove its copy; clearing this site\u2019s data in the browser removes them all. Presets, snapshots and edits to the built-in photo are kept here too.' +
+    'Photos you open and your edits are kept in this browser. Delete a photo in the Library to remove its copy, or clear this site\u2019s data to remove everything.' +
       (!LIB.db || LIB.full ? ' Right now this browser is not letting the page store photos, so the Library lasts only until the page closes.' : ''),
   );
-  p('One file, written by Claude.').style.color = 'var(--t1)';
+  para('Open-source decoders.', 'FlashRaw and UTIF.js (MIT), libheif (LGPL-3.0).');
+  const commit = pageCommit(),
+    src = para('', link('GitHub', REPO_URL));
+  src.id = 'about-src';
+  if (commit) src.append(' \u00b7 Version ', link(commit.slice(0, 7), REPO_URL + '/commit/' + commit));
   openDialog('About ' + APP_NAME, b);
 }
 
