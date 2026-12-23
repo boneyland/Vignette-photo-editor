@@ -265,10 +265,15 @@ async function run(name) {
     r = await on('return s.box()');
     check('a drag inside it moves it', close(r, [0.4, 0.3, 0.6, 0.5]), r);
     const cur = await on('return S.cur.name');
+    const corner = () => on(`const q = S.region.parts[0].pts[0]; return [q[0] * 1500, q[1] * 1000, S.cur.name]`),
+      from = await corner();
     await key('ArrowRight');
     await key('Shift+ArrowDown');
-    r = await on(`const q = S.region.parts[0].pts[0]; return [q[0] * 1500, q[1] * 1000, S.cur.name]`);
-    check('the arrows move it by a pixel, with Shift by ten, and keep the photo', close(r.slice(0, 2), [601, 310], 1.5) && r[2] === cur, r);
+    r = await corner();
+    check('the arrows move it by a pixel, with Shift by ten, and keep the photo', close([r[0] - from[0], r[1] - from[1]], [1, 10], 0.01) && r[2] === cur, [
+      from,
+      r,
+    ]);
     await key('Control+z');
     r = await on('return s.box()');
     check('and are taken back as one', close(r, [0.4, 0.3, 0.6, 0.5]), r);
@@ -369,6 +374,7 @@ async function run(name) {
     await fresh();
     await drag([0.2, 0.2], [0.4, 0.4]);
     drawn = await pixels();
+    const b = await on('return s.box()');
     await key('Control+j');
     await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
     await idle();
@@ -382,7 +388,12 @@ async function run(name) {
     await on(`a.setTool('rect', true)`);
     await key('Delete');
     await idle();
-    r = await on('return [await s.alpha(), await s.alpha([[0.201, 0.201], [0.399, 0.399], [0.199, 0.3], [0.401, 0.3]])]');
+    r = await on('return [await s.alpha(), await s.alpha(arg)]', [
+      [b[0] + 0.002, b[1] + 0.002],
+      [b[2] - 0.002, b[3] - 0.002],
+      [b[0] - 0.002, 0.3],
+      [b[2] + 0.002, 0.3],
+    ]);
     check(
       'Ctrl J copies it to a layer in its place, to the pixel, with no mask',
       !e1.masks && !e1.sel && tool === 'layer' && r[0][255] === drawn && r[0][0] === 1500 * 1000 - drawn && r[1].join() === '255,255,0,0',
