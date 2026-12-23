@@ -133,19 +133,19 @@ export async function removeRoot(root) {
   if (root.mode === 'server') hideServerFolder(root);
   if (LV.folder && LV.folder.root === root.id) LV.folder = null;
   // one pass and a few transactions, not some per photo, so unlinking thousands of photos is quick
-  await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
+  let ok = await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);
   // unless it is back already: the server's folder keeps its id
   if (!FOLD.roots.some(r => r.id === root.id)) {
-    dbDel('folders', root.id);
-    dbDel('folders', root.id + ':h');
+    for (const k of [root.id, root.id + ':h']) if (!(await dbDel('folders', k))) ok = false;
   }
   renderStrip();
   syncLibButton();
   renderLibrary();
   syncFolders();
-  toast('Unlinked ' + root.name + '. The files in the folder are untouched.');
+  if (ok) toast('Unlinked ' + root.name + '. The files in the folder are untouched.');
+  else toast(root.name + ' could not be removed from storage, and may be back when you reload the page. The files in the folder are untouched.', 5200);
 }
 export function buildFolderSide(L) {
   const side = el('aside', 'lside');

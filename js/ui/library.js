@@ -7,9 +7,9 @@ import { store, S, state, LIB, __last } from '../core/state.js';
 import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
-import { LABELS, labelCol, libOpenDB, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
+import { LABELS, labelCol, libStart, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
-import { dropLayerBlobs, sweepSoon } from '../app/layer-blobs.js';
+import { dropLayerBlobs, sweepSoon, tabHeld } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
 import { SRC_MAX, setProxy, selectImage, addSample, addDemo } from '../app/photos.js';
@@ -168,41 +168,54 @@ export async function libOpen(img) {
   hooks.renderStrip();
   store.set('lastPhoto', img.dbid);
 }
-// boot: read the library, reopen the photo you were last editing
-export async function libBoot() {
-  LIB.db = await libOpenDB();
-  if (!LIB.db) {
-    LIB.note = 'This browser is not letting the page store photos: they are kept until you close the page.';
-  }
-  const recs = (await dbAll()).filter(r => r && r.id && r.w && r.h).sort((a, b) => (b.added || 0) - (a.added || 0));
+// Read what is stored into the page: at boot, or later when the database opens late or could not be read at first, so photos may
+// have been added meanwhile. They stay, and are stored by libRetry(). False when it could not be read: then the folders are not
+// loaded either, as listing one would add all its photos a second time, without their edits.
+async function libRead() {
+  const recs = await dbAll();
+  if (!recs) return false;
+  const have = new Set(S.lib.map(i => i.dbid));
   for (const r of recs) {
+    if (!r || !r.id || !r.w || !r.h || have.has(r.id) || LIB.dels.has(r.id)) continue;
+    LIB.known.set('photos ' + r.id, r.at || 0);
     try {
       S.lib.push(imgFromRec(r));
     } catch (e) {
       console.warn('skipped a damaged record', e);
     }
   }
+  S.lib.sort((a, b) => (b.lib.added || 0) - (a.lib.added || 0));
+  let ok = true;
   try {
-    await loadSavedLooks();
-  } catch (e) {
-    console.warn('saved looks', e);
-  }
-  try {
-    await loadFolders();
+    ok = await loadFolders();
   } catch (e) {
     console.warn('folders', e);
   }
-  dropLayerBlobs(); // what an earlier clean-up had to leave
-  sweepSoon();
-  syncLibNote();
+  if (ok) {
+    try {
+      await loadSavedLooks();
+    } catch (e) {
+      console.warn('saved looks', e);
+    }
+    dropLayerBlobs(); // what an earlier clean-up had to leave
+    sweepSoon();
+  }
   syncLibButton();
+  if (libVisible()) renderLibrary();
+  return ok;
+}
+// boot: read the library, reopen the photo you were last editing. Resolves how many photos it has, or -1 when they are not read (yet)
+export async function libBoot() {
+  await tabHeld; // before anything is read: another tab's clean-up must know of this one
+  await libStart(libRead);
+  syncLibNote();
   const last = LAST_PHOTO,
     img = last && S.lib.find(i => i.dbid === last);
   if (img && !location.hash) {
     hideInvite(true);
     await libOpen(img);
   }
-  return S.lib.length;
+  return LIB.unread ? -1 : S.lib.length;
 }
 
 // ---- the grid ---------------------------------------------------------------------------------------
@@ -262,6 +275,7 @@ export function syncLibNote() {
     LIB.noteEl.textContent = LIB.note;
     LIB.noteEl.hidden = !LIB.note;
   }
+  if (LIB.unread && !S.lib.length && libVisible()) renderLibrary(); // the empty grid says it too
 }
 export function syncLibButton() {
   const b = $('#b-lib');
@@ -545,8 +559,12 @@ export function renderLibrary() {
       b.onclick = () => $('#file').click();
       LIB.emptyEl.append(
         el('div', 'lart'),
-        el('h4', null, 'Your library is empty'),
-        el('p', null, 'Bring in a batch: pick many photos at once, drop a folder’s worth here, or paste one. They stay on this device.'),
+        el('h4', null, !LIB.unread ? 'Your library is empty' : LIB.note ? 'Your photos cannot be shown' : 'Opening your library…'),
+        el(
+          'p',
+          null,
+          LIB.unread ? LIB.note : 'Bring in a batch: pick many photos at once, drop a folder’s worth here, or paste one. They stay on this device.',
+        ),
         b,
       );
     } else LIB.emptyEl.append(el('p', null, 'Nothing matches this filter.'));

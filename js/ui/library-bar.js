@@ -8,7 +8,7 @@ import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, lookById, r
 import { exifLine } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
-import { LABELS, labelCol, uid, dbDel, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
+import { LABELS, labelCol, uid, libMeta, libSave, smallCanvas, libDirty } from '../app/library.js';
 import { STACK, STACK_SCALES, STACK_METHODS, stackPhotos, freeBase } from '../app/stacking.js';
 import { renderExport, exportZip } from '../app/export.js';
 import { curP, makeImage } from '../app/photos.js';
@@ -881,26 +881,27 @@ export function libDeleteDialog(list) {
   go.id = 'lib-del-go';
   go.onclick = async () => {
     go.disabled = true;
-    await libDelete(list);
+    const ok = await libDelete(list);
     closeDialog();
     setLibSelecting(false);
     renderLibrary();
-    toast(list.length === 1 ? 'Deleted' : 'Deleted ' + list.length + ' photos');
+    if (ok) toast(list.length === 1 ? 'Deleted' : 'Deleted ' + list.length + ' photos');
+    else
+      toast(
+        (list.length === 1 ? list[0].name : list.length + ' photos') +
+          ' could not be deleted from storage, and may be back when you reload the page. The page tries again until you close it.',
+        5200,
+      );
   };
   ft.appendChild(go);
   openDialog('Delete ' + (list.length === 1 ? list[0].name : list.length + ' photos') + '?', b, ft);
 }
 async function libDelete(list) {
-  await dropImages(new Set(list));
-  for (const img of list) {
-    if (img.lib.blob && !S.lib.some(o => o.lib.blob === img.lib.blob)) await dbDel('blobs', img.lib.blob);
-    if (img.lib.base) {
-      if (S.baseCmp && S.baseCmp.for === img) freeBase();
-      await dbDel('blobs', img.dbid + '.base');
-    }
-  }
+  const ok = await dropImages(new Set(list));
+  if (S.baseCmp && list.includes(S.baseCmp.for)) freeBase();
   renderStrip();
   syncLibButton();
+  return ok;
 }
 // Render any photo of the library through the full pipeline, at a size: used by batch export and templates. Null when its
 // original cannot be opened or it has left the library. fn gets the photo and its recipe, and must render from those: the

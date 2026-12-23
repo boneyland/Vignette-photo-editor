@@ -2,10 +2,10 @@
 // The grid itself, and opening and decoding a photo, stay in vignette.js until the UI moves.
 import { clamp, ctx2d } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
-import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG } from '../core/state.js';
+import { S, state, LIB, __last, STORE_SLUG, OLD_SLUG, store } from '../core/state.js';
 import { cloneP, newP, cutsOut, sanitizeRecipe, sanitizeMask, outSize } from '../core/model.js';
 import { E, GL } from './gl.js';
-import { thumbPipe, invalidate, renderWith, syncMasks } from './render.js';
+import { thumbPipe, invalidate, renderWith, syncMasks, settleAnims } from './render.js';
 import { cpuFlat } from './fallback2d.js';
 import { applyCov, splitAlpha } from './formats.js';
 import { hooks } from '../core/hooks.js';
@@ -21,173 +21,465 @@ export const LABELS = [
 export const labelCol = id => (LABELS.find(l => l[0] === id) || LABELS[0])[1];
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 
-export function libOpenDB() {
-  return new Promise(res => {
-    let r,
-      done = false,
-      fresh = false;
-    const fin = v => {
-      if (!done) {
-        done = true;
-        res(v);
-      }
+// ---- the database: opening it, and opening it again -------------------------------------------------------------------
+// While it cannot be used, LIB.db is null and LIB.shut says why. Photos and edits then wait in memory, and are stored once it opens:
+//   ''        open, or being opened again      none   this browser has none     blocked  another tab keeps an older version of it open
+//   slow      not answered yet                 error  it could not be opened: tried again, and after OPEN_TRIES times ('gone') no more
+//   lost      the connection broke later on, and it could not be opened again   newer    a newer version of the page has changed it
+const OPEN_MS = 8000,
+  OPEN_TRIES = 3,
+  MIGRATE = 'meta:migrate'; // in 'blobs': the copy from the old name's database is still to be done
+/** @type {Promise<void> | null} an open that is not answered yet */
+let opening = null;
+let openFails = 0;
+/** @type {(() => Promise<boolean>) | null} reads what is stored into the page (ui/library.js); false when it could not. Null before boot gets there */
+let reader = null;
+let readFailed = false;
+async function readStored() {
+  try {
+    LIB.unread = !(reader && (await reader()));
+  } catch (e) {
+    console.warn('library read', e);
+  }
+  readFailed = LIB.unread;
+}
+export function libStart(/** @type {() => Promise<boolean>} */ read) {
+  reader = read;
+  return openDB();
+}
+// resolves once it is open, or cannot be, or takes too long; one that opens late is taken all the same
+function openDB() {
+  if (opening) return opening;
+  return (opening = new Promise(res => {
+    const wait = why => {
+      LIB.shut = why;
+      libNote();
+      res();
     };
+    const t = setTimeout(() => wait(LIB.shut === 'blocked' ? 'blocked' : 'slow'), OPEN_MS);
+    const fail = async e => {
+      clearTimeout(t);
+      opening = null;
+      const n = String((e && e.name) || '');
+      let why = LIB.unread ? 'error' : 'lost';
+      if (n === 'VersionError') why = 'newer';
+      else if (LIB.unread && (!window.indexedDB || /^(Security|InvalidState|NotSupported)Error$/.test(n))) why = 'none';
+      else if (LIB.unread && ++openFails >= OPEN_TRIES) why = 'gone';
+      console.warn('library open', e);
+      LIB.shut = why;
+      if (why === 'none' || why === 'gone') await readStored(); // nothing to read, but folders work in memory
+      wait(why);
+      retryLater();
+    };
+    let r;
     try {
       r = indexedDB.open(STORE_SLUG + '-library', 3);
     } catch (e) {
-      fin(null);
+      fail(e);
       return;
     }
     r.onupgradeneeded = e => {
-      fresh = !e.oldVersion;
       const d = r.result;
       if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs');
       if (!d.objectStoreNames.contains('looks')) d.createObjectStore('looks', { keyPath: 'id' });
       if (!d.objectStoreNames.contains('folders')) d.createObjectStore('folders', { keyPath: 'id' });
+      if (!e.oldVersion) /** @type {IDBTransaction} */ (r.transaction).objectStore('blobs').put(1, MIGRATE);
     };
-    r.onsuccess = () => {
+    r.onblocked = () => wait('blocked');
+    r.onerror = () => fail(r.error);
+    r.onsuccess = async () => {
       const db = r.result;
-      if (!fresh) {
-        fin(db);
-        return;
-      }
-      libMigrate(db).then(
-        () => fin(db),
-        () => fin(db),
-      );
-    };
-    r.onerror = () => fin(null);
-    r.onblocked = () => fin(null);
-    setTimeout(() => fin(null), 8000);
-  });
-}
-// a library made under the old name: copy its photos and originals into the new database once, so a returning viewer keeps everything.
-// The old database is opened without being created (an upgrade from version 0 is aborted) and is left in place.
-function libMigrate(db) {
-  return new Promise(res => {
-    let o;
-    try {
-      o = indexedDB.open(OLD_SLUG + '-library');
-    } catch (e) {
-      res(0);
-      return;
-    }
-    o.onupgradeneeded = () => {
+      // a newer version of the page wants to change it, or it is being deleted: let go, or that waits for this tab
+      db.onversionchange = () => {
+        if (LIB.db === db) libFlush(); // closing lets the writes that have begun finish
+        db.close();
+        lost(db);
+      };
+      db.onclose = () => lost(db); // the browser closed it: a disk error, or the site's data was cleared
       try {
-        o.transaction.abort();
-      } catch (e) {}
-    };
-    o.onerror = () => res(0);
-    o.onblocked = () => res(0);
-    o.onsuccess = () => {
-      const od = o.result;
-      const names = ['photos', 'blobs'].filter(n => od.objectStoreNames.contains(n));
-      if (!names.length) {
-        od.close();
-        res(0);
-        return;
+        await libMigrate(db);
+      } catch (e) {
+        console.warn('the old library was not copied', e);
+        hooks.toast('Photos from an earlier version of this page could not be copied yet. They are kept, and tried again at the next start.', 5200);
       }
-      const rt = od.transaction(names, 'readonly'),
-        got = {};
-      for (const nm of names) {
-        const st = rt.objectStore(nm);
-        got[nm] = {};
-        st.getAll().onsuccess = ev => {
-          got[nm].v = ev.target.result;
-        };
-        st.getAllKeys().onsuccess = ev => {
-          got[nm].k = ev.target.result;
-        };
-      }
-      rt.onerror = rt.onabort = () => {
-        od.close();
-        res(0);
-      };
-      rt.oncomplete = () => {
-        od.close();
-        let n = 0;
-        try {
-          const wt = db.transaction(names, 'readwrite');
-          for (const nm of names) {
-            const dst = wt.objectStore(nm),
-              g = got[nm];
-            (g.v || []).forEach((v, i) => {
-              nm === 'photos' ? dst.put(v) : dst.put(v, g.k[i]);
-              n++;
-            });
-          }
-          wt.oncomplete = () => {
-            __last.libMigrated = n;
-            res(n);
-          };
-          wt.onerror = wt.onabort = () => res(0);
-        } catch (e) {
-          res(0);
-        }
-      };
+      clearTimeout(t);
+      opening = null;
+      openFails = 0;
+      LIB.db = db;
+      LIB.shut = '';
+      if (LIB.unread) await readStored();
+      libNote();
+      res();
+      if (toRetry()) retryLater(0);
     };
-  });
+  }));
 }
-export function libTx(store, mode, fn) {
+function lost(db) {
+  if (!db || LIB.db !== db) return;
+  LIB.db = null;
+  LIB.shut = '';
+  retryLater(300);
+}
+// A library made under the old name: its photos and originals are copied into the new database once, so a returning viewer keeps everything.
+// All of them and the mark that says it is still to be done go in one transaction, so a copy that fails is tried again at the next
+// start, and one that was made never is: it would bring back photos deleted since.
+// The old database is opened without being created (an upgrade from version 0 is aborted) and is left in place.
+async function libMigrate(db) {
+  /** @returns {Promise<any>} */
+  const end = tx =>
+    new Promise((res, rej) => {
+      tx.oncomplete = () => res(undefined);
+      tx.onabort = () => rej(tx.error || new Error('aborted'));
+    });
+  let tx = db.transaction('blobs', 'readonly'),
+    done = end(tx);
+  const mark = tx.objectStore('blobs').get(MIGRATE);
+  await done;
+  if (!mark.result) return;
+  /** @type {IDBDatabase | null} */
+  const od = await new Promise((res, rej) => {
+    const o = indexedDB.open(OLD_SLUG + '-library');
+    let none = false;
+    o.onupgradeneeded = () => {
+      none = true;
+      /** @type {IDBTransaction} */ (o.transaction).abort();
+    };
+    o.onerror = () => (none ? res(null) : rej(o.error));
+    o.onsuccess = () => res(o.result);
+  });
+  const names = od ? ['photos', 'blobs'].filter(n => od.objectStoreNames.contains(n)) : [],
+    got = {};
+  if (od)
+    try {
+      if (names.length) {
+        tx = od.transaction(names, 'readonly');
+        done = end(tx);
+        for (const nm of names) got[nm] = { v: tx.objectStore(nm).getAll(), k: tx.objectStore(nm).getAllKeys() };
+        await done;
+      }
+    } finally {
+      od.close();
+    }
+  let n = 0;
+  tx = db.transaction(['photos', 'blobs'], 'readwrite');
+  done = end(tx);
+  const blobs = tx.objectStore('blobs'),
+    due = blobs.get(MIGRATE);
+  due.onsuccess = () => {
+    if (!due.result) return; // another tab has just done it
+    for (const nm of names) {
+      const dst = tx.objectStore(nm);
+      got[nm].v.result.forEach((v, i) => {
+        const k = got[nm].k.result[i],
+          have = dst.getKey(k);
+        have.onsuccess = () => {
+          if (have.result !== undefined) return;
+          nm === 'photos' ? dst.put(v) : dst.put(v, k);
+          n++;
+        };
+      });
+    }
+    blobs.delete(MIGRATE);
+  };
+  await done;
+  if (n) __last.libMigrated = n;
+}
+// fn gets the store, or each of them, and may return the request whose result is wanted
+export function libTx(/** @type {string | string[]} */ store, /** @type {IDBTransactionMode} */ mode, fn) {
   return new Promise((res, rej) => {
-    let out;
+    let out,
+      /** @type {any} */
+      err = null;
     try {
       if (!LIB.db) throw new Error('the library is not open');
-      const tx = LIB.db.transaction(store, mode),
-        rq = fn(tx.objectStore(store));
+      let tx;
+      try {
+        tx = LIB.db.transaction(store, mode);
+      } catch (e) {
+        if (e.name === 'InvalidStateError') lost(LIB.db); // the connection is gone, and nothing said so
+        throw e;
+      }
+      const rq = fn(...[].concat(/** @type {any} */ (store)).map(n => tx.objectStore(n)));
       if (rq)
         rq.onsuccess = () => {
           out = rq.result;
         };
       tx.oncomplete = () => res(out);
-      tx.onerror = () => rej(tx.error);
-      tx.onabort = () => rej(tx.error || new Error('aborted'));
+      // a failed request aborts the transaction, which has no error of its own until then
+      tx.onerror = e => {
+        err = err || (e.target && /** @type {IDBRequest} */ (e.target).error);
+      };
+      tx.onabort = () => rej(tx.error || err || new Error('aborted'));
     } catch (e) {
       rej(e);
     }
   });
 }
-function libFail(e) {
-  if (LIB.full) return;
-  LIB.full = true;
-  const quota = e && (e.name === 'QuotaExceededError' || /quota/i.test(String(e.message || '')));
-  LIB.note = quota
-    ? 'Storage for this page is full: new photos and edits are kept until you close the page. Delete a few photos to make room.'
-    : 'This browser is not letting the page store photos: they are kept until you close the page.';
-  hooks.toast(LIB.note, 5200);
-  hooks.syncLibNote();
-}
+
+// ---- writing, and what waits when a write fails ------------------------------------------------------------------------
+// A value is in memory (LIB.mem*) from the moment it is to be written until it is on disk, so dbGet() always gives the newest. One whose
+// write failed is in LIB.failed too, with the reason, and is tried again: `full` no room, `shut` no database, `held` a record whose
+// original is not on disk (alone it would come back as a photo that cannot be opened), `bad` cannot be stored as it is, so not
+// tried again until it is saved anew, `other`.
 const memOf = store => (store === 'blobs' ? LIB.memBlobs : store === 'looks' ? LIB.memLooks : store === 'folders' ? LIB.memFolders : LIB.memRecs);
-export async function dbPut(store, val, key) {
-  if (LIB.db && !LIB.full) {
-    try {
-      await libTx(store, 'readwrite', st => (key == null ? st.put(val) : st.put(val, key)));
-      return true;
-    } catch (e) {
-      console.warn('library write', e);
-      libFail(e);
-    }
-  }
-  memOf(store).set(key == null ? val.id : key, val);
+const idOf = (store, key) => store + ' ' + key;
+export const dbWaits = (store, key) => LIB.failed.has(idOf(store, key));
+const SHUT_NOTE = {
+  none: 'This browser is not letting the page store photos: they are kept until you close the page.',
+  blocked: 'An older version of this page is open in another tab and keeps your library closed. Close that tab, and your photos appear here.',
+  slow: 'Your library is taking long to open. Your photos appear here when it has. If they do not, reload the page.',
+  error: 'Your library could not be opened, so your stored photos are not shown. The page tries again.',
+  gone: 'Your library could not be opened, so your stored photos are not shown. Reload the page to try again. New photos and edits are kept until then.',
+  lost: 'The page lost its connection to your library and is trying to get it back. New photos and edits are kept until you close the page.',
+  newer: 'A newer version of this page has updated your library. Reload this page to use it. Changes made here since are kept until then.',
+};
+let said = '',
+  saidAt = 0;
+// what the Library says about storage, from what is the case now; a new trouble is said in a message too, once
+export function libNote() {
+  const why = new Set([...LIB.failed.values()].map(f => f.why)),
+    was = LIB.note;
+  LIB.full = why.has('full');
+  let kind = '';
+  if (LIB.shut) {
+    kind = LIB.shut;
+    LIB.note = SHUT_NOTE[kind];
+  } else if (readFailed && LIB.db) {
+    kind = 'unread';
+    LIB.note = 'Your stored photos could not be read. Nothing was deleted, and the page tries again.';
+  } else if (LIB.full) {
+    kind = 'full';
+    LIB.note = 'Storage for this page is full: new photos and edits that do not fit are kept until you close the page. Delete a few photos to make room.';
+  } else if (why.has('other') || (why.has('shut') && LIB.db)) {
+    kind = 'other';
+    LIB.note = 'Some photos or edits could not be stored: they are kept until you close the page, and tried again.';
+  } else if (why.has('bad')) {
+    kind = 'bad';
+    LIB.note = 'A photo or an edit could not be stored: it is kept until you close the page.';
+  } else if (LIB.dels.size) {
+    kind = 'dels';
+    LIB.note = 'Some deleted photos could not be removed from storage yet, and may be back when you reload the page.';
+  } else if (LIB.unreadN) {
+    LIB.note =
+      LIB.unreadN === 1
+        ? 'One of your stored photos could not be read, and is not shown.'
+        : LIB.unreadN + ' of your stored photos could not be read, and are not shown.';
+  } else LIB.note = '';
+  if (LIB.note === was) return;
+  hooks.syncLibNote();
+  if (!kind || kind === 'none' || kind === 'dels') return; // no storage at all is no news, and whoever deletes says it
+  if (kind === said && Date.now() - saidAt < 60000) return; // failing and working by turns
+  said = kind;
+  saidAt = Date.now();
+  hooks.toast(LIB.note, 5200);
+}
+const whyOf = e => {
+  const n = String((e && e.name) || '');
+  if (n === 'QuotaExceededError' || /quota/i.test(String((e && e.message) || ''))) return 'full';
+  if (n === 'DataCloneError') return 'bad';
+  return LIB.db ? 'other' : 'shut';
+};
+function miss(store, key, val, why) {
+  LIB.failed.set(idOf(store, key), { store, key, why, size: (val && val.size) || 0 });
+  libNote();
+  retryLater();
   return false;
+}
+// what waits is no longer wanted
+export function dbForget(store, key) {
+  memOf(store).delete(key);
+  if (LIB.failed.delete(idOf(store, key))) libNote();
+}
+// Everything up to the write itself is synchronous: a page being closed gets no further
+export async function dbPut(store, val, key) {
+  if (key == null) val.at = Date.now();
+  const k = key == null ? val.id : key;
+  memOf(store).set(k, val);
+  if (!LIB.db) return miss(store, k, val, 'shut');
+  if (store === 'photos' && val.blob && LIB.memBlobs.has(val.blob)) return miss(store, k, val, 'held');
+  // no room for one as small as this: left to libRetry(), rather than failing once for each photo of an import
+  if (store === 'blobs') for (const f of LIB.failed.values()) if (f.why === 'full' && f.size <= val.size) return miss(store, k, val, 'full');
+  return write(store, k, val, false);
+}
+// `again`: a write that waited. Another tab may have written or deleted the record since, and then that is what counts
+async function write(store, k, val, again) {
+  const mem = memOf(store),
+    id = idOf(store, k),
+    keyed = store !== 'blobs';
+  let at = val.at || 0,
+    /** @type {any} */
+    bad = null;
+  try {
+    await libTx(store, 'readwrite', st => {
+      if (!keyed || !again) {
+        keyed ? st.put(val) : st.put(val, k);
+        // now, not once the page has heard that the put went well: a page being closed hears no more, and its open transactions are undone
+        if (st.transaction.commit) st.transaction.commit();
+      } else {
+        const rq = st.get(k),
+          known = LIB.known.get(id); // the time of the one this tab read or wrote last
+        rq.onsuccess = () => {
+          const old = rq.result;
+          if (old ? (old.at || 0) !== known && (old.at || 0) > at : known !== undefined) {
+            at = old ? old.at : undefined;
+            return;
+          }
+          try {
+            st.put(val);
+          } catch (e) {
+            bad = e;
+            st.transaction.abort();
+          }
+        };
+      }
+    });
+  } catch (e) {
+    console.warn('library write', bad || e);
+    return mem.get(k) === val ? miss(store, k, val, whyOf(bad || e)) : false; // else a newer one, or a deletion, has taken its place
+  }
+  if (keyed) at === undefined ? LIB.known.delete(id) : LIB.known.set(id, at);
+  if (mem.get(k) === val) {
+    mem.delete(k);
+    if (LIB.failed.delete(id)) libNote();
+  }
+  // the records that waited for this original
+  if (!keyed)
+    await Promise.all(
+      [...LIB.failed.values()].map(f => {
+        const rec = f.why === 'held' && LIB.memRecs.get(f.key);
+        return rec && rec.blob === k && write('photos', f.key, rec, true);
+      }),
+    );
+  // there is room again, or whatever it was has passed
+  if (!again && [...LIB.failed.values()].some(f => f.store !== 'blobs' && f.why !== 'held' && f.why !== 'bad')) retryLater(1000);
+  return true;
 }
 export async function dbGet(store, key) {
   const m = memOf(store);
   if (m.has(key)) return m.get(key);
-  if (!LIB.db) return null;
+  if (!LIB.db && toRetry()) await openDB();
+  if (!LIB.db) return m.has(key) ? m.get(key) : null;
   try {
     return await libTx(store, 'readonly', st => st.get(key));
   } catch (e) {
     return null;
   }
 }
+// false when it is still stored
 export async function dbDel(store, key) {
-  memOf(store).delete(key);
-  if (!LIB.db) return;
+  dbForget(store, key);
+  if (!LIB.db) return LIB.shut === 'none';
   try {
     await libTx(store, 'readwrite', st => st.delete(key));
-  } catch (e) {}
+    LIB.known.delete(idOf(store, key));
+    return true;
+  } catch (e) {
+    console.warn('library delete', e);
+    return false;
+  }
+}
+// Deleted photos' records, histories and base photos go together or not at all: a photo that is still stored must still open.
+// False when they are still there; they are then tried again, for as long as the page is open.
+export async function dbDropPhotos(ids) {
+  for (const id of ids) {
+    dbForget('photos', id);
+    dbForget('blobs', id + '.base');
+    if (LIB.db || LIB.known.has(idOf('photos', id))) LIB.dels.add(id); // else it never was on disk
+  }
+  const ok = LIB.db ? await dropDels() : !ids.some(id => LIB.dels.has(id));
+  libNote();
+  if (!ok) retryLater();
+  return ok;
+}
+async function dropDels() {
+  const ids = [...LIB.dels];
+  try {
+    await libTx(['photos', 'blobs'], 'readwrite', (photos, blobs) => {
+      for (const id of ids) {
+        photos.delete(id);
+        for (const x of ['.hist', '.base']) blobs.delete(id + x);
+      }
+    });
+  } catch (e) {
+    console.warn('library delete', e);
+    return false;
+  }
+  for (const id of ids) {
+    LIB.dels.delete(id);
+    LIB.known.delete(idOf('photos', id));
+  }
+  return true;
+}
+
+// ---- trying again ------------------------------------------------------------------------------------------------------
+// After photos are deleted, when a later save goes through, when the page comes back into view, and by a timer that waits twice as
+// long each time. One pass tries the small ones first and stops at the first that finds no room.
+const RETRY_MIN = 5000,
+  RETRY_MAX = 300000;
+let retryT = /** @type {any} */ (0),
+  retryDue = Infinity,
+  retryWait = RETRY_MIN,
+  retryAt = 0;
+/** @type {Promise<void> | null} */
+let retrying = null;
+/** the parts of modules that import this one: free room (layer-blobs.js), and store what was left out (hist-store.js; true: some still is) */
+export const retryHooks = { free: async () => {}, left: async () => false };
+// is there anything a pass could do?
+const toRetry = () =>
+  !!reader &&
+  !['none', 'gone', 'newer'].includes(LIB.shut) &&
+  (!LIB.db || LIB.unread || LIB.dels.size > 0 || [...LIB.failed.values()].some(f => f.why !== 'bad' && f.why !== 'held'));
+export function retryLater(ms = retryWait) {
+  const due = Date.now() + ms;
+  if (due >= retryDue) return;
+  clearTimeout(retryT);
+  retryDue = due;
+  retryT = setTimeout(() => {
+    retryDue = Infinity;
+    libRetry();
+  }, ms);
+}
+// `fresh`: something has changed, such as photos deleted, so the waiting starts over
+export async function libRetry(fresh = false) {
+  if (fresh) retryWait = RETRY_MIN;
+  if (retrying) {
+    await retrying;
+    if (!fresh) return;
+  }
+  clearTimeout(retryT);
+  retryDue = Infinity;
+  retryAt = Date.now();
+  let left = false;
+  const pass = (retrying = (async () => {
+    if (toRetry()) {
+      if (!LIB.db) await openDB();
+      if (!LIB.db) return;
+      if (LIB.unread) await readStored();
+      if (LIB.dels.size ? await dropDels() : LIB.full) await retryHooks.free();
+      const list = [...LIB.failed.values()]
+        .filter(f => f.why !== 'bad' && f.why !== 'held')
+        .sort((a, b) => +(a.store === 'blobs') - +(b.store === 'blobs') || a.size - b.size);
+      for (const f of list) {
+        const id = idOf(f.store, f.key),
+          val = memOf(f.store).get(f.key);
+        if (LIB.failed.get(id) !== f || !val || !LIB.db) continue; // written, saved again or deleted meanwhile
+        if (f.store === 'photos' && val.blob && LIB.memBlobs.has(val.blob)) {
+          f.why = 'held';
+          continue;
+        }
+        if (!(await write(f.store, f.key, val, true)) && LIB.failed.get(id)?.why === 'full') break;
+      }
+      libNote();
+    }
+    if (LIB.db) left = await retryHooks.left();
+  })().catch(e => console.warn('library retry', e)));
+  await pass;
+  if (retrying === pass) retrying = null;
+  if (left || toRetry()) {
+    retryLater();
+    retryWait = Math.min(retryWait * 2, RETRY_MAX);
+  } else retryWait = RETRY_MIN;
 }
 // each(value) for these keys, or for every record until it returns false: one transaction, one value in memory at a time
 export function dbEach(store, each, keys) {
@@ -212,13 +504,31 @@ export function dbEach(store, each, keys) {
     next();
   });
 }
+// every photo's record, or null when they cannot be read, which must not look like an empty library
 export async function dbAll() {
-  if (!LIB.db) return [];
+  if (!LIB.db) return LIB.shut === 'none' || LIB.shut === 'gone' ? [] : null;
+  LIB.unreadN = 0;
   try {
     return await libTx('photos', 'readonly', st => st.getAll());
   } catch (e) {
-    return [];
+    console.warn('library read', e);
   }
+  // too much for one answer, or a damaged one among them: one by one
+  try {
+    const keys = await libTx('photos', 'readonly', st => st.getAllKeys()),
+      recs = [];
+    for (const k of keys)
+      try {
+        recs.push(await libTx('photos', 'readonly', st => st.get(k)));
+      } catch (e) {
+        LIB.unreadN++;
+      }
+    if (recs.length || !keys.length) return recs;
+  } catch (e) {
+    console.warn('library read', e);
+  }
+  LIB.unreadN = 0;
+  return null;
 }
 export async function libUsage() {
   try {
@@ -400,6 +710,24 @@ export function libSave(img, now) {
   if (now) return go();
   LIB.saveT.set(img.dbid, setTimeout(go, 600));
 }
+// Write now what waits for its 0.6 s. A hidden page may be closed without another word, and then only a write that has begun is
+// finished, so nothing here waits (recOf() included).
+export function libFlush() {
+  settleAnims(); // running animations land, and are saved as any edit
+  const I = S.cur,
+    step = I && I.dbid && I.hist[I.hi];
+  // a slider still held has changed the recipe, but nothing is saved until it is let go
+  if (I && step && !LIB.saveT.has(I.dbid) && sigOf(I.P, I.lib) !== sigOf(step.P, I.lib)) libSave(I, true);
+  for (const img of S.lib) if (LIB.saveT.has(img.dbid)) libSave(img, true);
+}
+if (typeof document !== 'undefined') {
+  // before the history's own (hist-store.js imports this module), so that it sees what the animations added
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) libFlush();
+    else if (toRetry() && Date.now() - retryAt > RETRY_MIN) libRetry();
+  });
+  window.addEventListener('pagehide', libFlush);
+}
 // the object URL of a photo's tile, made once; '' while there is none (a linked photo not read yet, or one that cannot be)
 export const thumbUrl = img => {
   const b = img.lib.thumb || img.lib.thumb0;
@@ -458,6 +786,8 @@ function unmatte(cv, al) {
   }
   x.putImageData(px, 0, 0);
 }
+// the originals being stored whose photo is not in the library yet: the clean-up of unused ones leaves them alone (layer-blobs.js)
+export const addingBlobs = new Set();
 // called by openFiles for every new photo: store the original and make it a library record
 export async function libAdd(img, file, alpha) {
   img.dbid = uid();
@@ -465,10 +795,27 @@ export async function libAdd(img, file, alpha) {
   const t0 = smallCanvas(img.bitmap, img.w, img.h, 360);
   if (alpha) unmatte(t0, alpha);
   img.lib.thumb0 = await thumb0Of(t0);
-  await dbPut('blobs', file, img.dbid);
-  S.lib.unshift(img);
-  await libSave(img, true);
+  addingBlobs.add(img.dbid);
+  try {
+    await dbPut('blobs', file, img.dbid);
+    S.lib.unshift(img);
+  } finally {
+    addingBlobs.delete(img.dbid);
+  }
+  if (await libSave(img, true)) askPersist();
   libDirty(img);
+}
+// Ask once that the browser does not clear the library to make room for other sites. Firefox asks the person, so not before there is
+// a photo to keep; a no changes nothing.
+async function askPersist() {
+  const st = navigator.storage;
+  if (!st || !st.persist || store.get('persistAsked', false)) return;
+  store.set('persistAsked', true);
+  try {
+    if (!(await st.persisted())) await st.persist();
+  } catch (e) {
+    console.warn('storage', e);
+  }
 }
 export function libDirty(img) {
   if (!img || !img.lib) return;

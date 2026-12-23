@@ -130,7 +130,17 @@ export const state = /** @type {any} */ ({});
 const lib0 = {
   /** @type {IDBDatabase | null} */
   db: null,
-  full: false,
+  shut: '', // why it is not open (app/library.js)
+  unread: true, // the stored photos are not read yet, or could not be
+  unreadN: 0, // how many could not
+  full: false, // something waits for want of room
+  /** @type {Map<string, { store: string, key: string, why: string, size: number }>} what could not be written, and why */
+  failed: new Map(),
+  /** @type {Map<string, number>} when the records this tab read or wrote were stored */
+  known: new Map(),
+  /** @type {Set<string>} deleted photos that are still stored */
+  dels: new Set(),
+  // what is not on disk yet
   memRecs: new Map(),
   memBlobs: new Map(),
   memLooks: new Map(),

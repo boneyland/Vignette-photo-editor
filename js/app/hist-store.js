@@ -8,7 +8,7 @@ import { clamp } from '../core/util.js';
 import { MASK_RES } from '../core/constants.js';
 import { S, LIB } from '../core/state.js';
 import { DEF, cloneP } from '../core/model.js';
-import { dbGet, libTx, restoreP } from './library.js';
+import { dbGet, dbWaits, libTx, restoreP, retryHooks, retryLater } from './library.js';
 import { hooks } from '../core/hooks.js';
 
 export const HIST_MAX = 80;
@@ -129,6 +129,7 @@ function mergeInto(img, stored, hi) {
   }
   const base = stored.slice(0, hi + 1);
   if (!sameP(base[hi].P, cur[0].P)) base.push(cur[0]);
+  else base[hi].P = cur[0].P; // the same pixels as one array, which is how libFlush() tells that nothing changed
   let all, at;
   if (cur.length === 1 && base.length === hi + 1) {
     all = stored;
@@ -172,10 +173,28 @@ export function histSave(img, now) {
   })();
   return s.busy;
 }
+// Histories that were not stored: they are again once their photos' records are, which come first (libRetry() in library.js).
+// Only to disk: in memory one would not outlive the page. Not through dbPut either: one that does not fit is no trouble to tell of.
+/** @type {Set<any>} */
+const left = new Set();
+retryHooks.left = async () => {
+  for (const img of [...left]) {
+    if ((img.lib && img.lib.gone) || !S.lib.includes(img)) left.delete(img);
+    else if (!dbWaits('photos', img.dbid)) {
+      await histSave(img, true);
+      if (left.has(img)) break; // still no room
+    }
+  }
+  return left.size > 0;
+};
 async function histWrite(img) {
-  // only to disk: in memory it would not outlive the page. Not through dbPut either, whose full storage keeps the
-  // library's photos in memory only: a history that does not fit is left out, and the photos are saved as before.
-  if (!Z || !LIB.db || LIB.full || !img.hist.length) return;
+  const s = stOf(img);
+  s.saved = false;
+  if (!Z || !img.hist.length) return;
+  if (!LIB.db || dbWaits('photos', img.dbid)) {
+    left.add(img);
+    return;
+  }
   /** @type {Uint8Array[]} */
   const ras = [],
     idx = new Map();
@@ -191,31 +210,33 @@ async function histWrite(img) {
   const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array ? ref(v) : v));
   const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
   if (!img.dbid) return;
-  const s = stOf(img);
-  s.saved = false;
   try {
     await libTx('blobs', 'readwrite', st => st.put(val, keyOf(img)));
     s.saved = true;
+    left.delete(img);
   } catch (e) {
     console.warn('history not saved', e);
+    left.add(img);
+    retryLater();
   }
 }
 // A photo that is not open lets go of its loaded steps (a history can hold tens of MB of mask pixels): what is waiting is written first,
 // then the photo is left with the one step it starts with, and the next histReady reads and merges the stored ones again.
-// Nothing is freed where the history is not stored (no CompressionStream, no database, full storage), or if the photo changed or was opened meanwhile.
+// Nothing is freed where the history is not stored (no CompressionStream, no database, no room), or if the photo changed or was opened meanwhile.
 export async function histFree(img) {
   const s = img && img.dbid ? states.get(img) : null;
-  if (!s || !s.ready || !Z || !LIB.db || LIB.full) return;
+  if (!s || !s.ready || !Z || !LIB.db) return;
   await histSave(img, true);
   if (states.get(img) !== s || !s.saved || s.t || s.busy || S.cur === img || S.imgs.includes(img)) return; // a failed write keeps the steps in memory
   s.ready = undefined;
   img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
   img.hi = 0;
 }
-// deleted photos' histories go with them, in one transaction
+// deleted photos' histories are not written any more; what is stored goes with their records, right after this (dbDropPhotos() in library.js)
 export async function histDrop(gone) {
   const busy = [];
   for (const img of gone) {
+    left.delete(img);
     const s = states.get(img);
     if (!s) continue;
     clearTimeout(s.t);
@@ -225,21 +246,15 @@ export async function histDrop(gone) {
     if (s.busy) busy.push(s.busy);
   }
   await Promise.all(busy);
-  if (!LIB.db) return; // histories are only ever on disk
-  try {
-    await libTx('blobs', 'readwrite', st => {
-      for (const img of gone) st.delete(keyOf(img));
-    });
-  } catch (e) {
-    console.warn('history delete', e);
-  }
 }
 // a hidden page may be closed: write what is waiting now
-if (typeof document !== 'undefined')
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
+if (typeof document !== 'undefined') {
+  const flush = () => {
     for (const img of S.lib) {
       const s = states.get(img);
       if (s && s.t) histSave(img, true);
     }
-  });
+  };
+  document.addEventListener('visibilitychange', () => document.hidden && flush());
+  window.addEventListener('pagehide', flush);
+}
