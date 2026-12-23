@@ -142,6 +142,9 @@ jobs:
       - name: Library selection
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/library-select-e2e.mjs ${{ matrix.browser }}
+      - name: Large library
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/library-scale.mjs ${{ matrix.browser }}
       - name: Photo info
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/photo-info-e2e.mjs ${{ matrix.browser }}

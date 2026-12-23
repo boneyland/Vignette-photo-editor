@@ -41,6 +41,7 @@
     "test:palette": "node tests/palette-e2e.mjs",
     "test:pointer": "node tests/pointer-e2e.mjs",
     "test:library-select": "node tests/library-select-e2e.mjs",
+    "test:library-scale": "node tests/library-scale.mjs",
     "test:photo-info": "node tests/photo-info-e2e.mjs",
     "test:svg": "node tests/svg-e2e.mjs",
     "test:pwa": "node tests/pwa-e2e.mjs",
