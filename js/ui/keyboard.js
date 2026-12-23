@@ -108,7 +108,7 @@ window.addEventListener('keydown', e => {
   }
   if (document.querySelector('#cmpv,#pal')) return;
   if (libVisible()) {
-    if (!typing && !mod && !e.altKey && k === 'g' && S.cur) {
+    if (!typing && t.tagName !== 'SELECT' && !mod && !e.altKey && k === 'g' && S.cur) {
       e.preventDefault();
       closeLibrary();
       return;

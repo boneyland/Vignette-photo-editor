@@ -34,7 +34,7 @@ import { smallCanvas, blobOf, libSave, uid, dbDel, thumbUrl } from '../app/libra
 import { lookTransfer } from '../core/look-transfer.js';
 import { openDialog, closeDialog } from './actions.js';
 import { renderPresets } from './panels.js';
-import { libTile } from './library.js';
+import { libRefilter, libStill, libTile } from './library.js';
 import { hideInvite, setSTool, buildCells, glideTo } from './simple.js';
 import { cap, sceneGuess } from './onboarding.js';
 import { persistPhotoLooks } from './vibe.js';
@@ -686,6 +686,7 @@ export async function sharpExpo(img) {
 }
 export async function cullDialog(list) {
   list = list.filter(img => img.lib && (img.lib.thumb || img.lib.thumb0)).slice(0, 12);
+  const still = libStill(list);
   const b = el('div'),
     msg = el('p', 'note', 'Measuring sharpness and exposure here…'),
     out = el('div', 'cull');
@@ -761,13 +762,16 @@ export async function cullDialog(list) {
   });
   go.disabled = false;
   go.onclick = () => {
+    const now = new Set(still());
     rows.forEach((r, i) => {
+      if (!now.has(r.img)) return;
       r.img.lib.flag = i < nPick ? 1 : r.img.lib.flag === 1 ? 0 : r.img.lib.flag;
       libSave(r.img);
       libTile(r.img);
     });
+    libRefilter();
     closeDialog();
-    toast('Flagged ' + nPick + ' as picks');
+    if (now.size) toast('Flagged ' + rows.slice(0, nPick).filter(r => now.has(r.img)).length + ' as picks');
   };
   __last.cull = rows.map(r => ({ name: r.img.name, score: +r.score.toFixed(3), claude: r.cs }));
 }

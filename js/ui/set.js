@@ -11,7 +11,7 @@ import { __last, S, state, dlgBox } from '../core/state.js';
 import { APP_SLUG } from '../core/constants.js';
 import { openDialog, closeDialog } from './actions.js';
 import { ibtn } from './components.js';
-import { renderLibrary } from './library.js';
+import { libStill, renderLibrary } from './library.js';
 import { toast } from './toast.js';
 import { AI } from '../core/ai.js';
 
@@ -238,7 +238,7 @@ export async function setPlanClaude(plan) {
 export function setAccept(plan, which) {
   let n = 0;
   for (const o of plan.items) {
-    if (which && !which.has(o)) continue;
+    if ((which && !which.has(o)) || o.img.lib?.gone) continue;
     libQuick(
       [o.img],
       t => {
@@ -285,7 +285,8 @@ export async function openSet(list) {
     toast('Select 2 to 10 photos');
     return;
   }
-  const b = el('div', 'setd'),
+  const still = libStill(list),
+    b = el('div', 'setd'),
     msg = el('span', 'msg'),
     head = el('div', 'set-h'),
     car = el('div', 'set-car');
@@ -466,17 +467,26 @@ export async function openSet(list) {
     }
     ask.disabled = false;
   };
+  // the slides ticked, of the photos still there
+  const ticked = () => {
+    const now = new Set(still());
+    return new Set([...use].filter(o => now.has(o.img)));
+  };
   go.onclick = () => {
-    const n = setAccept(plan, use);
+    const which = ticked();
     closeDialog();
+    if (!which.size) return;
+    const n = setAccept(plan, which);
     renderLibrary();
     toast('Edited ' + n + (n === 1 ? ' photo' : ' photos') + ' as a set. Undo is in each photo’s history.', 3000);
   };
   ex.onclick = async () => {
+    const which = ticked();
+    if (!which.size) return closeDialog();
     ex.disabled = go.disabled = true;
-    msg.textContent = 'Rendering ' + use.size + ' slides at 1080 × 1350…';
+    msg.textContent = 'Rendering ' + which.size + ' slides at 1080 × 1350…';
     try {
-      msg.textContent = await setExport(plan, use, b);
+      msg.textContent = await setExport(plan, which, b);
     } catch (e) {
       console.warn(e);
       msg.textContent = 'Could not export: ' + ((e && e.message) || e);

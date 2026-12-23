@@ -7,7 +7,7 @@
 import { clamp } from '../core/util.js';
 import { S, LIB } from '../core/state.js';
 import { DEF, cloneP } from '../core/model.js';
-import { libTx, restoreP, packRecord, markSeen, storedRecipes } from './library.js';
+import { dbOpen, dbShut, dbWaits, libTx, restoreP, packRecord, markSeen, storedRecipes, retryHooks, retryLater, whyOf } from './library.js';
 import { Z, deflate, inflate, pxId, pack, packAll, markPacked, isPx, samePx, arraysOf, recipesOf, restMasks, wakeMasks, unread } from './mask-px.js';
 import { hooks } from '../core/hooks.js';
 
@@ -42,7 +42,7 @@ function sameP(a, b) {
   return x.rs.every((r, i) => samePx(r, y.rs[i]));
 }
 
-/** @typedef {{ ready?: Promise<boolean>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, t?: any }} HistState */
+/** @typedef {{ ready?: Promise<boolean>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, tries?: number, why?: string, t?: any }} HistState */
 /** @type {WeakMap<object, HistState>} */
 const states = new WeakMap();
 const stOf = img => {
@@ -118,7 +118,11 @@ export async function histText(v) {
 }
 async function histLoad(img) {
   await wakePhoto(img); // the steps are compared with the photo's recipe, and undo needs their pixels at once
-  if (!Z || !LIB.db) return;
+  if (!Z) return;
+  if (!(await dbOpen())) {
+    if (dbShut()) return; // no library for this visit
+    throw unread('the library is not open'); // it may be again, with the stored steps in it
+  }
   const v = await libTx('blobs', 'readonly', st => st.get(keyOf(img))).catch(e => {
     throw unread(e);
   });
@@ -166,6 +170,7 @@ function mergeInto(img, stored, hi) {
   const base = stored.slice(0, hi + 1);
   // compared as the stored one was read: a recipe not reloaded yet may have its keys in another order
   if (!sameP(base[hi].P, restoreP(cur[0].P))) base.push(cur[0]);
+  else base[hi].P = cur[0].P; // the same pixels as one array, which is how libFlush() tells that nothing changed
   let all, at;
   if (cur.length === 1 && base.length === hi + 1) {
     all = stored;
@@ -182,9 +187,10 @@ function mergeInto(img, stored, hi) {
 // write the history a moment after the last change (now: at once); one write at a time, and one more if it changed meanwhile
 /** @type {Promise<any>} the timed writes of photos that are not open: a bulk edit starts hundreds of timers at once */
 let line = Promise.resolve();
-export function histSave(img, now) {
+export function histSave(img, now, again = false) {
   if (!img || !img.dbid || (img.lib && img.lib.gone)) return; // a deleted photo's history is not written back
   const s = stOf(img);
+  if (!again) s.tries = 0;
   clearTimeout(s.t);
   s.t = null;
   if (!now) {
@@ -202,7 +208,14 @@ export function histSave(img, now) {
     try {
       do {
         s.again = false;
-        if (!(await histReady(img)) || s.dropped) break;
+        const ready = await histReady(img);
+        if (s.dropped) break;
+        if (!ready) {
+          s.why = 'unread';
+          left.set(img, left.get(img) || 0); // the stored steps cannot be read just now: written with them, once they can
+          retryLater();
+          break;
+        }
         await histWrite(img);
       } while (s.again && !s.dropped);
     } catch (e) {
@@ -213,11 +226,32 @@ export function histSave(img, now) {
   })();
   return s.busy;
 }
+// Histories that were not stored: they are again once their photos' records are, which come first (libRetry() in library.js).
+// Only to disk: in memory one would not outlive the page. Not through dbPut either: one that does not fit is no trouble to tell of.
+// With its size, as far as known: the small ones are tried first, up to the first that finds no room. One that fails for a reason of
+// its own is passed over, and given up after a few times until it is saved anew.
+/** @type {Map<any, number>} */
+const left = new Map();
+const TRIES = 3;
+retryHooks.left = async () => {
+  for (const [img] of [...left].sort((a, b) => a[1] - b[1])) {
+    if ((img.lib && img.lib.gone) || !S.lib.includes(img)) left.delete(img);
+    else if (!dbWaits('photos', img.dbid)) {
+      await histSave(img, true, true);
+      if (!LIB.db || stOf(img).why === 'full') break;
+    }
+  }
+  return [...left.keys()].some(img => !dbWaits('photos', img.dbid)); // the others come after their records
+};
 async function histWrite(img) {
-  stOf(img).saved = false;
-  // only to disk: in memory it would not outlive the page. Not through dbPut either, whose full storage keeps the
-  // library's photos in memory only: a history that does not fit is left out, and the photos are saved as before.
-  if (!Z || !LIB.db || LIB.full || !img.hist.length) return;
+  const s = stOf(img);
+  s.saved = false;
+  s.why = '';
+  if (!Z || !img.hist.length) return;
+  if (!LIB.db || dbWaits('photos', img.dbid)) {
+    left.set(img, left.get(img) || 0);
+    return;
+  }
   /** @type {(Uint8Array | Blob)[]} */
   const ras = [],
     idx = new Map();
@@ -231,22 +265,30 @@ async function histWrite(img) {
   };
   const steps = img.hist.map(h => ({ label: h.label, t: h.t, key: h.key, P: slim(h.P) }));
   const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array || v instanceof Blob ? ref(v) : v));
-  const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
-  if (!img.dbid) return;
-  const s = stOf(img);
+  let size = 0;
   try {
+    const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
+    if (!img.dbid) return;
+    size = val.ras.reduce((n, b) => n + b.size, val.steps.size);
     await libTx('blobs', 'readwrite', st => st.put(val, keyOf(img)));
     s.saved = true;
+    left.delete(img);
   } catch (e) {
     console.warn('history not saved', e);
+    s.why = whyOf(e);
+    if (s.why === 'bad' || (s.why === 'other' && (s.tries = (s.tries || 0) + 1) >= TRIES)) left.delete(img);
+    else {
+      left.set(img, size);
+      retryLater();
+    }
   }
 }
 // A photo that is not open lets go of its loaded steps (a history can hold tens of MB of mask pixels): what is waiting is written first,
 // then the photo is left with the one step it starts with, and the next histReady reads and merges the stored ones again.
-// Nothing is freed where the history is not stored (no CompressionStream, no database, full storage), or if the photo changed or was opened meanwhile.
+// Nothing is freed where the history is not stored (no CompressionStream, no database, no room), or if the photo changed or was opened meanwhile.
 export async function histFree(img) {
   const s = img && img.dbid ? states.get(img) : null;
-  if (s && (s.ready || s.t) && Z && LIB.db && !LIB.full && !openNow(img)) {
+  if (s && (s.ready || s.t) && Z && LIB.db && !openNow(img)) {
     await histSave(img, true);
     if (states.get(img) !== s || !s.saved || s.t || s.busy || openNow(img)) return; // a failed write keeps the steps in memory
     s.ready = undefined;
@@ -262,10 +304,11 @@ export function histFreeAll(imgs) {
   for (const img of imgs) freeing = freeing.then(() => histFree(img)).catch(e => console.warn('history', e));
   return freeing;
 }
-// deleted photos' histories go with them, in one transaction
+// deleted photos' histories are not written any more; what is stored goes with their records, right after this (dbDropPhotos() in library.js)
 export async function histDrop(gone) {
   const busy = [];
   for (const img of gone) {
+    left.delete(img);
     const s = states.get(img);
     if (!s) continue;
     clearTimeout(s.t);
@@ -275,21 +318,15 @@ export async function histDrop(gone) {
     if (s.busy) busy.push(s.busy);
   }
   await Promise.all(busy);
-  if (!LIB.db) return; // histories are only ever on disk
-  try {
-    await libTx('blobs', 'readwrite', st => {
-      for (const img of gone) st.delete(keyOf(img));
-    });
-  } catch (e) {
-    console.warn('history delete', e);
-  }
 }
 // a hidden page may be closed: write what is waiting now
-if (typeof document !== 'undefined')
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
+if (typeof document !== 'undefined') {
+  const flush = () => {
     for (const img of S.lib) {
       const s = states.get(img);
       if (s && s.t) histSave(img, true);
     }
-  });
+  };
+  document.addEventListener('visibilitychange', () => document.hidden && flush());
+  window.addEventListener('pagehide', flush);
+}

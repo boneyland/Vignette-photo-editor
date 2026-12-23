@@ -5,10 +5,28 @@ import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';
 import { makeImage, curP } from './photos.js';
-import { uid, libMeta, dbPut, dbDel, libTx, dbGet, smallCanvas, thumb0Of, libSave, libDirty, markSeen, LABELS, DAY } from './library.js';
+import {
+  uid,
+  libMeta,
+  dbPut,
+  dbDel,
+  dbForget,
+  dbDropPhotos,
+  dbWaits,
+  libTx,
+  libRetry,
+  dbGet,
+  smallCanvas,
+  thumb0Of,
+  libSave,
+  libDirty,
+  markSeen,
+  LABELS,
+  DAY,
+} from './library.js';
 import { pushStep } from './history.js';
 import { histDrop, openNow } from './hist-store.js';
-import { layerRefs, dropLayerBlobs } from './layer-blobs.js';
+import { layerRefs, checkLater, dropLayerBlobs, otherTabs } from './layer-blobs.js';
 import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
@@ -605,13 +623,14 @@ export async function folderFile(fs, quiet) {
     return null;
   }
 }
-// quiet: no permission prompt and no message, for a photo the user did not ask to open
-export async function libOriginal(img, quiet) {
+// quiet: no permission prompt and no message, for a photo the user did not ask to open; say: where the message goes
+/** @param {any} img @param {boolean} [quiet] @param {(msg: string, ms?: number) => void} [say] */
+export async function libOriginal(img, quiet, say = hooks.toast) {
   if (img.lib.fsrc) {
     const f = await folderFile(img.lib.fsrc, quiet);
     if (!f && !quiet) {
       const r = FOLD.roots.find(x => x.id === img.lib.fsrc.root);
-      hooks.toast(
+      say(
         r && r.mode === 'snapshot'
           ? 'This folder was linked as a snapshot: choose it again (Re-link) to open the original.'
           : r && r.mode === 'server'
@@ -917,7 +936,8 @@ function sideFailed(root, e) {
   root.sideErrAt = Date.now();
   hooks.toast('Sidecar files in ' + root.name + ' could not be written. Your edits are kept in this browser.', 5200);
 }
-// take photos out of the library (not the files): their records, thumbnails and open tabs
+// Take photos out of the library (not the files): their records, thumbnails and open tabs. False when they could not be removed from
+// storage: they are out of the library here, but would be back after a reload, so whoever asked must say so.
 export async function dropImages(gone) {
   await hooks.libLeave(gone); // out of view, S.lib and S.imgs first: nothing can open or save them during the reads below
   const LV = hooks.LV,
@@ -928,23 +948,33 @@ export async function dropImages(gone) {
   const layers = await layerRefs(gone);
   for (const img of gone) {
     clearTimeout(LIB.saveT.get(img.dbid));
+    LIB.saveT.delete(img.dbid);
     clearTimeout(FOLD.sideT.get(img.dbid));
-    LIB.memRecs.delete(img.dbid);
     if (img.lib.url) URL.revokeObjectURL(img.lib.url);
     if (img.lib.url0) URL.revokeObjectURL(img.lib.url0);
   }
   FOLD.q = FOLD.q.filter(i => !gone.has(i));
   LIB.jobs = LIB.jobs.filter(i => !gone.has(i));
-  if (LIB.db) {
-    try {
-      await libTx('photos', 'readwrite', st => {
-        for (const img of gone) st.delete(img.dbid);
-      });
-    } catch (e) {}
-  }
   await histDrop(gone); // before libUnload, which would write a waiting history back
+  const ok = await dbDropPhotos([...gone].map(i => i.dbid));
   for (const img of gone) if (img.src || img.bitmap) hooks.libUnload(img);
-  dropLayerBlobs(layers, gone); // not awaited: it may read the whole library
+  // The originals: a virtual copy may still use one, here or in another tab, so they go with the clean-up of unused layers
+  const used = new Set(S.lib.map(i => i.lib.blob));
+  for (const { lib } of gone) {
+    if (!lib.blob || used.has(lib.blob)) continue;
+    layers.add(lib.blob);
+    if (dbWaits('blobs', lib.blob)) dbForget('blobs', lib.blob); // never stored, so no other tab has it
+  }
+  if (ok)
+    freeRoom(layers, gone).catch(e => console.warn('storage', e)); // not awaited: it may read the whole library
+  else checkLater(layers); // still in use by the stored records
+  return ok;
+}
+async function freeRoom(blobs, gone) {
+  const done = await dropLayerBlobs(blobs, gone);
+  await libRetry(true);
+  if (!done && LIB.full && (await otherTabs()))
+    hooks.toast('Deleted photos still take up room while this page is open in another tab. Close the other tabs.', 5200);
 }
 // ---- boot: bring the folders back ---------------------------------------------------------------------------------
 // Virtual copies of folder photos used to be stored without their file, and could not be opened: take it from the photo they
@@ -960,6 +990,7 @@ function repairCopies() {
     libSave(img);
   }
 }
+// False when they could not be read: then no folder is listed either, which would add all its photos anew
 export async function loadFolders() {
   repairCopies();
   let recs = [];
@@ -967,13 +998,14 @@ export async function loadFolders() {
     try {
       recs = await libTx('folders', 'readonly', st => st.getAll());
     } catch (e) {
-      recs = [];
+      console.warn('folders', e);
+      return false;
     }
   } else recs = [...LIB.memFolders.values()];
   const hs = new Map();
   for (const r of recs || []) if (r && /:h$/.test(r.id)) hs.set(r.id.slice(0, -2), r.handle);
   for (const r of recs || []) {
-    if (!r || /:h$/.test(r.id)) continue;
+    if (!r || /:h$/.test(r.id) || FOLD.roots.some(x => x.id === r.id)) continue;
     const root = Object.assign({ handle: hs.get(r.id) || null, tree: null }, r);
     root.kept = !!root.handle;
     saved.set(root, { text: rootText(root), handle: root.handle });
@@ -994,8 +1026,10 @@ export async function loadFolders() {
     } // linkServer() below rescans it
     if (root.perm === 'granted') rescanRoot(root).catch(e => console.warn('folder', e));
   }
+  for (const root of FOLD.roots) if (root.handle && !root.kept) saveRoot(root); // linked before the library was open
   hooks.syncFolders();
   linkServer();
+  return true;
 }
 // ---- the photos folder that serve.mjs shares --------------------------------------------------------------------------
 // Served from this machine by serve.mjs, the library lists its photos folder (./photos, or --photos) as a folder of its

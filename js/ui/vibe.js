@@ -145,7 +145,7 @@ export async function loadSavedLooks() {
   let n = 0;
   for (const r of recs) {
     const L = lookFromRec(r);
-    if (!L || LOOKS.some(l => l.id === L.id)) continue;
+    if (!L || LOOKS.some(l => l.id === L.id) || (VIBE.byImg[L.forImg] || []).some(l => l.id === L.id)) continue;
     n++;
     if (L.forImg) (VIBE.byImg[L.forImg] = VIBE.byImg[L.forImg] || []).push(L);
     else {

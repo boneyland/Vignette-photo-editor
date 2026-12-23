@@ -48,7 +48,10 @@ Also that a listing that fails changes nothing and says so, that a folder unlink
 Its live folders are real directories in the browser's private file system, or fakes; where the browser has none, those checks print SKIP.
 `test:library-sidecars` checks the sidecar files of a linked folder, using real files in the page's own file system (OPFS) with only the permission calls stubbed.
 It covers photos opened or edited while a sidecar is read, which of two edits is the newer, what is written and when, records from before the times were kept, reloads, paused and failing folders, and damaged or oversized files.
+`test:library-storage` checks the Library's storage when things go wrong, by making IndexedDB's methods fail in the page: full storage, failed writes, reads and deletions, a page closed in the middle of an edit, and originals shared with a second tab.
+It also covers a database that is blocked, slow, lost or changed by a newer version, and the copy from the old database; Chromium's real storage limit is tried too, and prints SKIP in Firefox.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
+Also that hidden photos leave the selection, that dialogs leave out photos that have left the library, that shortcuts with Ctrl, ⌘ or Alt are left to the browser, that filters whose target is gone are cleared, and that of several photos asked for the last one is shown.
 It also checks deleting photos, zip exports in which a photo fails or cannot be opened, and photos that leave the library while another is rendered.
 `test:library-scale` checks a large library: masks stored deflated and never lost (old records, unopened photos in Sync, Paste, copies and batches, a damaged one), and rescans and keys that leave the other tiles, the scroll and the focus.
 It also checks that an edit of many photos lets go of their histories and can still be undone, and that Compare and Survey free their previews and stop measuring when they close.

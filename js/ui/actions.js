@@ -26,7 +26,7 @@ import { commit, setP } from '../app/history.js';
 import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
 import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '../app/export.js';
-import { SAMPLE_ORDER, selectImage } from '../app/photos.js';
+import { askFor, SAMPLE_ORDER, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
 import { manualCrop, refitCrop, setTool } from './masks.js';
@@ -275,7 +275,7 @@ export function openAbout() {
   para(
     'Storage.',
     'Photos you open and your edits are kept in this browser. Delete a photo in the Library to remove its copy, or clear this site\u2019s data to remove everything.' +
-      (!LIB.db || LIB.full ? ' Right now this browser is not letting the page store photos, so the Library lasts only until the page closes.' : ''),
+      (LIB.note ? ' Right now: ' + LIB.note : ''),
   );
   para('Open-source decoders.', 'FlashRaw and UTIF.js (MIT), libheif (LGPL-3.0).');
   const commit = pageCommit(),
@@ -466,6 +466,7 @@ export function applyCode(code, quiet) {
     const key = +m[1] >= 5 ? SAMPLE_ORDER[+m[1] - 5] : DEMO_ORDER[+m[1]];
     if (key === undefined) return false; // an index past the built-in photos names none (a user photo has no key)
     img = S.imgs.find(i => i.key === key) || S.cur;
+    askFor(null); // the link names its photo: newer than one still loading
   }
   if (!img) return false;
   if (img !== S.cur) selectImage(img);
