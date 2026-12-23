@@ -30,7 +30,7 @@ import { commit, goHist, fmtVal } from '../app/history.js';
 import { growRegion } from '../core/region.js';
 import { dropMask, setTool, maxCrop, scr2src } from './masks.js';
 import { bandWeights, shimmer } from './interactions.js';
-import { smallCanvas, blobOf, libSave, uid, dbDel } from '../app/library.js';
+import { smallCanvas, blobOf, libSave, uid, dbDel, thumbUrl } from '../app/library.js';
 import { lookTransfer } from '../core/look-transfer.js';
 import { openDialog, closeDialog } from './actions.js';
 import { renderPresets } from './panels.js';
@@ -745,7 +745,8 @@ export async function cullDialog(list) {
     const row = el('div', 'cullr' + (i < nPick ? ' pick' : '')),
       im = el('img');
     im.alt = r.img.name;
-    im.src = r.img.lib.url || (r.img.lib.url = URL.createObjectURL(r.img.lib.thumb || r.img.lib.thumb0));
+    const u = thumbUrl(r.img);
+    if (u) im.src = u;
     const tx = el('div');
     tx.append(
       el('b', null, r.img.name),

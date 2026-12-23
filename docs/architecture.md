@@ -101,7 +101,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/cull.js`: compare and survey for culling: `focusSharp()`, `sharpBadges()`, `claudeCull()`, the shared overlay `cmpShell()` and `closeCmp()`, `openCompare()` and `openSurvey()`;
     and the one-at-a-time cull, `setCull()`, its bar `syncCullBadge()` and `cullFlash()`;
     it reads `hooks.withPhoto`, `hooks.setSheet` and `hooks.rateCur` from `core/hooks.js`
-  - `js/ui/batch.js`: conversational batch editing in the library: `buildLibAsk()`, `openBatch()`, the plan by Claude (`batchPlanClaude()`) or the phrase reader (`batchRules()`), `batchValidate()`, `batchPreview()`, `batchApply()` and the library undo `batchUndo()` with `LIBU`;
+  - `js/ui/batch.js`: conversational batch editing in the library: `buildLibAsk()`, `openBatch()`, the plan by Claude (`batchPlanClaude()`) or the phrase reader (`batchRules()`), `batchValidate()`, `batchPreview()`, `batchApply()` and the library undo `batchUndo()` with `LIBU`, which finds the batch's own step in each history by its key and leaves a photo edited since as it is; the exported zip's link stays under the ask box;
     it reads twelve names from `core/hooks.js`, such as `hooks.LV`
   - `js/ui/refine.js`: refined masks: the guided filter and band solve in `refineRaster()`, `applyEdge()` feather and shift, `refineSel()`, `placeRefined()`, `addDetected()` for skin, sky and subject, the snapping brush `snapStroke()`, the overlay modes and the edge rows `buildMaskEdge()`;
     it reads `hooks.sourcePixels` and `hooks.showMasksPanel` from `core/hooks.js`
@@ -113,7 +113,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it imports only modules, `panels.js` among them
   - `js/core/region.js`: edge-aware region growing: `geodesic()` and `growRegion()`;
     it reads `hooks.sourcePixels` from `core/hooks.js`
-  - `js/core/steps.js`: `addStep()`: the rule for adding a history step, which `pushStep()` uses;
+  - `js/core/steps.js`: `addStep()`, the rule for adding a history step, which `pushStep()` uses, and `stepState()`, whether a photo is still at a given step, which Undo batch uses;
     no imports
   - `js/core/frame-layout.js`: where a frame puts the photo and how large its paper is, `frameLayout()`, and `fitFramed()`, the largest size a photo is exported at so that its paper still fits on a canvas;
     no imports

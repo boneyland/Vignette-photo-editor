@@ -25,7 +25,7 @@ export function commit(label, key) {
 }
 // The one way to add a step to a photo's history, open or not: it cuts the steps that were undone, keeps at most HIST_MAX and saves.
 // `P` is the recipe to keep: the photo's own, unless the photo is open and its live recipe is `state.P`.
-export function pushStep(img, label, P = img.P, key = undefined) {
+export function pushStep(img, label, P = img.P, key = /** @type {string | undefined} */ (undefined)) {
   addStep(img, { label, P: cloneP(P), t: Date.now(), key }, HIST_MAX);
   histSave(img);
 }

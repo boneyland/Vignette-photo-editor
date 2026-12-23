@@ -337,6 +337,11 @@ export function libSave(img, now) {
   if (now) return go();
   LIB.saveT.set(img.dbid, setTimeout(go, 600));
 }
+// the object URL of a photo's tile, made once; '' while there is none (a linked photo not read yet, or one that cannot be)
+export const thumbUrl = img => {
+  const b = img.lib.thumb || img.lib.thumb0;
+  return img.lib.url || (b ? (img.lib.url = URL.createObjectURL(b)) : '');
+};
 export const smallCanvas = (src, sw, sh, long) => {
   const s = long / Math.max(sw, sh),
     c = document.createElement('canvas');

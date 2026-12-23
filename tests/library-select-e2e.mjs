@@ -1,6 +1,6 @@
 // Library selection: the Select menu (all, none, invert, by flag, rating, label), the quick All / None / Invert in the
 // selection bar, the keys, and dragging a box with the mouse (replace, add with Shift/Ctrl, take away with Alt), which
-// must not open a photo and must leave file drops alone. Also deleting photos, and zip exports in which a photo fails or leaves.
+// must not open a photo and must leave file drops alone. Also deleting photos, zip exports in which a photo fails or leaves, and Undo batch.
 // usage: node tests/library-select-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import fs from 'node:fs';
@@ -690,6 +690,55 @@ async function run(name) {
       JSON.stringify(batch),
     );
     check('Its edits are one undo', batch.rated.every(r => r === 2) && batch.undos === 1 && batch.undone, JSON.stringify(batch));
+    // the zip outlives the dialog: its link is under the ask box, and opens as a zip
+    const link = await page.evaluate(async () => {
+      const as = [...document.querySelectorAll('#lib-ask-out a')].filter(a => a.getClientRects().length),
+        b = as.length ? new Uint8Array(await (await fetch(as[0].href)).arrayBuffer()) : [];
+      return { n: as.length, name: as[0]?.download, magic: String.fromCharCode(...b.slice(0, 2)) };
+    });
+    check(
+      'The zip a batch exports is offered under the ask box',
+      link.n === 1 && link.name === batch.zip?.name && link.magic === 'PK',
+      JSON.stringify([link, batch.zip]),
+    );
+    // photos with no thumbnail yet: the review and Survey still open
+    const bare = await page.evaluate(async () => {
+      const A = window.__app,
+        L = A.lib().slice(0, 3),
+        was = L.map(i => ({ thumb: i.lib.thumb, thumb0: i.lib.thumb0, url: i.lib.url }));
+      A.setLibSelecting(true);
+      A.LV.sel.clear();
+      L.forEach(i => A.LV.sel.add(i));
+      Object.assign(L[0].lib, { thumb: null, thumb0: null, url: null });
+      Object.assign(L[1].lib, { thumb: new Blob(['no picture']), thumb0: new Blob(['no picture']), url: null });
+      const r = { threw: '' };
+      try {
+        await A.openBatch('warmer');
+        r.go = document.querySelector('#batch-go').textContent + (document.querySelector('#batch-go').disabled ? ' off' : '');
+        document.querySelector('.dlg [aria-label="Close"]').click();
+        await A.openSurvey(L);
+        r.tiles = document.querySelectorAll('.srv-t').length;
+      } catch (e) {
+        r.threw = String(e);
+      }
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      r.closed = !document.querySelector('#cmpv');
+      A.closeCmp();
+      L.forEach((i, k) => Object.assign(i.lib, was[k]));
+      A.setLibSelecting(false);
+      return r;
+    });
+    check(
+      'Photos with no thumbnail, or one that cannot be read, do not stop the batch review or Survey',
+      !bare.threw && bare.go === 'Apply to 3 photos' && bare.tiles === 3 && bare.closed,
+      JSON.stringify(bare),
+    );
+    const flags = await page.evaluate(() =>
+      window.__app
+        .batchValidate({ ops: ['pick', 'reject', 'none', 'star', undefined, null, 'constructor'].map(flag => ({ op: 'flag', photos: [1], flag })) }, 2)
+        .ops.map(o => o.flag),
+    );
+    check('An unknown flag in a plan is dropped, not read as clear', flags.join() === '1,-1,0', flags.join());
     await page.keyboard.press('Escape');
     // The open photo's file goes while another photo is being rendered: it leaves once that render is over, before the next
     // photo's, and something loaded is shown. Then the same for the photo being rendered, which is not loaded again.
@@ -813,6 +862,94 @@ async function run(name) {
       'A photo opened during a render stays open, and the rendered one is let go unless it was opened',
       meanwhile.stays && meanwhile.freed && meanwhile.opened,
       JSON.stringify(meanwhile),
+    );
+    // Undo batch: a photo edited since keeps that edit, one opened and closed since is taken back, and so is one the person went back to
+    // the batch's step on; ratings the batch did not set, and those changed since, stay
+    const undo = await page.evaluate(async () => {
+      const A = window.__app,
+        four = A.lib()
+          .filter(i => i !== A.S.cur && i.lib.fsrc && i.lib.thumb0)
+          .slice(0, 4),
+        [X, Y, Z, W] = four,
+        exp = i => (i === A.S.cur ? A.P : i.P).exposure,
+        wait = ms => new Promise(r => setTimeout(r, ms)),
+        text = () => [...document.querySelectorAll('.toast, #toast')].map(t => t.textContent).join(' ');
+      const apply = async (ops, label) => A.batchApply(await A.batchPreview(A.batchValidate({ ops }, 4), four), label);
+      const rated = four.map(i => i.lib.rating);
+      four.forEach(i => (i.lib.rating = 1));
+      const e0 = four.map(exp);
+      await apply(
+        [
+          { op: 'adjust', photos: [1, 2, 3, 4], values: { exposure: 0.5 } },
+          { op: 'rate', photos: [1, 2], rating: 5 },
+        ],
+        'one',
+      );
+      const e1 = four.map(exp);
+      // X: edited since. Y: opened and closed, which lets go of its steps. Z: a rating the batch never touched. W: a second batch on top
+      await A.libOpen(X);
+      A.set('contrast', 33);
+      await A.libOpen(Y);
+      await A.openImg(X);
+      A.libUnload(Y);
+      for (let i = 0; i < 40 && Y.hist.length > 1; i++) await wait(100);
+      const freed = Y.hist.length === 1;
+      Y.lib.rating = 3;
+      Z.lib.rating = 4;
+      await apply([{ op: 'adjust', photos: [4], values: { exposure: 0.25 } }], 'two');
+      const e2 = exp(W);
+      const both = [A.batchUndo(), A.batchUndo()]; // pressed twice in a row
+      await Promise.all(both);
+      const r = {
+        freed,
+        e0,
+        e1,
+        e2,
+        e3: four.map(exp),
+        contrast: A.P.contrast,
+        labels: X.hist.slice(-2).map(h => h.label),
+        ratings: four.map(i => i.lib.rating),
+        redo: Z.hist[Z.hi + 1]?.label,
+        toast: text(),
+        x: X.name,
+        z: Z.name,
+        none: A.batchUndo(),
+      };
+      // a throw part-way: what was changed can still be taken back
+      const rows = await A.batchPreview(A.batchValidate({ ops: [{ op: 'adjust', photos: [3, 4], values: { exposure: 0.5 } }] }, 4), four);
+      rows[1].meta.albums = null;
+      let threw = false;
+      try {
+        await A.batchApply(rows, 'three');
+      } catch (e) {
+        threw = true;
+      }
+      const mid = exp(Z);
+      await A.batchUndo();
+      r.part = { threw, mid, end: exp(Z) };
+      four.forEach((i, k) => (i.lib.rating = rated[k]));
+      A.openLibrary();
+      return r;
+    });
+    check(
+      'Undo batch keeps an edit made after the batch, and says which photo',
+      undo.e3[0] === undo.e1[0] && undo.contrast === 33 && undo.labels[0] === 'one' && undo.toast.includes(undo.x) && !undo.toast.includes(undo.z),
+      JSON.stringify(undo),
+    );
+    check(
+      'It takes back the others, also one opened and closed since, and two batches pressed in a row',
+      undo.freed && undo.e1.every((v, k) => v > undo.e0[k]) && undo.e2 > undo.e1[3] && [1, 2, 3].every(k => undo.e3[k] === undo.e0[k]) && undo.redo === 'one',
+      JSON.stringify(undo),
+    );
+    check(
+      'It leaves the ratings changed since, and those the batch did not set',
+      undo.ratings.join() === '1,3,4,1' && undo.none === false,
+      JSON.stringify(undo),
+    );
+    check(
+      'A batch that throws part-way can be undone',
+      undo.part.threw && undo.part.mid > undo.part.end && undo.part.end === undo.e0[2],
+      JSON.stringify(undo.part),
     );
     check('An export made from the working copy, as the original cannot be read, says so', meanwhile.fromCopy === 'true,true,false', meanwhile.fromCopy);
     // a brush dab while an export has its own mask in the same slot stays out of the export's mask

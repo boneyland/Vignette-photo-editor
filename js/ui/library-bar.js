@@ -1017,7 +1017,7 @@ export async function deliver(blob, name, host) {
     a.setAttribute('download', name);
     host.appendChild(a);
   }
-  return 'Ready: ' + name + ', ' + info + (S.downloads ? '' : '. Saving files is not available in this view.');
+  return 'Ready: ' + name + ', ' + info + (host || S.downloads ? '' : '. Saving files is not available in this view.');
 }
 function libInfo(img) {
   const b = el('div'),

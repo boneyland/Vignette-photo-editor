@@ -4,9 +4,9 @@ import { APP_SLUG, LOOK_AMT0 } from '../core/constants.js';
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
-import { syncAll, syncers, invalidate } from '../app/render.js';
+import { syncAll, syncers, invalidate, cancelTweens } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
-import { libSave, libDirty, libCanvas, blobOf } from '../app/library.js';
+import { libSave, libDirty, libCanvas, blobOf, thumbUrl, uid } from '../app/library.js';
 import { histReady, histSave } from '../app/hist-store.js';
 import { renderExport, exportZip } from '../app/export.js';
 import { openDialog, closeDialog } from './actions.js';
@@ -15,6 +15,7 @@ import { curP } from '../app/photos.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 import { AI } from '../core/ai.js';
+import { stepState } from '../core/steps.js';
 
 // ---- conversational batch editing in the library -------------------------------------------------------------------
 // "warm up everything from the beach by a touch", "make the indoor ones match the third", "export the 4-star ones at
@@ -50,12 +51,14 @@ export function batchScope() {
   const a = hooks.LV.selecting && hooks.LV.sel.size ? hooks.libFiltered().filter(i => hooks.LV.sel.has(i)) : hooks.libFiltered();
   return a.slice(0, BATCH_MAX);
 }
+// a photo's measurements, or null when it has no small copy yet or that copy cannot be read
+const statsOf = img => hooks.libStats(img).catch(() => null);
 async function batchMeta(list) {
   const out = [];
   for (let i = 0; i < list.length; i++) {
     const img = list[i],
       m = img.lib,
-      st = await hooks.libStats(img),
+      st = await statsOf(img),
       x = img.exif || {};
     out.push({
       n: i + 1,
@@ -150,6 +153,8 @@ export function batchValidate(r, n) {
       e.rating = clamp(Math.round(Number(o.rating)), 0, 5);
       if (!Number.isFinite(e.rating)) continue;
     } else if (o.op === 'flag') {
+      // only 'none' clears the flag: any other word is not a plan to follow
+      if (o.flag !== 'pick' && o.flag !== 'reject' && o.flag !== 'none') continue;
       e.flag = o.flag === 'pick' ? 1 : o.flag === 'reject' ? -1 : 0;
     } else if (o.op === 'album') {
       e.album = String(o.album || '')
@@ -317,7 +322,7 @@ export async function batchPreview(plan, list) {
       }
     else if (o.op === 'auto')
       for (const img of imgs) {
-        const st = await hooks.libStats(img);
+        const st = await statsOf(img);
         if (!st) continue;
         const e = get(img);
         Object.assign(e.p, autoParams(st));
@@ -326,12 +331,12 @@ export async function batchPreview(plan, list) {
       }
     else if (o.op === 'match') {
       const src = list[o.to - 1],
-        ss = await hooks.libStats(src);
+        ss = await statsOf(src);
       if (!ss) continue;
       const a0 = autoParams(ss),
         sp = per.has(src) ? per.get(src).p : curP(src);
       for (const img of imgs) {
-        const st = await hooks.libStats(img);
+        const st = await statsOf(img);
         if (!st) continue;
         const a1 = autoParams(st),
           e = get(img);
@@ -368,40 +373,39 @@ export async function batchPreview(plan, list) {
   }
   return [...per.values()];
 }
-// resolves { msg, bad }: what the export said, and which photos it could not export ('' for none)
-export async function batchApply(rows, label) {
-  const undo = { label, items: /** @type {any[]} */ ([]) };
-  for (const e of rows) {
-    const img = e.img;
-    if (e.dev) await histReady(img); // the steps from earlier visits first, so the undo below counts from them
-    const t = curP(img);
-    undo.items.push({
-      img,
-      P: cloneP(t),
-      meta: { rating: img.lib.rating, flag: img.lib.flag, albums: img.lib.albums.slice() },
-      hl: img.hist.length,
-      hi: img.hi,
-      dev: e.dev,
-    });
-    if (e.dev) {
-      for (const k of DEVELOP_KEYS) t[k] = hooks.cloneV(e.p[k]);
-      if (img === S.cur) {
-        syncAll();
-        invalidate(0);
-        commit(label);
-      } else {
-        pushStep(img, label);
+// Resolves { msg, bad }: what the export said, and which photos it could not export ('' for none).
+// `host` takes the link to the exported zip where the page cannot save files itself (deliver()).
+export async function batchApply(rows, label, host) {
+  const undo = { label, key: 'batch:' + uid(), items: /** @type {any[]} */ ([]) }; // the key finds the batch's own step in each history
+  try {
+    for (const e of rows) {
+      const img = e.img;
+      if (e.dev) await histReady(img); // the steps from earlier visits first, so the batch's step goes on top of them
+      const t = curP(img),
+        meta = m => ({ rating: m.rating, flag: m.flag, albums: m.albums.slice() });
+      undo.items.push({ img, P: cloneP(t), was: meta(img.lib), set: meta(e.meta), dev: e.dev });
+      if (e.dev) {
+        for (const k of DEVELOP_KEYS) t[k] = hooks.cloneV(e.p[k]);
+        if (img === S.cur) {
+          syncAll();
+          invalidate(0);
+          commit(label, undo.key);
+        } else {
+          pushStep(img, label, t, undo.key);
+        }
+        libDirty(img);
       }
-      libDirty(img);
+      img.lib.rating = e.meta.rating;
+      img.lib.flag = e.meta.flag;
+      img.lib.albums = e.meta.albums.slice();
+      libSave(img);
+      hooks.libTile(img);
     }
-    img.lib.rating = e.meta.rating;
-    img.lib.flag = e.meta.flag;
-    img.lib.albums = e.meta.albums.slice();
-    libSave(img);
-    hooks.libTile(img);
+  } finally {
+    // also when a photo throws: those already changed can be taken back
+    if (undo.items.length) LIBU.push(undo);
+    syncLibUndo();
   }
-  LIBU.push(undo);
-  syncLibUndo();
   const ex = rows.filter(e => e.exp);
   let out = { msg: '', bad: '' };
   if (ex.length) {
@@ -410,7 +414,7 @@ export async function batchApply(rows, label) {
         ex.map(e => ({ img: e.img, render: (img, P) => renderExport({ img, P, long: e.exp.long, fmt: e.exp.fmt, q: 88, sharp: 1, layout: 'edit' }) })),
         {
           zipName: n => APP_SLUG + '-' + n + '-photos.zip',
-          send: (zip, n) => hooks.deliver(zip, n, null),
+          send: (zip, n) => hooks.deliver(zip, n, host),
           made: (files, name, { parts }) => {
             __last.batchZip = { name, files: files.map(f => f.name), dims: files.map(f => f.w + 'x' + f.h), ...(parts.length > 1 && { parts }) };
           },
@@ -426,33 +430,64 @@ export async function batchApply(rows, label) {
   hooks.renderLibrary();
   return out;
 }
+// Takes the last batch back, and nothing done after it: a photo edited since keeps its recipe (its own history still holds the
+// batch's step), and so does a rating, flag or album changed since. False when there is no batch to undo; else a promise.
 export function batchUndo() {
   const u = LIBU.pop();
   if (!u) return false;
-  for (const it of u.items) {
-    const img = it.img;
-    img.lib.rating = it.meta.rating;
-    img.lib.flag = it.meta.flag;
-    img.lib.albums = it.meta.albums;
-    if (it.dev) {
-      img.hist.length = Math.min(img.hist.length, it.hl);
-      img.hi = Math.min(it.hi, img.hist.length - 1);
-      if (img === S.cur) {
-        setP(cloneP(it.P));
-        afterChange && afterChange();
-      } else {
-        img.P = cloneP(it.P);
-        histSave(img);
-      }
-      libDirty(img);
+  syncLibUndo();
+  const kept = new Set();
+  for (const { img, was, set } of u.items) {
+    const m = img.lib;
+    if (m.gone) continue;
+    for (const k of ['rating', 'flag']) {
+      if (was[k] === set[k]) continue; // not the batch's doing
+      if (m[k] === set[k]) m[k] = was[k];
+      else if (m[k] !== was[k]) kept.add(img);
     }
+    const added = set.albums.filter(a => !was.albums.includes(a));
+    if (added.length) m.albums = m.albums.filter(a => !added.includes(a));
     libSave(img);
     hooks.libTile(img);
   }
-  syncLibUndo();
   hooks.renderLibrary();
-  toast('Undone: ' + u.label, 2400);
-  return true;
+  // one after another: the batch before this one may only look at a photo's history once this one has left it
+  return (undoing = undoing.then(() => undoEdits(u, kept)).catch(e => console.warn('batch undo', e)));
+}
+let undoing = Promise.resolve();
+async function undoEdits(u, kept) {
+  for (const it of u.items) {
+    const img = it.img;
+    if (!it.dev || img.lib.gone) continue;
+    await histReady(img); // a photo opened and closed since has let go of its steps
+    if (img.lib.gone) continue;
+    const at = stepState(img, u.key);
+    if (at === 'later') kept.add(img);
+    if (at !== 'current') continue;
+    const cur = img === S.cur;
+    if (cur) {
+      cancelTweens();
+      setP(cloneP(it.P));
+    } else img.P = cloneP(it.P);
+    // like the photo's own Undo: one step back, and the batch's step stays there to redo
+    if (img.hi > 0) img.hi--;
+    else pushStep(img, 'Undo: ' + u.label);
+    if (cur) afterChange();
+    else histSave(img);
+    libDirty(img);
+    libSave(img);
+    hooks.libTile(img);
+  }
+  hooks.renderLibrary();
+  const names = [...kept].map(i => i.name);
+  toast(
+    'Undone: ' +
+      u.label +
+      (names.length
+        ? '. Changed since, so later changes were kept: ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '')
+        : ''),
+    names.length ? 7000 : 2400,
+  );
 }
 function syncLibUndo() {
   const b = $('#lib-undo');
@@ -493,8 +528,17 @@ export function buildLibAsk(host) {
     if (v) openBatch(v);
   };
   f.append(inp, go, un);
-  host.appendChild(f);
+  const out = el('div', 'lask-out');
+  out.id = 'lib-ask-out';
+  host.append(f, out);
   return f;
+}
+// a batch's exported files stay under the ask box, as its dialog closes; the next batch's take their place
+function showBatchFiles(links) {
+  const out = $('#lib-ask-out');
+  if (!out) return;
+  out.querySelectorAll('a').forEach(a => URL.revokeObjectURL(a.href));
+  out.replaceChildren(...links);
 }
 export async function openBatch(text) {
   const list = batchScope();
@@ -573,7 +617,8 @@ export async function openBatch(text) {
     };
     const bi = el('img');
     bi.alt = 'Before';
-    bi.src = e.img.lib.url || (e.img.lib.url = URL.createObjectURL(e.img.lib.thumb || e.img.lib.thumb0));
+    const u = thumbUrl(e.img);
+    if (u) bi.src = u;
     const ai = el('canvas', 'b-after');
     ai.setAttribute('aria-label', 'After');
     const tx = el('div');
@@ -589,11 +634,16 @@ export async function openBatch(text) {
     go.disabled = true;
     msg.textContent = 'Applying…';
     const label = 'Batch: ' + (plan.summary || text).slice(0, 48);
+    const undos = LIBU.length;
     try {
-      const { msg: said, bad } = await batchApply(
-        rows.filter(e => use.has(e)),
-        label,
-      );
+      const files = el('div'),
+        { msg: said, bad } = await batchApply(
+          rows.filter(e => use.has(e)),
+          label,
+          files,
+        ),
+        links = [...files.children];
+      if (links.length) showBatchFiles(links);
       closeDialog();
       toast(
         'Applied to ' +
@@ -601,18 +651,23 @@ export async function openBatch(text) {
           (use.size === 1 ? ' photo' : ' photos') +
           '. ' +
           (said ? said.replace(/\.$/, '') + '. ' : '') +
-          'Undo batch is beside the box.',
-        bad ? 7000 : 3600,
+          (links.length ? 'The zip is under the ask box, and Undo batch beside it.' : 'Undo batch is beside the box.'),
+        bad || links.length ? 7000 : 3600,
       );
     } catch (e) {
       console.warn(e);
-      msg.textContent = 'Could not apply: ' + ((e && e.message) || e);
+      msg.textContent = 'Could not apply: ' + ((e && e.message) || e) + (LIBU.length > undos ? '. Undo batch takes back what was changed.' : '');
       go.disabled = false;
     }
   };
   for (const e of rows) {
     if (!state.dlgEl) return;
-    const cv = e.dev ? await libCanvas(e.img, e.p, 160) : null;
+    let cv = /** @type {HTMLCanvasElement | null} */ (null);
+    try {
+      if (e.dev) cv = await libCanvas(e.img, e.p, 160);
+    } catch (er) {
+      console.warn('batch preview', er); // this photo's After stays empty
+    }
     /** @type {any} the canvas, or a thumbnail's bitmap */
     let src = cv;
     if (!src) {

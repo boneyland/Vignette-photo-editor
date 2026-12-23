@@ -11,3 +11,14 @@ export function addStep(img, step, max) {
   if (img.hist.length > max) img.hist.splice(0, img.hist.length - max);
   img.hi = img.hist.length - 1;
 }
+/**
+ * Where a photo stands towards one earlier step, found by its key (the library's Undo batch): 'current' when it is the step shown,
+ * 'undone' when the photo has gone back past it, 'later' when there are edits on top of it, or when it is no longer in the history.
+ * @param {{ hist: any[], hi: number }} img
+ * @param {string} key
+ * @returns {'current' | 'undone' | 'later'}
+ */
+export function stepState(img, key) {
+  const i = img.hist.findIndex(h => h.key === key);
+  return i < 0 || img.hi > i ? 'later' : img.hi === i ? 'current' : 'undone';
+}
