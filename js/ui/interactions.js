@@ -52,6 +52,7 @@ import {
 import { snapStroke } from './refine.js';
 import { drawLayerBox, layerDown, layerMove } from './layers-panel.js';
 import { commit } from '../app/history.js';
+import { repainted } from '../app/mask-px.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 // ---- pointer handling on the photo ------------------------------------------------------------------------
@@ -936,6 +937,7 @@ function paintStamp(m, layer, s, pr) {
       const i = y * MASK_RES + x;
       d[i] = er ? d[i] * (1 - a) : d[i] + (255 - d[i]) * a;
     }
+  repainted(d);
   syncDab(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 const pressureOf = e =>

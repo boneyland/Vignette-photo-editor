@@ -8,6 +8,7 @@ import { E, GL } from './gl.js';
 import { thumbPipe, invalidate, renderWith, syncMasks, settleAnims } from './render.js';
 import { cpuFlat } from './fallback2d.js';
 import { applyCov, splitAlpha } from './formats.js';
+import { Z, pxId, isPx, small, samePx, pack, packAll, packedP, eachPx, arraysOf, asleep, drawableP } from './mask-px.js';
 import { hooks } from '../core/hooks.js';
 
 export const LABELS = [
@@ -423,11 +424,17 @@ async function write(store, k, val, again) {
   if (!again && [...LIB.failed.values()].some(f => f.store !== 'blobs' && !NO_USE.includes(f.why))) retryLater(1000);
   return true;
 }
+// is it open, once it has been given the time to open again?
+export async function dbOpen() {
+  if (!LIB.db && toRetry()) await openDB();
+  return !!LIB.db;
+}
+// closed, and not tried again on this page
+export const dbShut = () => !LIB.db && !toRetry();
 export async function dbGet(store, key) {
   const m = memOf(store);
   if (m.has(key)) return m.get(key);
-  if (!LIB.db && toRetry()) await openDB();
-  if (!LIB.db) return m.has(key) ? m.get(key) : null;
+  if (!(await dbOpen())) return m.has(key) ? m.get(key) : null;
   try {
     return await libTx(store, 'readonly', st => st.get(key));
   } catch (e) {
@@ -622,15 +629,8 @@ export function libMeta(o) {
 //   legacy   it was edited before these times were kept, so whether its edits or its sidecar's are the newer is not known
 // Every edit ends in libSave(), and so do a redrawn thumbnail and a rescan. A signature of the four tells an edit from those.
 export const DAY = 864e5;
-let rasterSeq = 0;
-/** @type {WeakMap<Uint8Array, number>} painting copies a mask's pixels first, so an array stands for one state of them */
-const rasterIds = new WeakMap();
-const rasterId = r => {
-  if (!rasterIds.has(r)) rasterIds.set(r, ++rasterSeq);
-  return rasterIds.get(r);
-};
 function sigOf(P, m) {
-  const s = JSON.stringify([P, m.rating, m.flag, m.label], (k, v) => (v instanceof Uint8Array ? rasterId(v) : v));
+  const s = JSON.stringify([P, m.rating, m.flag, m.label], (k, v) => (v instanceof Uint8Array || v instanceof Blob ? pxId(v) : v));
   let a = 5381,
     b = 52711; // two 32-bit hashes: the text itself would be megabytes for a large library
   for (let i = 0; i < s.length; i++) {
@@ -640,6 +640,8 @@ function sigOf(P, m) {
   }
   return a + '.' + b + '.' + s.length;
 }
+// a recipe by itself, mask pixels included (Compare's previews)
+export const recipeSig = P => sigOf(P, {});
 let blankSig = '';
 const blank = () => blankSig || (blankSig = sigOf(newP(), { rating: 0, flag: 0, label: '' }));
 // take the photo as it is now as known, so that the next save does not count it as changed here
@@ -681,17 +683,52 @@ function recOf(img) {
     ...(m.fsrc && !m.vcOf && { changed: m.changed || 0, side: m.side || null, legacy: !!m.legacy }),
     missing: !!m.missing,
     base: m.base || null,
-    P: cloneP(img.P),
-    snaps: img.snaps.map(s => ({ name: s.name, P: cloneP(s.P) })),
+    // the masks' pixels deflated, or as they are where that is not done yet (packRecord). Masks and snapshots that share an array share
+    // one Blob too, which a record holds once
+    P: packedP(img.P),
+    snaps: img.snaps.map(s => ({ name: s.name, P: packedP(s.P) })),
     v: 3,
   };
+}
+const recipesIn = r => [r.P, ...(Array.isArray(r.snaps) ? r.snaps.map(s => s && s.P) : [])];
+// the photo's recipes as they are stored now, for mask pixels that could not be read (wakeMasks() in mask-px.js)
+export const storedRecipes = img => async () => {
+  const r = img.dbid && (await dbGet('photos', img.dbid));
+  return r ? recipesIn(r) : [];
+};
+// A record that holds pixels as they are, from before they were deflated or because that was not done yet, gets those deflated. In the
+// record there is, like saveSizes() (folders.js), and only where its pixels are these: no edit, here or in another tab, is written over.
+/** @param {string} id @param {Uint8Array[]} arrays */
+export async function packRecord(id, arrays) {
+  if (!Z || !LIB.db || LIB.full || !arrays.length) return;
+  try {
+    await Promise.all(arrays.map(pack));
+    await libTx('photos', 'readwrite', st => {
+      const rq = st.get(id);
+      rq.onsuccess = () => {
+        const r = rq.result;
+        if (!r) return; // deleted since
+        let n = 0;
+        eachPx(recipesIn(r), (m, k, v) => {
+          const a = v instanceof Uint8Array && arrays.find(a => samePx(a, v));
+          if (a) {
+            m[k] = small(a);
+            n++;
+          }
+        });
+        if (n) st.put(r);
+      };
+    });
+  } catch (e) {
+    console.warn('mask pixels not packed', e); // the record is whole as it is
+  }
 }
 // a recipe kept in this browser's library: the masks come back with their painted and detected pixels, brush masks included
 // (a link or a sidecar cannot carry those, so sanitizeRecipe leaves brush masks out)
 export function restoreP(raw) {
   const p = sanitizeRecipe(raw);
   if (!raw || !Array.isArray(raw.masks)) return p;
-  const px = r => r instanceof Uint8Array && r.length === MASK_RES * MASK_RES;
+  const px = r => isPx(r) || (r instanceof Blob && r.size > 0); // deflated: read when the photo is opened (mask-px.js)
   p.masks = [];
   for (const s of raw.masks.slice(0, MAXM)) {
     const m = sanitizeMask(s, true);
@@ -769,12 +806,17 @@ export function imgFromRec(r) {
 export function libSave(img, now) {
   if (!img || !img.dbid) return;
   noteChange(img);
+  packAll([img.P, ...img.snaps.map(s => s.P)]); // ready, most often, by the time the record is written
   clearTimeout(LIB.saveT.get(img.dbid));
   const go = () => {
     LIB.saveT.delete(img.dbid);
     if (!S.lib.includes(img)) return; // deleted since: a late save would write a ghost record back
     if (img.lib.fsrc) hooks.sidecarQueue(img);
-    return dbPut('photos', recOf(img));
+    const rec = recOf(img),
+      raw = arraysOf(recipesIn(rec)),
+      put = dbPut('photos', rec);
+    if (raw.length) put.then(() => packRecord(rec.id, raw));
+    return put;
   };
   if (now) return go();
   LIB.saveT.set(img.dbid, setTimeout(go, 600));
@@ -919,6 +961,13 @@ function libPump() {
 // masks show for the open photo, and with rasters, for a loaded one whose own recipe p is. A transparent picture is put over
 // grey checks, or with alpha, keeps its transparency
 export async function libCanvas(img, p, long, rasters = false, alpha = false) {
+  if (rasters || img === S.cur || cutsOut(p))
+    try {
+      p = await drawableP(p, storedRecipes(img)); // before the rest, which reads p without a wait
+    } catch (e) {
+      console.warn('mask pixels', e); // no picture rather than one without the mask
+      return null;
+    }
   const [ow, oh] = outSize(img, p.geo),
     s = long / Math.max(ow, oh),
     w = Math.max(8, Math.round(ow * s)),
@@ -941,7 +990,7 @@ export async function libCanvas(img, p, long, rasters = false, alpha = false) {
       d.bmp.close && d.bmp.close();
     }
     const proxy = { w: img.w, h: img.h, src, stats: img.stats, alphaTex: img.src ? img.alphaTex : tmpA };
-    const own = img === S.cur || (rasters && !!img.src);
+    const own = (img === S.cur || (rasters && !!img.src)) && !asleep(p); // asleep: opened during a wait above
     const ras = own || cutsOut(p); // a mask that makes the photo transparent must show, whichever photo is open
     if (ras) syncMasks(img, p);
     renderWith(thumbPipe, own ? img : proxy, p, w, h, 0, { scale: s, noRaster: !ras, sel: -1, seed: 0 });

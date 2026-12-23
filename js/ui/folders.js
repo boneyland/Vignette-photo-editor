@@ -157,13 +157,13 @@ export function buildFolderSide(L) {
   syncFolders();
 }
 export function syncFolders() {
-  const s = LIB.side;
-  if (!s) return;
-  s.textContent = '';
+  const side = LIB.side;
+  if (!side) return;
+  const s = el('div'); // made apart: the sidebar is only touched when it says something else
   const pro = appEl.dataset.mode === 'pro';
-  s.hidden = !pro && !FOLD.roots.length;
+  side.hidden = !pro && !FOLD.roots.length;
   const L = /** @type {HTMLElement} made with the sidebar */ (LIB.el);
-  L.classList.toggle('side-on', !s.hidden);
+  L.classList.toggle('side-on', !side.hidden);
   const lh = /** @type {HTMLElement} */ (L.querySelector('.lhd'));
   if (lh && lh.offsetHeight) L.style.setProperty('--sidetop', lh.offsetHeight + 'px');
   const hd = el('div', 'ls-h');
@@ -265,6 +265,7 @@ export function syncFolders() {
           renderLibrary();
           syncFolders();
         };
+        it.dataset.path = k.path;
         tree.appendChild(it);
         if (depth < 6) walk(k, depth + 1);
       }
@@ -294,6 +295,14 @@ export function syncFolders() {
         : 'not available') +
     '.';
   s.appendChild(ft);
+  if (s.innerHTML === side.innerHTML) return;
+  // the button with the focus is made anew: it goes to the same one
+  const keyOf = b => b.id || (b.closest('.ls-root')?.dataset.root || '') + '/' + (b.dataset.path || ''),
+    had = side.contains(document.activeElement) ? keyOf(document.activeElement) : null,
+    top = side.scrollTop;
+  side.replaceChildren(...s.childNodes);
+  side.scrollTop = top;
+  if (had != null) [...side.querySelectorAll('button')].find(b => keyOf(b) === had)?.focus({ preventScroll: true });
 }
 export const inFolder = img => {
   const f = LV.folder;

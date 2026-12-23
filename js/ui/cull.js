@@ -3,9 +3,8 @@
 
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
-import { recipeDiff } from '../core/model.js';
 import { appEl, DPR, invalidate, schedule } from '../app/render.js';
-import { libSave, libCanvas, smallCanvas, thumbUrl } from '../app/library.js';
+import { libSave, libCanvas, recipeSig, smallCanvas, thumbUrl } from '../app/library.js';
 import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/formats.js';
 import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
@@ -65,6 +64,7 @@ export async function focusSharp(img) {
     h = c.height;
     if (!(w > 0 && h > 0)) return { score: 0, box: null };
     d = x.getImageData(0, 0, w, h).data;
+    freeCv(c);
   } finally {
     if (src !== img.bitmap && src.close) src.close();
   }
@@ -98,9 +98,14 @@ export async function focusSharp(img) {
   return img._sharp;
 }
 // a burst: the photos shown together. Badges are relative to the sharpest of them
-export async function sharpBadges(list) {
+/** @param {any[]} list @param {() => boolean} [on] asked before each photo's original is decoded: null once it says no */
+export async function sharpBadges(list, on = () => true) {
   const m = [];
-  for (const img of list) m.push((await focusSharp(img)).score);
+  for (const img of list) {
+    if (!on()) return null;
+    m.push((await focusSharp(img)).score);
+  }
+  if (!on()) return null;
   const mx = Math.max(1e-6, ...m),
     best = m.indexOf(mx);
   const out = new Map();
@@ -114,18 +119,26 @@ function sharpBadge(b) {
   return e;
 }
 // rendered preview of a library photo through its own recipe
-async function cmpRender(img, long) {
-  const key = long + ':' + JSON.stringify(recipeDiff(curP(img))).length + ':' + (img.hi || 0);
-  if (img._cmp && img._cmp.key === key) return img._cmp.cv;
-  const cv = img === S.cur ? await libCanvas(img, state.P, long) : await hooks.withPhoto(img, (img, P) => libCanvas(img, P, long, true));
-  if (cv) img._cmp = { key, cv };
-  return cv;
-}
+const cmpRender = (img, long) => (img === S.cur ? libCanvas(img, state.P, long) : hooks.withPhoto(img, (img, P) => libCanvas(img, P, long, true)));
+// a canvas of 1600 px holds 7 MB or so: given back now, not whenever the collector comes by
+const freeCv = cv => {
+  if (cv) cv.width = cv.height = 0;
+};
 // Claude: closed eyes and picks, from one contact sheet
-export async function claudeCull(list) {
+/** @param {any[]} list @param {() => boolean} [on] asked before each photo is rendered and before anything is sent: null once it says no */
+export async function claudeCull(list, on = () => true) {
   const items = [];
-  for (const img of list) items.push({ img, after: await cmpRender(img, 300) });
-  const sheet = await hooks.setSheet(items);
+  let sheet;
+  try {
+    for (const img of list) {
+      if (!on()) return null;
+      items.push({ img, p: curP(img), after: await cmpRender(img, 300) }); // p: for one that cannot be loaded, its small copy is drawn
+    }
+    if (!on()) return null;
+    sheet = await hooks.setSheet(items);
+  } finally {
+    for (const o of items) freeCv(o.after);
+  }
   const r = await claudeJSON(
     'The contact sheet shows ' +
       list.length +
@@ -190,9 +203,11 @@ export function closeCmp() {
   state.CV.v.remove();
   if (state.CV.ro) state.CV.ro.disconnect();
   window.removeEventListener('keydown', state.CV.key, true);
-  const back = state.CV.back;
+  if (state.CV.free) state.CV.free();
+  let back = state.CV.back;
   state.CV = null;
   if (libVisible()) renderLibrary();
+  if (back && !back.isConnected && back.id) back = document.getElementById(back.id); // the selection bar's button, made anew
   if (back && back.focus) back.focus();
 }
 function flagOf(img, f) {
@@ -252,7 +267,10 @@ export async function openCompare(list) {
   ask.hidden = !S.sample;
   const say = el('span', 'msg');
   sh.foot.append(say, zb, ask, swap, next, pick);
+  /** @type {Map<any, { sig: string, cv: HTMLCanvasElement | null }>} the previews on screen, and the last ones shown beside them */
   const srcs = new Map();
+  const cvOf = img => srcs.get(img)?.cv;
+  const open = () => state.CV === sh;
   const draw = () => {
     for (const [P_, img] of [
       [A, st.sel],
@@ -270,7 +288,7 @@ export async function openCompare(list) {
       const x = ctx2d(cv);
       x.fillStyle = '#0b0b0b';
       x.fillRect(0, 0, W, H);
-      const s = srcs.get(img);
+      const s = cvOf(img);
       if (!s) continue;
       const fit = Math.min(W / s.width, H / s.height) * 0.96,
         k = fit * st.z,
@@ -302,18 +320,50 @@ export async function openCompare(list) {
     }
     __last.compare = { sel: st.sel.name, cand: st.cand.name, z: st.z, c: st.c.slice() };
   };
-  const load = async () => {
+  const others = () => st.list.filter(i => i !== st.sel);
+  // the select, the candidate, and the candidates an arrow key away
+  const near = () => {
+    const o = others(),
+      i = o.indexOf(st.cand);
+    return new Set([st.sel, st.cand, o[(i + 1) % o.length], o[(i - 1 + o.length) % o.length]]);
+  };
+  // one preview at a time, always of what is on screen by then: an arrow key held down does not render every photo it passes
+  const render = async () => {
+    for (;;) {
+      const img = [st.sel, st.cand].find(i => srcs.get(i)?.sig !== recipeSig(curP(i)));
+      if (!img) return;
+      const sig = recipeSig(curP(img)),
+        cv = await cmpRender(img, 1600).catch(e => {
+          console.warn('compare', e);
+          return null;
+        });
+      if (!open()) return freeCv(cv); // closed meanwhile
+      freeCv(cvOf(img));
+      srcs.set(img, { sig, cv }); // also without a picture, or it would be tried for ever
+      const keep = near();
+      for (const [i, s] of srcs)
+        if (!keep.has(i)) {
+          freeCv(s.cv);
+          srcs.delete(i);
+        }
+      draw();
+    }
+  };
+  /** @type {Promise<void> | null} */
+  let rendering = null;
+  const load = () => {
     labels();
     draw();
-    for (const img of [st.sel, st.cand])
-      if (!srcs.has(img)) {
-        const cv = await cmpRender(img, 1600);
-        if (cv) srcs.set(img, cv);
-        if (!state.CV) return;
-        draw();
-      }
+    return (rendering =
+      rendering ||
+      render().finally(() => {
+        rendering = null;
+      }));
   };
-  const others = () => st.list.filter(i => i !== st.sel);
+  sh.free = () => {
+    for (const s of srcs.values()) freeCv(s.cv);
+    srcs.clear();
+  };
   const step = d => {
     const o = others(),
       i = o.indexOf(st.cand);
@@ -351,7 +401,7 @@ export async function openCompare(list) {
     });
     P_.p.addEventListener('pointermove', e => {
       if (!dr) return;
-      const s = srcs.get(P_ === A ? st.sel : st.cand);
+      const s = cvOf(P_ === A ? st.sel : st.cand);
       if (!s) return;
       const r = P_.p.getBoundingClientRect(),
         k = Math.min(r.width / s.width, r.height / s.height) * 0.96 * st.z;
@@ -363,7 +413,7 @@ export async function openCompare(list) {
       dr = null;
     });
     P_.p.addEventListener('dblclick', e => {
-      const s = srcs.get(P_ === A ? st.sel : st.cand);
+      const s = cvOf(P_ === A ? st.sel : st.cand);
       if (!s) return;
       const r = P_.p.getBoundingClientRect(),
         k = Math.min(r.width / s.width, r.height / s.height) * 0.96,
@@ -384,7 +434,9 @@ export async function openCompare(list) {
     ask.disabled = true;
     say.textContent = 'Sending one small contact sheet to ' + AI() + '…';
     try {
-      st.claude = await claudeCull(st.list);
+      const said = await claudeCull(st.list, open);
+      if (!said || !open()) return; // closed: nothing more is rendered or sent
+      st.claude = said;
       say.textContent = 'Badges marked ' + AI() + ' are ' + AI() + '’s opinion, not a measurement.';
       labels();
     } catch (e) {
@@ -425,11 +477,14 @@ export async function openCompare(list) {
   state.CV.zoomTo = zoomTo;
   state.CV.swap = doSwap;
   state.CV.step = step;
-  sh.ro = new ResizeObserver(() => state.CV && draw());
+  state.CV.srcs = srcs;
+  sh.ro = new ResizeObserver(() => open() && draw());
   sh.ro.observe(sh.body);
   await load();
-  st.badges = await sharpBadges(st.list);
-  if (state.CV) labels();
+  const badges = await sharpBadges(st.list, open);
+  if (!badges) return; // closed
+  st.badges = badges;
+  labels();
 }
 // ---- survey ---------------------------------------------------------------------------------------------------------
 /** whether Enter on this target is the control's own (a button, a link, a field), not "compare the last two" @param {EventTarget | null} t */
@@ -507,8 +562,13 @@ export async function openSurvey(list) {
     if (st.badges && st.badges.get(img)) b.appendChild(sharpBadge(st.badges.get(img)));
     claudeBadges(b, st.claude && st.claude.get(img));
   };
+  const open = () => state.CV === sh;
+  let pass = 0;
   const refreshBadges = async () => {
-    st.badges = await sharpBadges(st.list);
+    const mine = ++pass, // a photo dropped meanwhile starts another pass
+      badges = await sharpBadges(st.list.slice(), () => open() && mine === pass);
+    if (!badges) return;
+    st.badges = badges;
     st.list.forEach(badgeOf);
   };
   for (const img of st.list) {
@@ -549,22 +609,25 @@ export async function openSurvey(list) {
     };
   }
   grid();
-  sh.ro = new ResizeObserver(() => state.CV && grid());
+  sh.ro = new ResizeObserver(() => open() && grid());
   sh.ro.observe(sh.body);
   // sharper previews replace the thumbnails as they render
   (async () => {
     for (const img of st.list.slice()) {
-      const cv = await cmpRender(img, 900);
-      if (!state.CV || !tiles.get(img) || !cv) continue;
-      const im = tiles.get(img).querySelector('img');
-      im.src = cv.toDataURL('image/jpeg', 0.88);
+      if (!open()) return;
+      if (!tiles.has(img)) continue; // dropped
+      const cv = await cmpRender(img, 900).catch(e => console.warn('survey', e));
+      if (cv && open() && tiles.has(img)) tiles.get(img).querySelector('img').src = cv.toDataURL('image/jpeg', 0.88);
+      freeCv(cv);
     }
   })();
   ask.onclick = async () => {
     ask.disabled = true;
     say.textContent = 'Sending one small contact sheet to ' + AI() + '…';
     try {
-      st.claude = await claudeCull(st.list);
+      const said = await claudeCull(st.list, open);
+      if (!said || !open()) return; // closed: nothing more is rendered or sent
+      st.claude = said;
       say.textContent = 'Badges marked ' + AI() + ' are ' + AI() + '’s opinion, not a measurement.';
       st.list.forEach(badgeOf);
     } catch (e) {

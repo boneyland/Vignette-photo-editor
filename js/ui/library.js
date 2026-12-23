@@ -8,7 +8,7 @@ import { recipeDiff } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
 import { LABELS, labelCol, libStart, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
-import { histReady, histFree } from '../app/hist-store.js';
+import { histReady, histFree, wakePhoto, packOldMasks } from '../app/hist-store.js';
 import { dropLayerBlobs, sweepSoon, tabHeld } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
 import { decodeOriginal, setAlpha, freeAlpha, svgOpts, whyNot } from '../app/formats.js';
@@ -36,6 +36,7 @@ const loading = new Map();
 // say: where to put why it failed, instead of a toast
 /** @param {any} img @param {boolean} [quiet] @param {(msg: string, ms?: number) => void} [say] */
 export async function libLoad(img, quiet, say = toast) {
+  const had = img.src || img.bitmap;
   while (!img.src && !img.bitmap) {
     const other = loading.get(img);
     let l = other;
@@ -49,7 +50,16 @@ export async function libLoad(img, quiet, say = toast) {
     if (!quiet && why.length) say(why[0], why[1]);
     return false;
   }
-  return true;
+  try {
+    await wakePhoto(img); // now that it counts as open, so its masks stay awake (hist-store.js)
+  } catch (e) {
+    // opened without them, the next save would store the photo without them
+    console.warn('mask pixels', e);
+    if (!had && img !== S.cur && !S.imgs.includes(img)) libUnload(img);
+    if (!quiet) say('The masks of ' + img.name + ' could not be read just now, so it was not opened. Try again.', 5200);
+    return false;
+  }
+  return !!(img.src || img.bitmap) || libLoad(img, quiet, say); // let go of meanwhile
 }
 // null when the photo is loaded, else what to say about it (nothing for one deleted meanwhile)
 async function decodeInto(img, quiet) {
@@ -240,6 +250,7 @@ async function libRead() {
     }
     dropLayerBlobs(); // what an earlier clean-up had to leave
     sweepSoon();
+    setTimeout(() => packOldMasks().catch(e => console.warn('masks', e)), 15000);
   }
   syncLibButton();
   if (libVisible()) renderLibrary();
@@ -280,7 +291,7 @@ const lv0 = {
   last: null,
   tiles: new Map(),
 };
-/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo | null, at?: [number, number] | null, base?: Set<any> | null, zt?: number, rtok?: number }} the library grid's view state; set later: the open folder, the photo last pointed at or focused, where the pointer is, what was selected before the box being dragged, the zoom animation frame, the render token */
+/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo | null, at?: [number, number] | null, base?: Set<any> | null, zt?: number, rtok?: number, laid?: number, bar?: string, view?: string, empty?: string, refocus?: any }} the library grid's view state; set later: the open folder, the photo last pointed at or focused, where the pointer is, what was selected before the box being dragged, the zoom animation frame, the render token, a count of the changes to which tiles there are and where, what the filter bar, the grid and the empty note were last made for, and what gets the focus back once its tile is in the grid again */
 export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
@@ -595,15 +606,21 @@ function dropHidden(list) {
   if (!shown.has(LV.last)) LV.last = null;
   if (!shown.has(LV.hover)) LV.hover = null;
 }
+// What changed is changed: a photo still shown keeps its tile, so the scroll position, the keyboard focus and the pictures stay, and with
+// nothing changed nothing is touched. Focus on a tile that goes moves to the next one, or the one before
+const tileAt = e => {
+  while (e && !e._img) e = e.nextElementSibling; // the drag box is in the grid too
+  return e;
+};
 export function renderLibrary() {
   if (!LIB.el) return;
   dropGoneFilters();
-  renderLibFilters();
   const list = libFiltered(),
-    g = LIB.grid;
+    g = LIB.grid,
+    bar = JSON.stringify([LV.filter, LV.label, LV.album, libAlbums()]);
+  if (bar !== LV.bar) renderLibFilters();
+  LV.bar = bar;
   dropHidden(list);
-  g.textContent = '';
-  LV.tiles.clear();
   LIB.countEl.textContent = S.lib.length
     ? list.length === S.lib.length
       ? S.lib.length + (S.lib.length === 1 ? ' photo' : ' photos')
@@ -611,27 +628,84 @@ export function renderLibrary() {
     : '';
   // large folders: the first screens at once, the rest in slices so the page never stalls; no entrance animation past 60 tiles
   const tok = (LV.rtok = (LV.rtok || 0) + 1),
-    first = 120;
+    shown = new Set(list);
+  // The tile that has the focus loses it while it is out of the grid, which can be for some slices, or into the next render: it gets it
+  // back when it is put in, unless something else was focused meanwhile
+  const focused = () => {
+    const a = document.activeElement;
+    if (g.contains(a)) return a;
+    return LV.refocus && !LV.refocus.isConnected && (!a || a === document.body) ? LV.refocus : null;
+  };
+  let focus = /** @type {any} */ (focused()),
+    changed = false;
+  const own = focus && focus.closest('.ltile');
+  if (own && !shown.has(own._img)) {
+    let n = own;
+    while (n && !shown.has(n._img)) n = n.nextElementSibling;
+    if (!n) for (n = own; n && !shown.has(n._img);) n = n.previousElementSibling;
+    focus = n ? n.querySelector('.lopen') : LIB.filEl.querySelector('.on');
+  }
   g.classList.toggle('many', list.length > 60);
-  const frag = document.createDocumentFragment();
-  for (let i = 0; i < Math.min(first, list.length); i++) frag.appendChild(libTileEl(list[i]));
-  g.appendChild(frag);
-  if (list.length > first) {
-    let i = first;
-    const more = () => {
-      if (LV.rtok !== tok) return;
-      const f = document.createDocumentFragment(),
-        end = Math.min(list.length, i + 200);
-      for (; i < end; i++) f.appendChild(libTileEl(list[i]));
-      g.appendChild(f);
-      if (i < list.length) setTimeout(more, 16);
-      else __last.libRendered = list.length;
-    };
-    setTimeout(more, 16);
-  } else __last.libRendered = list.length;
+  // the browser's own scroll anchoring would follow the first tile in view to its new row; the position itself is kept
+  const still = fn => {
+    const top = g.scrollTop;
+    changed = false;
+    g.style.overflowAnchor = 'none';
+    fn();
+    if (changed) {
+      LV.laid = (LV.laid || 0) + 1;
+      if (g.scrollTop !== top) g.scrollTop = top; // reading it lays the tiles out, before anchoring is back on
+      if (focus && focus !== document.activeElement && focus.isConnected) focus.focus({ preventScroll: true }); // moving a tile drops it
+    }
+    LV.refocus = focus && !focus.isConnected ? focus : null;
+    g.style.overflowAnchor = '';
+  };
+  let i = 0,
+    at = /** @type {any} the tile now at the place of list[i] */ (null);
+  const place = max => {
+    for (let made = 0; i < list.length; i++) {
+      let t = LV.tiles.get(list[i]);
+      if (t) libTile(list[i]);
+      else if (made++ < max) t = libTileEl(list[i]);
+      else return;
+      if (at && t !== at && tileAt(at.nextElementSibling) === t) {
+        at.remove(); // the photo here goes further down: put back in its turn, so that one tile moves and not all between
+        at = t;
+        changed = true;
+      }
+      if (t === at) at = tileAt(at.nextElementSibling);
+      else {
+        g.insertBefore(t, at);
+        changed = true;
+      }
+    }
+    __last.libRendered = list.length;
+  };
+  still(() => {
+    for (const [img, t] of LV.tiles)
+      if (!shown.has(img)) {
+        t.remove();
+        LV.tiles.delete(img);
+        changed = true;
+      }
+    at = tileAt(g.firstElementChild);
+    place(120);
+  });
+  const more = () => {
+    if (LV.rtok !== tok) return;
+    focus = focused();
+    still(() => place(200));
+    if (i < list.length) setTimeout(more, 16);
+  };
+  if (i < list.length) setTimeout(more, 16);
+  // another filter, order or folder is seen from its top
+  const view = JSON.stringify([LV.filter, LV.label, LV.album, LV.sort, LV.folder]);
+  if (view !== LV.view && LV.view) g.scrollTop = 0;
+  LV.view = view;
   LIB.emptyEl.hidden = list.length > 0;
-  LIB.emptyEl.textContent = '';
-  if (!list.length) {
+  const empty = list.length ? '' : S.lib.length ? 'filter' : 'library ' + (LIB.unread ? 'unread ' + LIB.note : '');
+  if (empty !== LV.empty) LIB.emptyEl.textContent = '';
+  if (empty && empty !== LV.empty) {
     if (!S.lib.length) {
       const b = el('button', 'big');
       b.type = 'button';
@@ -649,6 +723,7 @@ export function renderLibrary() {
       );
     } else LIB.emptyEl.append(el('p', null, 'Nothing matches this filter.'));
   }
+  LV.empty = empty;
   hooks.renderLibFoot();
 }
 let selSrN = 0;
@@ -755,9 +830,28 @@ export function libTile(img) {
   if (blob && im.src !== m[key]) {
     im.src = m[key];
   }
-  const ar = img.w / img.h;
+  const ar = img.w / img.h,
+    sel = LV.sel.has(img),
+    rf = (img.exif && img.exif.raw) || (m.fsrc && RAW_RX.test(m.fsrc.path) && m.fsrc.path.split('.').pop().toUpperCase());
+  // all that is shown below: a tile that shows it already is left alone
+  const is = [
+    img.name,
+    ar,
+    sel,
+    img === S.cur,
+    m.rating,
+    m.flag,
+    m.label,
+    !!m.vcOf,
+    !!m.missing,
+    !!m.bad,
+    !!m.stale && !LV.before,
+    !!m.pending && !m.thumb0,
+    rf,
+  ].join('|');
+  if (t._is === is) return;
+  t._is = is;
   t.style.setProperty('--ar', String(clamp(ar, 0.5, 2)));
-  const sel = LV.sel.has(img);
   t.classList.toggle('sel', sel);
   const sr = t.querySelector('.lsr'),
     open = t.querySelector('.lopen');
@@ -788,7 +882,6 @@ export function libTile(img) {
     d.style.background = labelCol(m.label);
     b.appendChild(d);
   }
-  const rf = (img.exif && img.exif.raw) || (m.fsrc && RAW_RX.test(m.fsrc.path) && m.fsrc.path.split('.').pop().toUpperCase());
   if (rf) b.appendChild(el('span', 'lpk lraw', rf));
   t.querySelector('.lnm').textContent = img.name;
 }
@@ -984,6 +1077,10 @@ function libMarquee(grid) {
     box.hidden = true;
     grid.classList.remove('marq');
   };
+  const measure = () => {
+    D.rs = rects();
+    D.laid = LV.laid;
+  };
   const update = () => {
     if (!D || !D.on) return;
     if (!LV.base) return drop(); // Escape, or the Library closed
@@ -994,12 +1091,7 @@ function libMarquee(grid) {
       r = Math.max(x0, x1),
       b = Math.max(y0, y1);
     Object.assign(box.style, { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' });
-    if (D.rs.length !== LV.tiles.size || D.tok !== LV.rtok) {
-      // more tiles rendered in, or a re-render, which takes the box away too
-      D.rs = rects();
-      D.tok = LV.rtok;
-      if (box.parentNode !== grid) grid.appendChild(box);
-    }
+    if (D.laid !== LV.laid) measure(); // more tiles rendered in, or others, or in another order
     const next = new Set(LV.base);
     for (const [img, a, c, d, e] of D.rs)
       if (a < r && d > l && c < b && e > t) {
@@ -1067,8 +1159,7 @@ function libMarquee(grid) {
       } catch (_) {}
       if (!LV.selecting) setLibSelecting(true);
       LV.base = D.mode === 'new' ? new Set() : new Set(LV.sel);
-      D.rs = rects();
-      D.tok = LV.rtok;
+      measure();
       grid.classList.add('marq');
       box.hidden = false;
       if (box.parentNode !== grid) grid.appendChild(box);

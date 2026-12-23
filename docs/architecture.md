@@ -19,7 +19,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads six names from `core/hooks.js`, such as `hooks.busy`
   - `js/app/history.js`: the undo history, with `commit()` and `pushStep()`, the one way a step is added to any photo's history;
     it reads five names from `core/hooks.js`, such as `hooks.toast`
-  - `js/app/hist-store.js`: a library photo's undo history kept between visits: `histReady()` reads it once, when the photo opens or before a batch edit or reset adds a step to it, and puts it under the steps made since, `histSave()` writes it a moment after each change, `histDrop()` stops its writes when the photo is deleted, and `histFree()` lets go of a closed photo's loaded steps after saving them;
+  - `js/app/hist-store.js`: a library photo's undo history kept between visits: `histReady()` reads it once, when the photo opens or before a batch edit or reset adds a step to it, and puts it under the steps made since, `histSave()` writes it a moment after each change, `histDrop()` stops its writes when the photo is deleted, and `histFree()` lets go of a closed photo's loaded steps after saving them, as `histFreeAll()` does one by one after an edit of many photos;
+    `wakePhoto()` and `maskRest()` there turn a photo's masks into arrays and back (see [Mask pixels at rest](#mask-pixels-at-rest)), and `packOldMasks()` makes records from before that small;
     it is stored in the `blobs` store under `<id>.hist`, each step with only the settings that differ from the defaults, the steps deflated together, and each mask's pixels once however many steps share them, deflated on their own;
     a browser without `CompressionStream` keeps no history between visits;
     one that could not be stored, or whose photo's record is not stored yet, is saved again by `libRetry()`;
@@ -27,6 +28,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/app/layer-blobs.js`: deletes image layers' originals, `layer:<uid>` in the `blobs` store, once nothing refers to them: checked when the photos that used them are deleted (`dropLayerBlobs()`), and for every stored original about once a day, a minute after the library has loaded (`sweepLayerBlobs()`), against the other records and histories, this tab's photos, copied edits, batch undo and presets;
     the photos' own originals go the same way, since a virtual copy made in another tab may use one, and the sweep also finds originals, histories and base photos whose photo is gone, if they are over a day old;
     nothing goes while another tab is open, which a Web Lock tells, and the keys skipped then are kept in localStorage and looked at again with the next deletion or at the next start
+  - `js/app/mask-px.js`: a mask's pixels, as an array or deflated: `pack()`, once per array, `wakeMasks()`, `restMasks()`, `drawableP()`, `pxId()`, the same number for both forms, and `repainted()`, which every dab of a stroke calls;
   - `js/app/library.js`: the library's storage: IndexedDB, the photo records (a linked photo's also says when it was last changed here, see [Sidecar files](#sidecar-files)), saving, and the grid thumbnail queue;
     what happens when the database does not open or a write fails is in [Library storage](#library-storage);
     it reads five names from `core/hooks.js`, such as `hooks.toast`;
@@ -96,7 +98,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/library.js`: the library UI: `libLoad()`, `libUnload()`, `libTrimOpen()`, `libOpen()` and `libBoot()`, which reads the library and reopens the last photo;
     callers of `libLoad()` for the same photo share one decode, and `openPhoto()`, behind `libOpen()` and `openImg()`, shows a photo only if it is still the last one asked for (`askFor()` in `js/app/photos.js`);
     `libLeave()`, which takes photos out of view and out of the library, and `libTurn()`, which keeps it and `withPhoto()` from running at the same time;
-    `LV`, the grid's view state, `openLibrary()`, `closeLibrary()`, `libVisible()`, `renderLibrary()` and the tiles `libTile()`;
+    `LV`, the grid's view state, `openLibrary()`, `closeLibrary()`, `libVisible()`, `renderLibrary()`, which keeps the tile of each photo still shown and touches only what differs, and the tiles `libTile()`;
     choosing what is selected: `setLibSelecting()`, `libSelAll()`, `libSelNone()`, `libSelInvert()`, `libSelBy()` with `LIB_SEL_BY`, the selection menu, the box dragged over the grid `libMarquee()`, `libSetMeta()` and the keys `libKey()`;
     `renderLibrary()` takes what the filters hide out of the selection, and clears an album or folder filter whose target is gone;
     a key acts on the selection while selecting, otherwise on the photo marked by the pointer or the keyboard's focus, and `libStill()` gives a dialog the photos it was opened for that are still selected;
@@ -104,7 +106,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/library-bar.js`: the selection bar `renderLibFoot()` with `libFootFit()` and `libPop()`, and the dialogs behind it: album, Sync settings (`SYNC_GROUPS`, `applySync()`, `libSyncDialog()`), Match look (`libStats()`, `matchLook()`), Quick develop (`libQuick()`), virtual copy, stack, delete, export as zip and info;
     also `withPhoto()`, which renders any library photo through the full pipeline, and `deliver()`, the one way out for generated files, both used by batch and templates;
     it reads `hooks.SET_MAX` and `hooks.openSet` from `core/hooks.js`
-  - `js/ui/cull.js`: compare and survey for culling: `focusSharp()`, `sharpBadges()`, `claudeCull()`, the shared overlay `cmpShell()` and `closeCmp()`, `openCompare()` and `openSurvey()`;
+  - `js/ui/cull.js`: compare and survey for culling: `focusSharp()`, `sharpBadges()`, `claudeCull()`, the shared overlay `cmpShell()` and `closeCmp()`, `openCompare()`, which holds the previews on screen and those one arrow key away until it closes, and `openSurvey()`;
     and the one-at-a-time cull, `setCull()`, its bar `syncCullBadge()` and `cullFlash()`;
     it reads `hooks.withPhoto`, `hooks.setSheet` and `hooks.rateCur` from `core/hooks.js`
   - `js/ui/batch.js`: conversational batch editing in the library: `buildLibAsk()`, `openBatch()`, the plan by Claude (`batchPlanClaude()`) or the phrase reader (`batchRules()`), `batchValidate()`, `batchPreview()`, `batchApply()` and the library undo `batchUndo()` with `LIBU`, which finds the batch's own step in each history by its key and leaves a photo edited since as it is; the exported zip's link stays under the ask box;
@@ -258,6 +260,25 @@ Each record holds the time it was written (`at`), so that a retry leaves a recor
 `dbDropPhotos()` deletes photos' records, histories and base photos in one transaction; when it fails, they are tried again while the page is open, and the person is told that they may be back.
 The copy from the old database (`safelight-library`) is marked as due by a key in `blobs` (`meta:migrate`), which is deleted in the transaction that makes the copy; `libMigrated` in localStorage keeps it from being made again after the library was deleted.
 The browser is asked to keep the library (`navigator.storage.persist()`) once, after the first photo is added.
+
+## Mask pixels at rest
+
+A mask's pixels are 768 × 768 bytes (590 KB), and a photo can hold several, in its recipe, its snapshots and each step of its history.
+
+- In an open photo a mask's `raster` and `base` are `Uint8Array`s.
+  In a photo that is not open, and in its record, they are the same bytes deflated, as a `Blob`, which stays on disk until it is read.
+- Copying, saving, comparing by signature and counting changes work on either form, so a mask that was never inflated is stored again as it was.
+- Whatever draws, paints or compares pixels needs the arrays.
+  `libLoad()` and `histReady()` wait for them (`wakePhoto()`), and they stay arrays while the photo is open or its history is in memory; `libCanvas()` draws an unopened photo from a copy (`drawableP()`).
+- A stroke paints on its array in place, and a save can come in the middle of it: whatever writes into a mask's array must call `repainted()`, or the half-painted mask would be stored for good.
+- `recOf()` does not wait, so that a hidden page can save at once: a mask not deflated yet is stored as it is, and `packRecord()` replaces it in the record a moment later.
+  It changes only those pixels, so it is no edit and writes over nothing stored meanwhile.
+- Records from before this are made small one at a time on a quiet page, a quarter of a minute after the start.
+- Damaged pixels (they were read, but do not inflate to a mask) leave that mask empty, with a message; the photo and its other masks open as usual.
+- Pixels that could not be read, which may be a passing fault, are never replaced by an empty mask.
+  They are taken from the photo's record read afresh; if that fails too, the photo is not opened, with a message, and keeps its `Blob`s, so a save stores what was there.
+- The same goes for a stored history: until it can be read, `histReady()` gives false, new steps stay in memory and the stored ones are not written over.
+- A browser without `CompressionStream` stores the arrays.
 
 ## Sidecar files
 

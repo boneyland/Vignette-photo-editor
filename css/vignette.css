@@ -946,7 +946,8 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .ltile.pend .lfr{background:linear-gradient(100deg,var(--bg1) 30%,var(--bg2) 50%,var(--bg1) 70%);background-size:300% 100%;animation:pendsh 1.4s linear infinite}
 @keyframes pendsh{from{background-position:100% 0}to{background-position:0 0}}
 .ltile.miss img{opacity:.3;filter:grayscale(1)}
-.lgrid.many .ltile{animation:none;content-visibility:auto;contain-intrinsic-size:auto var(--sz)}
+/* a tile is as high as it is wide, drawn or not: no row changes its height, and so moves the scroll, once it comes near */
+.lgrid.many .ltile{animation:none;content-visibility:auto;width:100%;aspect-ratio:1}
 @media (min-width:821px) and (min-height:501px), (min-width:821px) and (pointer:fine){
   #lib.side-on{padding-left:228px}
   #lib.side-on>.lhd{margin-left:-228px}

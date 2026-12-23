@@ -6,8 +6,9 @@ import { S, state, __last, dlgBox } from '../core/state.js';
 import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { syncAll, syncers, invalidate, cancelTweens } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
-import { libSave, libDirty, libCanvas, blobOf, thumbUrl, uid } from '../app/library.js';
-import { histReady, histSave } from '../app/hist-store.js';
+import { libSave, libDirty, libCanvas, storedRecipes, blobOf, thumbUrl, uid } from '../app/library.js';
+import { histReady, histIn, histSave, histFreeAll } from '../app/hist-store.js';
+import { drawableP, packAll, restMasks } from '../app/mask-px.js';
 import { renderExport, exportZip } from '../app/export.js';
 import { openDialog, closeDialog } from './actions.js';
 import { MODK, CMD_EXTRA } from './palette.js';
@@ -405,6 +406,7 @@ export async function batchApply(rows, label, host) {
     // also when a photo throws: those already changed can be taken back
     if (undo.items.length) LIBU.push(undo);
     syncLibUndo();
+    letGo(undo.items);
   }
   const ex = rows.filter(e => e.exp);
   let out = { msg: '', bad: '' };
@@ -429,6 +431,12 @@ export async function batchApply(rows, label, host) {
   }
   hooks.renderLibrary();
   return out;
+}
+// once a batch is done: the photos' histories, and the pixels of the masks in the recipes kept for the undo
+function letGo(items) {
+  histFreeAll(items.filter(it => it.dev).map(it => it.img));
+  const recipes = items.map(it => it.P);
+  packAll(recipes).then(() => restMasks(recipes));
 }
 // Takes the last batch back, and nothing done after it: a photo edited since keeps its recipe (its own history still holds the
 // batch's step), and so does a rating, flag or album changed since. False when there is no batch to undo; else a promise.
@@ -456,19 +464,27 @@ export function batchUndo() {
 }
 let undoing = Promise.resolve();
 async function undoEdits(u, kept) {
+  const unread = [];
   for (const it of u.items) {
     const img = it.img;
     if (!it.dev || img.lib.gone) continue;
-    await histReady(img); // a photo opened and closed since has let go of its steps
+    const P = await drawableP(cloneP(it.P), storedRecipes(img)).catch(e => console.warn('batch undo', e));
+    // the photo has let go of its steps since the batch, and may be doing so right now
+    let ready = !!P;
+    while (ready && !((ready = await histReady(img)) && histIn(img)));
     if (img.lib.gone) continue;
+    if (!ready) {
+      unread.push(img.name); // without its steps it cannot be told whether the batch is the last of them
+      continue;
+    }
     const at = stepState(img, u.key);
     if (at === 'later') kept.add(img);
     if (at !== 'current') continue;
     const cur = img === S.cur;
     if (cur) {
       cancelTweens();
-      setP(cloneP(it.P));
-    } else img.P = cloneP(it.P);
+      setP(P);
+    } else img.P = P;
     // like the photo's own Undo: one step back, and the batch's step stays there to redo
     if (img.hi > 0) img.hi--;
     else pushStep(img, 'Undo: ' + u.label);
@@ -478,15 +494,16 @@ async function undoEdits(u, kept) {
     libSave(img);
     hooks.libTile(img);
   }
+  histFreeAll(u.items.filter(it => it.dev).map(it => it.img));
   hooks.renderLibrary();
-  const names = [...kept].map(i => i.name);
+  const names = [...kept].map(i => i.name),
+    few = a => a.slice(0, 3).join(', ') + (a.length > 3 ? ' and ' + (a.length - 3) + ' more' : '');
   toast(
     'Undone: ' +
       u.label +
-      (names.length
-        ? '. Changed since, so later changes were kept: ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ' and ' + (names.length - 3) + ' more' : '')
-        : ''),
-    names.length ? 7000 : 2400,
+      (names.length ? '. Changed since, so later changes were kept: ' + few(names) : '') +
+      (unread.length ? '. Could not be read just now, so their edits were left: ' + few(unread) : ''),
+    names.length || unread.length ? 7000 : 2400,
   );
 }
 function syncLibUndo() {

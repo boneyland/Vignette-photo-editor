@@ -7,6 +7,7 @@ import { appEl, cancelTweens } from '../app/render.js';
 import { commit, pushStep, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
+import { asleep } from '../app/mask-px.js';
 import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
 import { toast } from './toast.js';
@@ -113,8 +114,13 @@ export function resetMany(list) {
     const now = still();
     if (!now.length) return closeDialog();
     go.disabled = true;
+    const unread = [];
     for (const img of now) {
-      await histReady(img); // the photo's steps from earlier visits, so Undo can bring its edits back; one photo at a time, as a history can be tens of MB
+      const ready = await histReady(img); // the photo's steps from earlier visits, so Undo can bring its edits back; one photo at a time, as a history can be tens of MB
+      if (!ready && asleep(img.P)) {
+        unread.push(img.name); // reset, its masks would be in no stored step
+        continue;
+      }
       if (img === S.cur) {
         cancelTweens();
         setP(newP());
@@ -129,7 +135,8 @@ export function resetMany(list) {
     }
     closeDialog();
     hooks.renderLibrary();
-    toast('Reset ' + now.length + (now.length === 1 ? ' photo' : ' photos'));
+    const n = now.length - unread.length;
+    toast('Reset ' + n + (n === 1 ? ' photo' : ' photos') + (unread.length ? '. Could not be read just now, so left as before: ' + unread.join(', ') : ''));
   };
   openDialog('Reset edits?', b, ft);
   go.focus();

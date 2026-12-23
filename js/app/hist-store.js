@@ -5,34 +5,16 @@
 // each deflated on its own and only once. A browser without CompressionStream keeps no history between visits:
 // its masks would be stored whole, up to HIST_MAX of them.
 import { clamp } from '../core/util.js';
-import { MASK_RES } from '../core/constants.js';
 import { S, LIB } from '../core/state.js';
 import { DEF, cloneP } from '../core/model.js';
-import { dbGet, dbWaits, libTx, restoreP, retryHooks, retryLater, whyOf } from './library.js';
+import { dbOpen, dbShut, dbWaits, libTx, restoreP, packRecord, markSeen, storedRecipes, retryHooks, retryLater, whyOf } from './library.js';
+import { Z, deflate, inflate, pxId, pack, packAll, markPacked, isPx, samePx, arraysOf, recipesOf, restMasks, wakeMasks, unread } from './mask-px.js';
 import { hooks } from '../core/hooks.js';
 
 export const HIST_MAX = 80;
 const VERSION = 1,
-  SAVE_MS = 800,
-  Z = typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+  SAVE_MS = 800;
 const keyOf = img => img.dbid + '.hist';
-
-const deflate = u8 => new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).blob();
-const inflate = async blob => new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
-
-// a mask's pixels, deflated: once per array, whichever save or photo asks
-/** @type {WeakMap<Uint8Array, Promise<Blob>>} */
-const packed = new WeakMap();
-const pack = r => {
-  let p = packed.get(r);
-  if (!p) {
-    packed.set(r, (p = deflate(r)));
-    // a failed deflate is not kept: the next save tries again
-    const q = p;
-    q.catch(() => packed.get(r) === q && packed.delete(r));
-  }
-  return p;
-};
 
 // a step's recipe with only what differs from the defaults (masks and layers always): sanitizeRecipe fills the rest back in.
 // A step's recipe is never changed once it is in the history, so the slim copy is kept with it.
@@ -57,17 +39,10 @@ function sameP(a, b) {
   const x = sig(a),
     y = sig(b);
   if (x.s !== y.s || x.rs.length !== y.rs.length) return false;
-  for (let i = 0; i < x.rs.length; i++) {
-    const p = x.rs[i],
-      q = y.rs[i];
-    if (p === q) continue;
-    if (p.length !== q.length) return false;
-    for (let j = 0; j < p.length; j++) if (p[j] !== q[j]) return false;
-  }
-  return true;
+  return x.rs.every((r, i) => samePx(r, y.rs[i]));
 }
 
-/** @typedef {{ ready?: Promise<void>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, tries?: number, why?: string, t?: any }} HistState */
+/** @typedef {{ ready?: Promise<boolean>, busy?: Promise<void> | null, again?: boolean, dropped?: boolean, saved?: boolean, tries?: number, why?: string, t?: any }} HistState */
 /** @type {WeakMap<object, HistState>} */
 const states = new WeakMap();
 const stOf = img => {
@@ -76,14 +51,63 @@ const stOf = img => {
   return s;
 };
 
-// read a photo's stored history once, and put it under the steps it has now
+// is it open, being opened or being rendered? Then its masks' pixels are arrays, or about to be
+export const openNow = img => S.cur === img || S.rendering === img || S.imgs.includes(img) || !!img.src || !!img.bitmap;
+// Every mask of the photo gets its pixels as an array: before it is drawn or edited, and before its history is read. They stay so while
+// it is open or its history is in memory (maskRest); whoever needs them calls libLoad() or histReady(), which wait for this.
+// Throws if some could not be read just now: the photo must not be opened then, and keeps the Blobs
+export async function wakePhoto(img) {
+  const lost = await wakeMasks(() => recipesOf(img), storedRecipes(img));
+  if (!lost) return;
+  if (img.lib && img.lib.sig) markSeen(img); // not an edit
+  hooks.toast((lost === 1 ? 'A mask' : lost + ' masks') + ' of ' + img.name + (lost === 1 ? ' is' : ' are') + ' damaged and empty now', 5200);
+}
+// a photo that is not open keeps its masks deflated
+export async function maskRest(img) {
+  const may = () => {
+    const s = states.get(img);
+    return !!img.dbid && !openNow(img) && !(s && s.ready);
+  };
+  if (!Z || !may()) return;
+  await packAll(recipesOf(img));
+  if (may()) restMasks(recipesOf(img));
+}
+// Photos stored before masks were deflated: their records are made small one at a time on a quiet page, not all at the start
+export async function packOldMasks() {
+  if (!Z) return;
+  for (const img of [...S.lib]) {
+    const arrays = arraysOf([img.P, ...img.snaps.map(s => s.P)]);
+    if (!arrays.length || !img.dbid || (img.lib && img.lib.gone)) continue;
+    await new Promise(res => ('requestIdleCallback' in window ? requestIdleCallback(res, { timeout: 5000 }) : setTimeout(res, 200)));
+    await packRecord(img.dbid, arrays);
+    await maskRest(img);
+  }
+}
+
+// has the photo its stored steps in memory? Asked with no wait before they are used: histFree() may run during one
+export const histIn = img => !!stOf(img).ready;
+// Read a photo's stored history once, and put it under the steps it has now. False if it, or a mask of the photo, could not be read just
+// now: the steps there are stay in memory, nothing is written over the stored ones (histSave asks here first), and the next call tries again
+/** @returns {Promise<boolean>} */
 export function histReady(img) {
-  if (!img || !img.dbid) return Promise.resolve();
+  if (!img || !img.dbid) return Promise.resolve(true);
   const s = stOf(img);
   if (!s.ready)
-    s.ready = histLoad(img).catch(e => {
-      console.warn('history read', e);
-    });
+    s.ready = histLoad(img)
+      .catch(e => {
+        if (!e.unread) throw e;
+        return histLoad(img); // once more, from a record read afresh
+      })
+      .then(
+        () => true,
+        e => {
+          console.warn('history read', e);
+          if (!e.unread) return true;
+          s.ready = undefined;
+          s.saved = false;
+          return false;
+        },
+      );
   return s.ready;
 }
 // a stored history's steps as their JSON; '' for none, and it throws for one this version cannot read (app/layer-blobs.js)
@@ -93,17 +117,32 @@ export async function histText(v) {
   return new TextDecoder().decode(await inflate(v.steps));
 }
 async function histLoad(img) {
-  const v = await dbGet('blobs', keyOf(img));
-  if (!Z || !v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;
-  const ras = await Promise.all((Array.isArray(v.ras) ? v.ras : []).map(inflate));
-  ras.forEach((r, i) => packed.set(r, Promise.resolve(v.ras[i])));
+  await wakePhoto(img); // the steps are compared with the photo's recipe, and undo needs their pixels at once
+  if (!Z) return;
+  if (!(await dbOpen())) {
+    if (dbShut()) return; // no library for this visit
+    throw unread('the library is not open'); // it may be again, with the stored steps in it
+  }
+  const v = await libTx('blobs', 'readonly', st => st.get(keyOf(img))).catch(e => {
+    throw unread(e);
+  });
+  if (!v || v.v !== VERSION || v.z !== 1 || !(v.steps instanceof Blob)) return;
+  const own = arraysOf(recipesOf(img)),
+    ras = await Promise.all(
+      (Array.isArray(v.ras) ? v.ras : []).map(async b => {
+        const r = await inflate(b).catch(e => {
+          if (e.unread) throw e;
+          console.warn('history mask', e); // damaged: only that mask is lost, not the history
+        });
+        if (!r) return;
+        const same = own.find(o => samePx(o, r)); // the photo's own array, so one mask is not in memory, and stored again, twice
+        if (!same) markPacked(r, b);
+        return same || r;
+      }),
+    );
   const json = new TextDecoder().decode(await inflate(v.steps));
   const raw = JSON.parse(json, (k, x) =>
-    x && typeof x === 'object' && typeof x.$r === 'number' && Object.keys(x).length === 1
-      ? ras[x.$r] instanceof Uint8Array && ras[x.$r].length === MASK_RES * MASK_RES
-        ? ras[x.$r]
-        : undefined
-      : x,
+    x && typeof x === 'object' && typeof x.$r === 'number' && Object.keys(x).length === 1 ? (isPx(ras[x.$r]) ? ras[x.$r] : undefined) : x,
   );
   if (!Array.isArray(raw) || !raw.length) return;
   const keep = raw.slice(-HIST_MAX),
@@ -114,6 +153,7 @@ async function histLoad(img) {
       key: h && typeof h.key === 'string' ? h.key : undefined,
     }));
   const hi = clamp((v.hi | 0) - (raw.length - keep.length), 0, stored.length - 1);
+  await wakePhoto(img); // a recipe put in meanwhile
   mergeInto(img, stored, hi);
   if (S.cur === img) hooks.renderHistory();
 }
@@ -128,7 +168,8 @@ function mergeInto(img, stored, hi) {
     return;
   }
   const base = stored.slice(0, hi + 1);
-  if (!sameP(base[hi].P, cur[0].P)) base.push(cur[0]);
+  // compared as the stored one was read: a recipe not reloaded yet may have its keys in another order
+  if (!sameP(base[hi].P, restoreP(cur[0].P))) base.push(cur[0]);
   else base[hi].P = cur[0].P; // the same pixels as one array, which is how libFlush() tells that nothing changed
   let all, at;
   if (cur.length === 1 && base.length === hi + 1) {
@@ -144,6 +185,8 @@ function mergeInto(img, stored, hi) {
 }
 
 // write the history a moment after the last change (now: at once); one write at a time, and one more if it changed meanwhile
+/** @type {Promise<any>} the timed writes of photos that are not open: a bulk edit starts hundreds of timers at once */
+let line = Promise.resolve();
 export function histSave(img, now, again = false) {
   if (!img || !img.dbid || (img.lib && img.lib.gone)) return; // a deleted photo's history is not written back
   const s = stOf(img);
@@ -151,7 +194,10 @@ export function histSave(img, now, again = false) {
   clearTimeout(s.t);
   s.t = null;
   if (!now) {
-    s.t = setTimeout(() => histSave(img, true), SAVE_MS);
+    s.t = setTimeout(() => {
+      if (openNow(img)) histSave(img, true);
+      else line = line.then(() => s.t && histSave(img, true)); // s.t: not written meanwhile
+    }, SAVE_MS);
     return;
   }
   if (s.busy) {
@@ -162,8 +208,14 @@ export function histSave(img, now, again = false) {
     try {
       do {
         s.again = false;
-        await histReady(img);
+        const ready = await histReady(img);
         if (s.dropped) break;
+        if (!ready) {
+          s.why = 'unread';
+          left.set(img, left.get(img) || 0); // the stored steps cannot be read just now: written with them, once they can
+          retryLater();
+          break;
+        }
         await histWrite(img);
       } while (s.again && !s.dropped);
     } catch (e) {
@@ -200,19 +252,19 @@ async function histWrite(img) {
     left.set(img, left.get(img) || 0);
     return;
   }
-  /** @type {Uint8Array[]} */
+  /** @type {(Uint8Array | Blob)[]} */
   const ras = [],
     idx = new Map();
   const ref = r => {
-    let i = idx.get(r);
+    let i = idx.get(pxId(r));
     if (i == null) {
-      idx.set(r, (i = ras.length));
+      idx.set(pxId(r), (i = ras.length));
       ras.push(r);
     }
     return { $r: i };
   };
   const steps = img.hist.map(h => ({ label: h.label, t: h.t, key: h.key, P: slim(h.P) }));
-  const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array ? ref(v) : v));
+  const json = JSON.stringify(steps, (k, v) => (v instanceof Uint8Array || v instanceof Blob ? ref(v) : v));
   let size = 0;
   try {
     const val = { v: VERSION, z: 1, hi: img.hi, steps: await deflate(new TextEncoder().encode(json)), ras: await Promise.all(ras.map(pack)) };
@@ -236,12 +288,21 @@ async function histWrite(img) {
 // Nothing is freed where the history is not stored (no CompressionStream, no database, no room), or if the photo changed or was opened meanwhile.
 export async function histFree(img) {
   const s = img && img.dbid ? states.get(img) : null;
-  if (!s || !s.ready || !Z || !LIB.db) return;
-  await histSave(img, true);
-  if (states.get(img) !== s || !s.saved || s.t || s.busy || S.cur === img || S.imgs.includes(img)) return; // a failed write keeps the steps in memory
-  s.ready = undefined;
-  img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
-  img.hi = 0;
+  if (s && (s.ready || s.t) && Z && LIB.db && !openNow(img)) {
+    await histSave(img, true);
+    if (states.get(img) !== s || !s.saved || s.t || s.busy || openNow(img)) return; // a failed write keeps the steps in memory
+    s.ready = undefined;
+    img.hist = [{ label: 'From your library', P: cloneP(img.P), t: Date.now() }];
+    img.hi = 0;
+  }
+  if (img) await maskRest(img);
+}
+// after an edit of many photos: the same for each, one after another
+/** @type {Promise<any>} */
+let freeing = Promise.resolve();
+export function histFreeAll(imgs) {
+  for (const img of imgs) freeing = freeing.then(() => histFree(img)).catch(e => console.warn('history', e));
+  return freeing;
 }
 // deleted photos' histories are not written any more; what is stored goes with their records, right after this (dbDropPhotos() in library.js)
 export async function histDrop(gone) {

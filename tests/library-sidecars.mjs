@@ -397,6 +397,7 @@ async function masks(page, load) {
     const T = window.T,
       A = window.__app,
       out = {};
+    const { drawableP } = await import('/js/app/mask-px.js');
     await T.photos('masks', ['a', 'z']);
     await T.link('masks');
     await T.settle();
@@ -413,7 +414,7 @@ async function masks(page, load) {
     // a star from elsewhere, with the recipe as this photo's own sidecar would have it: without the brush mask
     await T.side('masks', 'a', 0, { recipe: {}, rating: 3 });
     await T.scan('masks');
-    out.star = { rating: a.lib.rating, masks: a.P.masks.length, px: a.P.masks[0] && a.P.masks[0].raster[5] };
+    out.star = { rating: a.lib.rating, masks: a.P.masks.length, px: a.P.masks[0] && (await drawableP(a.P)).masks[0].raster[5] }; // closed: its pixels are deflated
     await T.side('masks', 'a', 0, { recipe: { exposure: 1 }, rating: 3 });
     await T.scan('masks');
     out.took = { exp: a.P.exposure, masks: a.P.masks.length };

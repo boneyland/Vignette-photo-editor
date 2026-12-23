@@ -31,7 +31,7 @@ Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, 
   One Remote Control session at a time.
 - **Node-only checks** (`npm run lint`, `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16`, `test:zip`, `test:export-data`, `test:serve-paths`, `test:superres`) need no browser. From a cloud session they can run in the device shell on the worktree; otherwise run them with the rest.
 - **In a cloud or project-thread session** the repo is a fresh clone and Playwright's Chromium is preinstalled (`CHROME=$(ls -d /opt/pw-browsers/chromium-*/chrome-linux*/chrome | head -1)`; never `npm run browsers`).
-  Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:palette`, `test:photo-info`) can run there after `npm ci`.
+  Node-only tests and Chromium suites that do not judge rendering quality (`test:relay`, `test:relay-e2e`, `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:library-scale`, `test:palette`, `test:photo-info`) can run there after `npm ci`.
   It has no GPU, so rendering, WebGL2 and Firefox results come from the maintainer's machine (or CI, with its known failures); say which machine each result came from.
 
 ### Browsers on the maintainer's machine
@@ -94,7 +94,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/app/layer-blobs.js` (deleting unused originals), `js/app/hist-store.js` | `test:library`, `test:library-storage`, `test:library-select` |
 | `js/core/frame-layout.js`, `js/ui/frames.js` | `test:frame-size`, `test:frame-no`, then `test:chromium` |
 | `js/formats.js`, `js/formats-worker.js`, `lib/utif`, `lib/libheif`, `decodeOriginal()`, `js/app/raw.js`, `lib/flashraw` | `test:formats` (also opens the generated `tests/fixtures/mini.dng`) |
-| `js/app/library.js`, `js/app/folders.js`, `js/ui/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder, sidecar files | `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select` |
+| `js/app/library.js`, `js/app/hist-store.js`, `js/app/mask-px.js`, `js/ui/cull.js`, `js/app/folders.js`, `js/ui/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder, sidecar files | `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:library-scale` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
 | `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |

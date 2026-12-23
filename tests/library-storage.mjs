@@ -874,6 +874,41 @@ const cases = {
     });
     check('and this tab says to reload', n[0] === 'newer' && /Reload/.test(n[1]), n);
   },
+  async 'a history asked for while the connection is away'({ tab }) {
+    const page = await tab();
+    const id = await page.evaluate(async () => {
+      const { A } = await T.mods(),
+        H = await import('/js/app/hist-store.js'),
+        id = await T.add('a');
+      A.P.exposure = 1;
+      A.commit('Before');
+      await H.histSave(T.img('a'), true);
+      await T.add('b'); // the next start opens this one
+      await T.idle();
+      return id;
+    });
+    await load(page);
+    const r = await page.evaluate(async id => {
+      const { LIB } = await T.mods(),
+        H = await import('/js/app/hist-store.js'),
+        { pushStep } = await import('/js/app/history.js'),
+        img = T.img('a');
+      LIB.db.onclose(new Event('close'));
+      const away = !LIB.db,
+        loaded = H.histIn(img),
+        ready = await H.histReady(img); // as an edit of many photos does, for one that is not open
+      pushStep(img, 'New');
+      await H.histSave(img, true);
+      await T.until(() => LIB.db && !LIB.failed.size);
+      await H.histSave(img, true);
+      return { away, loaded, ready, steps: JSON.parse(await H.histText(await T.disk('blobs', id + '.hist'))).map(h => h.label) };
+    }, id);
+    check(
+      'the stored steps are read once it is back, and a new one goes on top of them',
+      r.away && !r.loaded && r.ready && r.steps.includes('Before') && r.steps.at(-1) === 'New',
+      r,
+    );
+  },
   async 'a library that cannot be read'({ tab }) {
     const page = await tab();
     await page.evaluate(async () => {
