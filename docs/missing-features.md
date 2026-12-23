@@ -13,14 +13,14 @@ The Agents section was checked against the code at `b9bc8c8` on 24 December 2026
 Vignette's selections are masks (Masks panel, `js/ui/masks.js` and `js/ui/refine.js`): brush (with an edge-snapping brush), linear, radial, Subject, Sky, Skin, luminance and colour range, tap an object (region growing, like a magic wand), select by description (needs an AI provider), invert, feather and edge shift.
 A mask limits its own adjustments, or a layer's visibility, or erases the photo to transparency (Make transparent).
 Copy to layer and Cut to layer make an image layer of what it selects.
-It cannot be copied to another photo or filled as a GIMP or Photoshop selection can.
-A temporary selection and a more familiar Layers panel are designed in [selections-and-layers.md](selections-and-layers.md).
+There is also a temporary selection, as in GIMP and Photoshop (`js/ui/selection.js`): Rectangle, Ellipse and Lasso, with add, subtract, intersect, invert and feather.
+It can become a mask or a layer, or be erased, but cannot be copied to another photo or filled.
+The rest of it, and a more familiar Layers panel, are designed in [selections-and-layers.md](selections-and-layers.md).
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |
 | **Copy a selection to another photo** | Copy to layer or Cut to layer (Masks panel) on the photo itself. For another photo: Make transparent on the inverted mask, export a PNG, and add it there with Layers > Add image…. | The copy is made of the photo alone, without the layers over it, at 8 bits a channel: highlights a RAW keeps above white are clipped in it, and pulling the exposure down does not bring them back there. |
-| **Rectangle and ellipse select** (hard-edged) | Radial mask with feather at 0; no rectangle. | |
-| **Free and polygon lasso** | Brush mask. | Designed as outlines kept sharp at any size, not brush pixels: see [selections-and-layers.md](selections-and-layers.md). |
+| **Polygon lasso and magic wand** | Lasso; tap an object. | Step 6 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | **Paths** (pen tool) | None. | |
 | **Fill a selection** with a colour, gradient or pattern | A shape layer covering the area, with a mask; a Linear mask gives a gradient. | Solid colour only, no patterns. |
 | **Content-aware fill** for large areas | Heal: round spots, its source found automatically or dragged. | Heal and clone suit dust, blemishes and small objects only. |

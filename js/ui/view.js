@@ -40,6 +40,7 @@ import { setSplit } from './keyboard.js';
 import { drawCurve, lookCanvas, renderSnaps } from './panels.js';
 import { stepIntro } from './intro.js';
 import { drawExtra } from './heal.js';
+import { drawSelection } from './selection.js';
 
 export const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
@@ -135,6 +136,7 @@ export function frame(ts) {
   const tv = performance.now();
   drawView();
   drawOverlay();
+  drawSelection();
   drawDirect();
   drawExtra();
   S.fview = Math.round(performance.now() - tv);

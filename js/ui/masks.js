@@ -55,6 +55,7 @@ export function dropMask(i) {
   return n - state.P.masks.length;
 }
 export const selMask = () => (S.sel >= 0 ? state.P.masks[S.sel] : null);
+const selectHint = kept => 'Drag to select. ' + (coarse ? 'Add and Subtract are in the bar.' : 'Shift keeps it ' + kept + ', Alt draws from the centre.');
 const TOOL_HINT = {
   crop: 'Drag the corners to crop. Use the sliders to straighten.',
   wb: 'Click something that should be neutral grey',
@@ -70,6 +71,9 @@ const TOOL_HINT = {
   frame: 'Drag text to move it',
   layer: 'Drag the layer to move it, a corner to scale it, the round handle to turn it (Shift snaps)',
   object: 'Tap an object to select it: the selection grows out to its edges',
+  rect: selectHint('square'),
+  ellipse: selectHint('round'),
+  lasso: 'Draw around what to select',
 };
 export function setTool(t, quiet) {
   if (S.tool === t) return;
@@ -122,6 +126,8 @@ export function buildToolbar2() {
   const tb = $('#toolbar2');
   tb.textContent = '';
   tb.dataset.k = '';
+  tb.hidden = false;
+  if (hooks.selBar()) return;
   tb.hidden = appEl.dataset.mode === 'simple' || !(S.tool === 'brush' || S.tool === 'target' || S.tool === 'paint');
   if (tb.hidden) return;
   if (S.tool === 'target' || S.tool === 'paint') {
@@ -353,6 +359,20 @@ export function buildMasks() {
     bt.onclick = hooks.blurBackground;
     add.appendChild(bt);
   }
+  [
+    ['rect', 'marquee', 'Rectangle', 'Select a rectangle, to adjust, copy, cut or erase it'],
+    ['ellipse', 'ellipse', 'Ellipse', 'Select an ellipse, to adjust, copy, cut or erase it'],
+    ['lasso', 'lasso', 'Lasso', 'Draw around a part of the photo to select it'],
+  ].forEach(([t, ic, name, tip]) => {
+    const bt = el('button');
+    bt.type = 'button';
+    bt.dataset.add = t;
+    bt.append(icon(ic), el('span', null, name));
+    bt.title = tip;
+    bt.onclick = () => setTool(S.tool === t ? 'view' : t);
+    add.appendChild(bt);
+    syncers.push(() => bt.classList.toggle('on', S.tool === t));
+  });
   b.appendChild(add);
   {
     const dr = el('div', 'descr');

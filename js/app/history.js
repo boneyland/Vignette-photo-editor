@@ -8,10 +8,12 @@ import { sampleStore } from './photos.js';
 import { histSave, HIST_MAX } from './hist-store.js';
 import { hooks } from '../core/hooks.js';
 import { addStep } from '../core/steps.js';
+import { forgetSteps, nextRedo, nextUndo, redoRegion, undoRegion } from './selection.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur;
   if (!I) return;
+  forgetSteps();
   const top = I.hist[I.hi],
     now = Date.now();
   if (key && top && top.key === key && I.hi === I.hist.length - 1 && now - top.t < 1500) {
@@ -29,8 +31,8 @@ export function pushStep(img, label, P = img.P, key = /** @type {string | undefi
   addStep(img, { label, P: cloneP(P), t: Date.now(), key }, HIST_MAX);
   histSave(img);
 }
-// Undo and Redo say which history step they would take back or put back
-function syncUndoTips() {
+// Undo and Redo say which step they would take back or put back, and are off when there is none
+export function syncUndoTips() {
   const I = S.cur,
     u = $('#b-undo'),
     r = $('#b-redo');
@@ -39,8 +41,8 @@ function syncUndoTips() {
     s = String(s || 'edit');
     return s.length > 48 ? s.slice(0, 47) + '…' : s;
   };
-  const ut = I && I.hi > 0 && I.hist[I.hi] ? 'Undo: ' + nm(I.hist[I.hi].label) : 'Nothing to undo';
-  const rt = I && I.hi < I.hist.length - 1 && I.hist[I.hi + 1] ? 'Redo: ' + nm(I.hist[I.hi + 1].label) : 'Nothing to redo';
+  const ut = nextUndo() ? 'Undo: ' + nextUndo() : I && I.hi > 0 && I.hist[I.hi] ? 'Undo: ' + nm(I.hist[I.hi].label) : 'Nothing to undo';
+  const rt = nextRedo() ? 'Redo: ' + nextRedo() : I && I.hi < I.hist.length - 1 && I.hist[I.hi + 1] ? 'Redo: ' + nm(I.hist[I.hi + 1].label) : 'Nothing to redo';
   const set = (b, t, k) => {
     const v = t + '  ' + k;
     if (b.dataset.tip !== v) {
@@ -50,6 +52,8 @@ function syncUndoTips() {
   };
   set(u, ut, 'Ctrl Z');
   set(r, rt, 'Ctrl Shift Z');
+  u.disabled = !nextUndo() && !(I && I.hi > 0);
+  r.disabled = !nextRedo() && !(I && I.hi < I.hist.length - 1);
 }
 syncers.push(syncUndoTips);
 export function afterChange() {
@@ -77,11 +81,15 @@ export function goHist(i) {
   const I = curPhoto();
   if (i < 0 || i >= I.hist.length || i === I.hi) return;
   cancelTweens();
+  forgetSteps();
   I.hi = i;
   setP(cloneP(I.hist[i].P));
   afterChange();
 }
+// changes of the selection since the last step come first (selection.js)
 export const undo = () => {
+  const own = undoRegion();
+  if (own) return hooks.toast('Undo: ' + own, 1100);
   const I = S.cur;
   if (I && I.hi > 0) {
     goHist(I.hi - 1);
@@ -89,6 +97,8 @@ export const undo = () => {
   }
 };
 export const redo = () => {
+  const own = redoRegion();
+  if (own) return hooks.toast('Redo: ' + own, 1100);
   const I = S.cur;
   if (I && I.hi < I.hist.length - 1) {
     goHist(I.hi + 1);

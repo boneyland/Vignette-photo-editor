@@ -11,6 +11,7 @@ import { SEC } from './components.js';
 import { setTool, zoom100, zoomFit, selMask } from './masks.js';
 import { addDetected, refineSel, setOvMode } from './refine.js';
 import { liftHead } from '../app/lift.js';
+import { adjustRegion, canReselect, canSelect, deselect, eraseRegion, hasRegion, invertRegion, liftRegion, reselect, selectAll } from './selection.js';
 import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
 import { openCarousel } from './templates.js';
@@ -30,11 +31,50 @@ export function commands() {
     sel = () => lib() && hooks.LV.selecting && hooks.LV.sel.size > 0;
   const T = (id, name) => ({
     g: 'Tools',
-    sub: { view: 'Edit', crop: 'Edit', wb: 'Edit', heal: 'Edit', brush: 'Mask', linear: 'Mask', radial: 'Mask', target: 'Touch', paint: 'Touch' }[id],
+    sub: {
+      view: 'Edit',
+      crop: 'Edit',
+      wb: 'Edit',
+      heal: 'Edit',
+      rect: 'Select',
+      ellipse: 'Select',
+      lasso: 'Select',
+      brush: 'Mask',
+      linear: 'Mask',
+      radial: 'Mask',
+      target: 'Touch',
+      paint: 'Touch',
+    }[id],
     at: '#g-tools [data-tool="' + id + '"]',
-    ic: { view: 'hand', crop: 'crop', wb: 'drop', heal: 'heal', brush: 'brush', linear: 'linear', radial: 'radial', target: 'target', paint: 'paint' }[id],
+    ic: {
+      view: 'hand',
+      crop: 'crop',
+      wb: 'drop',
+      heal: 'heal',
+      rect: 'marquee',
+      ellipse: 'ellipse',
+      lasso: 'lasso',
+      brush: 'brush',
+      linear: 'linear',
+      radial: 'radial',
+      target: 'target',
+      paint: 'paint',
+    }[id],
     name,
-    keys: { view: 'V', crop: 'R', wb: 'W', heal: 'Q', brush: 'K', linear: 'M', radial: 'Shift M', target: 'T', paint: 'B' }[id],
+    keys: {
+      view: 'V',
+      crop: 'R',
+      wb: 'W',
+      heal: 'Q',
+      rect: 'S',
+      ellipse: 'Shift S',
+      lasso: 'L',
+      brush: 'K',
+      linear: 'M',
+      radial: 'Shift M',
+      target: 'T',
+      paint: 'B',
+    }[id],
     when: () => has() && !lib(),
     run: () => {
       if (!pro()) setMode('pro');
@@ -67,6 +107,15 @@ export function commands() {
     T('crop', 'Crop and straighten'),
     T('wb', 'White balance picker'),
     T('heal', 'Heal dust spots'),
+    ...(GL ? [T('rect', 'Select a rectangle'), T('ellipse', 'Select an ellipse'), T('lasso', 'Lasso')] : []),
+    { g: 'Select', name: 'Select all', keys: MODK + ' A', run: selectAll, when: canSelect },
+    { g: 'Select', name: 'Deselect', keys: MODK + ' D', run: deselect, when: hasRegion },
+    { g: 'Select', name: 'Reselect', keys: MODK + ' Shift D', run: reselect, when: canReselect },
+    { g: 'Select', name: 'Invert selection', keys: MODK + ' I', run: invertRegion, when: hasRegion },
+    { g: 'Select', name: 'Adjust the selection', keys: '', ic: 'overlay', run: adjustRegion, when: hasRegion },
+    { g: 'Select', name: 'Copy to a new layer', keys: MODK + ' J', ic: 'copy', run: () => liftRegion(false), when: hasRegion },
+    { g: 'Select', name: 'Cut to a new layer', keys: MODK + ' Shift J', ic: 'layers', run: () => liftRegion(true), when: hasRegion },
+    { g: 'Select', name: 'Erase the selection', keys: 'Delete', ic: 'erase', run: eraseRegion, when: hasRegion },
     T('brush', 'Brush mask'),
     T('linear', 'Linear gradient'),
     T('radial', 'Radial gradient'),
@@ -473,6 +522,21 @@ export function openKeys() {
       ],
     ],
     [
+      'Select (Pro)',
+      [
+        ['S  Shift S', 'Rectangle, ellipse'],
+        ['L', 'Lasso'],
+        ['Shift  Alt', 'As a drag starts: add, subtract (both: intersect)'],
+        ['Shift  Alt', 'While dragging: square or round, from the centre'],
+        ['← → ↑ ↓', 'Move the selection by a pixel (Shift: 10)'],
+        [MODK + ' A  ' + MODK + ' D', 'Select all, deselect'],
+        [MODK + ' Shift D', 'Reselect'],
+        [MODK + ' I', 'Invert'],
+        [MODK + ' J  ' + MODK + ' Shift J', 'Copy, cut to a new layer'],
+        ['Delete', 'Erase'],
+      ],
+    ],
+    [
       'Edit',
       [
         ['A', 'Auto tone'],
@@ -585,8 +649,8 @@ CMD_EXTRA.push(() =>
           },
         },
         { g: 'Masks', name: 'Refine mask edge', keys: '', run: refineSel, when: () => !!(selMask() && selMask().raster) },
-        { g: 'Masks', name: 'Copy selection to layer', keys: '', run: () => hooks.selectionToLayer(S.sel), when: canLift },
-        { g: 'Masks', name: 'Cut selection to layer', keys: '', run: () => hooks.selectionToLayer(S.sel, { cut: true }), when: canLift },
+        { g: 'Masks', name: 'Copy mask to layer', keys: '', run: () => hooks.selectionToLayer(S.sel), when: canLift },
+        { g: 'Masks', name: 'Cut mask to layer', keys: '', run: () => hooks.selectionToLayer(S.sel, { cut: true }), when: canLift },
         { g: 'Masks', name: 'Overlay: red', keys: '', run: () => setOvMode('red') },
         { g: 'Masks', name: 'Overlay: white on black', keys: '', run: () => setOvMode('bw') },
         { g: 'Masks', name: 'Overlay: marching edge', keys: '', run: () => setOvMode('edge') },

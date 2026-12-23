@@ -131,6 +131,11 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     no imports
   - `js/core/frame-layout.js`: where a frame puts the photo and how large its paper is, `frameLayout()`, and `fitFramed()`, the largest size a photo is exported at so that its paper still fits on a canvas;
     no imports
+  - `js/core/outline.js`: the geometry of the selection tools: `toPhoto()`, `combine()`, `moveRegion()`, `simplify()`, `inRegion()` and `traceEdges()` (see [The selection](#the-selection));
+    imports `clamp` and constants only
+  - `js/app/selection.js`: the open photo's selection and its own undo list: `setRegion()`, `undoRegion()`, `dropRegion()`
+  - `js/ui/selection.js`: the selection tools' pointer handling, the options bar, `drawSelection()` (the marching edge), and the commands and keys;
+    `ui/masks.js` and `ui/layers-panel.js` reach it through `core/hooks.js`
   - `js/core/curve-edit.js`: the tone curve's point editing without the DOM: `insertPoint()`, `movePoint()`, `parseLevel()`;
     imports `clamp` only
   - `js/core/look-transfer.js`: `lookTransfer()`: a reference photo's grade as a recipe;
@@ -270,7 +275,7 @@ The browser is asked to keep the library (`navigator.storage.persist()`) once, a
 ## Drawn selections
 
 A mask of type `area` is a list of closed outlines (`parts`), points in the 0..1 source coordinates that the other masks use, combined in order by add, subtract and intersect.
-Nothing in the interface makes one yet; the design is in [selections-and-layers.md](selections-and-layers.md).
+It is what a [selection](#the-selection) becomes; the design is in [selections-and-layers.md](selections-and-layers.md).
 
 - It has no pixels at rest, and is not in the 768 × 768 mask texture.
   `E.areas()` draws it for each frame or export tile, one texel for each pixel, so its edge is as sharp in a full-size export as in the view.
@@ -290,6 +295,21 @@ Nothing in the interface makes one yet; the design is in [selections-and-layers.
   All of a recipe's drawn selections together have at most 16,000 points (`AREA_ALL_PTS`); a group past that is dropped whole when the recipe is read, and is not pasted.
 - A share link leaves out drawn selections once they have more than 400 points in all, each with its whole group; sidecars and the Library keep them all.
 - A sample photo's edits are kept in localStorage; `persist()` says so when it is full.
+
+## The selection
+
+The selection tools (Pro mode, WebGL2) draw one temporary selection on the open photo, `S.region`: `{ parts, invert, feather }`, the fields of an `area` mask.
+It is outside the recipe, so it changes no picture and adds no History step; another photo, Simple mode or a reload drops it.
+
+- It is replaced, never changed in place, as `parts` is.
+- `js/app/selection.js` keeps its own list of changes since the last History step.
+  `undo()` and `redo()` take from that list first, and `commit()` and `goHist()` empty it.
+- A shape is drawn in the view and taken to the photo by `toPhoto()`, which cuts it off at the photo's edges before dividing by the perspective: a drag far outside the frame can reach past the horizon.
+- An inverted selection is everything but its parts, so what is added to it is subtracted from them (`combine()`).
+  Intersecting one that was intersected before it was inverted cannot be written as a list of parts, and is refused with a message.
+- The marching edge is traced round what `drawOutlines()` fills at the view's size, so overlapping shapes show one edge.
+  It is made again only when the selection or the view changes, and stands still in instant mode and with reduced motion.
+- Adjust and Erase add an `area` mask; Copy to layer hands the selection to `selectionToLayer()` with no mask in the recipe, and Cut to layer adds one that makes the photo transparent.
 
 ## Mask pixels at rest
 

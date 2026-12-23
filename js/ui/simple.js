@@ -3,6 +3,7 @@
 // screen). Moved out of vignette.js without changes.
 import { clamp, $, el, icon, ctx2d } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
+import { dropRegion } from '../app/selection.js';
 import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
 import { rangeOf, NAMES, DEF, LOOKS, fitCrop, turnGeo, flipGeo, cloneP, newP, outSize, lookById } from '../core/model.js';
 import { GL } from '../app/gl.js';
@@ -1362,6 +1363,7 @@ export function setMode(m, quiet) {
     .querySelectorAll('button')
     .forEach(b => b.classList.toggle('on', b.dataset.m === m));
   if (m === 'simple') {
+    dropRegion();
     if (S.splitOn) hooks.setSplit(false);
     applySToolMode();
   } else if (S.tool === 'frame' || (prev === 'simple' && (S.tool === 'target' || S.tool === 'paint'))) setTool('view', true);

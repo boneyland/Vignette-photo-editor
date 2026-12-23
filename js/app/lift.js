@@ -119,11 +119,15 @@ function cropped(px, w, tx, ty, tw, th) {
   }
   return { x: x0, y: y0, w: n, h: y1 - y0 + 1, px: out };
 }
-// which mask heads the group mask i is in, or why it cannot be copied to a layer
-export function liftHead(masks, i) {
-  let h = i;
+// the first mask of the group that mask h is in
+export function groupHead(masks, h) {
   while (h > 0 && masks[h] && masks[h].op) h--;
-  const m = masks[h];
+  return h;
+}
+// the same, or why the group cannot be copied to a layer
+export function liftHead(masks, i) {
+  const h = groupHead(masks, i),
+    m = masks[h];
   if (!m) return { head: -1, why: 'Select a mask first' };
   if (m.layer != null) return { head: h, why: 'This mask shapes a layer: select a mask of the photo' };
   if (!m.on) return { head: h, why: 'This mask is hidden: show it first' };

@@ -1,7 +1,7 @@
 # Selections and layers that feel familiar
 
-Status: **step 1 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
-How step 1 works is in [architecture.md](architecture.md#drawn-selections).
+Status: **steps 1 and 2 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+How they work is in [architecture.md](architecture.md#drawn-selections).
 Order and scope are in the [roadmap](roadmap.md); the gaps this closes are in [missing-features.md](missing-features.md#selections-and-cutouts).
 
 ## Goal
@@ -76,9 +76,12 @@ Instead, the outlines are drawn at the resolution being rendered:
 
 - An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
-- With a selection tool, dragging inside the selection in New mode moves the outline only.
+- With a selection tool, dragging inside the selection in New mode moves the outline only; a click deselects.
+- With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
+- The options bar has buttons for the commands too, as touch users have no keys, and the Masks panel has the tools, as phones have no toolbar.
   Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
-- The marching edge is there already as a mask overlay (`uOvMode` 2 in `js/gpu/shaders.js`); selections use it without dimming the rest.
+- The marching edge is a line on the view's overlay canvas, traced round what the shapes come to together.
+  The mask overlay's own (`uOvMode` 2 in `js/gpu/shaders.js`) needs a mask in the recipe, and one of its 10 places.
   It stands still when reduced motion is set.
 
 ### Commands
@@ -92,7 +95,7 @@ Instead, the outlines are drawn at the resolution being rendered:
 | Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                                       |
 | Mask layer                         |                                | The selection becomes the active layer's mask.                                           |
 | Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.                      |
-| Erase                              | Delete                         | On the Background, Make transparent. On a layer, takes the area out of the layer's mask. |
+| Erase                              | Delete                         | On the Background, Make transparent. On a layer, takes the area out of the layer's mask (step 5; until then the key only says so while the layer tool is on). |
 | Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                          |
 
 Commands act on the active layer, as in Photoshop.
@@ -110,7 +113,8 @@ Closing the photo or the page drops the selection.
 M (linear gradient), W (white balance), V, B and C already have other meanings, and photographers use them.
 By default the new tools take free letters: S for Rectangle, Shift S for Ellipse, L for Lasso, Shift L for Polygon and I for Magic wand.
 A **Shortcuts: Vignette or Photoshop** setting then moves M, L, W, B and the rest to their Photoshop meanings; the tooltips, the palette and the `?` sheet must follow it.
-Ctrl D, I and J belong to the browser too, so each must be checked in Chromium and Firefox.
+Ctrl D, I and J belong to the browser too: the page takes them in Chromium and Firefox (`test:selection`).
+A headless browser cannot show whether a desktop one keeps Ctrl Shift J or Ctrl Shift D for itself, so try those by hand.
 
 ## Layers panel
 
@@ -182,7 +186,7 @@ Existing edits must stay pixel-exact after every one.
 | Step  | What                                                                                                                                    | Size | Needs   |
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
 | [x] 1 | `area` masks: the model, validation, the sharp drawing in view and export                                                               | L    |         |
-| [ ] 2 | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
+| [x] 2 | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
 | [ ] 3 | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                               | M    |         |
 | [ ] 4 | Linked layer masks                                                                                                                      | M    |         |
 | [ ] 5 | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                            | M    | 2, 3, 4 |

@@ -34,6 +34,9 @@
 <symbol id="i-brush" viewBox="0 0 16 16"><path d="M13.500 2.500c-2 1-5 4-6.500 6.500l1.500 1.500c2.500-1.500 5.500-4.500 6.500-6.500a1 1 0 0 0-1.500-1.500zM6.500 9.800c-1.500 0-2.500 1-2.700 2.200-.1.800-.6 1.300-1.300 1.500 1.700.6 4 .3 5-1 .5-.700.4-1.500 0-2"/></symbol>
 <symbol id="i-linear" viewBox="0 0 16 16"><rect x="2.500" y="2.500" width="11" height="11" rx="1"/><path d="M2.500 6h11M2.500 9.500h11" stroke-dasharray="1.500 1.800"/></symbol>
 <symbol id="i-area" viewBox="0 0 16 16"><path d="M3 4.500 9.500 2.500l4 5-3 6-7-2z" stroke-dasharray="1.800 1.500"/></symbol>
+<symbol id="i-marquee" viewBox="0 0 16 16"><rect x="2.500" y="3.500" width="11" height="9" stroke-dasharray="2.200 1.600"/></symbol>
+<symbol id="i-ellipse" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="5.800" ry="4.600" stroke-dasharray="2.200 1.600"/></symbol>
+<symbol id="i-lasso" viewBox="0 0 16 16"><path d="M5.200 10.200C3.300 9.600 2 8.300 2 6.700c0-2.300 2.700-4.200 6-4.200s6 1.900 6 4.200-2.700 4.200-6 4.200c-.6 0-1.100 0-1.600-.1"/><circle cx="5.300" cy="10.700" r="1.200"/><path d="M5 11.900c0 1.100-.6 1.800-1.700 2.100"/></symbol>
 <symbol id="i-radial" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="5.500" ry="4.200"/><ellipse cx="8" cy="8" rx="2.300" ry="1.600" stroke-dasharray="1.300 1.500"/></symbol>
 <symbol id="i-split" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M8 1.500v13"/><path d="M4.500 8h1M10.500 8h1" /></symbol>
 <symbol id="i-before" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M2.500 12.500 13.500 3.500"/></symbol>
@@ -138,6 +141,11 @@
         <button class="ib" data-tool="crop" data-tip="Crop and straighten  R" aria-label="Crop and straighten"><svg class="i"><use href="#i-crop"/></svg></button>
         <button class="ib" data-tool="wb" data-tip="White balance picker  W" aria-label="White balance picker"><svg class="i"><use href="#i-drop"/></svg></button>
         <button class="ib" data-tool="heal" data-gl="1" data-tip="Heal dust spots  Q" aria-label="Heal dust spots"><svg class="i"><use href="#i-heal"/></svg></button>
+      </div>
+      <div class="grp tg" role="group" aria-label="Select" data-gl="1"><span class="glab" aria-hidden="true">Select</span>
+        <button class="ib" data-tool="rect" data-tip="Select a rectangle  S" aria-label="Select a rectangle"><svg class="i"><use href="#i-marquee"/></svg></button>
+        <button class="ib" data-tool="ellipse" data-tip="Select an ellipse  Shift S" aria-label="Select an ellipse"><svg class="i"><use href="#i-ellipse"/></svg></button>
+        <button class="ib" data-tool="lasso" data-tip="Lasso: draw around what to select  L" aria-label="Lasso"><svg class="i"><use href="#i-lasso"/></svg></button>
       </div>
       <div class="grp tg" role="group" aria-label="Mask"><span class="glab" aria-hidden="true">Mask</span>
         <button class="ib" data-tool="brush" data-tip="Brush mask  K" aria-label="Brush mask"><svg class="i"><use href="#i-brush"/></svg></button>

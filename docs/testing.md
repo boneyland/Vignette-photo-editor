@@ -54,6 +54,9 @@ A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reloa
 Tiles must meet within one level of 255, with and without a feather, and the view must match an export of its size.
 A feather must be as wide on the photo in a perspective correction as without, and edits that localStorage has no room for must be reported.
 It also checks adjustments, groups, layer masks, Copy to layer, the Masks panel, undo, a lost graphics context and a reload.
+`test:selection` draws selections with real pointer and key events: every tool, operation and shaping key, on turned and perspective-corrected photos, and moves them by dragging and by the arrow keys.
+It checks the marching edge, the selection's own undo among edits, the browser's keys it takes, and Adjust, Copy, Cut and Erase against exported alpha.
+Also touch, a second finger, Esc, a photo switched, Simple mode, and what it says when the photo has no room for another mask.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
 `test:library-folders` checks linking folders: a picked or dropped folder is told from another of the same name by its photos (path and file size), and Re-link takes only the folder it is for.
@@ -84,6 +87,7 @@ Each fixture is the editor's `img.proxy` for that sample (width and height as tw
 It also checks the mask rule of Paste and Library Sync (`mergeMasks()`): whole groups are copied or kept, never a part of one, and the limit on masks leaves out whole copied groups.
 It also checks which masks make the photo transparent (`isCut()`).
 It also checks how `js/gpu/area.js` places and fills the outlines of drawn selections: exact cover, add, subtract and intersect, and tiles against the whole.
+`test:outline` checks the geometry of the selection tools in `js/core/outline.js` (no browser): shapes cut off at the photo under a strong perspective, simplifying, moving, the limits, the traced edge, and add, subtract, intersect and invert in every order against the same rule applied point by point.
 `test:frame-no` checks the film frame's number in `js/core/util.js` (no browser): the screen and the export use the one rule, and a photo that is not open gets 12.
 `test:frame-size` checks the size a framed photo is exported at (`fitFramed()` in `js/core/frame-layout.js`, no browser): the paper stays inside the browser's canvas limits in every style and shape, and a frame that fits changes nothing.
 `test:colour` pins the colour maths in `js/core/model.js` (no browser): `splineEval`, `paramCurve`, `effective`, white balance, OKLab, `computeStats` on degenerate images and `buildLut` (its black-protection and look inputs and its cache).
