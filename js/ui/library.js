@@ -164,10 +164,11 @@ export function libTrimOpen(keep) {
   const open = S.imgs.filter(i => i.kind === 'user' && i !== keep && i !== S.cur);
   while (open.length > 4) libUnload(open.shift());
 }
-// Load a photo and show it. If another was asked for meanwhile, or the Library closed, it only joins the open photos, and
-// says nothing if it failed. fromLib: opened in the Library, which closes when the photo is ready.
+// Load a photo and show it. If another was asked for meanwhile, it only joins the open photos, and says nothing if it failed.
+// fromLib: opened in the Library, which closes when the photo is ready; closing it before then takes the request back.
 export async function openPhoto(img, fromLib) {
   const me = askFor(img);
+  me.fromLib = !!fromLib;
   let last = false;
   if (img.dbid && !img.src && !img.bitmap) {
     me.bar = true;
@@ -203,8 +204,10 @@ export async function openPhoto(img, fromLib) {
 }
 export async function libOpen(img) {
   if (!img || (img.lib && img.lib.gone)) return;
-  if (S.cur === img) closeLibrary();
-  else await openPhoto(img, true);
+  if (S.cur === img) {
+    askFor(null); // back to it, from one still loading
+    closeLibrary();
+  } else await openPhoto(img, true);
 }
 // boot: read the library, reopen the photo you were last editing
 export async function libBoot() {
@@ -236,7 +239,7 @@ export async function libBoot() {
   syncLibButton();
   const last = LAST_PHOTO,
     img = last && S.lib.find(i => i.dbid === last);
-  if (img && !location.hash) {
+  if (img && !location.hash && !asked) {
     hideInvite(true);
     await openPhoto(img); // the Library stays, if it was opened meanwhile
   }
@@ -284,7 +287,7 @@ export function openLibrary() {
 }
 export function closeLibrary() {
   if (!LIB.el || LIB.el.hidden) return;
-  askFor(null); // back to the photo in view, also from one still loading
+  if (asked?.fromLib) askFor(null); // back to the photo in view, from one still loading
   LIB.el.hidden = true;
   appEl.classList.remove('lib-on');
   setLibSelecting(false);
@@ -454,13 +457,10 @@ function buildLibrary() {
   grid.addEventListener(
     'pointerdown',
     e => {
-      clicked = /** @type {Element} */ (e.target).closest('.ltile')?.querySelector('.lopen') || null;
+      if (/** @type {Element} */ (e.target).closest('.ltile')) pressed = true;
     },
     true,
   );
-  grid.addEventListener('focusout', e => {
-    if (e.target === clicked) clicked = null;
-  });
   libMarquee(grid);
   appEl.appendChild(L);
   LIB.el = L;
@@ -1093,8 +1093,10 @@ function libMarquee(grid) {
     if (D) end({ type: 'contextmenu', pointerId: D.id });
   });
 }
-/** the tile button a press focused, until focus leaves it: that is not the keyboard's mark (:focus-visible cannot tell in Firefox, see keyboard.js) */
-let clicked = /** @type {Element | null} */ (null);
+// A tile focused by a press is not marked by the keyboard, nor is one that a script moves that focus to, until Tab moves it
+// (:focus-visible cannot tell in Firefox, see keyboard.js)
+let pressed = false;
+window.addEventListener('keydown', e => e.key === 'Tab' && (pressed = false), true);
 // The photo a key acts on when none are being selected: the one marked by the pointer or by the keyboard's focus,
 // the later of the two. Looked up when the key is pressed: tiles scroll, move and go under a pointer at rest.
 function libMarked() {
@@ -1105,7 +1107,7 @@ function libMarked() {
     // a tile that has only just come under the pointer is not marked yet
     over = p && (p._img === LV.hover || p.matches(':hover')) ? p._img : null,
     k = document.activeElement,
-    f = k && k !== clicked && k.matches('.lopen') ? tile(k) : null,
+    f = k && !pressed && k.matches('.lopen') ? tile(k) : null,
     b = f && f.getBoundingClientRect(),
     // scrolled out of sight, its mark cannot be seen
     foc = b && b.bottom > r.top && b.top < r.bottom ? f._img : null,

@@ -9,7 +9,7 @@ import { GL } from '../app/gl.js';
 import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse, settlers } from '../app/render.js';
 import { commit, fmtVal } from '../app/history.js';
 import { renderTiledSync } from '../app/export.js';
-import { selectImage } from '../app/photos.js';
+import { askFor, selectImage } from '../app/photos.js';
 import { seg, ibtn } from './components.js';
 import { buildFramePane } from './frames.js';
 import { setTool, maxCrop, manualCrop, refitCrop, buildToolbar2 } from './masks.js';
@@ -1412,6 +1412,7 @@ export function showInvite() {
     b.append(cv, el('span', null, img.name));
     b.setAttribute('aria-label', 'Try the sample photo: ' + img.name);
     b.onclick = () => {
+      askFor(null); // newer than a photo still loading
       if (S.cur !== img) selectImage(img);
       hideInvite(false);
     };

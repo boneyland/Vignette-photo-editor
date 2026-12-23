@@ -1243,6 +1243,99 @@ async function choosing(name) {
         .join(),
     );
     check('a menu or dialog of the bar acts on what is still selected', m1 === 'p1:4:0:,p2:4:0:' && alb === 'p2', JSON.stringify([m1, alb]));
+    // photos that leave the library under an open dialog: marked as leaveNow() does, and put back after
+    await fresh();
+    const held = await page.evaluate(async () => {
+      const A = window.__app,
+        L = ['p0', 'p1', 'p2'].map(window.img),
+        out = {},
+        $ = q => document.querySelector(q),
+        shut = () => $('.dlg [aria-label="Close"]')?.click(),
+        steps = () => L.map(i => i.hist.length).join(),
+        until = async f => {
+          for (let i = 0; i < 100 && !f(); i++) await window.pause(100);
+        };
+      A.setLibSelecting(true);
+      const bar = async id => {
+        shut();
+        L.forEach(i => ((i.lib.gone = false), A.LV.sel.add(i)));
+        A.renderLibFoot();
+        $('#toast').classList.remove('show');
+        $(id).click();
+        await window.pause(50);
+      };
+      const h0 = steps();
+      await bar('#lib-sync');
+      L[0].lib.gone = true;
+      $('#lib-sync-go').click();
+      out.sync = [steps() === h0, window.said()];
+      await bar('#lib-match');
+      L[0].lib.gone = true;
+      $('#lib-match-go').click();
+      await window.pause(300);
+      out.match = [steps() === h0, window.said()];
+      await bar('#lib-stack');
+      L[0].lib.gone = L[1].lib.gone = true;
+      $('#lib-stack-go').click();
+      out.stack = window.said();
+      await bar('#lib-set');
+      await until(() => !$('#set-accept').disabled && /Matched/.test($('.dlg .msg').textContent));
+      L[1].lib.gone = true;
+      const before = L.map(i => i.hist.length);
+      $('#set-accept').click();
+      out.set = [L.map((i, k) => i.hist.length - before[k]).join(), window.said()];
+      A.setLibSelecting(true);
+      await bar('#lib-story');
+      await until(() => /3 photos/.test($('.dlg .msg').textContent));
+      L[2].lib.gone = true;
+      $('#story-go').click();
+      await until(() => /2 photos/.test($('.dlg .msg').textContent));
+      out.story = [$('.dlg .msg').textContent, window.said()];
+      L[1].lib.gone = true;
+      $('#story-go').click();
+      await window.pause(100);
+      out.story1 = [$('.dlg .msg').textContent, $('#story-go').disabled];
+      shut();
+      L.forEach(i => ((i.lib.gone = false), (i.lib.flag = 0)));
+      await A.openCompare(L);
+      L[0].lib.gone = true;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', cancelable: true }));
+      out.cmp = [L[0].lib.flag, window.said(), /no longer/.test($('.cmp-lab').textContent)];
+      A.closeCmp();
+      await A.openSurvey(L);
+      $('#srv-pick').click();
+      out.srv = [L.map(i => i.lib.flag).join(), window.said()];
+      L.forEach(i => (i.lib.gone = false));
+      A.setLibSelecting(false);
+      return out;
+    });
+    const gone0 = 'p0 is no longer in the library';
+    check(
+      'Sync and Match change nothing when their source has left the library',
+      [held.sync, held.match].every(o => o[0] && o[1] === gone0 + ', so nothing was changed'),
+      JSON.stringify([held.sync, held.match]),
+    );
+    check(
+      'Stack, Edit as a set and Story leave out photos that have left the library',
+      held.stack === 'Select two or more photos to stack' &&
+        held.set[0] === '1,0,1' &&
+        /^Edited 2 photos/.test(held.set[1]) &&
+        held.story.join() === '2 photos,p2 is no longer in the library' &&
+        held.story1.join() === 'Choose at least two photos,true',
+      JSON.stringify([held.stack, held.set, held.story, held.story1]),
+    );
+    check(
+      'Compare and Survey flag none that have left it, and say so',
+      held.cmp.join() === '0,' + gone0 + ',true' && held.srv.join() === '0,1,1,Picked 2',
+      JSON.stringify([held.cmp, held.srv]),
+    );
+    await fresh();
+    await set(['p2'], { rating: 5 });
+    await page.evaluate(() => {
+      window.__app.LV.filter = 'rated';
+      window.__app.renderLibrary();
+      window.__app.setLibSelecting(true);
+    });
     const n0 = await page.evaluate(() => {
       const A = window.__app;
       A.LV.sel.add(window.img('p2'));
@@ -1426,10 +1519,8 @@ async function choosing(name) {
     check('a key rates the photo under the pointer, and none once it has left', a === '' && b === 'p1:4:0:', JSON.stringify([a, b]));
     await fresh();
     await page.mouse.move(700, 20);
-    // with Tab, as a person would
-    await page.evaluate(() => document.activeElement.blur());
-    for (let i = 0; i < 80 && !(await page.evaluate(() => document.activeElement.matches('.ltile[aria-label="p2"] .lopen'))); i++)
-      await page.keyboard.press('Tab');
+    await tile('p1').locator('.lmore').focus();
+    await page.keyboard.press('Tab'); // as a person gets there: a script's focus() is not marked in Firefox
     await page.keyboard.press('3');
     a = await meta();
     await tile('p4').hover();
@@ -1449,6 +1540,33 @@ async function choosing(name) {
       'or the one with the keyboard’s focus, unless it is scrolled out of sight',
       a === 'p2:3:0:' && b === 'p2:5:0:' && away && c === b,
       JSON.stringify([a, b, away, c]),
+    );
+    // a tile focused with a press is not marked, also after a script has focused it again or its neighbour; Tab marks one
+    await fresh();
+    await page.evaluate(() => window.__app.libOpen(window.__app.S.cur)); // closed: the press below only moves the focus
+    await page.evaluate(() => window.__app.openLibrary());
+    const [x6, y6] = await mid('p6');
+    await page.mouse.move(x6, y6);
+    await page.mouse.down();
+    await page.mouse.move(700, 20);
+    await page.mouse.up();
+    await page.evaluate(() => {
+      window.__app.setLibSelecting(false);
+      const o = n => document.querySelector('.ltile[aria-label="' + n + '"] .lopen');
+      o('p6').blur();
+      o('p6').focus();
+      o('p5').focus();
+    });
+    await page.keyboard.press('4');
+    a = await meta();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('4');
+    b = await meta();
+    check(
+      'a press on a tile is not the keyboard’s mark, wherever a script moves its focus, until Tab moves it',
+      a === '' && b === 'p6:4:0:',
+      JSON.stringify([a, b]),
     );
     await fresh();
     await set(['p0', 'p1'], { rating: 4 });
@@ -1528,7 +1646,8 @@ async function choosing(name) {
       const [p0, p1, p2, p3] = ['p0', 'p1', 'p2', 'p3'].map(window.img),
         cur = () => A.S.cur.name,
         loaded = i => !!(i.src || i.bitmap);
-      let o;
+      let o,
+        code = '';
       try {
         // several times at once, one of them for an export
         await reset();
@@ -1578,6 +1697,35 @@ async function choosing(name) {
         await A.openFiles([new File([await (await real('thumb.png')).blob()], 'mine.png', { type: 'image/png' })]);
         await o;
         out.file = cur();
+        // one asked for in the filmstrip outlives a look into the Library
+        await reset();
+        A.closeLibrary();
+        slow.p2 = 300;
+        o = A.openImg(p2);
+        await window.pause(30);
+        A.openLibrary();
+        A.closeLibrary();
+        out.strip = [window.busyOn()];
+        await o;
+        out.strip = [...out.strip, cur(), window.busyOn()].join();
+        // a sample tile, and a recipe link that names its photo, are choices; closing the photo in view is not one
+        const sample = A.S.imgs.find(i => i.kind === 'sample');
+        for (const how of ['tile', 'link', 'close']) {
+          await reset();
+          await A.openImg(p1);
+          slow.p2 = 300;
+          o = A.openImg(p2);
+          await window.pause(30);
+          if (how === 'tile') {
+            A.showInvite();
+            document.querySelector('.itile[data-key="' + sample.key + '"]').click();
+          } else if (how === 'link') A.applyCode(code);
+          else closeImage(p1);
+          await o;
+          out[how] = [A.S.cur === sample, A.S.cur === p2, window.busyOn()].join();
+          if (how === 'tile') code = A.recipeCode();
+        }
+        A.hideInvite();
         // failures: said only for the one still wanted
         await reset();
         const path = p3.lib.fsrc;
@@ -1637,6 +1785,12 @@ async function choosing(name) {
       opens.closed === 'p6,false' && opens.back === 'p6,false' && opens.file === 'mine',
       [opens.closed, opens.back, opens.file].join(' '),
     );
+    check('a look into the Library does not cancel a photo asked for in the filmstrip', opens.strip === 'true,p2,false', opens.strip);
+    check(
+      'a sample tile and a recipe link are newer than a photo still loading; closing the one in view is not',
+      opens.tile === 'true,false,false' && opens.link === 'true,false,false' && opens.close === 'false,true,false',
+      [opens.tile, opens.link, opens.close].join(' '),
+    );
     check(
       'only the photo still wanted says why it cannot be opened',
       opens.quiet === 'p1,' && opens.loud === 'p6,true,false,true' && opens.both === 'false,false,true',
@@ -1680,6 +1834,19 @@ async function choosing(name) {
       boot === 'p1,p1,true,all,all',
       boot,
     );
+    // the photo reopened at the start is still reopened after a look into the Library
+    await page.evaluate(() => window.__app.openImg(window.img('p0')));
+    await page.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await until(() => page.evaluate(() => window.busyOn() && !!window.img('p1')));
+    const look = await page.evaluate(async () => {
+      const A = window.__app;
+      A.openLibrary();
+      A.closeLibrary();
+      const during = A.S.cur.name;
+      await A.libReady();
+      return [during !== 'p0', A.S.cur.name].join();
+    });
+    check('a look into the Library while it loads does not cancel it', look === 'true,p0', look);
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

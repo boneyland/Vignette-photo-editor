@@ -406,8 +406,8 @@ export async function openFiles(files, o) {
   return first; // the photo now open, or undefined when none could be
 }
 // The photo last asked for, by whatever opens one: a photo that has loaded is shown only if it still is. bar: the busy bar is
-// about it.
-/** @typedef {{ img: any, bar?: boolean }} Ask */
+// about it; fromLib: asked for in the Library. Null only until the first request, so that what opens by itself at the start can tell.
+/** @typedef {{ img: any, bar?: boolean, fromLib?: boolean }} Ask */
 /** @type {Ask | null} */
 export let asked = null;
 /** @returns {Ask} */

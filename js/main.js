@@ -9,7 +9,7 @@ import { buildLeft, buildDevelop, renderPresets, renderStrip, importPresetCode }
 import { buildTabs, layout, setTheme } from './ui/layout.js';
 import { openLibrary, libVisible, libBoot } from './ui/library.js';
 import { setCull } from './ui/cull.js';
-import { openFiles, upgradeDemo, addSamples, addDemo, selectImage } from './app/photos.js';
+import { asked, openFiles, upgradeDemo, addSamples, addDemo, selectImage } from './app/photos.js';
 import { linkDropped } from './app/folders.js';
 import { $, el, icon } from './core/util.js';
 import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedule, mainPipe, thumbPipe } from './app/render.js';
@@ -407,7 +407,7 @@ function boot() {
     )
     .then(() => {
       const first = S.imgs.find(i => i.key === (isPhone() ? 'portrait' : 'skyline')) || S.imgs[0];
-      selectImage(first);
+      if (!asked) selectImage(first); // else a photo was opened meanwhile
       renderStrip();
       if (h && /^#r[0-9u]-/.test(h)) fromHash = applyCode(h, true);
       if (h && /^#p-/.test(h)) {

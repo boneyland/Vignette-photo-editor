@@ -196,6 +196,10 @@ export function closeCmp() {
   if (back && back.focus) back.focus();
 }
 function flagOf(img, f) {
+  if (img.lib.gone) {
+    toast(img.name + ' is no longer in the library');
+    return;
+  }
   img.lib.flag = img.lib.flag === f ? 0 : f;
   libSave(img);
   libTile(img);
@@ -284,7 +288,14 @@ export async function openCompare(list) {
       [B, st.cand, 'Candidate'],
     ]) {
       P_.lab.textContent = '';
-      P_.lab.append(el('b', null, role), el('span', null, img.name + (img.lib.flag === 1 ? '  ·  picked' : img.lib.flag === -1 ? '  ·  rejected' : '')));
+      P_.lab.append(
+        el('b', null, role),
+        el(
+          'span',
+          null,
+          img.name + (img.lib.gone ? '  ·  no longer in the library' : img.lib.flag === 1 ? '  ·  picked' : img.lib.flag === -1 ? '  ·  rejected' : ''),
+        ),
+      );
       P_.bad.textContent = '';
       if (st.badges && st.badges.get(img)) P_.bad.appendChild(sharpBadge(st.badges.get(img)));
       claudeBadges(P_.bad, st.claude && st.claude.get(img));
@@ -562,12 +573,13 @@ export async function openSurvey(list) {
     ask.disabled = false;
   };
   pickAll.onclick = () => {
-    for (const img of st.list) {
+    const now = st.list.filter(i => !i.lib.gone);
+    for (const img of now) {
       img.lib.flag = 1;
       libSave(img);
       libTile(img);
     }
-    toast('Picked ' + st.list.length);
+    toast('Picked ' + now.length);
     closeCmp();
   };
   state.CV.key = e => {

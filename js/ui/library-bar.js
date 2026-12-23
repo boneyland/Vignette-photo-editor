@@ -415,6 +415,12 @@ const SYNC_DEFAULT = ['light', 'wb', 'color', 'curve', 'grade', 'look', 'detail'
 function syncSource(list) {
   return list.length === 1 && S.cur && S.cur.kind === 'user' && S.cur !== list[0] ? S.cur : list[0];
 }
+// the photo a Sync or Match takes its settings from has left the library since the dialog opened: nothing is changed
+function sourceGone(src) {
+  if (!src.lib?.gone) return false;
+  toast(src.name + ' is no longer in the library, so nothing was changed', 3200);
+  return true;
+}
 function refPicker(list, get, set, max) {
   const row = el('div', 'lrefs');
   list.slice(0, max || 14).forEach(img => {
@@ -534,7 +540,7 @@ export function libSyncDialog(list, srcIn, onIn) {
     store.set('syncGroups', g);
     const now = still();
     closeDialog();
-    if (!now.length) return;
+    if (!now.length || sourceGone(src)) return;
     const n = applySync(src, now, g);
     libRefilter();
     toast('Synced ' + n + (n === 1 ? ' photo' : ' photos') + ' from ' + src.name);
@@ -562,7 +568,7 @@ export async function matchLook(src, targets) {
   for (const img of targets) {
     if (img === src) continue;
     const st = await libStats(img);
-    if (!st) continue;
+    if (!st || img.lib.gone) continue;
     const a1 = autoParams(st),
       t = img === S.cur ? state.P : img.P;
     for (const k of DEVELOP_KEYS) t[k] = typeof sp[k] === 'object' ? JSON.parse(JSON.stringify(sp[k])) : sp[k];
@@ -606,6 +612,7 @@ export function libMatchDialog(list) {
   go.type = 'button';
   go.id = 'lib-match-go';
   go.onclick = async () => {
+    if (sourceGone(src)) return closeDialog();
     go.disabled = true;
     const n = await matchLook(src, still());
     closeDialog();
@@ -781,6 +788,7 @@ function libStackDialog(list, st) {
     toast('Select up to ' + STACK.MAX + ' photos to stack');
     return;
   }
+  const still = libStill(list);
   st = st || { method: store.get('stackMethod', 'robust'), scale: +store.get('stackScale', 1) || 1, ref: null };
   const b = el('div');
   b.appendChild(
@@ -863,12 +871,17 @@ function libStackDialog(list, st) {
   go.onclick = async () => {
     store.set('stackMethod', st.method);
     store.set('stackScale', st.scale);
+    const now = still();
     closeDialog();
+    if (now.length < 2) {
+      if (now.length) toast('Select two or more photos to stack');
+      return;
+    }
     setLibSelecting(false);
     try {
       const r = await stackPhotos(
-        list.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })),
-        { method: st.method, scale: st.scale, ref: st.ref ? list.indexOf(st.ref) : undefined },
+        now.map(img => ({ name: img.name, exif: img.exif, get: () => libOriginal(img) })),
+        { method: st.method, scale: st.scale, ref: st.ref && now.includes(st.ref) ? now.indexOf(st.ref) : undefined },
       );
       S.lastStack = r;
       toast(stackSummary(r) + (st.scale > 1 && GL ? '. Compare it with the base photo under Snapshots.' : ''), 7000);
