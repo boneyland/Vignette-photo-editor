@@ -383,6 +383,7 @@ export async function openCompare(list) {
   };
   state.CV.key = e => {
     if (!state.CV || state.CV.kind !== 'compare' || document.querySelector('.dlg,#pal')) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // the browser's: Ctrl + P, Alt + ←
     const k = e.key;
     const map = {
       ArrowRight: () => step(1),
@@ -525,6 +526,7 @@ export async function openSurvey(list) {
     sh.body.appendChild(t);
     tiles.set(img, t);
     t.onkeydown = e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
         e.stopPropagation();

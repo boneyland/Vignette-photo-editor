@@ -20,7 +20,7 @@ import { moreBtn } from './photo-menu.js';
 import { batchUndo, buildLibAsk } from './batch.js';
 import { MODK } from './palette.js';
 import { toast, busy } from './toast.js';
-import { libOriginal, loadFolders, sidecarRetry } from '../app/folders.js';
+import { FOLD, libOriginal, loadFolders, sidecarRetry } from '../app/folders.js';
 import { hooks } from '../core/hooks.js';
 
 // ============================================================================
@@ -89,12 +89,13 @@ async function decodeInto(img, quiet) {
     }
     img.trans = null;
     setProxy(img);
-    return true;
   } catch (e) {
     console.warn(e);
-    if (!quiet) toast('Could not decode ' + img.name + whyNot(e), 4200);
-    return false;
+    return ['Could not decode ' + img.name + whyNot(e), 4200];
   }
+  if (!img.lib.gone) return null;
+  libUnload(img); // deleted while it was decoded
+  return [];
 }
 export function libUnload(img) {
   const i = S.imgs.indexOf(img);
@@ -243,8 +244,15 @@ export async function libBoot() {
 }
 
 // ---- the grid ---------------------------------------------------------------------------------------
+const FILTERS = [
+  ['all', 'All'],
+  ['picks', 'Picks'],
+  ['rated', '3 stars +'],
+  ['edited', 'Edited'],
+  ['rejected', 'Rejected'],
+];
 const lv0 = {
-  filter: store.get('libFilter', 'all'),
+  filter: FILTERS.map(f => f[0]).find(f => f === store.get('libFilter', 'all')) || 'all', // one that is not on the bar could not be seen or cleared there
   sort: store.get('libSort', 'added'),
   size: store.get(isPhone() ? 'libSizeM' : 'libSize', isPhone() ? 112 : 176),
   sizeNow: 0,
@@ -256,7 +264,7 @@ const lv0 = {
   last: null,
   tiles: new Map(),
 };
-/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token */
+/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo | null, at?: [number, number] | null, base?: Set<any> | null, zt?: number, rtok?: number }} the library grid's view state; set later: the open folder, the photo last pointed at or focused, where the pointer is, what was selected before the box being dragged, the zoom animation frame, the render token */
 export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
@@ -437,6 +445,12 @@ function buildLibrary() {
   grid.addEventListener('pointerup', up);
   grid.addEventListener('pointercancel', up);
   grid.style.touchAction = 'pan-y';
+  grid.addEventListener('mousemove', e => {
+    LV.at = [e.clientX, e.clientY];
+  });
+  grid.addEventListener('mouseleave', () => {
+    LV.at = null;
+  });
   libMarquee(grid);
   appEl.appendChild(L);
   LIB.el = L;
@@ -502,11 +516,7 @@ function renderLibFilters() {
     };
     f.appendChild(b);
   };
-  chip('all', 'All');
-  chip('picks', 'Picks');
-  chip('rated', '3 stars +');
-  chip('edited', 'Edited');
-  chip('rejected', 'Rejected');
+  for (const [id, label] of FILTERS) chip(id, label);
   const dots = el('div', 'ldots');
   LABELS.slice(1).forEach(([id, c]) => {
     const d = el('button', 'ldot' + (LV.label === id ? ' on' : ''));
@@ -541,11 +551,33 @@ function renderLibFilters() {
     f.appendChild(s);
   }
 }
+// An album no photo is in any more, or a folder that is gone, would hide every photo, and its control may be gone too: the
+// album filter is cleared, and the folder becomes the nearest one above that is still there
+function dropGoneFilters() {
+  if (LV.album && !S.lib.some(i => i.lib.albums.includes(LV.album))) LV.album = '';
+  if (!LV.folder) return;
+  const root = FOLD.roots.find(r => r.id === LV.folder.root);
+  if (!root) LV.folder = null;
+  else
+    while (LV.folder.path && !inTree(root.tree, LV.folder.path) && !S.lib.some(hooks.inFolder))
+      LV.folder = { root: root.id, path: LV.folder.path.split('/').slice(0, -1).join('/') };
+}
+const inTree = (tree, path) => !!path.split('/').reduce((n, k) => n && n.kids.get(k), tree);
+// What the filters hide leaves the selection, whatever hid it, so that every action is on photos that can be seen. Also what
+// was selected before the box being dragged, which would bring it back.
+function dropHidden(list) {
+  const shown = /** @type {Set<any>} */ (new Set(list));
+  for (const s of [LV.sel, LV.base]) if (s) for (const i of s) if (!shown.has(i)) s.delete(i);
+  if (!shown.has(LV.last)) LV.last = null;
+  if (!shown.has(LV.hover)) LV.hover = null;
+}
 export function renderLibrary() {
   if (!LIB.el) return;
+  dropGoneFilters();
   renderLibFilters();
   const list = libFiltered(),
     g = LIB.grid;
+  dropHidden(list);
   g.textContent = '';
   LV.tiles.clear();
   LIB.countEl.textContent = S.lib.length
@@ -636,6 +668,12 @@ function libTileEl(img) {
   };
   t.addEventListener('focusin', () => {
     LV.hover = img;
+  });
+  t.onmouseleave = () => {
+    if (LV.hover === img) LV.hover = null;
+  };
+  t.addEventListener('focusout', () => {
+    if (LV.hover === img) LV.hover = null;
   });
   // touch: long-press starts selecting
   // the press is also timed from the events themselves, so a busy main thread (thumbnails rendering) cannot turn a long press into a tap
@@ -728,7 +766,10 @@ export function libTile(img) {
 }
 export function setLibSelecting(on) {
   LV.selecting = on;
-  if (!on) LV.sel.clear();
+  if (!on) {
+    LV.sel.clear();
+    LV.last = LV.base = null;
+  }
   if (LIB.el) {
     LIB.el.classList.toggle('selecting', on);
     LIB.selB.classList.toggle('on', on);
@@ -739,13 +780,13 @@ export function setLibSelecting(on) {
 }
 function libToggleSel(img, range) {
   if (!LV.selecting) setLibSelecting(true);
-  if (range && LV.last) {
-    const list = libFiltered(),
+  if (range) {
+    // from the last photo clicked; with none, or one that is gone or hidden, this photo alone, and the next range starts here
+    const list = /** @type {any[]} */ (libFiltered()),
       a = list.indexOf(LV.last),
       b = list.indexOf(img);
-    if (a >= 0 && b >= 0) {
-      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) LV.sel.add(list[i]);
-    }
+    if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) LV.sel.add(list[i]);
+    else LV.sel.add(img);
   } else if (LV.sel.has(img)) LV.sel.delete(img);
   else LV.sel.add(img);
   LV.last = img;
@@ -906,8 +947,18 @@ function libMarquee(grid) {
     }
     return out;
   };
+  const drop = () => {
+    if (D) {
+      cancelAnimationFrame(D.raf);
+      cancelAnimationFrame(D.q);
+    }
+    D = LV.base = null;
+    box.hidden = true;
+    grid.classList.remove('marq');
+  };
   const update = () => {
     if (!D || !D.on) return;
+    if (!LV.base) return drop(); // Escape, or the Library closed
     const [x0, y0] = D.a,
       [x1, y1] = D.b,
       l = Math.min(x0, x1),
@@ -915,8 +966,13 @@ function libMarquee(grid) {
       r = Math.max(x0, x1),
       b = Math.max(y0, y1);
     Object.assign(box.style, { left: l + 'px', top: t + 'px', width: r - l + 'px', height: b - t + 'px' });
-    if (D.rs.length !== LV.tiles.size) D.rs = rects(); // more tiles rendered in, or a re-render
-    const next = new Set(D.base);
+    if (D.rs.length !== LV.tiles.size || D.tok !== LV.rtok) {
+      // more tiles rendered in, or a re-render, which takes the box away too
+      D.rs = rects();
+      D.tok = LV.rtok;
+      if (box.parentNode !== grid) grid.appendChild(box);
+    }
+    const next = new Set(LV.base);
     for (const [img, a, c, d, e] of D.rs)
       if (a < r && d > l && c < b && e > t) {
         if (D.mode === 'sub') next.delete(img);
@@ -934,6 +990,7 @@ function libMarquee(grid) {
   // scroll the grid when the pointer sits near its top or bottom edge
   const auto = () => {
     if (!D || !D.on) return;
+    if (!LV.base) return drop();
     const r = grid.getBoundingClientRect(),
       y = D.cy,
       edge = 40;
@@ -951,7 +1008,8 @@ function libMarquee(grid) {
     D.raf = requestAnimationFrame(auto);
   };
   grid.addEventListener('pointerdown', e => {
-    if (e.pointerType !== 'mouse' || e.button !== 0 || D) return;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    if (D) end(e); // its release never came
     if (e.target.closest('button:not(.lopen), input, select, a, .lmore')) return;
     // past the content on the right edge is the scrollbar
     if (e.offsetX > grid.clientWidth && e.target === grid) return;
@@ -970,6 +1028,7 @@ function libMarquee(grid) {
   });
   grid.addEventListener('pointermove', e => {
     if (!D || e.pointerId !== D.id) return;
+    if (!(e.buttons & 1)) return end(e); // let go outside the window, or over a menu
     D.cx = e.clientX;
     D.cy = e.clientY;
     if (!D.on) {
@@ -979,8 +1038,9 @@ function libMarquee(grid) {
         grid.setPointerCapture(e.pointerId);
       } catch (_) {}
       if (!LV.selecting) setLibSelecting(true);
-      D.base = D.mode === 'new' ? new Set() : new Set(LV.sel);
+      LV.base = D.mode === 'new' ? new Set() : new Set(LV.sel);
       D.rs = rects();
+      D.tok = LV.rtok;
       grid.classList.add('marq');
       box.hidden = false;
       if (box.parentNode !== grid) grid.appendChild(box);
@@ -1000,12 +1060,8 @@ function libMarquee(grid) {
     if (!D || e.pointerId !== D.id) return;
     const was = D;
     if (was.on) {
-      cancelAnimationFrame(was.raf);
-      cancelAnimationFrame(was.q);
-      was.b = pt(e);
+      if (e.type === 'pointerup') was.b = pt(e); // otherwise the box ends where it was last seen held
       update();
-      box.hidden = true;
-      grid.classList.remove('marq');
       // the click that follows the drag must not open or toggle the tile under the pointer
       const eat = ev => {
         ev.stopImmediatePropagation();
@@ -1015,15 +1071,55 @@ function libMarquee(grid) {
       setTimeout(() => window.removeEventListener('click', eat, true), 0);
       if (LV.sel.size) LV.last = null;
     } else if (e.type === 'pointerup' && !was.tile && e.target === grid && LV.selecting && was.mode === 'new') libSelNone(); // a plain click on the empty grid clears the selection
-    D = null;
+    drop();
   };
   grid.addEventListener('pointerup', end);
   grid.addEventListener('pointercancel', end);
   grid.addEventListener('lostpointercapture', e => {
     if (D && D.on) end(e);
   });
+  // a context menu takes the release for itself
+  grid.addEventListener('contextmenu', () => {
+    if (D) end({ type: 'contextmenu', pointerId: D.id });
+  });
 }
-const libTargets = () => (LV.sel.size ? [...LV.sel] : LV.hover ? [LV.hover] : []);
+// The photo a key acts on when none are being selected: the one marked by the pointer or by the keyboard's focus (as the CSS
+// marks them), the later of the two. Looked up when the key is pressed: tiles scroll, move and go under a pointer at rest.
+function libMarked() {
+  const g = LIB.grid,
+    tile = q => /** @type {(HTMLElement & { _img?: any }) | null | undefined} */ (q?.closest('.ltile')),
+    r = g.getBoundingClientRect(),
+    p = LV.at && tile(document.elementFromPoint(LV.at[0], LV.at[1])),
+    // a tile that has only just come under the pointer is not marked yet
+    over = p && (p._img === LV.hover || p.matches(':hover')) ? p._img : null,
+    f = tile(g.querySelector('.lopen:focus-visible')),
+    b = f && f.getBoundingClientRect(),
+    // scrolled out of sight, its mark cannot be seen
+    foc = b && b.bottom > r.top && b.top < r.bottom ? f._img : null,
+    img = LV.hover && (LV.hover === over || LV.hover === foc) ? LV.hover : over || foc;
+  return img && !img.lib.gone ? img : null;
+}
+// While selecting, the selection only: when a key has emptied it (the photos left the filter), the next one must not fall to
+// whichever photo has moved under the pointer
+function libTargets() {
+  if (LV.selecting) return [...LV.sel];
+  const img = libMarked();
+  return img ? [img] : [];
+}
+// The photos a dialog or menu was opened for, as they are when its button is pressed: a scan or a sidecar may have taken some
+// out of the library, or out of the selection, since
+export function libStill(list) {
+  const sel = list.length > 0 && list.every(i => LV.sel.has(i));
+  return () => {
+    const now = list.filter(i => !i.lib.gone && (!sel || LV.sel.has(i)));
+    if (list.length && !now.length) toast(list.length === 1 ? 'That photo is no longer shown here' : 'Those photos are no longer shown here', 2600);
+    return now;
+  };
+}
+// after a rating, a flag, a label or an edit: with a filter on, other photos may be the ones to show
+export function libRefilter() {
+  if (LV.filter !== 'all' || LV.label) renderLibrary();
+}
 export function libSetMeta(list, fn, label) {
   for (const img of list) {
     fn(img.lib);
@@ -1031,78 +1127,73 @@ export function libSetMeta(list, fn, label) {
     libTile(img);
   }
   if (label) toast(label, 1200);
-  if (LV.filter !== 'all' || LV.label) renderLibrary();
+  libRefilter();
 }
 export function libKey(e) {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
-  const list = libTargets();
-  const k = e.key;
+  const k = e.key,
+    mod = (e.metaKey || e.ctrlKey) && !e.altKey;
   if (k === 'Escape') {
     e.stopPropagation();
     if (LV.selecting) setLibSelecting(false);
     else closeLibrary();
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'z' && !e.shiftKey) {
+  if (mod && k.toLowerCase() === 'z' && !e.shiftKey) {
     e.preventDefault();
     if (!batchUndo()) toast('Nothing to undo here. Each photo keeps its own history.');
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'a') {
+  if (mod && k.toLowerCase() === 'a') {
     e.preventDefault();
     if (e.shiftKey) libSelNone();
     else libSelAll();
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && k.toLowerCase() === 'd') {
+  if (mod && !e.shiftKey && k.toLowerCase() === 'd') {
     e.preventDefault();
     libSelNone();
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && !e.shiftKey && k.toLowerCase() === 'i') {
+  if (mod && !e.shiftKey && k.toLowerCase() === 'i') {
     e.preventDefault();
     libSelInvert();
     return;
   }
-  if (!list.length) return;
-  if (/^[0-5]$/.test(k)) {
-    e.preventDefault();
+  // the rest are plain keys: with Ctrl, ⌘ or Alt they are the browser's (Ctrl + 0, Ctrl + P), and one held down must not go
+  // on to the photos that move up as others leave the filter
+  if (e.ctrlKey || e.metaKey || e.altKey || (e.getModifierState && e.getModifierState('AltGraph')) || e.repeat) return;
+  // where digits need Shift (AZERTY), the digit's key without it counts too
+  const n = /^[0-9]$/.test(k) ? k : (!e.shiftKey && /^Digit([0-9])$/.exec(e.code || '')?.[1]) || '',
+    flag = { p: 1, x: -1, u: 0 }[k.toLowerCase()];
+  if (!n && flag === undefined) return;
+  const list = libTargets();
+  if (!list.length) {
+    if (LV.selecting) toast('No photos selected', 1400);
+    return;
+  }
+  e.stopPropagation();
+  if (n) e.preventDefault();
+  if (flag !== undefined)
     libSetMeta(
       list,
       m => {
-        m.rating = +k;
+        m.flag = flag;
       },
-      k === '0' ? 'Rating cleared' : k + (k === '1' ? ' star' : ' stars'),
+      flag === 1 ? 'Picked' : flag ? 'Rejected' : 'Flag cleared',
     );
-  } else if (k === 'p' || k === 'P') {
+  else if (+n <= 5)
     libSetMeta(
       list,
       m => {
-        m.flag = 1;
+        m.rating = +n;
       },
-      'Picked',
+      n === '0' ? 'Rating cleared' : n + (n === '1' ? ' star' : ' stars'),
     );
-  } else if (k === 'x' || k === 'X') {
-    libSetMeta(
-      list,
-      m => {
-        m.flag = -1;
-      },
-      'Rejected',
-    );
-  } else if (k === 'u' || k === 'U') {
-    libSetMeta(
-      list,
-      m => {
-        m.flag = 0;
-      },
-      'Flag cleared',
-    );
-  } else if (/^[6-9]$/.test(k)) {
-    const id = LABELS[+k - 5][0];
+  else {
+    const id = LABELS[+n - 5][0];
     libSetMeta(list, m => {
       m.label = m.label === id ? '' : id;
     });
-  } else return;
-  e.stopPropagation();
+  }
 }

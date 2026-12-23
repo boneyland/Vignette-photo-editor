@@ -29,6 +29,8 @@ import {
   libSelAll,
   libSelNone,
   libSelInvert,
+  libStill,
+  libRefilter,
   setLibSelecting,
   renderLibrary,
   syncLibButton,
@@ -48,7 +50,12 @@ export function renderLibFoot() {
   f.textContent = '';
   LIB.footItems = [];
   if (!LV.selecting) return;
-  const list = [...LV.sel];
+  const list = [...LV.sel],
+    still = libStill(list), // a menu of the bar can stay open while the selection changes
+    set = (fn, label) => {
+      const now = still();
+      if (now.length) libSetMeta(now, fn, label);
+    };
   f.appendChild(el('span', 'lcount', n ? n + ' selected' : 'Tap photos to select'));
   const shown = libFiltered().length,
     qs = el('div', 'lqsel');
@@ -75,7 +82,10 @@ export function renderLibFoot() {
     if (id) b.id = id;
     b.append(typeof ic === 'string' ? icon(ic) : ic, el('span', null, label));
     b.disabled = n < (need || 1);
-    b.onclick = fn;
+    b.onclick = () => {
+      const now = still();
+      if (now.length >= (need || 1)) fn(now);
+    };
     f.appendChild(b);
     LIB.footItems.push({ b, label });
     return b;
@@ -96,8 +106,7 @@ export function renderLibFoot() {
             null,
             '★'.repeat(r) + '☆'.repeat(5 - r),
             () =>
-              libSetMeta(
-                list,
+              set(
                 m => {
                   m.rating = r;
                 },
@@ -111,13 +120,9 @@ export function renderLibFoot() {
           null,
           'No rating',
           () =>
-            libSetMeta(
-              list,
-              m => {
-                m.rating = 0;
-              },
-              'Rating cleared',
-            ),
+            set(m => {
+              m.rating = 0;
+            }, 'Rating cleared'),
           '0',
           r0 === 0,
         );
@@ -139,7 +144,7 @@ export function renderLibFoot() {
             d,
             id ? id[0].toUpperCase() + id.slice(1) : 'No label',
             () => {
-              libSetMeta(list, m => {
+              set(m => {
                 m.label = id;
               });
               renderLibFoot();
@@ -154,8 +159,8 @@ export function renderLibFoot() {
   act(
     'flag',
     'Pick',
-    () =>
-      libSetMeta(list, m => {
+    now =>
+      libSetMeta(now, m => {
         m.flag = m.flag === 1 ? 0 : 1;
       }),
     'lib-pick',
@@ -163,54 +168,54 @@ export function renderLibFoot() {
   act(
     'reject',
     'Reject',
-    () =>
-      libSetMeta(list, m => {
+    now =>
+      libSetMeta(now, m => {
         m.flag = m.flag === -1 ? 0 : -1;
       }),
     'lib-reject',
   );
   // the everyday ones first, so they stay out of More longest
-  act('export', 'Export', () => libExportDialog(list), 'lib-export');
-  act('copy', 'Copy edits', () => copySettings(null, list[0]), 'lib-copy').disabled = n !== 1;
-  act('paste', 'Paste edits', () => pasteMany(list), 'lib-paste').disabled = !n || !S.clipP;
-  act('reset', 'Reset edits', () => resetMany(list), 'lib-reset');
-  act('trash', 'Delete', () => libDeleteDialog(list), 'lib-del');
-  act('album', 'Album', () => libAlbumDialog(list), 'lib-album');
-  act('sync', 'Sync settings', () => libSyncDialog(list), 'lib-sync');
-  act('sparkle', 'Match look', () => libMatchDialog(list), 'lib-match', 2);
-  act('compare', 'Compare', () => openCompare(list), 'lib-compare', 2);
-  act('grid', 'Survey', () => openSurvey(list), 'lib-survey', 2);
-  act('stack', 'Stack', () => libStackDialog(list), 'lib-stack', 2);
+  act('export', 'Export', now => libExportDialog(now), 'lib-export');
+  act('copy', 'Copy edits', now => copySettings(null, now[0]), 'lib-copy').disabled = n !== 1;
+  act('paste', 'Paste edits', now => pasteMany(now), 'lib-paste').disabled = !n || !S.clipP;
+  act('reset', 'Reset edits', now => resetMany(now), 'lib-reset');
+  act('trash', 'Delete', now => libDeleteDialog(now), 'lib-del');
+  act('album', 'Album', now => libAlbumDialog(now), 'lib-album');
+  act('sync', 'Sync settings', now => libSyncDialog(now), 'lib-sync');
+  act('sparkle', 'Match look', now => libMatchDialog(now), 'lib-match', 2);
+  act('compare', 'Compare', now => openCompare(now), 'lib-compare', 2);
+  act('grid', 'Survey', now => openSurvey(now), 'lib-survey', 2);
+  act('stack', 'Stack', now => libStackDialog(now), 'lib-stack', 2);
   act(
     'set',
     'Edit as a set',
-    () => {
-      if (n > hooks.SET_MAX) {
+    now => {
+      if (now.length > hooks.SET_MAX) {
         toast('Select up to ' + hooks.SET_MAX + ' photos for a set');
         return;
       }
-      hooks.openSet(list);
+      hooks.openSet(now);
     },
     'lib-set',
     2,
   );
-  act('wand', 'Quick develop', () => libQuickDialog(list), 'lib-quick');
-  if (typeof cullAvailable === 'function' && cullAvailable()) act('sparkle', 'Suggest picks', () => cullDialog(list), 'lib-cull', 2);
+  act('wand', 'Quick develop', now => libQuickDialog(now), 'lib-quick');
+  if (typeof cullAvailable === 'function' && cullAvailable()) act('sparkle', 'Suggest picks', now => cullDialog(now), 'lib-cull', 2);
   act(
     'layout',
     'Story',
-    () => {
-      if (n < 2 || n > 4) {
+    now => {
+      if (now.length < 2 || now.length > 4) {
         toast('Select 2 to 4 photos for a story');
         return;
       }
-      openStory(list);
+      openStory(now);
     },
     'lib-story',
     2,
   );
-  act('layers', 'Virtual copy', () => libVirtualCopy(list), 'lib-vc');
-  act('info', 'Info', () => libInfo(list[0]), 'lib-info');
+  act('layers', 'Virtual copy', now => libVirtualCopy(now), 'lib-vc');
+  act('info', 'Info', now => libInfo(now[0]), 'lib-info');
   const more = el('button', 'lact lmorebtn');
   more.type = 'button';
   more.id = 'lib-more';
@@ -316,7 +321,8 @@ function libPop(anchor, key, build) {
   if (fb) fb.focus({ preventScroll: true });
 }
 function libAlbumDialog(list) {
-  const b = el('div'),
+  const still = libStill(list),
+    b = el('div'),
     inp = el('input', 'tin');
   inp.placeholder = 'New album name';
   inp.maxLength = 40;
@@ -335,10 +341,12 @@ function libAlbumDialog(list) {
       .trim()
       .slice(0, 40);
     if (!name) return;
-    libSetMeta(list, m => {
+    const now = still();
+    closeDialog();
+    if (!now.length) return;
+    libSetMeta(now, m => {
       if (m.albums.indexOf(name) < 0) m.albums.push(name);
     });
-    closeDialog();
     toast('Added to ' + name);
     renderLibrary();
   };
@@ -454,7 +462,8 @@ export function libSyncDialog(list, srcIn, onIn) {
   const src = srcIn || syncSource(list),
     targets = list.length === 1 && src !== list[0] ? list : list.filter(i => i !== src);
   if (!src) return;
-  const b = el('div'),
+  const still = libStill(targets),
+    b = el('div'),
     on = onIn || new Set(store.get('syncGroups', SYNC_DEFAULT));
   const head = el('div', 'lsrc');
   const im = el('img');
@@ -523,8 +532,11 @@ export function libSyncDialog(list, srcIn, onIn) {
   go.onclick = () => {
     const g = [...on];
     store.set('syncGroups', g);
-    const n = applySync(src, targets, g);
+    const now = still();
     closeDialog();
+    if (!now.length) return;
+    const n = applySync(src, now, g);
+    libRefilter();
     toast('Synced ' + n + (n === 1 ? ' photo' : ' photos') + ' from ' + src.name);
   };
   ft.appendChild(go);
@@ -570,7 +582,8 @@ export async function matchLook(src, targets) {
   return n;
 }
 export function libMatchDialog(list) {
-  const b = el('div');
+  const still = libStill(list),
+    b = el('div');
   let src = syncSource(list);
   b.appendChild(
     el(
@@ -594,8 +607,10 @@ export function libMatchDialog(list) {
   go.id = 'lib-match-go';
   go.onclick = async () => {
     go.disabled = true;
-    const n = await matchLook(src, list);
+    const n = await matchLook(src, still());
     closeDialog();
+    libRefilter();
+    if (!n) return;
     toast('Matched ' + n + (n === 1 ? ' photo' : ' photos') + ' to ' + src.name, 2600);
   };
   ft.appendChild(go);
@@ -618,7 +633,8 @@ export function libQuick(list, fn, label) {
   }
 }
 function libQuickDialog(list) {
-  const b = el('div', 'lquick');
+  const still = libStill(list),
+    b = el('div', 'lquick');
   const nud = (name, k, steps) => {
     const r = el('div', 'frow');
     r.appendChild(el('span', null, name));
@@ -628,7 +644,7 @@ function libQuickDialog(list) {
       x.type = 'button';
       x.onclick = () =>
         libQuick(
-          list,
+          still(),
           t => {
             t[k] = clamp(Math.round((t[k] + d) * 100) / 100, rangeOf(k)[0], rangeOf(k)[1]);
           },
@@ -662,19 +678,20 @@ function libQuickDialog(list) {
   au.type = 'button';
   au.id = 'lib-quick-auto';
   au.onclick = async () => {
-    for (const img of list) {
+    const now = still();
+    for (const img of now) {
       const st = await libStats(img);
-      if (!st) continue;
+      if (!st || img.lib.gone) continue;
       const a = autoParams(st);
       libQuick([img], t => Object.assign(t, a), 'Auto tone');
     }
-    toast('Auto tone on ' + list.length + (list.length === 1 ? ' photo' : ' photos'));
+    if (now.length) toast('Auto tone on ' + now.length + (now.length === 1 ? ' photo' : ' photos'));
   };
   const rs = el('button', 'lchip', 'Reset');
   rs.type = 'button';
   rs.onclick = () =>
     libQuick(
-      list,
+      still(),
       t => {
         for (const k of DEVELOP_KEYS) t[k] = typeof DEF[k] === 'object' ? JSON.parse(JSON.stringify(DEF[k])) : DEF[k];
       },
@@ -695,7 +712,7 @@ function libQuickDialog(list) {
   });
   ls.onchange = () =>
     libQuick(
-      list,
+      still(),
       t => {
         t.look = ls.value;
         if (t.lookAmt < 30) t.lookAmt = 70;
@@ -864,7 +881,8 @@ function libStackDialog(list, st) {
   openDialog('Stack ' + list.length + ' photos', b, ft);
 }
 export function libDeleteDialog(list) {
-  const b = el('div');
+  const still = libStill(list),
+    b = el('div');
   b.appendChild(
     el(
       'p',
@@ -881,11 +899,13 @@ export function libDeleteDialog(list) {
   go.id = 'lib-del-go';
   go.onclick = async () => {
     go.disabled = true;
-    await libDelete(list);
+    const now = still();
+    if (now.length) await libDelete(now);
     closeDialog();
+    if (!now.length) return;
     setLibSelecting(false);
     renderLibrary();
-    toast(list.length === 1 ? 'Deleted' : 'Deleted ' + list.length + ' photos');
+    toast(now.length === 1 ? 'Deleted' : 'Deleted ' + now.length + ' photos');
   };
   ft.appendChild(go);
   openDialog('Delete ' + (list.length === 1 ? list[0].name : list.length + ' photos') + '?', b, ft);
@@ -922,7 +942,8 @@ export function withPhoto(img, fn) {
   });
 }
 export function libExportDialog(list) {
-  const b = el('div'),
+  const still = libStill(list),
+    b = el('div'),
     msg = el('span', 'msg');
   const o = { long: 2048, fmt: 'jpg', q: 88 };
   const row = (label, c) => {
@@ -966,13 +987,15 @@ export function libExportDialog(list) {
   go.id = 'lib-exp-go';
   ft.append(msg, go);
   go.onclick = async () => {
+    const now = still();
+    if (!now.length) return closeDialog();
     go.disabled = true;
     try {
       const r = await exportZip(
-        list.map(img => ({ img, render: (img, P) => renderExport({ img, P, long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }) })),
+        now.map(img => ({ img, render: (img, P) => renderExport({ img, P, long: o.long, fmt: o.fmt, q: o.q, sharp: 1, layout: 'edit' }) })),
         {
           before: i => {
-            msg.textContent = 'Rendering ' + (i + 1) + ' of ' + list.length + '…';
+            msg.textContent = 'Rendering ' + (i + 1) + ' of ' + now.length + '…';
             return new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
           },
           zipName: n => APP_SLUG + '-' + n + '-photos.zip',

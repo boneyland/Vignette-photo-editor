@@ -41,7 +41,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     export.js reads a deep pipe's float frame back with `E.readFinalF()`, `samples16()` makes 16-bit samples of it, and export.js writes the PNG here or a TIFF with `VignetteStack.tiff16()`
   - `js/app/zip.js`: `makeZip()`, the stored zip writer, and `crc32()`, which export.js also uses for PNG chunks;
     no imports
-  - `js/app/photos.js`: the photos: `SRC_MAX`, the working size limit, `curP()` (a photo's recipe, live for the open one), `makeImage()`, `setProxy()` (the 320 px proxy and its statistics), the built-in demo photographs (`addDemo()`, `demoPlaceholder()`, `upgradeDemo()`) and the sample photographs (`SAMPLE_ORDER`, `sampleStore()`, `sampleURL()`, `sampleCredit()`, `addSample()`, `addSamples()`), `openFiles()`, `closeImage()` and `selectImage()`;
+  - `js/app/photos.js`: the photos: `SRC_MAX`, the working size limit, `curP()` (a photo's recipe, live for the open one), `makeImage()`, `setProxy()` (the 320 px proxy and its statistics), the built-in demo photographs (`addDemo()`, `demoPlaceholder()`, `upgradeDemo()`) and the sample photographs (`SAMPLE_ORDER`, `sampleStore()`, `sampleURL()`, `sampleCredit()`, `addSample()`, `addSamples()`), `openFiles()`, `closeImage()`, `selectImage()` and `askFor()`, the photo last asked for;
     it reads twenty-two names from `core/hooks.js`, such as `hooks.toast`;
     history, stacking and the `ui/` modules import from it
   - `js/app/export.js`: the export: `renderExport()`, `renderTiled()` and its tiles, the encoders, `exportName()`, `safeBase()` (the one file-name rule), `savedMeta()` (the dialog's saved Camera details, Author and Copyright, which `renderExport()` uses for any caller that passes none) with `metaReserve()` and `capHonoured()` (the File size limit and the formats it applies to), the pair and corner-mark helpers and `canvasBlob()`, and `exportZip()`, which renders many library photos into a zip and names those that failed (the Library's export, a batch and a set use it);
@@ -89,11 +89,14 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/palette.js`: the command palette and the shortcuts sheet: `commands()`, every action with its key and where it lives, `CMD_EXTRA`, which other sections push their own commands onto (the Masks commands are pushed here, since `refine.js` cannot import this module; the folders, compare and batch commands are in their own modules), `MODK`, `fuzzy()`, `focusSlider()`, `openPalette()`, `openKeys()` and the Ctrl or ⌘ K listener;
     it reads twenty-eight names from `core/hooks.js`, such as `hooks.applyDevelop`
   - `js/ui/photo-menu.js`: reset, delete and paste onto many: `edited()`, `resetEdits()`, `deletePhoto()`, `pasteMany()`, `resetMany()`, and the ⋯ menu `photoMenu()` and `moreBtn()`;
-    it reads five names from `core/hooks.js`, such as `hooks.libDeleteDialog`
+    it reads six names from `core/hooks.js`, such as `hooks.libDeleteDialog`
   - `js/ui/library.js`: the library UI: `libLoad()`, `libUnload()`, `libTrimOpen()`, `libOpen()` and `libBoot()`, which reads the library and reopens the last photo;
+    callers of `libLoad()` for the same photo share one decode, and `openPhoto()`, behind `libOpen()` and `openImg()`, shows a photo only if it is still the last one asked for (`askFor()` in `js/app/photos.js`);
     `libLeave()`, which takes photos out of view and out of the library, and `libTurn()`, which keeps it and `withPhoto()` from running at the same time;
     `LV`, the grid's view state, `openLibrary()`, `closeLibrary()`, `libVisible()`, `renderLibrary()` and the tiles `libTile()`;
     choosing what is selected: `setLibSelecting()`, `libSelAll()`, `libSelNone()`, `libSelInvert()`, `libSelBy()` with `LIB_SEL_BY`, the selection menu, the box dragged over the grid `libMarquee()`, `libSetMeta()` and the keys `libKey()`;
+    `renderLibrary()` takes what the filters hide out of the selection, and clears an album or folder filter whose target is gone;
+    a key acts on the selection while selecting, otherwise on the photo marked by the pointer or the keyboard's focus, and `libStill()` gives a dialog the photos it was opened for that are still selected;
     it reads `hooks.renderStrip`, `hooks.inFolder`, `hooks.buildFolderSide` and `hooks.renderLibFoot` from `core/hooks.js`
   - `js/ui/library-bar.js`: the selection bar `renderLibFoot()` with `libFootFit()` and `libPop()`, and the dialogs behind it: album, Sync settings (`SYNC_GROUPS`, `applySync()`, `libSyncDialog()`), Match look (`libStats()`, `matchLook()`), Quick develop (`libQuick()`), virtual copy, stack, delete, export as zip and info;
     also `withPhoto()`, which renders any library photo through the full pipeline, and `deliver()`, the one way out for generated files, both used by batch and templates;

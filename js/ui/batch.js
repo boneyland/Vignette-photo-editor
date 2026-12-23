@@ -546,7 +546,8 @@ export async function openBatch(text) {
     toast('No photos here to change');
     return;
   }
-  const b = el('div', 'batch'),
+  const still = hooks.libStill(list), // the plan can take a while
+    b = el('div', 'batch'),
     say = el('p', 'note'),
     opsEl = el('div', 'b-ops'),
     rowsEl = el('div', 'b-rows');
@@ -631,24 +632,23 @@ export async function openBatch(text) {
   cnt();
   __last.batch = { by, summary: plan.summary, ops: plan.ops.map(o => Object.assign({}, o)), rows: rows.map(e => ({ name: e.img.name, notes: e.notes })) };
   go.onclick = async () => {
+    const now = new Set(still()),
+      chosen = rows.filter(e => use.has(e) && now.has(e.img));
+    if (!now.size) return closeDialog();
     go.disabled = true;
     msg.textContent = 'Applying…';
     const label = 'Batch: ' + (plan.summary || text).slice(0, 48);
     const undos = LIBU.length;
     try {
       const files = el('div'),
-        { msg: said, bad } = await batchApply(
-          rows.filter(e => use.has(e)),
-          label,
-          files,
-        ),
+        { msg: said, bad } = await batchApply(chosen, label, files),
         links = [...files.children];
       if (links.length) showBatchFiles(links);
       closeDialog();
       toast(
         'Applied to ' +
-          use.size +
-          (use.size === 1 ? ' photo' : ' photos') +
+          chosen.length +
+          (chosen.length === 1 ? ' photo' : ' photos') +
           '. ' +
           (said ? said.replace(/\.$/, '') + '. ' : '') +
           (links.length ? 'The zip is under the ask box, and Undo batch beside it.' : 'Undo batch is beside the box.'),
