@@ -43,7 +43,8 @@ const SIZE = MASK_RES * MASK_RES,
   KEYS = ['raster', 'base'];
 export const isPx = r => r instanceof Uint8Array && r.length === SIZE;
 
-// Painting copies a mask's pixels first, so an array stands for one state of them, and so does the Blob it was packed to or read from
+// Painting copies a mask's pixels first, so an array stands for one state of them, and so does the Blob it was packed to or read from.
+// Only the array of a stroke under way changes, and a save can come in the middle of one: each dab calls repainted()
 let seq = 0;
 /** @type {WeakMap<Uint8Array | Blob, number>} */
 const ids = new WeakMap();
@@ -67,13 +68,20 @@ export function pack(r) {
     const id = pxId(r);
     p = deflate(r).then(b => {
       ids.set(b, id);
-      packed.set(r, b);
+      if (packing.get(r) === p) packed.set(r, b); // else it was painted on since: these are its pixels from before
       return b;
     });
     packing.set(r, p);
-    p.catch(() => packing.delete(r)); // the next save tries again
+    p.catch(() => packing.get(r) === p && packing.delete(r)); // the next save tries again
   }
   return p;
+}
+// this array was painted on in place: what was deflated of it is out of date, and to a save it is another mask state
+/** @param {Uint8Array} r */
+export function repainted(r) {
+  packing.delete(r);
+  packed.delete(r);
+  ids.delete(r);
 }
 /** the Blob of these pixels if there is one yet, else what was given @param {Uint8Array | Blob} r */
 export const small = r => (r instanceof Blob ? r : packed.get(r) || r);

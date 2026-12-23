@@ -297,6 +297,66 @@ async function masks(browser) {
   await page.context().close();
 }
 
+// A save in the middle of a brush stroke stores the mask as it is then, and the next one the rest of the stroke
+async function strokes(browser) {
+  const { page, load, errs } = await fresh(browser, () => window.T.seed(2, () => ({ masks: [window.T.brush(1, window.T.px(1))] })));
+  for (const [k, tool] of ['brush', 'paint'].entries()) {
+    const at = await page.evaluate(
+      async ([k, tool]) => {
+        const T = window.T,
+          A = window.__app;
+        await A.libOpen(T.img('p' + k));
+        A.S.sel = 0;
+        (await T.mod('ui/masks')).setTool(tool);
+        T.sum = P => P.masks.map(m => (m.raster instanceof Uint8Array ? m.raster.reduce((n, v) => n + v, 0) : 0)).join();
+        T.stored = async () => T.wake((await T.rec('p' + k)).P);
+        const r = document.querySelector('#view').getBoundingClientRect();
+        return [r.x + r.width / 2, r.y + r.height / 2];
+      },
+      [k, tool],
+    );
+    // saved, and the small copy made of what is there by then
+    const save = () =>
+      page.evaluate(async () => {
+        const T = window.T,
+          A = window.__app;
+        await A.libSave(A.S.cur, true);
+        await T.until(async () => !/a/.test(T.kinds((await T.rec(A.S.cur.name)).P)), 5000);
+        return [T.sum(A.P), T.sum(await T.stored())];
+      });
+    const none = await page.evaluate(() => window.T.sum(window.__app.P));
+    await page.mouse.move(at[0] - 90, at[1]);
+    await page.mouse.down();
+    await page.mouse.move(at[0] - 30, at[1] + 40, { steps: 6 });
+    const half = await save();
+    await page.mouse.move(at[0] + 90, at[1] - 60, { steps: 12 });
+    await page.mouse.up();
+    const whole = await save();
+    check(tool + ': a save during a stroke stores it so far', half[0] !== none && half[1] === half[0], { none, half });
+    check(tool + ': and one after it stores all of it', whole[0] !== half[0] && whole[1] === whole[0], { half, whole });
+    await page.evaluate(async () => (await window.T.mod('app/hist-store')).histSave(window.__app.S.cur, true));
+    await load();
+    const back = await page.evaluate(async k => {
+      const T = window.T,
+        A = window.__app;
+      T.sum = P => P.masks.map(m => m.raster.reduce((n, v) => n + v, 0)).join();
+      await A.libOpen(T.img('p' + k));
+      const now = T.sum(A.P);
+      A.undo();
+      const undone = T.sum(A.P);
+      A.redo();
+      return { now, undone, redone: T.sum(A.P) };
+    }, k);
+    check(tool + ': it is there after a reload, and undo and redo take all of it', back.now === whole[0] && back.undone === none && back.redone === back.now, {
+      whole: whole[0],
+      none,
+      back,
+    });
+  }
+  check('strokes: no page errors', !errs.length, errs);
+  await page.context().close();
+}
+
 // Stored bytes that cannot be read now, but may be the next time: nothing is written over them. All of it is about deflated
 // masks, so on code from before those there is nothing to judge, and the section fails as a whole
 async function unread(browser) {
@@ -916,7 +976,7 @@ async function run(name) {
   const srv = await startServer({ port: PORT, photos: tmpDir('vignette-scale-'), exports: tmpDir('vignette-scale-exports-') }),
     browser = await launch(name);
   try {
-    for (const part of [masks, unread, grid, bulk, compare])
+    for (const part of [masks, strokes, unread, grid, bulk, compare])
       try {
         await part(browser);
       } catch (e) {

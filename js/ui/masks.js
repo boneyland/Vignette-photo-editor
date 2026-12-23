@@ -39,6 +39,7 @@ import {
   showOverlayNow,
 } from '../app/render.js';
 import { commit } from '../app/history.js';
+import { repainted } from '../app/mask-px.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
@@ -987,6 +988,7 @@ export function stamp(m, layer, s) {
       const i = y * MASK_RES + x;
       d[i] = er ? d[i] * (1 - a) : d[i] + (255 - d[i]) * a;
     }
+  repainted(d);
   syncDab(layer, d, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 

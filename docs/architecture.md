@@ -26,7 +26,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.renderHistory`
   - `js/app/layer-blobs.js`: deletes image layers' originals, `layer:<uid>` in the `blobs` store, once nothing refers to them: checked when the photos that used them are deleted (`dropLayerBlobs()`), and for every stored original about once a day, a minute after the library has loaded (`sweepLayerBlobs()`), against the other records and histories, this tab's photos, copied edits, batch undo and presets;
     nothing goes while another tab is open, which a Web Lock tells, and the keys skipped then are kept in localStorage and looked at again with the next deletion or at the next start
-  - `js/app/mask-px.js`: a mask's pixels, as an array or deflated: `pack()`, once per array, `wakeMasks()`, `restMasks()`, `drawableP()` and `pxId()`, the same number for both forms;
+  - `js/app/mask-px.js`: a mask's pixels, as an array or deflated: `pack()`, once per array, `wakeMasks()`, `restMasks()`, `drawableP()`, `pxId()`, the same number for both forms, and `repainted()`, which every dab of a stroke calls;
   - `js/app/library.js`: the library's storage: IndexedDB, the photo records (a linked photo's also says when it was last changed here, see [Sidecar files](#sidecar-files)), saving, and the grid thumbnail queue;
     it reads five names from `core/hooks.js`, such as `hooks.toast`;
     the grid, `libOpen`, `libLoad` and `libBoot` are in `js/ui/library.js`
@@ -246,6 +246,7 @@ A mask's pixels are 768 × 768 bytes (590 KB), and a photo can hold several, in 
 - Copying, saving, comparing by signature and counting changes work on either form, so a mask that was never inflated is stored again as it was.
 - Whatever draws, paints or compares pixels needs the arrays.
   `libLoad()` and `histReady()` wait for them (`wakePhoto()`), and they stay arrays while the photo is open or its history is in memory; `libCanvas()` draws an unopened photo from a copy (`drawableP()`).
+- A stroke paints on its array in place, and a save can come in the middle of it: whatever writes into a mask's array must call `repainted()`, or the half-painted mask would be stored for good.
 - `recOf()` does not wait, so that a hidden page can save at once: a mask not deflated yet is stored as it is, and `packRecord()` replaces it in the record a moment later.
   It changes only those pixels, so it is no edit and writes over nothing stored meanwhile.
 - Records from before this are made small one at a time on a quiet page, a quarter of a minute after the start.
