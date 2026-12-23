@@ -3,6 +3,7 @@
 import { MAXM, MASK_RES, LUT_N } from '../core/constants.js';
 import { clamp } from '../core/util.js';
 import { VL } from '../layers.js';
+import { areaDrawer } from './area.js';
 import {
   GLSL_COMMON,
   VS,
@@ -261,6 +262,7 @@ export function Engine(canvas, force) {
     return E;
   }
   E.reinit = init;
+  areaDrawer(E);
 
   // ---- sources ------------------------------------------------------------
   E.sourceFrom = function (bmp, w, h) {
@@ -483,6 +485,7 @@ export function Engine(canvas, force) {
   E.freePipe = function (p) {
     if (!p.shared) [p.L0, p.L1, p.LDb, p.L2, p.LMo, p.LB, p.bfin, p.LC, p.LY0, p.LY1].forEach(freeTarget);
     freeTarget(p.LMl);
+    E.freeAreas(p); // before p.shared is cleared: a borrowed one is its owner's
     p.LC = p.LY0 = p.LY1 = p.cov = null;
     p.cut = p.clear = p.clearB = false;
     [p.dev, p.fin, p.S1, p.S2].forEach(freeTarget);
@@ -534,6 +537,7 @@ export function Engine(canvas, force) {
     p.clear = sh.clear;
     p.base = sh.base;
     p.D = sh.D;
+    p.area = sh.area;
   }
   // the framed photo with what its "Make transparent" masks select taken out of its alpha (FS_CUT), into p.LC
   function cutPass(p, u) {
@@ -555,6 +559,7 @@ export function Engine(canvas, force) {
     U.t('uBase', 0, p.L0.tex);
     U.t('uBf', 1, prev.tex);
     U.t('uMaskTex', 2, E.maskTex, gl.TEXTURE_2D_ARRAY);
+    U.t('uAreaTex', 3, p.area ? p.area.tex : E.maskTex, gl.TEXTURE_2D_ARRAY); // without a drawn selection nothing reads it
     U.v2('uPxF', 1 / prev.w, 1 / prev.h);
     U.m3('uH', u.H);
     U.f('uSrcAspect', u.srcAspect);
@@ -935,6 +940,7 @@ export function Engine(canvas, force) {
       p.clear = p.cut || p.clearB;
     }
     if (share) p.hdr = !!share.hdr;
+    else E.areas(p, u); // the outlines of drawn selections, for the passes below
     if (stage <= 0) {
       use(progs.geom);
       bind(p.L0);
@@ -1115,6 +1121,7 @@ export function Engine(canvas, force) {
       U.t('uBc', 3, c.tex);
       U.t('uLut', 4, E.lut);
       U.t('uMaskTex', 5, E.maskTex, gl.TEXTURE_2D_ARRAY);
+      U.t('uAreaTex', 9, p.area ? p.area.tex : E.maskTex, gl.TEXTURE_2D_ARRAY);
       U.t('uSharpB', 6, gs ? p.S2.tex : p.base.tex);
       U.v2('uSharpD', u.sharpDetail == null ? 0.25 : u.sharpDetail, gs ? 1 : 0);
       U.t('uTrans', 7, E.transTex);

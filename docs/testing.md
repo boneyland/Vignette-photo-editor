@@ -50,6 +50,9 @@ It also checks Before, thumbnails and library tiles, groups, hidden and layer ma
 The rest covers framed PNGs, balancing a set, the Before side after a histogram read, the soft edge coming back when it is turned off, and masks made by pointing.
 Then Copy to layer and Cut to layer: a copy in place changes neither the view nor the export, with every kind of mask group, crop, turn, lens and perspective correction, heals and clean-ups, and at full size on a photo larger than the working copy.
 A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reload keep both, and an empty mask, a double click, a mask edited or a photo switched meanwhile add nothing wrong.
+`test:area` checks drawn selections (masks of type `area`): the alpha of a full-size export larger than the working copy, and of cropped, turned and perspective-corrected ones, against the outlines themselves.
+Tiles must meet within one level of 255, with and without a feather, and the view must match an export of its size.
+It also checks adjustments, groups, layer masks, Copy to layer, the Masks panel, undo, a lost graphics context and a reload.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
 `test:library-folders` checks linking folders: a picked or dropped folder is told from another of the same name by its photos (path and file size), and Re-link takes only the folder it is for.
@@ -79,6 +82,7 @@ Each fixture is the editor's `img.proxy` for that sample (width and height as tw
 `test:mask-geo` checks the mask group and quarter-turn rules in `js/core/model.js` (no browser): a hidden mask leaves its group as if it were not there, a hidden first mask switches the group off, a deleted first mask takes its group along, the selection stays on its mask, and a turn goes the way it says with any flips.
 It also checks the mask rule of Paste and Library Sync (`mergeMasks()`): whole groups are copied or kept, never a part of one, and the limit on masks leaves out whole copied groups.
 It also checks which masks make the photo transparent (`isCut()`).
+It also checks how `js/gpu/area.js` places and fills the outlines of drawn selections: exact cover, add, subtract and intersect, and tiles against the whole.
 `test:frame-no` checks the film frame's number in `js/core/util.js` (no browser): the screen and the export use the one rule, and a photo that is not open gets 12.
 `test:frame-size` checks the size a framed photo is exported at (`fitFramed()` in `js/core/frame-layout.js`, no browser): the paper stays inside the browser's canvas limits in every style and shape, and a frame that fits changes nothing.
 `test:colour` pins the colour maths in `js/core/model.js` (no browser): `splineEval`, `paramCurve`, `effective`, white balance, OKLab, `computeStats` on degenerate images and `buildLut` (its black-protection and look inputs and its cache).

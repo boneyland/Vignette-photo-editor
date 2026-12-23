@@ -542,10 +542,10 @@ export function buildMasks() {
       invalidate(1);
     },
   };
-  const ms = (k, label, min, max, def, name) =>
+  const ms = (k, label, min, max, def, name, id) =>
     slider(
       Object.assign({
-        id: 'mask-' + k,
+        id: 'mask-' + (id || k),
         label,
         name: 'Mask ' + (name || label).toLowerCase(),
         min,
@@ -559,6 +559,7 @@ export function buildMasks() {
     radial: [ms('feather', 'Feather', 0, 100, 55), ms('rot', 'Angle', -90, 90, 0)],
     lum: [ms('lo', 'From', 0, 100, 60, 'range from'), ms('hi', 'To', 0, 100, 100, 'range to'), ms('smooth', 'Smoothness', 0, 100, 30)],
     color: [ms('tol', 'Tolerance', 1, 100, 30)],
+    area: [ms('feather', 'Feather', 0, 100, 0, 'edge feather', 'area-feather')],
   };
   for (const t of ['sky', 'subject'])
     tOpts[t] = [

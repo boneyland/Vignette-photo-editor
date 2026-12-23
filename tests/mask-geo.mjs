@@ -20,6 +20,7 @@ import {
   flipGeo,
 } from '../js/core/model.js';
 import { hooks } from '../js/core/hooks.js';
+import { areaPlan, drawOutlines, placeOutline } from '../js/gpu/area.js';
 import { VL } from '../js/layers.js';
 
 Object.defineProperty(hooks, 'GL', { value: false }); // js/wiring.js fills it in the page; the masks do not depend on it
@@ -148,6 +149,111 @@ for (const [op, shown] of [
     }
   }
   check('the lens correction is centred on the frame, however it is turned', worst < 1e-3, worst);
+}
+
+// a drawn selection: its outline is moved into the frame by the inverse of the matrix the shaders go by
+{
+  const u = (geo, o) => {
+    const P = newP();
+    Object.assign(P.geo, geo);
+    P.masks = [
+      newMask('radial'),
+      newMask('area', { on: false }),
+      newMask('area', { feather: 10, parts: [{ op: 'add', pts: [[0.4, 0.4], [0.6, 0.4], [0.5, 0.6]] }] }),
+    ]; // prettier-ignore
+    return { u: buildUniforms({ w: 3000, h: 2000 }, P, { scale: 1, ...o }), P };
+  };
+  let off = 0;
+  for (const geo of [{}, { angle: 11, rot: 1, flipH: true, crop: [0.1, 0.2, 0.5, 0.6] }, { perspV: 80, perspH: -60, rot: 3 }]) {
+    const { u: q, P } = u(geo),
+      pts = P.masks[2].parts[0].pts;
+    placeOutline(pts, q.H).forEach(([x, y], i) => {
+      const s = m3ap(geoMatrix({ w: 3000, h: 2000 }, P.geo), x, y);
+      off = Math.max(off, Math.abs(s[0] - pts[i][0]), Math.abs(s[1] - pts[i][1]));
+    });
+  }
+  check('a drawn selection lies where it was drawn, in any framing', off < 1e-5, off);
+  const { u: q } = u({});
+  check('only a drawn selection in use is drawn, in the layer its mask names', q.areas.length === 1 && q.MA[4] === 0 && q.MA[8] === 6 && q.MA[9] === 0);
+  const reach = (geo, o) => u(geo, o).u.areas[0].reach;
+  check('its feather is a part of the long edge, at the size rendered', near(reach({}), 30) && near(reach({}, { scale: 0.5 }), 15), reach({}));
+  check('a crop leaves the feather alone', Math.abs(reach({ crop: [0.3, 0.1, 0.4, 0.5] }) - 30) < 0.05, reach({ crop: [0.3, 0.1, 0.4, 0.5] }));
+  const persp = { perspV: 70, angle: 5 };
+  check('every tile of an export feathers alike', reach(persp) === reach(persp, { tile: [0.5, 0.5, 0.5, 0.5] }));
+  // a corner past the horizon is cut off, not turned inside out: x stays on its side and every point is finite
+  const past = placeOutline([[0.5, 0], [1, 1], [0, 1]], [1, 0, 0, 0, 1, 1.2, 0, 0, 1]); // prettier-ignore
+  check('an outline past the horizon stays finite', past.length >= 3 && past.flat().every(Number.isFinite), past);
+  const pl = areaPlan(1000, 500, 160);
+  check(
+    'a wide feather is drawn small, with its reach as margin',
+    pl.k === 10 && pl.m >= 160 && pl.w < 200 && pl.reach === 16 && areaPlan(9, 9, 0.2).k === 1,
+    pl,
+  );
+  const c = mergeMasks([], [newMask('area', { parts: [{ op: 'add', pts: [[0, 0], [1, 0], [1, 1]] }] })]); // prettier-ignore
+  check('Paste and Sync copy a drawn selection', c.length === 1 && c[0].parts[0].pts.length === 3);
+}
+
+// the outlines' cover: exact at an edge, and the same whichever part of the picture is drawn
+{
+  const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], // prettier-ignore
+    ring = (x, y, r, n = 90) => Array.from({ length: n }, (_, i) => [x + r * Math.cos((i / n) * 2 * Math.PI), y + r * Math.sin((i / n) * 2 * Math.PI)]),
+    draw = (parts, w = 40, h = 30) =>
+      drawOutlines(
+        parts.map(([op, pts]) => ({ op, pts })),
+        w,
+        h,
+      ),
+    at = (d, x, y, w = 40) => d[y * w + x];
+  let d = draw([['add', box(5.25, 4, 10, 8.5)]]);
+  check('an edge part of the way through a pixel covers that part of it', [at(d, 4, 5), at(d, 5, 5), at(d, 6, 5), at(d, 9, 8), at(d, 10, 5), at(d, 5, 8)].join() === '0,191,255,128,0,96'); // prettier-ignore
+  const poly = [[3.3, 2.1], [36.2, 9.4], [20.7, 27.9], [8.1, 17.6]], // prettier-ignore
+    shoe = Math.abs(poly.reduce((s, [x, y], i) => s + x * poly[(i + 1) % 4][1] - poly[(i + 1) % 4][0] * y, 0)) / 2,
+    sum = q => q.reduce((s, v) => s + v, 0) / 255;
+  check('the cover adds up to the area of the outline', Math.abs(sum(draw([['add', poly]])) - shoe) < 0.3, [sum(draw([['add', poly]])), shoe]);
+  check('whichever way round it is drawn', draw([['add', poly]]).join() === draw([['add', [...poly].reverse()]]).join());
+  const A = box(2, 2, 20, 20),
+    B = box(10, 10, 30, 28);
+  const four = parts => ((d = draw(parts)), [at(d, 5, 5), at(d, 15, 15), at(d, 25, 25), at(d, 35, 5)].map(v => v / 255).join(''));
+  check('add, subtract and intersect', [['add'], ['sub'], ['int']].map(([op]) => four([['add', A], [op, B]])).join() === '1110,1000,0100', four([['add', A], ['int', B]])); // prettier-ignore
+  check('an intersection with something outside the frame leaves nothing', sum(draw([['add', A], ['int', box(50, 50, 60, 60)]])) === 0); // prettier-ignore
+  const star = [0, 2, 4, 1, 3].map(i => [20 + 12 * Math.sin(i * 1.2566), 15 - 12 * Math.cos(i * 1.2566)]);
+  check('a loop where an outline crosses itself is inside', at(draw([['add', star]]), 20, 15) === 255);
+  // a tile of a larger drawing, with edges that leave it on every side
+  const big = [['add', ring(200.3, 150.7, 140)], ['add', [[-900, 40.2], [1500, 71.9], [300, 260]]], ['sub', ring(170, 120, 60)], ['int', [[-50, -70], [390, 8], [420, 900], [10, 280]]]], // prettier-ignore
+    whole = draw(big, 400, 300);
+  let worst = 0;
+  for (const [tx, ty] of [
+    [0, 0],
+    [90, 60],
+    [201, 133],
+    [310, 219],
+  ]) {
+    const t = draw(big.map(([op, pts]) => [op, pts.map(([x, y]) => [x - tx, y - ty])]), 81, 71); // prettier-ignore
+    for (let y = 0; y < 71; y++) for (let x = 0; x < 81; x++) worst = Math.max(worst, Math.abs(t[y * 81 + x] - whole[(y + ty) * 400 + x + tx]));
+  }
+  check('tiles agree to one level in 255', worst <= 1, worst);
+  // against 16 x 16 points a pixel
+  const hit = (pts, x, y) => {
+    let n = 0;
+    pts.forEach(([x0, y0], i) => {
+      const [x1, y1] = pts[(i + 1) % pts.length];
+      if (y0 <= y !== y1 <= y && x < x0 + ((y - y0) * (x1 - x0)) / (y1 - y0)) n += y1 > y0 ? 1 : -1;
+    });
+    return n !== 0;
+  };
+  let off = 0;
+  const one = [[-20, 3], [70, 14.3], [31, 35], [12.2, -9]], // prettier-ignore
+    got = draw([['add', one]]);
+  for (let y = 0; y < 30; y++)
+    for (let x = 0; x < 40; x++) {
+      let n = 0;
+      for (let j = 0; j < 256; j++) n += hit(one, x + ((j & 15) + 0.5) / 16, y + ((j >> 4) + 0.5) / 16) ? 1 : 0;
+      off = Math.max(off, Math.abs(got[y * 40 + x] - (n / 256) * 255));
+    }
+  check('and with counting points inside, for edges that leave the frame', off < 16, off);
+  const t0 = performance.now();
+  draw([['add', ring(2000, 1300, 1200, 2000)], ['sub', ring(2100, 1300, 700, 2000)]], 4096, 2700); // prettier-ignore
+  check('a full view is drawn in well under a second', performance.now() - t0 < 1000, Math.round(performance.now() - t0));
 }
 
 // deletes: A, B with C added and D cut out, E

@@ -39,6 +39,7 @@ const PRECACHE = [
   'js/core/ai.js',
   'js/core/model.js',
   'js/core/analysis.js',
+  'js/gpu/area.js',
   'js/gpu/engine.js',
   'js/app/gl.js',
   'js/app/cleanup.js',

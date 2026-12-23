@@ -6,6 +6,7 @@ import { store, S, state, LIB, __last, dlgBox, curPhoto } from '../core/state.js
 import { MAXM, APP_NAME, APP_SLUG, REPO_URL } from '../core/constants.js';
 import { DEMO_ORDER } from '../core/demo.js';
 import {
+  areasFitLink,
   autoParams,
   cloneP,
   decodeRecipe,
@@ -530,12 +531,14 @@ export function openShare() {
   };
   f.append(inp, cp);
   b.appendChild(f);
-  const hasBrush = state.P.masks.some(m => m.type === 'brush');
+  const hasBrush = state.P.masks.some(m => m.type === 'brush'),
+    bigArea = !areasFitLink(state.P);
   const n = el('p', 'note');
   n.textContent =
     code.length +
     ' characters. It holds the sliders, curves, look, crop and computed masks' +
     (hasBrush ? '; painted brush masks are too large for a link and are left out' : '') +
+    (bigArea ? '; detailed drawn selections are too large for a link and are left out' : '') +
     '. The photo itself is never in the link' +
     (curPhoto().kind === 'user' ? ', so on another device the recipe opens on a built-in photo and can be pasted onto any picture.' : '.');
   b.appendChild(n);

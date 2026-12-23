@@ -128,6 +128,9 @@ jobs:
       - name: Make transparent (cutouts)
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/cutout-e2e.mjs ${{ matrix.browser }}
+      - name: Drawn selections
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/area-e2e.mjs ${{ matrix.browser }}
       - name: Text and shape layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/vector-layers-e2e.mjs ${{ matrix.browser }}
