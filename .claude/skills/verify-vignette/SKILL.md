@@ -81,7 +81,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | --- | --- |
 | Impulse noise (`impulseDenoise`) | `test:impulse`, then `test:chromium` |
 | Descreen (`screenEst`, `descreenRows`) | `test:descreen`, then `test:chromium` |
-| The other source clean-ups: JPEG blocks and halos (`deblockSrc`, `blockScale`), stripes (`E.destripe`), a clean-up that fails (`impulseFailed`) | `test:impulse`, then `test:export16-e2e`, `test:cutout`, `test:chromium` |
+| The other source clean-ups: JPEG blocks and halos (`deblockSrc`, `blockScale`), stripes (`E.destripe`), a clean-up that fails (`impulseFailed`) or lands late | `test:impulse`, then `test:compare`, `test:export16-e2e`, `test:cutout`, `test:chromium` |
 | Auto's detectors (`impulseEst`, `stripeEst`, `printPeaks`, `printLevels`) | `test:auto`, then `test:chromium` |
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
 | `js/app/png16.js` | `test:png16`, then `test:export16-e2e` |
@@ -102,6 +102,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | The automatic masks: `skyMask()` (`js/core/analysis.js`), `subjectMask()` (`js/core/model.js`) | `test:sky`, `test:subject`, then `test:layers` (the double exposure preset) and `test:chromium` |
 | Mask groups, the masks Paste and Sync copy, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |
+| Comparisons: a snapshot or base shot in the split (`cmpSnapP()`, `state.snapKey`), Before without WebGL2 (`view2D()`), the waveform (`updateScope()`) | `test:compare`, then `test:chromium` |
 | A lost graphics context (`js/app/restore.js`, `E.onrestored`), a new pipe, texture or cache that outlives a frame | `test:context-restore`, then `test:formats` |
 | `index.html`, `css/vignette.css`, panels, layout | `test:palette`, `test:library-select`, plus screenshots |
 | `relay/package.json`, `relay/package-lock.json` | `test:relay-install`, and the next row |

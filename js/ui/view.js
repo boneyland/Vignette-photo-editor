@@ -179,7 +179,7 @@ export function drawView() {
     $('#lab-b').style.opacity = 1;
   }
   if (!GL) {
-    view2D(r, split);
+    view2D(r, split, wipeUniform());
     return;
   }
   const z = curZoom() * DPR(),
@@ -403,6 +403,7 @@ export function updateScope() {
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4,
           cx = ((x * WW) / w) | 0;
+        if (px[i + 3] < 128) continue; // transparent, as above
         for (let c = 0; c < 3; c++) {
           const yy = HH - 1 - (((px[i + c] * (HH - 1)) / 255) | 0);
           acc[(yy * WW + cx) * 3 + c]++;

@@ -258,8 +258,8 @@ export async function renditionBlob(long) {
     w = Math.round(ow * s),
     h = Math.round(oh * s);
   await floatReady(img);
-  await impulseReady(img, P);
   await layersReady(P);
+  await impulseReady(img, P); // last: while anything else is waited for, the view may put another clean-up in its place
   const pipe = E.pipe();
   syncMasks(img, P);
   renderWith(pipe, img, P, w, h, 0, { scale: s, sel: -1 });
