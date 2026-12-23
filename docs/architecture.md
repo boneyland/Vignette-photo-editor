@@ -74,6 +74,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/claude.js`: the in-app Claude panel: the ask bar and its reply line, `askClaude()`, `stateForClaude()`, `renditionBlob()`, `ADJ_DOC` and the `mockSample()` test double;
     `makeTools()` is in `js/ui/tools.js`, and it reads fifteen names from `core/hooks.js`, such as `hooks.hint`
   - `js/ui/tools.js`: the editing tools offered to Claude, shared by the in-app Claude panel and agents through `agentHooks.tools()` in `ui/agent-hooks.js`: `makeTools()` with `vecState()`, `vecFromTool()`, `lineFrom()` and `tweenMask()`;
+    a step commits on the photo it began on, before a wait or in its animation's callback, and throws when another photo is open by its end;
     in `ui/` because the tools call the layers panel, `maxCrop()` and `stateForClaude()`;
     it imports only modules
   - `js/ui/vibe.js`: match a vibe: `makeVibe()`, `openVibe()`, the looks you keep and Claude's looks for a photo in the `looks` store, `loadSavedLooks()`, `wireVibeDrop()`;

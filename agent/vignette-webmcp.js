@@ -328,11 +328,12 @@ import { agentLinks } from '../js/core/agent-links.js';
       execute: serial(async ({ long_edge }) => {
         try {
           needPhoto();
-          const blob = await A.preview(clampInt(long_edge, 256, 2048, 1024));
+          const cur = A.current(), // before the render: another photo may be open after it
+            blob = await A.preview(clampInt(long_edge, 256, 2048, 1024));
           return {
             content: [
               { type: 'image', data: await blobB64(blob), mimeType: blob.type || 'image/jpeg' },
-              { type: 'text', text: JSON.stringify({ ...A.current(), bytes: blob.size }) },
+              { type: 'text', text: JSON.stringify({ ...cur, bytes: blob.size }) },
             ],
           };
         } catch (e) {
@@ -362,13 +363,13 @@ import { agentLinks } from '../js/core/agent-links.js';
             fmt = ['jpg', 'png', 'webp', 'tif'].includes(norm) ? norm : norm === 'tiff' ? 'tif' : 'jpg';
           const o = { fmt, q: clampInt(quality, 1, 100, 92), depth: fmt === 'tif' || Number(bit_depth) === 16 ? 16 : 8 };
           if (long_edge != null) o.long = clampInt(long_edge, 16, 16384, undefined);
+          const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, ''); // before the render, as in get_preview
           const r = await A.render(o);
           const notes = [
               r.fromCopy && 'the original could not be read, so this was enlarged from the smaller working copy',
               r.uncleaned && 'the impulse noise or halftone clean-up failed, so this was exported without it',
             ].filter(Boolean),
             note = notes.length ? { note: notes.join('; ') } : {};
-          const base = String(name || A.current()?.name || 'export').replace(/\.[a-z0-9]{2,5}$/i, '');
           if (!folders) {
             const file = downloadStem(base) + '.' + r.fmt,
               a = document.createElement('a'),

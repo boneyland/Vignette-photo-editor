@@ -575,7 +575,7 @@ export function settleAnims() {
 export function tweenTo(target, ms, done) {
   // target: partial recipe of numeric leaves; resolves when done
   cancelTweens(true);
-  if (state.reduceMotion) ms = 0;
+  if (state.reduceMotion || document.hidden) ms = 0; // a hidden tab gets no frames
   const items = [];
   // the HDR look is a full-size source pass, made once per setting: its keys jump to their value instead of tweening
   const walk = (dst, src, t) => {

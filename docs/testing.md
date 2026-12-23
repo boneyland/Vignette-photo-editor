@@ -37,6 +37,8 @@ Faster checks without a browser: `test:imports` (the page's import graph: every 
 `test:export16-e2e` exports 16-bit PNG and TIFF in the browser, and opens the TIFF again to check that its sRGB profile changes no pixels.
 It also exports a photo wider than the working copy at full size: its JPEG blocks are evened out, a source clean-up that fails is reported by the export, its dialog, a zip, `export_photo` and Copy to layer, and stripe removal holds two full-size targets at most.
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
+`test:agent-steps` opens another photo, hides the tab or presses Undo while an agent's step waits or animates.
+The step must land and commit on the photo it began on, the agent must be told, and `get_photo_state` must describe the edit in a hidden tab.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
 `test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
 It also checks Before, thumbnails and library tiles, groups, hidden and layer masks, layers over and behind the gap, a transparent original, undo, a recipe code, a reload, and the agent's `make_transparent`.
