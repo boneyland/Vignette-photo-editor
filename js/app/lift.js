@@ -23,6 +23,7 @@ export function liftRecipe(P) {
 // p: liftRecipe()'s; head: the first mask of the group; alive(): false when the photo went meanwhile. Resolves null when nothing
 // is selected (or the photo went), else { blob: a PNG, place: where it goes (VL.pieceAt), small: the original was not to be had, uncleaned: a clean-up of the source failed }
 export async function liftSelection(img, p, head, alive) {
+  while (img.redev) await img.redev; // its float source is on its way back after a lost context
   if (!GL || !img.src) return null;
   const k = Math.max(1, (img.origW || img.w) / img.w),
     big = k > 1.001 ? await originalSource(img) : null,

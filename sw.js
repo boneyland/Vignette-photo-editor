@@ -57,6 +57,7 @@ const PRECACHE = [
   'js/app/png16.js',
   'js/app/zip.js',
   'js/app/photos.js',
+  'js/app/restore.js',
   'js/app/fallback2d.js',
   'js/ui/components.js',
   'js/ui/frames.js',

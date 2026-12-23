@@ -102,6 +102,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | The automatic masks: `skyMask()` (`js/core/analysis.js`), `subjectMask()` (`js/core/model.js`) | `test:sky`, `test:subject`, then `test:layers` (the double exposure preset) and `test:chromium` |
 | Mask groups, the masks Paste and Sync copy, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |
+| A lost graphics context (`js/app/restore.js`, `E.onrestored`), a new pipe, texture or cache that outlives a frame | `test:context-restore`, then `test:formats` |
 | `index.html`, `css/vignette.css`, panels, layout | `test:palette`, `test:library-select`, plus screenshots |
 | `relay/package.json`, `relay/package-lock.json` | `test:relay-install`, and the next row |
 | `relay/server.mjs`, `relay/oauth.mjs`, `relay/package.json`, the relay half of `agent/vignette-webmcp.js`, `openRelay()` | `test:relay`, then `test:relay-e2e` |

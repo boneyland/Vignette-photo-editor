@@ -257,6 +257,7 @@ export async function renditionBlob(long) {
     s = Math.min(1, long / Math.max(ow, oh)),
     w = Math.round(ow * s),
     h = Math.round(oh * s);
+  while (img?.redev) await img.redev; // its float source is on its way back after a lost context
   await impulseReady(img, P);
   await layersReady(P);
   const pipe = E.pipe();

@@ -155,6 +155,7 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
       alpha = !!(keepAlpha && img.seeThrough);
     return { w: c.width, h: c.height, ch: alpha ? 4 : 3, px: widen16(d, alpha, c.width * c.height) };
   }
+  while (img.redev) await img.redev; // its float source is on its way back after a lost context
   if (deep && w * h > 100e6) throw new Error('a 16-bit export of more than 100 megapixels does not fit in memory');
   const dch = keepAlpha && isClear(img, p) ? 4 : 3,
     D = deep ? { w, h, ch: dch, px: new Uint16Array(w * h * dch) } : null;

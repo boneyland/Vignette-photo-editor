@@ -109,6 +109,9 @@ jobs:
       - name: Agent steps when the photo is switched or the tab hidden
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/agent-steps-e2e.mjs ${{ matrix.browser }}
+      - name: Restore after a lost graphics context
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/context-restore-e2e.mjs ${{ matrix.browser }}
       - name: TIFF and HEIC formats
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}
