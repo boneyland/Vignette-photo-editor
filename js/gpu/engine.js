@@ -642,9 +642,11 @@ export function Engine(canvas, force) {
     if (!E.float || !(o.rows || o.cols)) return src;
     const w = src.w,
       h = src.h,
-      made = [],
       stats = {};
-    let tex = src.tex;
+    // two targets at most, written in turn: a pass reads only the one before it (the first reads src, which is kept)
+    let tex = src.tex,
+      last = /** @type {any} */ (null),
+      spare = /** @type {any} */ (null);
     const axes = [o.rows ? 0 : -1, o.cols ? 1 : -1].filter(a => a >= 0);
     const acc = { 0: null, 1: null };
     for (const span of [1, 1, 4])
@@ -695,8 +697,7 @@ export function Engine(canvas, force) {
           if (!acc[ax]) acc[ax] = new Float32Array(ow * oh * 3);
           for (let i = 0, n = ow * oh; i < n; i++) for (let c = 0; c < 3; c++) acc[ax][i * 3 + c] += hp[i * 4 + c];
         }
-        const T = target(w, h, 'f');
-        made.push(T);
+        const T = spare || target(w, h, 'f');
         use(progs.sapply);
         bind(T);
         U.t('uSrc', 0, tex);
@@ -706,6 +707,8 @@ export function Engine(canvas, force) {
         draw();
         if (offTex !== off.tex) gl.deleteTexture(offTex);
         freeTarget(off);
+        spare = last;
+        last = T;
         tex = T.tex;
       }
     for (const ax of axes)
@@ -734,8 +737,7 @@ export function Engine(canvas, force) {
           percent_moved: +((moved / lines) * 100).toFixed(2),
         };
       }
-    const last = made.pop();
-    made.forEach(freeTarget);
+    freeTarget(spare);
     gl.bindTexture(gl.TEXTURE_2D, last.tex);
     srcParams();
     gl.deleteFramebuffer(last.fbo);

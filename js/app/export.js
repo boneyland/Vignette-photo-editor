@@ -4,7 +4,7 @@ import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, isClear, newP, outSize } from '../core/model.js';
 import { frameLayout, fitFramed } from '../core/frame-layout.js';
-import { syncMasks, settleAnims, impulseReady, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith } from './render.js';
+import { syncMasks, settleAnims, impulseReady, impulseFailed, freeImpulse, freeStripes, freeDeblock, freeTone, renderWith, withoutImpulse } from './render.js';
 import { cpuRender, cpuFlat } from './fallback2d.js';
 import { smallCanvas } from './library.js';
 import { sourceOfDecoded } from './raw.js';
@@ -170,11 +170,14 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
   let cv = null,
     /** @type {any} */
     pipe = null,
+    uncleaned = false,
     /** @type {Map<any, any>} */
     sharpL = new Map();
   // from here on everything made for this export is freed, whatever fails
   try {
     await impulseReady(srcImg, p);
+    uncleaned = impulseFailed(srcImg, p);
+    if (uncleaned) p = withoutImpulse(p);
     await layersReady(p);
     sharpL = await sharpLayersAt(img, p, s);
     const lt = sharpL.size ? L => sharpL.get(L) || layerTex(L, srcImg) : undefined;
@@ -244,9 +247,10 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
     state.lastPipeKey = '';
     state.lutKey = '';
   }
-  // the original has more pixels but could not be read: the caller says so
+  // the original has more pixels but could not be read, or a clean-up of the source failed: the caller says so
   const out = /** @type {any} */ (D || cv);
   if (!big && s > 1.001 && img.origW > img.w) out.fromCopy = true;
+  if (uncleaned) out.uncleaned = true;
   return out;
 }
 // the finished frame of a deep pipe as 16-bit samples, RGB or RGBA; without float targets it is the 8-bit frame widened
@@ -489,6 +493,7 @@ export async function renderExport(o) {
       precision: !GL || !E.float ? 8 : E.float32 ? 16 : 11,
       frameSkipped: framed,
       fromCopy: !!D.fromCopy,
+      uncleaned: !!D.uncleaned,
       canvas: o.keepCanvas ? preview16(D, 640) : null,
     };
   }
@@ -496,7 +501,8 @@ export async function renderExport(o) {
   if (o.fmt === 'tif' || o.fmt === 'tiff') o = Object.assign({}, o, { fmt: 'png' });
   const keepAlpha = (o.fmt === 'png' || o.fmt === 'webp') && !o.target && !pair; // only PNG and WebP keep alpha; 'jpeg' or anything else goes on white
   let cv = await renderTiled(img, P, w, h, o.sharp, o.onProgress, keepAlpha);
-  const fromCopy = !!cv.fromCopy;
+  const fromCopy = !!cv.fromCopy,
+    uncleaned = !!cv.uncleaned;
   if (o.target === 'post' || o.target === 'story') {
     const W = 1080,
       H = o.target === 'post' ? 1350 : 1920;
@@ -540,7 +546,7 @@ export async function renderExport(o) {
   meta.w = out.w; // a size limit may have scaled the picture down
   meta.h = out.h;
   blob = await withExif(blob, img, meta);
-  return { blob, w: out.w, h: out.h, fmt, depth8: wanted16, fromCopy, canvas: o.keepCanvas ? cv : null };
+  return { blob, w: out.w, h: out.h, fmt, depth8: wanted16, fromCopy, uncleaned, canvas: o.keepCanvas ? cv : null };
 }
 // file names from a template: {name} {date} {n} {w} {h} {look}
 state.expSeq = store.get('expSeq', 0);
@@ -584,7 +590,8 @@ export async function exportZip(jobs, { before = /** @type {(i: number) => any} 
   const files = /** @type {{ name: string, data: Blob, w: number, h: number }[]} */ ([]),
     names = new Set(),
     failed = new Map(), // the names, by what went wrong
-    soft = /** @type {string[]} */ ([]); // made from the working copy
+    soft = /** @type {string[]} */ ([]), // made from the working copy
+    dirty = /** @type {string[]} */ ([]); // made without the clean-up they ask for
   for (let i = 0; i < jobs.length; i++) {
     const { img, render, name } = jobs[i];
     let r = /** @type {Awaited<ReturnType<typeof renderExport>> | null} */ (null),
@@ -607,11 +614,13 @@ export async function exportZip(jobs, { before = /** @type {(i: number) => any} 
     while (names.has(nm)) nm = base + '-' + k++;
     names.add(nm);
     if (r.fromCopy) soft.push(img.name);
+    if (r.uncleaned) dirty.push(img.name);
     files.push({ name: nm + '.' + r.fmt, data: r.blob, w: r.w, h: r.h });
   }
   const bad = [
     failed.size && 'Could not export ' + [...failed].map(([why, n]) => n.join(', ') + ': ' + why).join('; '),
     soft.length && 'Enlarged from the working copy, as the original could not be read: ' + soft.join(', '),
+    dirty.length && 'Exported without the salt & pepper or halftone clean-up, which failed: ' + dirty.join(', '),
   ]
     .filter(Boolean)
     .join('. ');

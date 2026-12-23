@@ -81,6 +81,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | --- | --- |
 | Impulse noise (`impulseDenoise`) | `test:impulse`, then `test:chromium` |
 | Descreen (`screenEst`, `descreenRows`) | `test:descreen`, then `test:chromium` |
+| The other source clean-ups: JPEG blocks and halos (`deblockSrc`, `blockScale`), stripes (`E.destripe`), a clean-up that fails (`impulseFailed`) | `test:impulse`, then `test:export16-e2e`, `test:cutout`, `test:chromium` |
 | Auto's detectors (`impulseEst`, `stripeEst`, `printPeaks`, `printLevels`) | `test:auto`, then `test:chromium` |
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
 | `js/app/png16.js` | `test:png16`, then `test:export16-e2e` |

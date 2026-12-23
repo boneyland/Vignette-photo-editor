@@ -2,7 +2,21 @@
 import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
-import { LOOKS, buildLut, darkKeep, buildUniforms, cpuReadable, cutsOut, guided, isCut, lookById, maskGroupEnd, outSize, toLin } from '../core/model.js';
+import {
+  LOOKS,
+  blockScale,
+  buildLut,
+  darkKeep,
+  buildUniforms,
+  cpuReadable,
+  cutsOut,
+  guided,
+  isCut,
+  lookById,
+  maskGroupEnd,
+  outSize,
+  toLin,
+} from '../core/model.js';
 import { frameLayout } from '../core/frame-layout.js';
 import { E, GL } from './gl.js';
 import { VL } from '../layers.js';
@@ -290,6 +304,15 @@ export async function impulseReady(img, p) {
   }
   return impulseDone(img, key) ? img.imp : null;
 }
+// after impulseReady(): p asks for a clean-up that this source can have, and it could not be made. Not true when nothing is
+// asked for, nor for a source these clean-ups never apply to (a camera RAW)
+export function impulseFailed(img, p) {
+  const o = cpuOpts(p);
+  return !!o && impulseUsable(img) && !impulseDone(img, o.key);
+}
+// the recipe without them, for a picture made in tiles once they failed: every tile would ask again, and one that then got its
+// clean-up would not match its neighbours
+export const withoutImpulse = p => Object.assign({}, p, { impulse: 0, descreen: 0 });
 export function freeImpulse(img) {
   if (img && img.imp) {
     if (GL) E.freeTex(img.imp.out.tex);
@@ -323,15 +346,15 @@ export function freeStripes(img) {
 export function deblockSrc(img, p) {
   const base = stripeSrc(img, p, impulseSrc(img, p));
   if (!GL || !img || !img.id || !img.src || img.src.hdr || base.hdr) return base;
-  const B = (8 * img.w) / (img.origW || img.w);
-  const blk = B >= 4 && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0; // shrunk so far that the blocks are gone: nothing to do
+  const { B, blocks, k } = blockScale(base.w, img.origW); // of the source cleaned here: img.w is the working copy's, also when src is the original
+  const blk = blocks && p.deblock > 0 ? Math.round(p.deblock) / 100 : 0; // shrunk so far that the blocks are gone: nothing to do
   const halo = p.halo > 0 ? Math.round(p.halo) / 100 : 0;
   if (!blk && !halo) return base;
   const key = blk + ':' + halo,
     d = img.dbk;
   if (d && d.src === base && d.key === key) return d.out;
   if (d) E.freeTex(d.out.tex);
-  img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k: clamp(B / 8, 0.5, 1) }) };
+  img.dbk = { src: base, key, out: E.cleanSrc(base, { block: blk, B, ring: blk, halo, k }) };
   return img.dbk.out;
 }
 export function freeDeblock(img) {

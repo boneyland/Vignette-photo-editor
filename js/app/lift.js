@@ -7,7 +7,7 @@ import { state } from '../core/state.js';
 import { buildUniforms, cloneP, frameOverPhoto, maskGroupEnd, newP } from '../core/model.js';
 import { ctx2d } from '../core/util.js';
 import { VL } from '../layers.js';
-import { freeDeblock, freeImpulse, freeStripes, freeTone, impulseReady, sourceFor, syncMasks } from './render.js';
+import { freeDeblock, freeImpulse, freeStripes, freeTone, impulseFailed, impulseReady, sourceFor, syncMasks, withoutImpulse } from './render.js';
 import { canvasBlob, originalSource } from './export.js';
 
 const MAX_PX = 50e6, // the whole photo at the size the piece is cut from: more is cut from a smaller copy
@@ -21,7 +21,7 @@ export function liftRecipe(P) {
   return p;
 }
 // p: liftRecipe()'s; head: the first mask of the group; alive(): false when the photo went meanwhile. Resolves null when nothing
-// is selected (or the photo went), else { blob: a PNG, place: where it goes (VL.pieceAt), small: the original was not to be had }
+// is selected (or the photo went), else { blob: a PNG, place: where it goes (VL.pieceAt), small: the original was not to be had, uncleaned: a clean-up of the source failed }
 export async function liftSelection(img, p, head, alive) {
   if (!GL || !img.src) return null;
   const k = Math.max(1, (img.origW || img.w) / img.w),
@@ -35,9 +35,12 @@ export async function liftSelection(img, p, head, alive) {
     pipe = E.pipe();
   /** @type {{ x: number, y: number, w: number, h: number, px: Uint8ClampedArray<ArrayBuffer> }[]} */
   const parts = [];
+  let uncleaned = false;
   try {
     if (!alive()) return null;
     await impulseReady(srcImg, p);
+    uncleaned = impulseFailed(srcImg, p);
+    if (uncleaned) p = withoutImpulse(p);
     const lens = frameOverPhoto(img, p.geo),
       flat = Object.assign({}, p, { geo: newP().geo });
     for (let y0 = 0; y0 < H; y0 += T)
@@ -83,7 +86,7 @@ export async function liftSelection(img, p, head, alive) {
   const blob = await canvasBlob(cv, 'image/png');
   cv.width = cv.height = 0;
   if (!blob) throw new Error('the piece could not be encoded');
-  return { blob, place: at.place, small: k > 1.001 && !big };
+  return { blob, place: at.place, small: k > 1.001 && !big, uncleaned };
 }
 // the part of a tile (tw x th at tx, ty of px, which is w wide) that is not clear, or null
 function cropped(px, w, tx, ty, tw, th) {

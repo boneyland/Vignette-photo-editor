@@ -32,8 +32,10 @@ A browser test reads its internals through `tests/hooks.mjs`: `await exposeHooks
 `goto` and `reload` on that page wait for them.
 
 Faster checks without a browser: `test:imports` (the page's import graph: every import is a relative path to a file that exists and exports the names, `import('…')` with a literal path included, no cycles among the static imports, each module imports only from its own layer or one below, `ui/` > `app/` > `core/` > `gpu/`, and every `hooks.NAME` read has a slot in `js/core/hooks.js` and every slot is read; `--graph` prints the edges), `test:impulse`, `test:descreen`, `test:auto`, `test:stack`, `test:png16` (the 16-bit PNG writer: every sample read back, rows filtered only as they are written, a compression stream that fails midway, and the sRGB profile), `test:export-data` (export's pixel conversion and metadata writers in `js/app/export-data.js`: the 8 and 16-bit rules agree, the EXIF reads back, and it goes into small JPEG, PNG and WebP files with one sRGB profile, without touching the picture).
+`test:impulse` also checks the block size and halo scale that the JPEG clean-up uses for the working copy and for the full-size original.
 `tests/icc-parse.mjs` finds the profiles in an exported file and checks their place and contents, for these tests and the browser suites.
 `test:export16-e2e` exports 16-bit PNG and TIFF in the browser, and opens the TIFF again to check that its sRGB profile changes no pixels.
+It also exports a photo wider than the working copy at full size: its JPEG blocks are evened out, a source clean-up that fails is reported by the export, its dialog, a zip, `export_photo` and Copy to layer, and stripe removal holds two full-size targets at most.
 `test:stack-e2e` stacks a burst in the browser; `test:superres-e2e` makes a 2× and 1.5× super-resolution in it and compares WebGL2 with JavaScript.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
 `test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
