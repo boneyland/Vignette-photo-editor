@@ -360,7 +360,7 @@ const cases = {
     check('a running animation lands, and is saved', r.moving === 1 && r.landed.join() === '1,4,Moved', [r.moving, r.landed]);
     // for real: the tab is closed right after the edit
     await page.evaluate(() => T.edit('a', -1.5));
-    await page.close({ runBeforeUnload: true });
+    await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })]); // as a person closes it, which does not wait
     page = await tab();
     const v = await page.evaluate(() => T.img('a').P.exposure);
     check('an edit made just before the tab is closed is there the next time', v === -1.5, String(v));
@@ -782,7 +782,7 @@ const cases = {
     );
     // the copy is aborted the first time
     const page = await tab(() => {
-      if (localStorage.getItem('test.tried')) return;
+      if (!/^http/.test(location.href) || localStorage.getItem('test.tried')) return;
       localStorage.setItem('test.tried', '1');
       T.fail('put', (s, v) => v && v.id === 'k0old0second' && 'abort');
     });
@@ -811,6 +811,7 @@ const cases = {
   async 'keeping the library'({ tab }) {
     const page = await tab(() => {
       window.asked = 0;
+      if (!/^http/.test(location.href)) return;
       StorageManager.prototype.persisted = async () => false;
       StorageManager.prototype.persist = async () => (window.asked++, Promise.reject(new Error('no')));
     });
