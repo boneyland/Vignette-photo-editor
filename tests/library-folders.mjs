@@ -422,14 +422,23 @@ async function failures(o) {
     for (fail of ['NotFoundError', 'NotAllowedError']) {
       T.clearToast();
       await A.rescanRoot(r).catch(e => out.push('threw ' + e));
-      out.push(...T.roots(), T.busy().length, /left as they are/.test(T.toast()), r.perm);
+      out.push(
+        ...T.roots(),
+        T.busy().length,
+        /left as they are\. (Check that its drive|This page may not read it any more: press Reconnect)/.exec(T.toast())?.[1],
+        r.perm,
+      );
     }
     fail = null;
     await A.rescanRoot(r);
     return [...out, r.perm];
   });
   const row = 'Card live: a*2 b*2';
-  same('a rescan that fails marks nothing missing, and works again later', rescan, [row, 0, true, 'granted', row, 0, true, 'prompt', 'granted']);
+  same('a rescan that fails marks nothing missing, says what to do, and works again later', rescan, [
+    ...[row, 0, 'Check that its drive', 'granted'],
+    ...[row, 0, 'This page may not read it any more: press Reconnect', 'prompt'],
+    'granted',
+  ]);
   const drop = await page.evaluate(async () => {
     const A = window.__app,
       ab = { 'a.png': 1, 'b.png': 2 },

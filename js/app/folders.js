@@ -151,14 +151,19 @@ async function listRoot(root, list) {
   } catch (e) {
     __last.folderListError = e && (e.name || String(e));
     if (!linked(root)) return null; // unlinked meanwhile: nothing to tell
-    if (e && e.name === 'NotAllowedError' && root.mode === 'live') root.perm = 'prompt'; // so that it offers Reconnect
-    const fresh = !root.scanned && !photosOf(root).length;
+    const refused = !!e && e.name === 'NotAllowedError',
+      fresh = !root.scanned && !photosOf(root).length;
+    if (refused && root.mode === 'live') root.perm = 'prompt'; // so that it offers Reconnect
     if (fresh) dropRoot(root);
     hooks.toast(
       'Could not read all of ' +
         root.name +
         (fresh ? ', so it was not added. ' : ', so its photos and edits were left as they are. ') +
-        'Check that its drive or card is connected, then try again.',
+        (!refused
+          ? 'Check that its drive or card is connected, then try again.'
+          : root.mode === 'live' && !fresh
+            ? 'This page may not read it any more: press Reconnect and allow it.'
+            : 'This page was not allowed to read it: try again and allow it.'),
       5200,
     );
     return null;
