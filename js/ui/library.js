@@ -224,7 +224,7 @@ const lv0 = {
   last: null,
   tiles: new Map(),
 };
-/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number, laid?: number, bar?: string, view?: string, empty?: string }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token, a count of the changes to which tiles there are and where, and what the filter bar, the grid and the empty note were last made for */
+/** @type {import('../core/util.js').Closed<typeof lv0> & { folder?: any, hover?: import('../app/photos.js').Photo, zt?: number, rtok?: number, laid?: number, bar?: string, view?: string, empty?: string, refocus?: any }} the library grid's view state; set later: the open folder, the photo under the pointer, the zoom animation frame, the render token, a count of the changes to which tiles there are and where, and what the filter bar, the grid and the empty note were last made for, and what gets the focus back once its tile is in the grid again */
 export const LV = lv0;
 export function openLibrary() {
   if (!LIB.el) buildLibrary();
@@ -529,7 +529,14 @@ export function renderLibrary() {
   // large folders: the first screens at once, the rest in slices so the page never stalls; no entrance animation past 60 tiles
   const tok = (LV.rtok = (LV.rtok || 0) + 1),
     shown = new Set(list);
-  let focus = /** @type {any} */ (g.contains(document.activeElement) ? document.activeElement : null),
+  // The tile that has the focus loses it while it is out of the grid, which can be for some slices, or into the next render: it gets it
+  // back when it is put in, unless something else was focused meanwhile
+  const focused = () => {
+    const a = document.activeElement;
+    if (g.contains(a)) return a;
+    return LV.refocus && !LV.refocus.isConnected && (!a || a === document.body) ? LV.refocus : null;
+  };
+  let focus = /** @type {any} */ (focused()),
     changed = false;
   const own = focus && focus.closest('.ltile');
   if (own && !shown.has(own._img)) {
@@ -550,6 +557,7 @@ export function renderLibrary() {
       if (g.scrollTop !== top) g.scrollTop = top; // reading it lays the tiles out, before anchoring is back on
       if (focus && focus !== document.activeElement && focus.isConnected) focus.focus({ preventScroll: true }); // moving a tile drops it
     }
+    LV.refocus = focus && !focus.isConnected ? focus : null;
     g.style.overflowAnchor = '';
   };
   let i = 0,
@@ -585,7 +593,7 @@ export function renderLibrary() {
   });
   const more = () => {
     if (LV.rtok !== tok) return;
-    focus = g.contains(document.activeElement) ? document.activeElement : null;
+    focus = focused();
     still(() => place(200));
     if (i < list.length) setTimeout(more, 16);
   };

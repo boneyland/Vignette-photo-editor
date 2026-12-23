@@ -369,6 +369,32 @@ async function grid(browser) {
     A.renderLibrary();
     await T.until(() => tiles().length === 298);
     out.back = await order();
+    // the first of two goes behind 296 others that are not there yet: put back some slices later, it has the focus again, also if the
+    // library is drawn again meanwhile, but not if the person went elsewhere
+    out.wait = [];
+    for (const then of ['', 'draw', 'leave']) {
+      A.LV.filter = 'rejected';
+      A.LV.sort = 'name';
+      A.renderLibrary();
+      const two = tiles(),
+        [x, y] = [two[0]._img, two[1]._img],
+        was = [x, y].map(i => [i.name, i.lib.added]);
+      two[0].querySelector('.lopen').focus({ preventScroll: true });
+      x.lib.added = 0;
+      y.lib.added = 2e12;
+      A.LV.filter = 'all';
+      A.LV.sort = 'added';
+      A.renderLibrary();
+      const lost = !two[0].isConnected;
+      if (then === 'draw') A.renderLibrary();
+      if (then === 'leave') A.LIB.filEl.querySelector('button').focus();
+      await T.until(() => tiles().length === 298 && two[0].isConnected);
+      await T.sleep(60);
+      out.wait.push(lost && document.activeElement === (then === 'leave' ? A.LIB.filEl.querySelector('button') : two[0].querySelector('.lopen')));
+      x.lib.added = was[0][1];
+      y.lib.added = was[1][1];
+    }
+    A.LV.sort = 'rating';
     A.LV.filter = 'rejected';
     A.renderLibrary();
     tiles()[0].querySelector('.lopen').focus({ preventScroll: true });
@@ -399,6 +425,7 @@ async function grid(browser) {
     [keys.up, keys.down].every(u => u.i && u.moved === 1 && u.focus && u.top === keys.y2 && u.ok),
     [keys.up, keys.down],
   );
+  check('a tile put back some slices later has its focus again, unless something else was focused', keys.wait.every(Boolean), keys.wait);
   check(
     'with the last one gone the focus is on the filter',
     keys.none.n === 0 && /lchip on/.test(keys.none.on) && /Nothing matches/.test(keys.none.note),
