@@ -224,7 +224,10 @@ export async function renderTiled(img, p, w, h, sharp, onProgress, keepAlpha, de
           rh = Math.min(h, y0 + th + M) - ry;
         // the view, or a snapshot compared in it, may have put another setting's clean-up in the place of this one
         await impulseReady(srcImg, p);
-        if (impulseFailed(srcImg, p)) uncleaned = true;
+        if (impulseFailed(srcImg, p)) {
+          uncleaned = true;
+          p = withoutImpulse(p);
+        }
         syncMasks(img, p); // the view may have put the open photo's masks there between two tiles
         renderWith(pipe, srcImg, p, rw, rh, 0, {
           scale: s,

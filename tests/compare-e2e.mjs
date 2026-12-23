@@ -170,14 +170,37 @@ async function withGL(page) {
   check('also when neither was made before', r.settled2 && r.left2 === 0 && r.after2 === 0, J(r));
   check('and then nothing is made again', r.made <= 6 && r.later === 0, J(r));
 
+  // ---- the snapshot's clean-up fails once: the edit's, asked for in the same frame, is still made
+  r = await page.evaluate(async () => {
+    const c = window.__c,
+      { S, E } = c,
+      img = S.cur,
+      snap = S.cmpSnap.snap,
+      wantA = await c.truth(img, c.a.P),
+      from = E.sourceFrom;
+    c.V.compareSnap(null);
+    await c.settled(img);
+    c.R.freeImpulse(img);
+    let failed = 0;
+    E.sourceFrom = (...x) => {
+      if (failed++) return from(...x);
+      throw new Error('made to fail by the test');
+    };
+    c.V.compareSnap(snap);
+    const settled = await c.settled(img);
+    E.sourceFrom = from;
+    return { settled, failed, after: c.differ(wantA, c.after()), left: c.differ(await c.truth(img, snap.P), c.left()) };
+  });
+  check("a clean-up that fails does not drop the other side's", r.settled && r.failed > 1 && r.after === 0 && r.left === 0, J(r));
+
   // ---- an export in tiles while the snapshot's side asks for its own clean-up
   r = await page.evaluate(async () => {
     const c = window.__c,
       img = c.S.cur,
       snap = c.S.cmpSnap.snap,
       tile = c.state.EXPORT_TILE,
-      px = async () => {
-        const e = await c.a.renderExport({ fmt: 'png', layout: 'edit', exif: false }),
+      px = async onProgress => {
+        const e = await c.a.renderExport({ fmt: 'png', layout: 'edit', exif: false, onProgress }),
           bmp = await createImageBitmap(e.blob),
           x = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d');
         x.drawImage(bmp, 0, 0);
@@ -190,9 +213,14 @@ async function withGL(page) {
       const alone = await px();
       c.R.freeImpulse(img);
       c.V.compareSnap(snap);
-      const during = await px();
+      // the snapshot's is asked for again after every tile, as its side does when it is drawn anew
+      let made = 0;
+      const from = c.E.sourceFrom;
+      c.E.sourceFrom = (...x) => (made++, from(...x));
+      const during = await px(() => void c.R.impulseReady(img, snap.P));
+      c.E.sourceFrom = from;
       await c.settled(img);
-      return { differ: c.differ(alone, during) };
+      return { differ: c.differ(alone, during), made };
     } finally {
       c.state.EXPORT_TILE = tile;
       c.V.compareSnap(null);
@@ -200,7 +228,7 @@ async function withGL(page) {
       c.R.invalidate(0);
     }
   });
-  check('an export made meanwhile has its own clean-up in every tile', r.differ === 0, J(r));
+  check('an export made meanwhile has its own clean-up in every tile', r.differ === 0 && r.made >= 3, J(r));
 
   // ---- a snapshot's picture layer, and its text when a font arrives
   r = await page.evaluate(async () => {
@@ -215,6 +243,7 @@ async function withGL(page) {
       raw = await c.truth(img, c.a.P);
     c.V.compareSnap(c.snapshot('Layer', { layers: [L] }));
     await c.wait(300);
+    await c.T.layersReady(c.S.cmpSnap.snap.P); // a slow machine may still be reading it
     const settled = await c.settled(img),
       left = c.left(),
       want = await c.truth(img, c.S.cmpSnap.snap.P),
@@ -318,7 +347,7 @@ async function without(page) {
           q = c.R.viewRect();
         return Array.from(cv.getContext('2d').getImageData(Math.round((q[0] + q[2] * u) * k), Math.round((q[1] + q[3] * v) * k), 1, 1).data).slice(0, 3);
       },
-      spots = () => [at(0.5, 0.5), at(0.03, 0.05), at(0.97, 0.95)];
+      spots = () => [at(0.5, 0.5), at(0.004, 0.006), at(0.996, 0.994)];
     out.before = spots();
     c.a.P.exposure = 2;
     c.R.invalidate(1);
@@ -327,7 +356,7 @@ async function without(page) {
     c.setBefore(true);
     await c.wait(250);
     out.opening = at(0.5, 0.5);
-    out.corner = at(0.03, 0.05);
+    out.corner = at(0.004, 0.006);
     await c.wait(2000);
     out.held = spots();
     c.setBefore(false);

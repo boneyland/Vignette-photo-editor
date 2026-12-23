@@ -231,9 +231,12 @@ async function impulsePump(img) {
   const q = img.impQ;
   if (q.busy) return;
   q.busy = true;
+  /** @type {{ key: string, im: any, ds: any } | null} */
+  let job = null;
   try {
     while (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) {
-      const { key, im, ds } = q.want,
+      const now = (job = q.want);
+      const { key, im, ds } = now,
         src = img.src,
         w = src.w,
         h = src.h;
@@ -273,11 +276,12 @@ async function impulsePump(img) {
     }
   } catch (e) {
     console.warn('source clean-up (descreen, impulse noise) failed', e);
-    q.want = null;
+    if (q.want && job && q.want.key === job.key) q.want = null; // another setting, asked for meanwhile, is still made below
   } finally {
     q.busy = false;
     q.waiters.splice(0).forEach(r => r());
   }
+  if (q.want && impulseUsable(img) && !impulseDone(img, q.want.key)) impulsePump(img);
 }
 // the compared snapshot's side was drawn before its clean-up was made. A photo keeps one result, so when the snapshot and the
 // edit ask for different ones each takes the place of the other; a side that has been drawn with its own does not ask again
