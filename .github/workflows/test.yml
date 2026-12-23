@@ -133,6 +133,9 @@ jobs:
       - name: Library
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/library-photos.mjs ${{ matrix.browser }}
+      - name: Library folders
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/library-folders.mjs ${{ matrix.browser }}
       - name: Library sidecar files
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/library-sidecars.mjs ${{ matrix.browser }}

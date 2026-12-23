@@ -127,15 +127,20 @@ export function unlinkDialog(root) {
   openDialog('Unlink ' + root.name + '?', b, ft);
 }
 export async function removeRoot(root) {
+  if (!FOLD.roots.includes(root)) return; // gone since the dialog opened: a listing that failed, or a second click
+  // out of the list before the first wait: a scan still running stops at its next step, and adds nothing after the photos taken here
+  FOLD.roots.splice(FOLD.roots.indexOf(root), 1);
+  if (root.mode === 'server') hideServerFolder(root);
+  if (LV.folder && LV.folder.root === root.id) LV.folder = null;
   // one pass and a few transactions, not some per photo, so unlinking thousands of photos is quick
   await dropImages(new Set(S.lib.filter(i => i.lib.fsrc && i.lib.fsrc.root === root.id)));
   for (const k of [...FOLD.files.keys()]) if (k.startsWith(root.id + '/')) FOLD.files.delete(k);
   for (const k of [...FOLD.handles.keys()]) if (k.startsWith(root.id + '/')) FOLD.handles.delete(k);
-  if (root.mode === 'server') hideServerFolder(root);
-  FOLD.roots.splice(FOLD.roots.indexOf(root), 1);
-  dbDel('folders', root.id);
-  dbDel('folders', root.id + ':h');
-  if (LV.folder && LV.folder.root === root.id) LV.folder = null;
+  // unless it is back already: the server's folder keeps its id
+  if (!FOLD.roots.some(r => r.id === root.id)) {
+    dbDel('folders', root.id);
+    dbDel('folders', root.id + ':h');
+  }
   renderStrip();
   syncLibButton();
   renderLibrary();

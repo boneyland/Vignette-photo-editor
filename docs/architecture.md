@@ -127,6 +127,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     `openSet()`, `setPlanRule()`, `setPlanClaude()`, `setSheet()`, `setAccept()`, `setExport()`, `SET_MAX`;
     it imports only modules
   - `js/app/folders.js`: the Pro folders, logic: link a folder by live handle, `<input webkitdirectory>` or drop (`linkHandle()`, `linkFiles()`, `linkDropped()`), list it, the records in IndexedDB (`syncRoot()`, `saveRoot()`, `loadFolders()`), originals, thumbnails and sidecar files (`libOriginal()`, `folderFile()`, `readSidecars()`, `sidecarQueue()`, `sidecarsResume()`), the photos folders that `serve.mjs` shares (`linkServer()`: a root per folder, told apart by its path, of which only the one shared now is read), and `dropImages()`, which takes photos out of the library with what is stored for them;
+    a snapshot is matched to a linked folder by its photos (`rootHits()`: at least half of them, by path and by the size kept in `lib.fsrc.size`), a live folder by its handle (`liveRootOf()`);
+    the scans of one folder run one after the other (`inTurn()`), a listing that fails is not synced (`listRoot()`), and a scan stops once its folder is unlinked;
     it reads ten names from `core/hooks.js`, such as `hooks.toast`
   - `js/ui/folders.js`: the folders sidebar in the library (`buildFolderSide()`, `syncFolders()`, `inFolder()`), the Sidecars button (on, paused, retry) and the Sidecars and Unlink dialogs;
     it imports only modules

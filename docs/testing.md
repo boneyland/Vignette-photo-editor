@@ -43,6 +43,9 @@ Then Copy to layer and Cut to layer: a copy in place changes neither the view no
 A moved piece carries its own shape, a cut leaves a hole, undo, redo and a reload keep both, and an empty mask, a double click, a mask edited or a photo switched meanwhile add nothing wrong.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
+`test:library-folders` checks linking folders: a picked or dropped folder is told from another of the same name by its photos (path and file size), and Re-link takes only the folder it is for.
+Also that a listing that fails changes nothing and says so, that a folder unlinked while it is scanned stays unlinked, and that a live folder added twice is scanned again.
+Its live folders are real directories in the browser's private file system, or fakes; where the browser has none, those checks print SKIP.
 `test:library-sidecars` checks the sidecar files of a linked folder, using real files in the page's own file system (OPFS) with only the permission calls stubbed.
 It covers photos opened or edited while a sidecar is read, which of two edits is the newer, what is written and when, records from before the times were kept, reloads, paused and failing folders, and damaged or oversized files.
 `test:library-select` checks the Library's selection menu, keys and drag-to-select.
