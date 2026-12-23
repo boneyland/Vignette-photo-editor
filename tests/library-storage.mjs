@@ -490,9 +490,27 @@ const cases = {
     // for real: the tab is closed right after the edit
     await page.evaluate(() => T.edit('a', -1.5));
     await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })]); // as a person closes it, which does not wait
-    page = await tab();
+    page = await tab(() => {
+      window.puts = 0; // records this tab writes itself: one could replace the closed tab's
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (...a) {
+        if (this.name === 'photos') window.puts++;
+        return put.apply(this, a);
+      };
+    });
     const v = await page.evaluate(() => T.img('a').P.exposure);
-    check('an edit made just before the tab is closed is there the next time', v === -1.5, String(v));
+    // a failure either way, but was the write only late (this tab read before it landed) or lost?
+    const why =
+      v === -1.5
+        ? ''
+        : await page.evaluate(async () => {
+            const id = T.img('a').dbid,
+              t = Date.now(),
+              stored = async () => (await T.disk('photos', id)).P.exposure,
+              late = await T.until(async () => (await stored()) === -1.5, 5000);
+            return (late ? ', late: stored ' : ', lost: still not stored ') + (Date.now() - t) + ' ms later (' + window.puts + ' records written by this tab)';
+          });
+    check('an edit made just before the tab is closed is there the next time', v === -1.5, v + why);
     await page.evaluate(async () => {
       await window.__app.libOpen(T.img('a'));
       T.edit('a', 2.5);
