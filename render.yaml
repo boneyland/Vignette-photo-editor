@@ -8,7 +8,8 @@ services:
     # relay.json names the relay, so every visitor's tab gets a private session on it with no setup. RELAY_URL goes into
     # JSON as it is, so the build stops if it holds anything but address characters. tests/render-build.mjs runs this
     # command and checks every file the page loads is copied: add a new top-level file or folder here.
-    buildCommand: rm -rf public && mkdir public && cp -R index.html manifest.webmanifest sw.js thumb.png icons css js agent lib samples public/ && case "$RELAY_URL" in *[!A-Za-z0-9:/._~-]*) echo "RELAY_URL must be a plain address" >&2; exit 1;; esac && if [ -n "$RELAY_URL" ]; then printf '{"url":"%s"}\n' "$RELAY_URL" > public/relay.json; fi
+    # RENDER_GIT_COMMIT, set by Render, goes into index.html's <meta name="commit"> for the About dialog.
+    buildCommand: rm -rf public && mkdir public && cp -R index.html manifest.webmanifest sw.js thumb.png icons css js agent lib samples public/ && case "$RELAY_URL" in *[!A-Za-z0-9:/._~-]*) echo "RELAY_URL must be a plain address" >&2; exit 1;; esac && if [ -n "$RELAY_URL" ]; then printf '{"url":"%s"}\n' "$RELAY_URL" > public/relay.json; fi && case "$RENDER_GIT_COMMIT" in ""|*[!0-9a-f]*) ;; *) sed "s/name=.commit. content=../name=\"commit\" content=\"$RENDER_GIT_COMMIT\"/" index.html > public/index.html;; esac
     envVars:
       - key: RELAY_URL       # the relay's public address; empty: tabs connect only to a relay set by hand
         value: https://vignette-relay.onrender.com

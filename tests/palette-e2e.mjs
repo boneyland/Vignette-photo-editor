@@ -501,6 +501,31 @@ async function run(name) {
       check(kind + ' closing with Escape returns focus to the opener', back === 'b-lib', String(back));
     }
 
+    // About: the links to the repository and to the commit the page was served from
+    const about = await page.evaluate(() => {
+      const meta = /** @type {HTMLMetaElement} */ (document.querySelector('meta[name="commit"]'));
+      const read = () => {
+        document.getElementById('b-about').click();
+        const links = [...document.querySelectorAll('#about-src a')].map(a => a.textContent + ' ' + a.getAttribute('href'));
+        document.querySelector('.dlg h2 .ib').click();
+        return links;
+      };
+      const was = meta.content;
+      meta.content = '0123456789abcdef0123456789abcdef01234567';
+      const known = read();
+      meta.content = '';
+      const unknown = read();
+      meta.content = was;
+      return { known, unknown };
+    });
+    const repo = 'https://github.com/boneyland/Vignette-photo-editor';
+    check(
+      'About links to GitHub and to the commit by its short hash',
+      about.known.join() === `GitHub ${repo},0123456 ${repo}/commit/0123456789abcdef0123456789abcdef01234567`,
+      JSON.stringify(about.known),
+    );
+    check('About leaves the version out when the commit is not known', about.unknown.join() === 'GitHub ' + repo, JSON.stringify(about.unknown));
+
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

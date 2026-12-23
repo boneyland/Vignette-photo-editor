@@ -172,6 +172,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   anywhere else, when the deployment names its relay in `relay.json` (every visitor's tab then gets a private session, no setup), once a relay is set by hand under More > Agent relay, or in a browser with WebMCP built in (`document.modelContext`, or `navigator.modelContext` in older builds such as Opera with its WebMCP flag).
   They go on both objects, through the polyfill, which also keeps them visible to extensions such as Claude in Chrome.
 - `serve.mjs` local server (no dependencies, `--help` for flags).
+  It puts the checked-out commit in `index.html`'s `<meta name="commit">` as it serves the page, and `render.yaml`'s build does the same with `RENDER_GIT_COMMIT`; `openAbout()` shows it.
   An upload to `POST /api/exports` (at most 1 GiB) is streamed to a hidden temporary file in the exports folder, then put under its name without overwriting anything.
   The name keeps letters, marks and digits of any script, its stem cut at 120 characters and 240 bytes; temporary files an hour old or more, left by a stopped server, are removed at start-up.
 - `relay/server.mjs` the hosted relay (own `package.json`: `@modelcontextprotocol/sdk` and `ws`): sessions, pairing codes, forwarding.

@@ -8,6 +8,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
 
 const APP = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -92,8 +93,8 @@ const hostOk = h => {
   const m = /^(localhost|127\.0\.0\.1|\[::1\]):(\d+)$/.exec(h || '');
   return !!m && Number(m[2]) === PORT;
 };
-function send(res, code, body, type) {
-  const h = { 'content-type': type || 'application/json', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+function send(res, code, body, type, cache = 'no-store') {
+  const h = { 'content-type': type || 'application/json', 'cache-control': cache, 'x-content-type-options': 'nosniff' };
   if (ISOLATE)
     Object.assign(h, {
       'cross-origin-opener-policy': 'same-origin',
@@ -102,6 +103,18 @@ function send(res, code, body, type) {
     });
   res.writeHead(code, h);
   res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
+}
+// the checked-out commit, or '' without git or when the app is not the root of its repository (a copy inside another one)
+const headCommit = () =>
+  new Promise(resolve =>
+    execFile('git', ['rev-parse', '--show-prefix', 'HEAD'], { cwd: APP, timeout: 2000 }, (err, out) =>
+      resolve((!err && /^\n([0-9a-f]{40})\n$/.exec(out)?.[1]) || ''),
+    ),
+  );
+// the editor page, with the commit in its <meta name="commit"> for the About dialog (render.yaml does the same when hosted)
+async function sendIndex(res, file) {
+  const [html, commit] = await Promise.all([fsp.readFile(file, 'utf8'), headCommit()]);
+  send(res, 200, html.replace('<meta name="commit" content="">', `<meta name="commit" content="${commit}">`), TYPES['.html'], 'no-cache');
 }
 async function sendFile(req, res, file) {
   const seen = await fsp.stat(file).catch(() => null);
@@ -251,6 +264,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (HIDDEN.test(p)) return send(res, 404, { error: 'not found' });
     const f = await inside(APP, p.endsWith('/') ? p + 'index.html' : p);
+    if (f === path.join(APP, 'index.html')) return await sendIndex(res, f);
     return f ? sendFile(req, res, f) : send(res, 404, { error: 'not found' });
   } catch (e) {
     console.error(e);
