@@ -11,11 +11,13 @@ import { hooks } from '../core/hooks.js';
 
 // every open tab holds this lock, shared: another tab's unsaved edits cannot be read, so with one open nothing is deleted
 const TAB_LOCK = 'vignette-tab';
+let holding = false; // does this tab? Without its own, the one lock seen would be another tab's
 // resolves once this tab holds it (or there are no locks, and nothing is deleted anywhere)
 /** @type {Promise<void>} */
 export const tabHeld = new Promise(res => {
   if (typeof navigator === 'undefined' || !navigator.locks) return res();
   const hold = () => {
+    holding = true;
     res();
     return new Promise(() => {});
   };
@@ -27,7 +29,7 @@ export const tabHeld = new Promise(res => {
 });
 export const otherTabs = async () => !!navigator.locks && !(await onlyTab());
 async function onlyTab() {
-  if (!navigator.locks) return false;
+  if (!navigator.locks || !holding) return false;
   const { held } = await navigator.locks.query();
   return (held || []).filter(l => l.name === TAB_LOCK).length === 1;
 }

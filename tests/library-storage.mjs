@@ -513,6 +513,31 @@ const cases = {
     });
     check('a photo only looked at is not written when the page is hidden', again === 0, String(again));
   },
+  async 'a tab without its lock'({ tab }) {
+    // refused its own, it sees one lock: the other tab's
+    const one = await tab(() => {
+      LockManager.prototype.request = () => Promise.reject(new DOMException('made to fail', 'InvalidStateError'));
+    });
+    const id = await one.evaluate(async () => {
+      const id = await T.add('a', false);
+      await T.idle();
+      return id;
+    });
+    const two = await tab();
+    await two.evaluate(async () => {
+      T.fail('put', () => 'QuotaExceededError');
+      await T.copy('a'); // held in that tab only
+    });
+    const r = await one.evaluate(async id => {
+      const { A } = await T.mods(),
+        locks = (await navigator.locks.query()).held.length;
+      A.last.layerClean = null;
+      await T.remove('a');
+      await T.until(() => A.last.layerClean, 5000);
+      return { locks, kept: (await T.keys('blobs')).includes(id) };
+    }, id);
+    check('a tab that could not get its lock deletes no original', r.locks === 1 && r.kept, r);
+  },
   async 'originals and other tabs'({ tab }) {
     const one = await tab();
     const ids = await one.evaluate(async () => {
