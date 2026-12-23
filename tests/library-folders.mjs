@@ -222,10 +222,19 @@ async function open(browser) {
       });
       await o.settle();
     },
-    // every scan has ended, every thumbnail is made, and the records are stored, 0.6 s later
+    // every scan has ended, every thumbnail is made and drawn, and the records are stored, 0.6 s later. A redraw still to come
+    // would store its photo in the middle of a check, and does without a GPU
     async settle() {
-      await page.evaluate(() => T.until(() => !window.__app.FOLD.pumping && !window.__app.FOLD.q.length && !T.busy().length));
-      await sleep(900);
+      const quiet = () =>
+        page.evaluate(() =>
+          T.until(() => {
+            const { FOLD, LIB } = window.__app;
+            return !FOLD.pumping && !FOLD.q.length && !T.busy().length && !LIB.pumping && !LIB.jobs.length && !LIB.saveT.size;
+          }, 30000),
+        );
+      const done = await quiet();
+      await sleep(300); // the last write, and anything it set off
+      if (!done || !(await quiet())) throw new Error('the library did not settle');
     },
     pick: (name, files) =>
       page.evaluate(
@@ -644,6 +653,7 @@ async function realFolders(o) {
   });
   const both = ['Live live: a*5 b', 'Both live: a b'];
   same('it is found again after a reload', back.sort(), [...both].sort());
+  await o.settle();
   // photos stored without a size get it from a scan, which must not write a sidecar for each (nobody has edited these)
   const sized = await page.evaluate(async () => {
     const A = window.__app,
