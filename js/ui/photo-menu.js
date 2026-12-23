@@ -52,7 +52,8 @@ export function pasteMany(list) {
     return;
   }
   if (!list.length) return;
-  const on = new Set(S.clipGroups || CLIP_DEFAULT),
+  const still = hooks.libStill(list),
+    on = new Set(S.clipGroups || CLIP_DEFAULT),
     b = el('div');
   b.append(
     el(
@@ -74,8 +75,10 @@ export function pasteMany(list) {
   go.onclick = () => {
     const g = [...on];
     S.clipGroups = g;
-    const n = hooks.applySync({ P: S.clipP, name: S.clipFrom || 'copied edits' }, list, g, 'Paste edits');
+    const now = still();
     closeDialog();
+    if (!now.length) return;
+    const n = hooks.applySync({ P: S.clipP, name: S.clipFrom || 'copied edits' }, now, g, 'Paste edits');
     hooks.renderLibrary();
     toast('Pasted onto ' + n + (n === 1 ? ' photo' : ' photos'));
   };
@@ -88,7 +91,8 @@ export function resetMany(list) {
     toast(list.length === 1 ? 'No edits on this photo yet' : 'No edits on these photos yet');
     return;
   }
-  const b = el('div');
+  const still = hooks.libStill(todo),
+    b = el('div');
   b.appendChild(
     el(
       'p',
@@ -106,8 +110,10 @@ export function resetMany(list) {
   go.id = 'lib-reset-go';
   ft.appendChild(go);
   go.onclick = async () => {
+    const now = still();
+    if (!now.length) return closeDialog();
     go.disabled = true;
-    for (const img of todo) {
+    for (const img of now) {
       await histReady(img); // the photo's steps from earlier visits, so Undo can bring its edits back; one photo at a time, as a history can be tens of MB
       if (img === S.cur) {
         cancelTweens();
@@ -123,7 +129,7 @@ export function resetMany(list) {
     }
     closeDialog();
     hooks.renderLibrary();
-    toast('Reset ' + todo.length + (todo.length === 1 ? ' photo' : ' photos'));
+    toast('Reset ' + now.length + (now.length === 1 ? ' photo' : ' photos'));
   };
   openDialog('Reset edits?', b, ft);
   go.focus();

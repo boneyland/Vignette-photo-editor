@@ -25,9 +25,8 @@ import {
 import { exifLine } from '../core/analysis.js';
 import { E, GL } from '../app/gl.js';
 import { coarse, DPR, syncers, syncAll, invalidate, HDR_KEYS, HDR_ONE_CLICK, tweenTo, cancelTweens, queueThumb } from '../app/render.js';
-import { closeImage, selectImage } from '../app/photos.js';
+import { closeImage, askFor } from '../app/photos.js';
 import { commit, setP, goHist, persist } from '../app/history.js';
-import { histReady } from '../app/hist-store.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, SEC, lumHist } from './components.js';
 import { setTool, zoom100 } from './masks.js';
 import { LEAK_NAMES } from './simple.js';
@@ -35,8 +34,8 @@ import { openVibe, wireVibeDrop } from './vibe.js';
 import { moreBtn } from './photo-menu.js';
 import { openDialog } from './actions.js';
 import { openInfo } from './onboarding.js';
-import { libLoad, libUnload, libTrimOpen } from './library.js';
-import { toast, busy } from './toast.js';
+import { openPhoto } from './library.js';
+import { toast } from './toast.js';
 import { hint } from './intro.js';
 import { hooks } from '../core/hooks.js';
 import { AI } from '../core/ai.js';
@@ -1342,36 +1341,11 @@ function stripLibThumb(img) {
     () => {},
   );
 }
-/** @type {Map<any, Promise<boolean>>} photos being decoded from the library right now: a second open waits for the first */
-const opening = new Map();
-let openSeq = 0; // the latest open request: an earlier one that finishes later loads its photo but leaves the view alone
 export async function openImg(img) {
   if (!img || (img.lib && img.lib.gone)) return;
-  const mine = ++openSeq;
-  if (S.cur === img) return;
-  if (img.dbid && (GL ? !img.src : !img.bitmap)) {
-    let p = opening.get(img);
-    if (!p) {
-      busy(true, 'Opening ' + img.name, 0.4);
-      p = libLoad(img).finally(() => {
-        opening.delete(img);
-        if (!opening.size) busy(false);
-      });
-      opening.set(img, p);
-    }
-    if (!(await p)) return;
-    img.thumb = null;
-  }
-  await histReady(img); // the steps from earlier visits, as libOpen does
-  if (img.dbid) while (!img.src && !img.bitmap) if (!(await libLoad(img))) return; // an export that had it loaded has just let go of it
-  if (img.lib && img.lib.gone) {
-    libUnload(img); // deleted while it was loading
-    return;
-  }
-  if (S.imgs.indexOf(img) < 0) S.imgs.push(img);
-  if (img.dbid) libTrimOpen(img);
-  if (mine === openSeq) selectImage(img);
-  renderStrip();
+  if (S.cur === img)
+    askFor(null); // back to it, from one still loading
+  else await openPhoto(img);
 }
 export function renderStrip() {
   const st = $('#strip');

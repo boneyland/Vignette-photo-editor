@@ -141,6 +141,7 @@ export async function openStory(preset) {
   };
   side.appendChild(el('p', 'note', 'Tap photos to choose 2 to 4. They are laid out on a 1080 × 1920 story.'));
   side.appendChild(pick);
+  const refs = new Map(); // the photos' buttons
   pool.slice(0, 16).forEach(img => {
     const t = el('button', 'lref' + (chosen.indexOf(img) >= 0 ? ' on' : ''));
     t.type = 'button';
@@ -168,6 +169,7 @@ export async function openStory(preset) {
       pick.querySelectorAll('.lref').forEach((q, j) => q.classList.toggle('on', chosen.indexOf(pool[j]) >= 0));
       redraw();
     };
+    refs.set(img, t);
     pick.appendChild(t);
   });
   row(
@@ -258,11 +260,31 @@ export async function openStory(preset) {
     }
     return out;
   }
+  // photos that have left the library go from the story too, and it says so; false while fewer than two are left
+  function enough() {
+    const gone = chosen.filter(i => i.lib && i.lib.gone);
+    chosen = chosen.filter(i => !gone.includes(i));
+    for (const [img, t] of refs)
+      if (img.lib && img.lib.gone) {
+        t.disabled = true;
+        t.classList.remove('on');
+      }
+    if (gone.length) toast(gone.map(i => i.name).join(', ') + (gone.length === 1 ? ' is' : ' are') + ' no longer in the library', 3200);
+    go.disabled = chosen.length < 2;
+    if (go.disabled) msg.textContent = 'Choose at least two photos';
+    return !go.disabled;
+  }
   async function redraw() {
     const my = ++seq;
+    if (!enough()) return;
     msg.textContent = 'Laying out…';
     const cs = await canvasesFor(720);
-    if (my !== seq || cs.some(c => !c)) return;
+    if (my !== seq) return;
+    if (chosen.some(i => i.lib && i.lib.gone)) return redraw();
+    if (cs.some(c => !c)) {
+      msg.textContent = 'A photo could not be opened';
+      return;
+    }
     const cv = await composeStory(cs, o);
     const x = ctx2d(prev);
     x.clearRect(0, 0, prev.width, prev.height);
@@ -270,6 +292,9 @@ export async function openStory(preset) {
     msg.textContent = chosen.length + ' photos';
   }
   go.onclick = async () => {
+    const n = chosen.length;
+    if (!enough()) return;
+    if (chosen.length < n) return redraw(); // shown again without them before it is exported
     go.disabled = true;
     msg.textContent = 'Rendering at full quality…';
     await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));

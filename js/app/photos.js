@@ -395,6 +395,7 @@ export async function openFiles(files, o) {
     return first;
   }
   hooks.libTrimOpen(first);
+  askFor(null); // newer than a photo still loading
   selectImage(first);
   hooks.renderStrip();
   store.set('lastPhoto', first.dbid);
@@ -404,8 +405,19 @@ export async function openFiles(files, o) {
   if (hooks.libVisible()) hooks.closeLibrary();
   return first; // the photo now open, or undefined when none could be
 }
+// The photo last asked for, by whatever opens one: a photo that has loaded is shown only if it still is. bar: the busy bar is
+// about it; fromLib: asked for in the Library. Null only until the first request, so that what opens by itself at the start can tell.
+/** @typedef {{ img: any, bar?: boolean, fromLib?: boolean }} Ask */
+/** @type {Ask | null} */
+export let asked = null;
+/** @returns {Ask} */
+export function askFor(img) {
+  if (asked && asked.bar) hooks.busy(false);
+  return (asked = { img });
+}
 export function closeImage(img, quiet) {
   const i = S.imgs.indexOf(img);
+  if (i < 0 && asked && asked.img === img) askFor(null); // closed while it was loading
   if (img.dbid) {
     // one of your photos: it leaves the filmstrip (it stays in the library with its edits)
     S.closed.add(img);
