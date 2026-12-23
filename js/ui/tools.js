@@ -176,7 +176,7 @@ export function makeTools(log, who = 'Claude') {
         const end = cut => {
           settlers.delete(settle);
           clearTimeout(timer);
-          Promise.resolve(then(cut)).then(res, rej);
+          new Promise(r => r(then(cut))).then(res, rej); // an error thrown at once rejects too
         };
         const settle = () => end(true);
         if (still()) return end(true);
