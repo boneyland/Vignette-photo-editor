@@ -176,6 +176,8 @@ export function trapFocus(root) {
 let dlgTrap = null;
 /** @type {(() => void) | null} stops the scroll-stop watchers of the open dialog */
 let dlgWatch = null;
+/** @type {(() => void) | null} what the open dialog's own code undoes when it closes */
+let dlgDone = null;
 export function openDialog(title, body, foot) {
   closeDialog();
   dlgReturn = document.activeElement;
@@ -236,6 +238,8 @@ export function closeDialog() {
     dlgTrap = null;
     if (dlgWatch) dlgWatch();
     dlgWatch = null;
+    if (dlgDone) dlgDone();
+    dlgDone = null;
     state.dlgEl.remove();
     state.dlgEl = null;
     if (state.expUrl) {
@@ -348,7 +352,9 @@ export function openRelay() {
   const own = el('details');
   own.id = 'relay-own';
   own.appendChild(el('summary', null, 'Your own relay'));
-  own.appendChild(el('p', 'note', 'Paste the address and token of a relay you run (see AGENTS.md). Agents then use the relay’s token, or sign in with it.'));
+  own.appendChild(
+    el('p', 'note', 'Paste the address and token of a relay you run (see docs/hosting.md). Agents then use the relay’s token, or sign in with it.'),
+  );
   const f1 = el('div', 'field'),
     u = el('input', 'tin');
   u.type = 'url';
@@ -382,6 +388,15 @@ export function openRelay() {
   const st = el('p', 'note');
   st.id = 'relay-status';
   st.setAttribute('aria-live', 'polite');
+  // a tab that another one took over from stays off until asked
+  const rb = el('button', 'btn ln', 'Reconnect');
+  rb.type = 'button';
+  rb.id = 'relay-reconnect';
+  rb.title = 'Agents use this tab again, and the other tab stops';
+  rb.onclick = () => {
+    R().apply();
+    (R().status().manual ? cb : onb).focus(); // this button hides
+  };
   const words = {
     off: 'Not connected.',
     connecting: 'Connecting…',
@@ -393,6 +408,7 @@ export function openRelay() {
     const s = R() ? R().status() : { state: 'off' };
     st.textContent = (words[s.state] || '') + (s.message && s.state !== 'connecting' ? ' ' + s.message : '');
     st.dataset.state = s.state;
+    rb.hidden = !s.replaced;
     intro.textContent =
       'Lets an AI agent that is not on this computer, such as Claude on the web, use this editor. Keep this tab open while it works; the photo stays here and only what the agent asks for (a preview, an export) goes to it.';
     const showAuto = !!s.auto && !s.manual;
@@ -429,17 +445,11 @@ export function openRelay() {
     }
     show();
   };
-  b.append(intro, auto, own, st);
-  const d = openDialog('Agent relay', b);
+  b.append(intro, auto, own, st, rb);
+  openDialog('Agent relay', b);
   show();
-  const on = () => {
-    if (!d.isConnected) {
-      window.removeEventListener('vignette-relay', on);
-      return;
-    }
-    show();
-  };
-  window.addEventListener('vignette-relay', on);
+  window.addEventListener('vignette-relay', show);
+  dlgDone = () => window.removeEventListener('vignette-relay', show);
 }
 window.addEventListener('vignette-relay', (/** @type {CustomEvent} */ e) => {
   if (e.detail && e.detail.notice) toast(e.detail.notice, 4000);

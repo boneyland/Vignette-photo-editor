@@ -8,7 +8,7 @@
 //  - anywhere, in a browser with WebMCP built in: registered with modelContext for the browser's own agent. Browsers
 //    disagree on where it lives (newer builds: document.modelContext; older ones, such as Opera with the WebMCP flag:
 //    navigator.modelContext), so the tools go on both, once each.
-// See AGENTS.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
+// See docs/hosting.md. Off localhost with none of these, nothing loads, so the claude.ai copy is unaffected.
 // A module, imported by js/main.js after the editor: it takes the editor's hooks from js/ui/agent-hooks.js.
 import { agentHooks } from '../js/ui/agent-hooks.js';
 import { agentLinks } from '../js/core/agent-links.js';
@@ -103,7 +103,8 @@ import { agentLinks } from '../js/core/agent-links.js';
 
     // one call at a time; a hidden tab gets no animation frames, so animations are skipped while it is hidden
     let chain = Promise.resolve();
-    // ctx.cancelled(): the hosted relay gave up on the call (timeout or the agent cancelled), so skip it if not yet started
+    // ctx.cancelled(): the hosted relay gave up on the call (timeout, the agent cancelled, or the connection it came over has
+    // ended), so skip it if not yet started
     const serial = fn => (args, ctx) => {
       const run = chain.then(async () => {
         if (ctx && ctx.cancelled && ctx.cancelled()) return fail(new Error('cancelled'));
@@ -463,7 +464,7 @@ import { agentLinks } from '../js/core/agent-links.js';
 
   // ---- the hosted relay (relay/server.mjs): one WebSocket, a private session or paired by token ----
   // page -> relay: hello { session | token, tabId, title, url, tools }, tools/changed, result { callId, result }, ping
-  // relay -> page: hello/accepted { session, code }, hello/rejected { message }, replaced, code { code } (a new pairing
+  // relay -> page: hello/accepted { session, code }, hello/rejected { reason, message }, replaced, code { code } (a new pairing
   //   code after one was used), authorized { client }, invoke { callId, toolName, args }, cancel, pong
   const R = {
     ws: /** @type {WebSocket | null} */ (null),
@@ -478,6 +479,8 @@ import { agentLinks } from '../js/core/agent-links.js';
     timer: 0,
     ping: 0,
     gen: 0,
+    notBefore: 0, // the relay asked for a pause: no reconnect by itself until then
+    replaced: false, // another tab took over; the dialog offers Reconnect
   };
   // the deployment's relay, from relay.json next to the page ({ "url": "https://…" }); '' when there is none
   let autoUrl = null;
@@ -494,7 +497,11 @@ import { agentLinks } from '../js/core/agent-links.js';
     R.auto = autoUrl;
     return autoUrl;
   }
+  // where localStorage is blocked, the setting and the secret last as long as the page
+  let memOff = /** @type {boolean | null} */ (null),
+    memSecret = '';
   const autoOff = () => {
+    if (memOff !== null) return memOff;
     try {
       return localStorage.getItem(OFF_KEY) === 'true';
     } catch (e) {
@@ -509,15 +516,18 @@ import { agentLinks } from '../js/core/agent-links.js';
       .replace(/=+$/, '');
   };
   function sessionSecret(fresh) {
-    let v = '';
+    let v = memSecret;
     try {
-      v = localStorage.getItem(SESSION_KEY) || '';
+      v = v || localStorage.getItem(SESSION_KEY) || '';
     } catch (e) {}
     if (fresh || !/^[\w-]{32,128}$/.test(v)) {
       v = newSecret();
       try {
         localStorage.setItem(SESSION_KEY, v);
-      } catch (e) {}
+        memSecret = '';
+      } catch (e) {
+        memSecret = v;
+      }
     }
     return v;
   }
@@ -528,6 +538,11 @@ import { agentLinks } from '../js/core/agent-links.js';
     return autoUrl && !autoOff() ? { url: autoUrl, session: sessionSecret() } : null;
   };
   const RETRY = [1000, 2000, 5000, 10000, 20000, 30000];
+  // after a refusal that passes (too many connections, relay full): its limits count by the minute, and the tabs behind one
+  // address should not all come back at once
+  const pauseMs = () => 60000 + Math.random() * 30000;
+  const PING_MS = 30000,
+    MAX_QUIET = 2; // pings in a row with nothing heard back before the socket counts as dead
   const tabId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
   const setState = (state, message, notice) => {
     R.state = state;
@@ -544,6 +559,7 @@ import { agentLinks } from '../js/core/agent-links.js';
     auto: R.auto || '',
     autoOff: autoOff(),
     manual: !!readRelay(),
+    replaced: R.replaced,
   });
   function socketUrl(u) {
     const x = new URL(/^[a-z]+:\/\//i.test(u) ? u : 'https://' + u);
@@ -562,6 +578,8 @@ import { agentLinks } from '../js/core/agent-links.js';
     R.gen++;
     clearTimeout(R.timer);
     clearInterval(R.ping);
+    R.notBefore = 0;
+    R.replaced = false;
     if (R.ws) {
       const w = R.ws;
       R.ws = null;
@@ -611,13 +629,44 @@ import { agentLinks } from '../js/core/agent-links.js';
       return setState('error', e.message);
     }
     R.ws = ws;
-    let stop = false; // rejected or replaced: do not keep retrying
+    let stop = false, // the token refused, or replaced: do not keep retrying
+      quiet = 0, // pings sent since the relay was last heard
+      unsent = 0; // bytes still waiting to go out at the last ping
     const inflight = new Set(),
       cancelled = new Set(); // callIds running here, and those the relay has given up on
     const send = m => {
       try {
         if (ws.readyState === 1) ws.send(JSON.stringify(m));
       } catch (e) {}
+    };
+    // the connection ended, or never began: try again after `pause` ms, or by the usual steps
+    const lost = (message, pause) => {
+      R.ws = null;
+      clearInterval(R.ping);
+      try {
+        ws.close();
+      } catch (e) {}
+      const wait = pause || RETRY[Math.min(R.tries++, RETRY.length - 1)];
+      if (pause) R.notBefore = Date.now() + pause;
+      // a sleeping free Render service takes about a minute to wake: keep trying, quickly at first
+      setState('waiting', message || (R.tries > 2 ? 'The relay is not answering yet (it may be waking up). Trying again.' : 'Connecting.'));
+      R.timer = setTimeout(
+        () => {
+          if (gen === R.gen) connect();
+        },
+        document.hidden ? Math.max(wait, 10000) : wait,
+      );
+    };
+    const refusedForNow = message => lost((message || 'The relay is busy.') + ' Trying again in about a minute.', pauseMs());
+    // a socket can die without a close event (sleep, a changed network), so silence ends it. An answer waits behind a large
+    // result that is still going out, so progress there counts as well
+    const beat = () => {
+      if (R.ws !== ws) return;
+      if (ws.bufferedAmount < unsent) quiet = 0;
+      unsent = ws.bufferedAmount;
+      if (quiet >= MAX_QUIET) return lost('The relay stopped answering. Connecting again.');
+      quiet++;
+      send({ type: 'ping' });
     };
     ws.onopen = () =>
       send({
@@ -629,6 +678,7 @@ import { agentLinks } from '../js/core/agent-links.js';
         tools: desc,
       });
     ws.onmessage = ev => {
+      quiet = 0;
       let m;
       try {
         m = JSON.parse(ev.data);
@@ -641,16 +691,19 @@ import { agentLinks } from '../js/core/agent-links.js';
         R.code = typeof m.code === 'string' ? m.code : '';
         setState('connected');
         clearInterval(R.ping);
-        R.ping = setInterval(() => send({ type: 'ping' }), 60000);
+        R.ping = setInterval(beat, PING_MS);
         return;
       }
       if (m.type === 'hello/rejected') {
+        // only a refused token is final; a relay from before `reason` gave none, and refused nothing else
+        if (m.reason && m.reason !== 'token') return refusedForNow(String(m.message || '').slice(0, 200));
         stop = true;
         setState('error', m.message || 'The relay refused the token.');
         return;
       }
       if (m.type === 'replaced') {
         stop = true;
+        R.replaced = true;
         setState('off', 'Another tab connected to the relay and took over.');
         return;
       }
@@ -672,7 +725,7 @@ import { agentLinks } from '../js/core/agent-links.js';
           id = m.callId;
         inflight.add(id);
         (t
-          ? Promise.resolve(t.execute(m.args && typeof m.args === 'object' ? m.args : {}, { cancelled: () => cancelled.has(id) }))
+          ? Promise.resolve(t.execute(m.args && typeof m.args === 'object' ? m.args : {}, { cancelled: () => stop || R.ws !== ws || cancelled.has(id) }))
           : Promise.resolve(fail(new Error('no tool named ' + m.toolName)))
         )
           .catch(fail)
@@ -684,28 +737,23 @@ import { agentLinks } from '../js/core/agent-links.js';
     };
     ws.onclose = ev => {
       if (R.ws !== ws) return;
-      R.ws = null;
-      clearInterval(R.ping);
-      if (stop || ev.code === 4401) {
+      // 4401 is a refused token, except when the hello was too slow to arrive
+      if (stop || (ev.code === 4401 && ev.reason !== 'no hello')) {
+        R.ws = null;
+        clearInterval(R.ping);
         if (R.state !== 'error' && R.state !== 'off') setState('error', 'The relay refused the token.');
         return;
       }
-      const wait = RETRY[Math.min(R.tries++, RETRY.length - 1)];
-      // a sleeping free Render service takes about a minute to wake: keep trying, quickly at first
-      setState('waiting', R.tries > 2 ? 'The relay is not answering yet (it may be waking up). Trying again.' : 'Connecting.');
-      R.timer = setTimeout(
-        () => {
-          if (gen === R.gen) connect();
-        },
-        document.hidden ? Math.max(wait, 10000) : wait,
-      );
+      if (ev.code === 4429) refusedForNow();
+      else lost();
     };
   }
+  const mayRetry = () => R.state === 'waiting' && Date.now() >= R.notBefore;
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && R.state === 'waiting') connect();
+    if (!document.hidden && mayRetry()) connect();
   });
   window.addEventListener('online', () => {
-    if (R.state === 'waiting') connect();
+    if (mayRetry()) connect();
     else if (R.state === 'off' && autoUrl === null) start().catch(e => console.warn('[vignette-agent]', e)); // loaded offline: relay.json was out of reach
   });
   // for the Agent relay dialog: apply() after saving or clearing the settings
@@ -719,7 +767,10 @@ import { agentLinks } from '../js/core/agent-links.js';
       try {
         if (on) localStorage.removeItem(OFF_KEY);
         else localStorage.setItem(OFF_KEY, 'true');
-      } catch (e) {}
+        memOff = null;
+      } catch (e) {
+        memOff = !on;
+      }
       return connect();
     },
     newSession: () => {
