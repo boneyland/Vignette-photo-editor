@@ -2977,6 +2977,13 @@ export const MASK_TYPES = {
   area: 'Selection',
 };
 state.maskSeq = 1;
+// a name for one more mask that none of these has: the one given, or that and a number
+/** @param {{ name: string }[]} masks @param {string} base */
+export function freeName(masks, base) {
+  let name = base;
+  for (let n = 2; masks.some(m => m.name === name); n++) name = base + ' ' + n;
+  return name;
+}
 export function newMask(type, extra) {
   const m = { id: state.maskSeq++, type, name: MASK_TYPES[type], on: true, invert: false, opacity: 100, adj: newAdj() };
   if (type === 'linear') {

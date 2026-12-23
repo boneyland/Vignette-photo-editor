@@ -58,7 +58,7 @@ The rest of it, and a more familiar Layers panel, are designed in [selections-an
 | --- | --- | --- | --- |
 | Folder tools on the hosted site | Medium | By design | On a static host, `list_photos`, `open_photo`, `add_layer` and `stack_photos` are not offered (`agent/vignette-webmcp.js`); the agent edits only the open photo. |
 | Core edits without a tool | Medium | Idea | Auto tone, Auto level, perspective, frames, heal spots, white balance as shot, and switching between open photos (the rest of M12 in the [2026-12-23 audit](../audits/2026-12-23-render-agent.md)). |
-| Mask tools | Medium | Idea | No Brush or Skin mask, and no moving, combining, hiding, renaming or refining a mask, nor its edge feather and shift. A mask's range, colour and feather are fixed once it is made, and a radial mask's angle and a luminance mask's smoothness cannot be set at all. |
+| Mask tools | Medium | Idea | No Brush or Skin mask, no drawn selection (a mask of type `area`, from Rectangle, Ellipse or Lasso), and no moving, combining, hiding, renaming or refining a mask, nor its edge feather and shift. A mask's range, colour and feather are fixed once it is made, and a radial mask's angle and a luminance mask's smoothness cannot be set at all. |
 | Preview of an area, or of Before | Small | Idea | `get_preview` returns the whole edit at up to 2048 px. `remove_moire` and `remove_halftone` tell the agent to check zoomed in, which today means cropping the photo and undoing it. |
 | Frame text and templates | Medium | Idea | The Frames panel's own text and templates, and the panorama carousel. Text layers have tools. |
 | Reusing edits | Medium | Idea | Copy and paste edits, Sync, Match look, presets, snapshots, share links, and matching a vibe or a reference picture. |

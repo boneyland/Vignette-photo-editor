@@ -316,6 +316,50 @@ async function run(name) {
     await drag([0.1, 0.1], [0.5, 0.5], ['Alt']);
     check('subtracting all of it leaves no selection', !(await state()).sel);
 
+    // zoomed with the wheel half-way: what was drawn stays on its part of the photo
+    await fresh({}, 'lasso');
+    await m.move(...pt(0.2, 0.2));
+    await m.down();
+    await m.move(...pt(0.6, 0.2), { steps: 3 });
+    await m.wheel(0, -300);
+    await idle();
+    const R0 = R;
+    await place();
+    r = R[2] / R0[2];
+    await m.move(...pt(0.6, 0.35), { steps: 3 });
+    await m.up();
+    const Z = await on('return s.box()');
+    check('zooming during a drag leaves what was drawn in its place', r > 1.2 && close(Z, [0.2, 0.2, 0.6, 0.35]), [r, Z]);
+    await fresh();
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await m.move(...pt(0.3, 0.3));
+    await key('Control+d');
+    await idle();
+    r = [await on(`return document.querySelector('#view').classList.contains('selmove')`)];
+    await key('Control+z');
+    await idle();
+    r.push(await on(`return document.querySelector('#view').classList.contains('selmove')`));
+    await page.keyboard.down('Shift');
+    r.push(await on(`return document.querySelector('#view').classList.contains('selmove')`));
+    await page.keyboard.up('Shift');
+    check('the move pointer goes with the selection, or a key, under a mouse at rest', r.join() === 'false,true,false', r);
+    await key('Control+a');
+    await key('ArrowRight');
+    r = await on(`return document.querySelector('#b-undo').getAttribute('aria-label')`);
+    check('the arrows make no step of moving the whole photo', r === 'Undo: Select all', r);
+    r = await on(`const { selectsNothing } = await import('/js/app/selection.js'),
+        box = (op, x, y, w, h) => ({ op, pts: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] }),
+        none = (parts, invert = false) => selectsNothing({ parts, invert, feather: 0 });
+      return [
+        none([box('add', 0, 0, 1, 1), box('int', 0.5, 0.5, 3 / 6000, 3 / 4000)]),
+        none([box('add', 0, 0, 1, 1), box('sub', 3 / 6000, 0, 1, 1)]),
+        none([box('add', 0.1, 0.1, 0.2, 0.2), box('int', 0.5, 0.5, 0.1, 0.1)]),
+        none([box('add', 0.1, 0.1, 0.2, 0.2), box('sub', 0.1, 0.1, 0.2, 0.2)]),
+        none([box('add', 0, 0, 1, 1)], true),
+        none([], true),
+      ]`);
+    check('a few pixels are a selection, and only nothing is nothing', r.join() === 'false,false,true,true,true,false', r);
+
     // ---- undo: the selection's changes, then the edits ----
     await fresh();
     await on(`a.set('exposure', 0.5)`);
@@ -346,6 +390,13 @@ async function run(name) {
     r.push(await on('return S.region.feather'));
     check('Feather changes the selection, with no History step, and is undone', r.join() === '12,true,0', r);
 
+    await on(`document.querySelector('#sl-sel-feather').closest('.sl').querySelector('.tr').focus()`);
+    for (let i = 0; i < 5; i++) await key('ArrowRight');
+    r = [await on('return S.region.feather')];
+    await key('Control+z');
+    r.push(await on('return S.region.feather'));
+    check('quick arrow keys on Feather are one step', r.join() === '5,0', r);
+
     // ---- what it becomes ----
     await fresh();
     await drag([0.2, 0.2], [0.4, 0.4]);
@@ -363,6 +414,9 @@ async function run(name) {
       [e1, r],
     );
     check('and the selection stays', e1.sel);
+    await key('Delete');
+    r = await state();
+    check('Delete again adds nothing', r.masks === 'area:cut' && r.n === e1.n, r);
     await key('Control+z');
     check('which Undo takes back', !(await state()).masks);
     await page.click('#sel-adjust');
@@ -399,6 +453,19 @@ async function run(name) {
       !e1.masks && !e1.sel && tool === 'layer' && r[0][255] === drawn && r[0][0] === 1500 * 1000 - drawn && r[1].join() === '255,255,0,0',
       [e1, tool, r],
     );
+    await fresh();
+    for (const [x, del] of [
+      [0.1, false],
+      [0.4, true],
+      [0.7, false],
+    ]) {
+      await on(`a.setTool('rect', true)`);
+      await drag([x, 0.2], [x + 0.2, 0.4]);
+      await page.click('#sel-adjust');
+      if (del) await on(`a.P.masks.shift(); a.commit('one less')`);
+    }
+    r = await on('return a.P.masks.map(q => q.name)');
+    check('masks made from selections have names of their own', r.length === 2 && r[0] !== r[1], r);
     await fresh();
     await on(`a.P.masks = Array.from({ length: 9 }, () => s.newMask('radial')); a.commit('nine masks')`);
     await drag([0.2, 0.2], [0.4, 0.4]);
@@ -469,8 +536,35 @@ async function run(name) {
     r = [await on('return S.tool'), close(await on('return s.box()'), [0.2, 0.2, 0.5, 0.5])];
     check('so does Esc, and the tool stays', r.join() === 'rect,true', r);
 
+    // the photo itself is not drawn again for the marching edge, nor anything behind the Library
+    r =
+      await on(`const v = await import('/js/ui/view.js'), { state } = await import('/js/core/state.js'), wait = ms => new Promise(f => setTimeout(f, ms)), ov = document.querySelector('#ov').getContext('2d');
+      state.reduceMotion = false; // ?instant=1 holds the edge still
+      (await import('/js/app/render.js')).schedule();
+      let n = 0;
+      const clear = ov.clearRect;
+      ov.clearRect = function (...q) { n++; return clear.apply(this, q); };
+      const out = [], count = async () => { await wait(300); n = 0; const t = v.frame.lt; await wait(700); out.push(n > 1, v.frame.lt === t); };
+      await count();
+      document.querySelector('#b-lib').click();
+      await count();
+      document.querySelector('#b-lib').click();
+      await count();
+      delete ov.clearRect;
+      state.reduceMotion = true;
+      return out`);
+    check('the marching edge redraws only itself, and rests behind the Library', r.join() === 'true,true,false,true,true,true', r);
+
     // ---- what drops it, and where it does nothing ----
     await on(`a.setTool('crop', true); await a.idle()`);
+    r = await state();
+    for (const k of ['Delete', 'Control+j', 'Control+i', 'Control+d', 'Control+a']) await key(k);
+    await page.waitForTimeout(200);
+    const c1 = await state();
+    check('no key changes it, or the photo, while it is hidden', c1.n === r.n && !c1.layers && close(await on('return s.box()'), [0.2, 0.2, 0.5, 0.5]), [
+      r,
+      c1,
+    ]);
     const seen = () => on(`a.setTool('view', true); await a.idle(); return s.ink(0.19, 0.25, 0.21, 0.45)`);
     check('it is there again after the crop tool', (await seen()) > 20);
     await on(`await s.photo('two', 1200, 900)`);
@@ -480,10 +574,133 @@ async function run(name) {
     await key('Control+Shift+d');
     check('nor one to bring back', !(await state()).sel);
     await drag([0.2, 0.2], [0.5, 0.5]);
-    await on(`a.setMode('simple'); await a.idle()`);
+    await on(`a.setTool('view', true); a.setMode('simple')`); // the tool stays the same: nothing else syncs the buttons
     await key('Control+a');
     check('Simple mode has none', !(await state()).sel);
+    r = [await on(`return document.querySelector('#b-undo').getAttribute('aria-label')`), await on('return a.P.masks.length')];
+    for (const k of ['s', 'Shift+s', 'l', 'm', 'Shift+m']) {
+      await key(k);
+      r.push(await on('return S.tool'));
+    }
+    r.push(await on('return a.P.masks.length'));
+    check('nor its tools by their keys, nor a mask by M, nor its steps to undo', r.join() === 'Nothing to undo,0,view,view,view,view,view,0', r);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const brand = () => on(`return document.querySelector('#top .brand span').offsetParent !== null`);
+    r = [await brand()];
     await on(`a.setMode('pro')`);
+    r.push(await brand());
+    check('its bar keeps the name that Pro has no room for', r.join() === 'true,false', r);
+    await page.setViewportSize({ width: 1400, height: 900 });
+
+    // ---- the hint, and a Feather reset still on its way ----
+    await fresh({}, 'view');
+    const hint = () => page.evaluate(() => document.body.innerText.match(/Drag to select\.[^\n]*/)?.[0] || '');
+    await key('s');
+    r = [await hint()];
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await key('Shift+s');
+    r.push(await hint());
+    check('the hint says what Shift and Alt do now', /round|square/.test(r[0]) && /Shift adds.*Alt subtracts/.test(r[1]), r);
+    r = await on(`const { state } = await import('/js/core/state.js'), f = document.querySelector('#sl-sel-feather');
+      f.value = '40'; f.dispatchEvent(new Event('change'));
+      state.reduceMotion = false;
+      f.closest('.sl').querySelector('.tr').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await new Promise(q => setTimeout(q, 80));
+      const mid = S.region.feather;
+      document.querySelector('#sel-erase').click();
+      state.reduceMotion = true;
+      return [mid, a.P.masks[0].feather, S.region.feather]`);
+    check('Erase during a Feather reset takes where it ends', r[0] !== 0 && r[0] !== 40 && r[1] === 0 && r[2] === 0, r);
+    // each of these comes 80 ms into the reset
+    const midReset = body =>
+      on(`const { state } = await import('/js/core/state.js'), f = document.querySelector('#sl-sel-feather'), v = document.querySelector('#view'), b = v.getBoundingClientRect(), r = a.viewRect(),
+        send = (type, x, y) => v.dispatchEvent(new PointerEvent(type, { pointerId: 1, pointerType: 'mouse', isPrimary: true, shiftKey: true, button: 0, buttons: 1, bubbles: true, cancelable: true, clientX: b.left + r[0] + x * r[2], clientY: b.top + r[1] + y * r[3] }));
+      f.value = '40'; f.dispatchEvent(new Event('change'));
+      state.reduceMotion = false;
+      f.closest('.sl').querySelector('.tr').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await new Promise(q => setTimeout(q, 80));
+      const mid = S.region.feather;
+      ${body}
+      await new Promise(q => setTimeout(q, 500));
+      state.reduceMotion = true;
+      return [mid > 0 && mid < 40, S.region?.parts.length, S.region?.feather, S.region?.invert]`);
+    const one = async () => {
+      await fresh();
+      await drag([0.2, 0.2], [0.4, 0.4]);
+    };
+    await one();
+    r = await midReset(`send('pointerdown', 0.6, 0.6); await new Promise(q => setTimeout(q, 60)); send('pointermove', 0.8, 0.8); send('pointerup', 0.8, 0.8);`);
+    check('a shape begun during a Feather reset is kept', r.join() === 'true,2,0,false', r);
+    await one();
+    r = await midReset(`document.querySelector('#sel-invert').click();`);
+    check('Invert during one takes where it ends', r.join() === 'true,1,0,true', r);
+    await key('Control+z');
+    r = await on('return [S.region?.invert, S.region?.feather]');
+    check('and is a step of its own', r.join() === 'false,0', r);
+    await one();
+    await midReset(`document.querySelector('#sel-none').click();`);
+    await key('Control+Shift+d');
+    r = await on('return S.region?.feather');
+    check('Deselect during one, then Reselect, too', r === 0, r);
+
+    // ---- the move pointer after Alt went up in another window ----
+    await one();
+    await m.move(...pt(0.3, 0.3));
+    const moves = () => on(`return document.querySelector('#view').classList.contains('selmove')`);
+    r = [await moves()];
+    await page.keyboard.down('Alt');
+    r.push(await moves());
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    r.push(await moves());
+    await page.keyboard.up('Alt');
+    check('the move pointer is back after another window took the Alt key', r.join() === 'true,false,true', r);
+
+    // ---- keys while culling, and in Simple mode ----
+    await fresh({}, 'view');
+    await key('c');
+    r = [await on('return S.cull')];
+    for (const k of ['s', 'Shift+s', 'l']) {
+      await key(k);
+      r.push(await on('return S.tool'));
+    }
+    await key('c');
+    await key('s');
+    r.push(await on('return S.tool'));
+    check('culling, the selection keys take no tool', r.join() === 'true,view,view,view,rect', r);
+    await on(`a.setTool('view', true); a.setMode('simple')`);
+    await key('q');
+    r = [await on('return S.tool')];
+    await on(`a.setMode('pro')`);
+    await key('q');
+    r.push(await on('return S.tool'));
+    check('Q takes the Heal tool in Pro only', r.join() === 'view,heal', r);
+
+    // ---- names of masks from the Masks panel ----
+    await fresh({}, 'view');
+    r = await on(`const { addMask } = await import('/js/ui/masks.js');
+      addMask('radial', true); addMask('radial', true);
+      const two = a.P.masks.map(q => q.name);
+      a.P.masks.shift();
+      addMask('radial', true);
+      return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
+    check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
+
+    // ---- the top bar on a phone held sideways ----
+    const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
+    const pp = await phone.newPage();
+    await exposeHooks(pp);
+    await pp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await pp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    r = await pp.evaluate(() => {
+      window.__app.setMode('pro');
+      return [
+        matchMedia('(pointer:coarse) and (max-height:500px)').matches,
+        [...new Set([...document.querySelectorAll('#top .ib')].filter(b => b.offsetParent).map(b => getComputedStyle(b).width))].join(),
+      ];
+    });
+    await phone.close();
+    // a browser that does not call this pointer coarse shows the desktop bar
+    check('on a phone held sideways the bar has its wide buttons', r[1] === (r[0] ? '34px' : '27px'), r);
     check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();

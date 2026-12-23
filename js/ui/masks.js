@@ -11,6 +11,7 @@ import {
   cropInside,
   fitCrop,
   frameSize,
+  freeName,
   geoMatrix,
   m3ap,
   m3inv,
@@ -55,7 +56,9 @@ export function dropMask(i) {
   return n - state.P.masks.length;
 }
 export const selMask = () => (S.sel >= 0 ? state.P.masks[S.sel] : null);
-const selectHint = kept => 'Drag to select. ' + (coarse ? 'Add and Subtract are in the bar.' : 'Shift keeps it ' + kept + ', Alt draws from the centre.');
+// with something selected, a key held when the drag starts adds to it or takes from it
+const addHint = first => (coarse ? 'Add and Subtract are in the bar.' : S.region ? 'Shift adds to the selection, Alt subtracts from it.' : first);
+const selectHint = kept => 'Drag to select. ' + addHint('Shift keeps it ' + kept + ', Alt draws from the centre.');
 const TOOL_HINT = {
   crop: 'Drag the corners to crop. Use the sliders to straighten.',
   wb: 'Click something that should be neutral grey',
@@ -71,9 +74,9 @@ const TOOL_HINT = {
   frame: 'Drag text to move it',
   layer: 'Drag the layer to move it, a corner to scale it, the round handle to turn it (Shift snaps)',
   object: 'Tap an object to select it: the selection grows out to its edges',
-  rect: selectHint('square'),
-  ellipse: selectHint('round'),
-  lasso: 'Draw around what to select',
+  rect: () => selectHint('square'),
+  ellipse: () => selectHint('round'),
+  lasso: () => 'Draw around what to select. ' + addHint(''),
 };
 export function setTool(t, quiet) {
   if (S.tool === t) return;
@@ -112,7 +115,8 @@ export function setTool(t, quiet) {
     }
   }
   if (!quiet) {
-    if (S.tool !== 'view' && TOOL_HINT[S.tool]) hooks.hint(TOOL_HINT[S.tool], 4200);
+    const tip = S.tool !== 'view' && TOOL_HINT[S.tool];
+    if (tip) hooks.hint(typeof tip === 'function' ? tip().trim() : tip, 4200);
     else hooks.hint(null);
   }
   // only tools that change what is rendered (crop shows the whole frame, mask tools show the overlay) re-run the pipeline; a plain switch only redraws
@@ -251,8 +255,7 @@ export function addMask(type, quiet) {
     toast((type === 'sky' ? 'Sky' : 'Subject') + ' mask covers ' + Math.round(r.cover * 100) + '% of the frame');
   } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
   else m = newMask(type);
-  const same = state.P.masks.filter(x => x.type === type).length;
-  if (same) m.name += ' ' + (same + 1);
+  m.name = freeName(state.P.masks, m.name);
   state.P.masks.push(m);
   S.sel = state.P.masks.length - 1;
   S.overlay = true;

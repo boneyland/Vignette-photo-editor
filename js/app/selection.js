@@ -78,21 +78,31 @@ function travel(from, to) {
 export const undoRegion = () => travel(steps, redone);
 export const redoRegion = () => travel(redone, steps);
 
+// a box around all that parts can select: what an intersection cuts off is not in it
+/** @param {import('../core/outline.js').Part[]} parts */
+function reach(parts) {
+  let b = [1, 1, 0, 0];
+  for (const { op, pts } of parts) {
+    if (op === 'sub') continue;
+    const [lo, hi] = op === 'add' ? [Math.min, Math.max] : [Math.max, Math.min],
+      own = pts.reduce((v, p) => [Math.min(v[0], p[0]), Math.min(v[1], p[1]), Math.max(v[2], p[0]), Math.max(v[3], p[1])], [1, 1, 0, 0]);
+    b = b.map((v, i) => (i < 2 ? lo : hi)(v, own[i]));
+    if (b[0] >= b[2] || b[1] >= b[3]) b = [1, 1, 0, 0]; // empty, so far
+  }
+  return b;
+}
 // does a selection leave nothing of the photo inside: a shape subtracted that covered it all, or two that do not meet
 /** @param {Region} r */
 export function selectsNothing(r) {
   const N = 256,
-    from = r.invert ? [] : r.parts.filter(p => p.op === 'add').flatMap(p => p.pts),
-    side = (c, f, d) => (r.invert ? d : from.reduce((v, p) => f(v, p[c]), 1 - d)),
-    x = side(0, Math.min, 0),
-    y = side(1, Math.min, 0),
-    w = side(0, Math.max, 1) - x,
-    h = side(1, Math.max, 1) - y;
+    [x, y, x1, y1] = r.invert ? [0, 0, 1, 1] : reach(r.parts),
+    w = x1 - x,
+    h = y1 - y;
   if (!(w > 0 && h > 0)) return true;
   const px = drawOutlines(
     r.parts.map(p => ({ op: p.op, pts: p.pts.map(q => [((q[0] - x) / w) * N, ((q[1] - y) / h) * N]) })),
     N,
     N,
   );
-  return px.every(v => (r.invert ? 255 - v : v) < 8);
+  return px.every(v => v === (r.invert ? 255 : 0)); // any cover counts: a cell can be hundreds of the photo's pixels
 }

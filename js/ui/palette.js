@@ -107,7 +107,7 @@ export function commands() {
     T('crop', 'Crop and straighten'),
     T('wb', 'White balance picker'),
     T('heal', 'Heal dust spots'),
-    ...(GL ? [T('rect', 'Select a rectangle'), T('ellipse', 'Select an ellipse'), T('lasso', 'Lasso')] : []),
+    ...(GL && !S.cull ? [T('rect', 'Select a rectangle'), T('ellipse', 'Select an ellipse'), T('lasso', 'Lasso')] : []),
     { g: 'Select', name: 'Select all', keys: MODK + ' A', run: selectAll, when: canSelect },
     { g: 'Select', name: 'Deselect', keys: MODK + ' D', run: deselect, when: hasRegion },
     { g: 'Select', name: 'Reselect', keys: MODK + ' Shift D', run: reselect, when: canReselect },

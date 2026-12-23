@@ -8,7 +8,7 @@ import { LOOK_AMT0, APP_NAME } from '../core/constants.js';
 import { rangeOf, NAMES, DEF, LOOKS, fitCrop, turnGeo, flipGeo, cloneP, newP, outSize, lookById } from '../core/model.js';
 import { GL } from '../app/gl.js';
 import { DPR, syncAll, invalidate, schedule, syncers, stageFor, appEl, coarse, settlers } from '../app/render.js';
-import { commit, fmtVal } from '../app/history.js';
+import { commit, fmtVal, syncUndoTips } from '../app/history.js';
 import { renderTiledSync } from '../app/export.js';
 import { askFor, selectImage } from '../app/photos.js';
 import { seg, ibtn } from './components.js';
@@ -1364,6 +1364,7 @@ export function setMode(m, quiet) {
     .forEach(b => b.classList.toggle('on', b.dataset.m === m));
   if (m === 'simple') {
     dropRegion();
+    syncUndoTips();
     if (S.splitOn) hooks.setSplit(false);
     applySToolMode();
   } else if (S.tool === 'frame' || (prev === 'simple' && (S.tool === 'target' || S.tool === 'paint'))) setTool('view', true);

@@ -135,10 +135,7 @@ export function frame(ts) {
   }
   const tv = performance.now();
   drawView();
-  drawOverlay();
-  drawSelection();
-  drawDirect();
-  drawExtra();
+  drawOver();
   S.fview = Math.round(performance.now() - tv);
   if (S.wipe || S.touch || S.loupe || S.trail) again = true;
   // the scope readback stalls the GPU pipeline, so it runs only while something on screen shows it (histogram, curve,
@@ -152,6 +149,14 @@ export function frame(ts) {
     } else again = true;
   }
   if (again || state.thumbJobs.length) schedule();
+}
+// what is drawn over the photo, on its own canvas
+export function drawOver() {
+  if (!S.cur) return;
+  drawOverlay();
+  drawSelection();
+  drawDirect();
+  drawExtra();
 }
 /** @type {number | undefined} the last frame's time */
 frame.lt = undefined;
