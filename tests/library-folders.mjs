@@ -644,10 +644,10 @@ async function realFolders(o) {
   });
   const both = ['Live live: a*5 b', 'Both live: a b'];
   same('it is found again after a reload', back.sort(), [...both].sort());
-  // photos stored without a size get it from a scan, which must not write a sidecar for each
+  // photos stored without a size get it from a scan, which must not write a sidecar for each (nobody has edited these)
   const sized = await page.evaluate(async () => {
     const A = window.__app,
-      r = A.FOLD.roots.find(r => r.name === 'Live');
+      r = A.FOLD.roots.find(r => r.name === 'Both');
     await T.forgetSizes();
     for (const i of T.photos(r)) delete i.lib.fsrc.size;
     r.sidecars = true;
