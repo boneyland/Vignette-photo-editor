@@ -243,6 +243,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
 `libStart()` in `js/app/library.js` opens the database, and `libRead()` in `js/ui/library.js` reads it into the page.
 A database that is blocked by an older tab, slow or cannot be opened leaves `LIB.db` null and the reason in `LIB.shut`; one that opens late is read then, and the photos added meanwhile are stored in it.
 The connection closes on `versionchange`, after the waiting saves have begun, and is opened again when it is lost.
+A database deleted while the page is open (site data cleared) is told by its random id (`meta:id` in `blobs`): the page then says so and writes nothing into a new one, so nothing the person cleared comes back.
 Records that cannot be read set `LIB.unread`: the Library says so, and no folder is scanned, since that would add its photos a second time.
 
 `dbPut()` keeps each value in memory (`LIB.memRecs` and so on) until it is on disk, and `dbGet()` reads that first.
@@ -252,7 +253,7 @@ Each record holds the time it was written (`at`), so that a retry leaves a recor
 `libFlush()` starts every waiting save when the page is hidden, before the event is over, so `recOf()` must stay synchronous.
 
 `dbDropPhotos()` deletes photos' records, histories and base photos in one transaction; when it fails, they are tried again while the page is open, and the person is told that they may be back.
-The copy from the old database (`safelight-library`) is marked as due by a key in `blobs` (`meta:migrate`), which is deleted in the transaction that makes the copy.
+The copy from the old database (`safelight-library`) is marked as due by a key in `blobs` (`meta:migrate`), which is deleted in the transaction that makes the copy; `libMigrated` in localStorage keeps it from being made again after the library was deleted.
 The browser is asked to keep the library (`navigator.storage.persist()`) once, after the first photo is added.
 
 ## Sidecar files

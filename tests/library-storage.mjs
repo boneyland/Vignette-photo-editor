@@ -103,6 +103,7 @@ function helpers() {
     hide(on) {
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => on });
       document.dispatchEvent(new Event('visibilitychange'));
+      delete (/** @type {any} */ (document).hidden); // the browser's own answer again, for when the page is really closed
     },
     // the delete dialog, up to its end
     async remove(...names) {
@@ -282,6 +283,132 @@ const cases = {
     check('an older write that fails does not come back over a newer one', r.order.join() === '5,5,0,0', r.order);
     check('a photo deleted while its edit waits is not written back', r.ghost.join() === 'false,0,', r.ghost);
   },
+  async 'histories that cannot be stored'({ tab }) {
+    const page = await tab();
+    const r = await page.evaluate(async () => {
+      const { A, L, S } = await T.mods(),
+        out = {},
+        ids = {};
+      const hist = async (n, steps) => {
+        ids[n] = await T.add(n);
+        for (let i = 1; i <= steps; i++) T.edit(n, i / 10);
+        await A.histSave(S.cur, true);
+        await T.idle();
+      };
+      const has = async () => {
+        const k = await T.keys('blobs');
+        return Object.keys(ids)
+          .filter(n => k.includes(ids[n] + '.hist'))
+          .join();
+      };
+      T.fail('put', (s, v, k) => String(k).endsWith('.hist') && 'QuotaExceededError');
+      await hist('big', 40);
+      await hist('broken', 1);
+      await hist('small', 2);
+      out.none = await has();
+      // room for the small ones, and one that is refused for itself
+      let n = 0;
+      T.fail('put', (s, v, k) => {
+        if (k === ids.big + '.hist') return 'QuotaExceededError';
+        if (k === ids.broken + '.hist') return (n++, 'DataCloneError');
+      });
+      await L.libRetry();
+      out.some = await has();
+      await L.libRetry();
+      out.tries = n;
+      T.mend();
+      await L.libRetry();
+      out.room = await has();
+      await A.libOpen(T.img('broken'));
+      T.edit('broken', 1);
+      await A.histSave(S.cur, true);
+      out.anew = await has();
+      return out;
+    });
+    check('histories that do not fit are left out', r.none === '', r);
+    check('one that cannot be stored, or is too big, does not keep the others from it', r.some === 'small' && r.room === 'big,small', r);
+    check('and the former is not tried again until it is saved anew', r.tries === 1 && r.anew === 'big,broken,small', r);
+  },
+  async 'a library deleted meanwhile'({ tab, plain }) {
+    const other = await plain(),
+      old = () =>
+        other.evaluate(
+          () =>
+            new Promise((res, rej) => {
+              const r = indexedDB.open('safelight-library', 1);
+              r.onupgradeneeded = () => {
+                r.result.createObjectStore('photos', { keyPath: 'id' }).put({ id: 'k0old0first', name: 'first', w: 30, h: 20, added: 5, P: {} });
+                r.result.createObjectStore('blobs').put(new Blob(['x']), 'k0old0first');
+              };
+              r.onsuccess = () => res(r.result.close());
+              r.onerror = () => rej(r.error);
+            }),
+        ),
+      drop = () =>
+        other.evaluate(
+          () =>
+            new Promise((res, rej) => {
+              const r = indexedDB.deleteDatabase('lumens-library');
+              r.onsuccess = () => res(0);
+              r.onblocked = () => rej(new Error('blocked'));
+            }),
+        ),
+      stored = () => other.evaluate(async () => (await indexedDB.databases()).some(d => d.name === 'lumens-library'));
+    await old();
+    const page = await tab();
+    const names = () =>
+      page.evaluate(() =>
+        window.__app
+          .lib()
+          .map(i => i.name)
+          .sort()
+          .join(),
+      );
+    await page.evaluate(() => T.add('a').then(T.idle));
+    const before = await names();
+    await page.evaluate(() => T.edit('a', 1));
+    await drop();
+    // `what` this page makes of it, with an edit and a deletion after it
+    const state = () =>
+      page.evaluate(async () => {
+        const { L, LIB } = await T.mods();
+        await T.until(() => LIB.shut === 'cleared', 5000);
+        await T.until(() => !LIB.saveT.size);
+        await L.libRetry(true);
+        return { shut: LIB.shut, note: LIB.note, waits: LIB.memRecs.size, n: window.__app.lib().length };
+      });
+    const one = await state();
+    check(
+      'a deleted library is told of, and nothing is written into a new one',
+      before === 'a,first' && /was deleted/.test(one.note) && one.waits === 1 && one.n === 2 && !(await stored()),
+      one,
+    );
+    await page.evaluate(() => {
+      T.toasts.length = 0;
+      return T.remove('first');
+    });
+    check('a photo can still be taken out of view', await page.evaluate(() => T.toasts.includes('Deleted')));
+    await load(page);
+    check('after a reload the library is new, and the old copy is not made again', (await names()) === '', await names());
+    // the browser closes the connection, and by the time this page connects again another tab has made a new library
+    await page.evaluate(async () => {
+      const { L, LIB } = await T.mods();
+      await T.add('b');
+      await T.idle();
+      T.fail('put', () => 'QuotaExceededError');
+      T.edit('b', 1);
+      await L.libSave(T.img('b'), true);
+      T.mend();
+      window.db = LIB.db;
+      window.db.onversionchange = () => window.db.close();
+    });
+    await drop();
+    const two = await tab();
+    await page.evaluate(() => window.db.onclose(new Event('close')));
+    const r = await state();
+    const n = await two.evaluate(async () => (await T.keys('photos')).length);
+    check('connected to a new library, edits that waited are not reported as stored', /was deleted/.test(r.note) && r.waits === 1 && r.n === 1 && !n, [r, n]);
+  },
   async 'a retry and another tab'({ tab }) {
     const one = await tab();
     await one.evaluate(async () => {
@@ -309,10 +436,12 @@ const cases = {
         at = async n => (await T.disk('photos', T.img(n).dbid))?.rating;
       T.mend();
       await L.libRetry(true);
-      return { a: await at('a'), b: (await at('b')) === undefined, c: await at('c'), note: LIB.note, left: LIB.memRecs.size };
+      const r = { a: await at('a'), b: (await at('b')) === undefined, c: await at('c'), note: LIB.note };
+      await T.remove('b');
+      return { ...r, left: LIB.memRecs.size + LIB.failed.size, after: LIB.note };
     });
-    const ok = r.a === 5 && r.b && r.c === 2 && !r.note && !r.left;
-    check('a retry leaves a newer record and a deletion of another tab alone, and replaces an older record', ok, r);
+    const ok = r.a === 5 && r.b && r.c === 2 && /deleted in another tab/.test(r.note) && !r.left && !r.after;
+    check('a retry leaves a newer record and a deletion of another tab alone, says the latter, and replaces an older record', ok, r);
   },
   async 'closing the page'({ tab }) {
     let page = await tab();
