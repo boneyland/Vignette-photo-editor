@@ -26,8 +26,12 @@ Anyone with the token can drive the owner tab, so treat it as a password; to rev
 How it behaves:
 
 - One tab per session: a newer tab of the same browser (or with the token) takes over and the older one is told so.
+  The older one stays off until you press Reconnect in its More > Agent relay.
   Keep the tab open (it can be in the background) while the agent works.
   `relay_status` tells the agent whether its tab is connected.
+- A tab reconnects by itself when the connection drops or the relay stops answering, and waits at least a minute when the relay refuses it for now (too many connections, or full).
+  Only a wrong token stops it.
+  Calls still queued when the connection ends are not run.
 - On a static host there are no photos or exports folders: the agent edits the photo open in the tab, `list_photos`, `open_photo`, `add_layer` and `stack_photos` are not offered, and `export_photo` downloads the file in your browser. Through `serve.mjs` with a hosted relay set, the folder tools are offered too.
 - The relay keeps nothing on disk. Photos stay in the tab; only what a tool returns (a preview, state) passes through it, so whoever runs the relay could see those for every user.
 - OAuth: clients register themselves (DCR, public clients, PKCE S256).
@@ -41,7 +45,7 @@ How it behaves:
 - PR previews: each pull request's temporary static site is a new address that the relay's `ALLOWED_ORIGINS` does not name, so its editor cannot pair an agent with the production relay; add the preview's address there to try that. `RELAY_URL` must be a plain address (the build stops otherwise), and `PUBLIC_URL` should be set on the relay if it has a custom domain.
 - Up time: the static site is always up.
   A free web service sleeps after 15 minutes without traffic and takes about a minute to wake on the next request or connection.
-  An open, connected tab pings it every minute, which counts as traffic, so it stays awake while any tab is open; the first agent call after it has slept waits for it to wake, and the tab keeps retrying meanwhile.
+  An open, connected tab pings it every 30 seconds, which counts as traffic, so it stays awake while any tab is open; the first agent call after it has slept waits for it to wake, and the tab keeps retrying meanwhile.
   Free services share 750 instance hours a month per workspace, enough for one service running all month.
   For always-on use, change the relay to a paid instance type (Starter) in its settings.
 - Run the relay locally: `RELAY_TOKEN=<secret of 16+ characters> npm run relay:hosted -- --port 10000`, then pair the page with `http://localhost:10000` (plain `ws://` is accepted only for localhost). It listens on 127.0.0.1 unless `--host` says otherwise; on Render (which sets `RENDER`) on every interface.
