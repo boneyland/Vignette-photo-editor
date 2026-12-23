@@ -73,6 +73,12 @@ function tools() {
       );
     },
     rec: async n => (await T.mod('app/library')).libTx('photos', 'readonly', st => st.get(T.img(n).dbid)),
+    // where the grid is once the tiles there are drawn
+    async scroll(g, y) {
+      g.scrollTop = y;
+      await T.sleep(300);
+      return g.scrollTop;
+    },
     kinds: P => (P.masks || []).map(m => (m.raster instanceof Blob ? 'z' : m.raster instanceof Uint8Array ? 'a' : '-')).join(''),
     async leave(img, other) {
       await window.__app.libOpen(other);
@@ -308,7 +314,7 @@ async function grid(browser) {
     T.key = k => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
     await T.until(() => tiles().length === 300);
     out.first = await order();
-    g.scrollTop = 1500;
+    out.y1 = await T.scroll(g, 1500);
     const all = tiles();
     all.forEach((t, i) => (t._n = i));
     const kept = () => tiles().filter(t => t._n >= 0).length,
@@ -323,7 +329,9 @@ async function grid(browser) {
     A.LV.sort = 'rating';
     A.renderLibrary();
     out.sorted = { ok: await order(), kept: kept(), top: g.scrollTop };
-    g.scrollTop = 1200;
+    out.y2 = await T.scroll(g, 1200);
+    const box = tiles().map(t => t.getBoundingClientRect());
+    out.square = box.every(b => Math.abs(b.width - b.height) < 0.1 && Math.abs(b.width - box[0].width) < 0.1) && box[0].width > 170; // also those not drawn yet
     const moves = [],
       ob = new MutationObserver(l => moves.push(...l.flatMap(r => [...r.addedNodes]))),
       t = tiles()[150];
@@ -372,18 +380,19 @@ async function grid(browser) {
   check('300 photos are drawn in order', keys.first && keys.back && keys.two === 2, keys);
   check(
     'a key that takes a photo out of the filter leaves the other tiles, the scroll and the focus',
-    keys.reject.n === 299 && keys.reject.kept === 299 && keys.reject.top === 1500 && keys.reject.focus,
+    keys.reject.n === 299 && keys.reject.kept === 299 && keys.reject.top === keys.y1 && keys.reject.focus,
     keys.reject,
   );
   check(
     'from the last tile the focus goes to the one before',
-    keys.last.n === 298 && keys.last.kept === 298 && keys.last.top === 1500 && keys.last.focus,
+    keys.last.n === 298 && keys.last.kept === 298 && keys.last.top === keys.y1 && keys.last.focus,
     keys.last,
   );
   check('another order moves the tiles and is seen from its top', keys.sorted.ok && keys.sorted.kept === 298 && keys.sorted.top === 0, keys.sorted);
+  check('a tile has its size before it is drawn', keys.square && keys.y1 === 1500 && keys.y2 === 1200, [keys.square, keys.y1, keys.y2]);
   check(
     'a new rating moves one tile, up or down, with its focus',
-    [keys.up, keys.down].every(u => u.i && u.moved === 1 && u.focus && u.top === 1200 && u.ok),
+    [keys.up, keys.down].every(u => u.i && u.moved === 1 && u.focus && u.top === keys.y2 && u.ok),
     [keys.up, keys.down],
   );
   check(
@@ -451,7 +460,7 @@ async function grid(browser) {
     out.linked = await T.until(() => tiles().length === 240 && !A.FOLD.pumping && !A.FOLD.q.length);
     await T.sleep(1500);
     await T.until(() => !A.LIB.saveT.size);
-    g.scrollTop = 2000;
+    out.y = await T.scroll(g, 2000);
     const all = tiles();
     all.forEach((t, i) => (t._n = i));
     const open = all[90].querySelector('.lopen');
@@ -497,13 +506,13 @@ async function grid(browser) {
   });
   check(
     'a rescan that found nothing new changes no tile, writes nothing, and leaves the scroll and the focus',
-    scan.idle.changed === 0 && !scan.idle.writes && scan.idle.top === 2000 && scan.idle.focus && scan.idle.kept === 240,
+    scan.idle.changed === 0 && !scan.idle.writes && scan.idle.top === scan.y && scan.idle.focus && scan.idle.kept === 240,
     scan.idle,
   );
   check('nor does it take the focus from the sidebar', scan.side);
   check(
     'one that did shows it, and leaves the rest',
-    scan.some.top === 2000 && scan.some.focus && scan.some.kept === 240 && scan.some.n === 241 && scan.some.miss,
+    scan.some.top === scan.y && scan.some.focus && scan.some.kept === 240 && scan.some.n === 241 && scan.some.miss,
     scan.some,
   );
   check('a rating and a label from a sidecar show', scan.some.stars === '★★★★' && scan.some.dot, scan.some);
