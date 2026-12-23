@@ -477,12 +477,16 @@ async function grid(browser) {
     all.forEach((t, i) => (t._n = i));
     const kept = () => tiles().filter(t => t._n >= 0).length,
       at = i => all[i].querySelector('.lopen').focus({ preventScroll: true });
-    at(80);
+    // the first that is wholly in sight: a key is for a photo that can be seen
+    const seen = () => tiles().findIndex(t => t.getBoundingClientRect().top >= g.getBoundingClientRect().top),
+      n = seen();
+    at(n);
     T.key('x');
-    out.reject = { n: tiles().length, kept: kept(), top: g.scrollTop, focus: document.activeElement === all[81].querySelector('.lopen') };
+    out.reject = { n: tiles().length, kept: kept(), top: g.scrollTop, focus: document.activeElement === all[n + 1].querySelector('.lopen') };
+    const end = await T.scroll(g, 1e6);
     at(299);
     T.key('x');
-    out.last = { n: tiles().length, kept: kept(), top: g.scrollTop, focus: document.activeElement === all[298].querySelector('.lopen') };
+    out.last = { n: tiles().length, kept: kept(), moved: Math.abs(g.scrollTop - end), focus: document.activeElement === all[298].querySelector('.lopen') };
     // ordered by rating, a rated photo moves, and the others stay
     A.LV.sort = 'rating';
     A.renderLibrary();
@@ -492,26 +496,29 @@ async function grid(browser) {
     out.square = box.every(b => Math.abs(b.width - b.height) < 0.1 && Math.abs(b.width - box[0].width) < 0.1) && box[0].width > 170; // also those not drawn yet
     const moves = [],
       ob = new MutationObserver(l => moves.push(...l.flatMap(r => [...r.addedNodes]))),
-      t = tiles()[150];
+      t = tiles()[seen()];
+    const keep = g.scrollTop;
     ob.observe(g, { childList: true });
     t.querySelector('.lopen').focus({ preventScroll: true });
     T.key('5');
     await T.sleep(50);
     out.up = {
-      i: tiles().indexOf(t) < 100,
+      i: tiles().indexOf(t) === 0,
       moved: moves.length,
       focus: document.activeElement === t.querySelector('.lopen'),
-      top: g.scrollTop,
+      top: g.scrollTop - keep,
       ok: await order(),
     };
     moves.length = 0;
+    // it is the first one now, out of sight: scrolled to
+    const up = await T.scroll(g, t.offsetTop - 100);
     T.key('0');
     await T.sleep(50);
     out.down = {
-      i: tiles().indexOf(t) > 150,
+      i: tiles().indexOf(t) > 230,
       moved: moves.length,
       focus: document.activeElement === t.querySelector('.lopen'),
-      top: g.scrollTop,
+      top: g.scrollTop - up,
       ok: await order(),
     };
     ob.disconnect();
@@ -573,14 +580,14 @@ async function grid(browser) {
   );
   check(
     'from the last tile the focus goes to the one before',
-    keys.last.n === 298 && keys.last.kept === 298 && keys.last.top === keys.y1 && keys.last.focus,
+    keys.last.n === 298 && keys.last.kept === 298 && keys.last.moved < 250 && keys.last.focus,
     keys.last,
   );
   check('another order moves the tiles and is seen from its top', keys.sorted.ok && keys.sorted.kept === 298 && keys.sorted.top === 0, keys.sorted);
   check('a tile has its size before it is drawn', keys.square && keys.y1 === 1500 && keys.y2 === 1200, [keys.square, keys.y1, keys.y2]);
   check(
     'a new rating moves one tile, up or down, with its focus',
-    [keys.up, keys.down].every(u => u.i && u.moved === 1 && u.focus && u.top === keys.y2 && u.ok),
+    [keys.up, keys.down].every(u => u.i && u.moved === 1 && u.focus && u.top === 0 && u.ok),
     [keys.up, keys.down],
   );
   check('a tile put back some slices later has its focus again, unless something else was focused', keys.wait.every(Boolean), keys.wait);
