@@ -126,6 +126,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.sourcePixels` from `core/hooks.js`
   - `js/core/steps.js`: `addStep()`, the rule for adding a history step, which `pushStep()` uses, and `stepState()`, whether a photo is still at a given step, which Undo batch uses;
     no imports
+  - `js/core/tool-args.js`: `checkArgs()`, which holds what an agent sends to a tool to that tool's `inputSchema` (every tool of `makeTools()` goes through it), `numberArg()`, `curvePoints()` and `cropRect()`;
+    no imports
   - `js/core/frame-layout.js`: where a frame puts the photo and how large its paper is, `frameLayout()`, and `fitFramed()`, the largest size a photo is exported at so that its paper still fits on a canvas;
     no imports
   - `js/core/curve-edit.js`: the tone curve's point editing without the DOM: `insertPoint()`, `movePoint()`, `parseLevel()`;

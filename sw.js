@@ -20,6 +20,7 @@ const PRECACHE = [
   'js/wiring.js',
   'js/core/hooks.js',
   'js/core/steps.js',
+  'js/core/tool-args.js',
   'js/core/frame-layout.js',
   'js/ui/toast.js',
   'js/ui/intro.js',

@@ -1,6 +1,7 @@
 // The agent's editing steps when the page changes under them: another photo opened, or the tab hidden, while a step waits or
 // animates. A step must land and commit on the photo it began on, say so when another one is open by then, and finish in a
 // hidden tab, whose get_photo_state must describe the edit just made.
+// Then the tools that undo, redo, reset and reframe, what get_photo_state says of masks and framing, and arguments that are refused.
 // usage: node tests/agent-steps-e2e.mjs [chromium|firefox]   (PORT=… picks another port; CHROME=/FIREFOX=/HEADED= as in agent-e2e)
 import { startServer, tmpDir } from './serve-helper.mjs';
 import { chromium, firefox } from 'playwright';
@@ -244,6 +245,174 @@ async function run(name) {
       return { before, hidden, shown: await med() };
     });
     check('get_photo_state describes the edit just made in a hidden tab', r.hidden < r.before - 5 && r.hidden === r.shown, J(r));
+    // undo, redo, reset, framing, and strict arguments: each call on the second photo, with no animation
+    const call = (tool, args) =>
+      page.evaluate(
+        async ([t, a]) => {
+          const s = window.__s,
+            I = s.B,
+            n = I.hist.length,
+            hi = I.hi,
+            before = JSON.stringify(I.P),
+            { r, error } = await s.settled(s.run(t, a), 20000);
+          return {
+            r,
+            error,
+            steps: I.hi - hi,
+            grown: I.hist.length - n,
+            label: I.hist[I.hi].label,
+            geo: I.P.geo,
+            n: I.P.masks.length,
+            P: I.P,
+            same: JSON.stringify(I.P) === before,
+          };
+        },
+        [tool, args],
+      );
+    await page.evaluate(() => {
+      window.__s.show(window.__s.B);
+      window.__vignetteAgent.instantMode(true);
+    });
+    const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 2e-3);
+    r = await call('reset_edits', {});
+    check(
+      'reset_edits puts the photo back in one step',
+      r.r && r.r.reset && r.grown === 1 && r.label === 'Claude: Reset edits' && !r.n && r.P.exposure === 0,
+      J([r.error, r.label]),
+    );
+    r = await call('reset_edits', {});
+    check('reset_edits on a photo without edits adds no step', r.r && r.r.reset === false && r.grown === 0, J([r.r, r.error]));
+    r = await call('undo', {});
+    check(
+      'undo takes the reset back and names it',
+      r.steps === -1 && J(r.r.undone) === '["Claude: Reset edits"]' && r.n > 0 && r.r.redo_steps_left === 1,
+      J([r.r, r.error]),
+    );
+    r = await call('redo', { steps: 5 });
+    check('redo puts back as many steps as there are', r.steps === 1 && r.r.redone.length === 1 && r.n === 0, J([r.r, r.error]));
+    r = await call('redo', {});
+    check('redo with nothing to put back is refused', /nothing to redo/.test(r.error), r.error);
+    await call('set_adjustments', { values: { exposure: 1 } });
+    await call('set_adjustments', { values: { contrast: 10 } });
+    r = await call('undo', { steps: 2 });
+    check(
+      'undo takes back several steps, the last one first',
+      r.steps === -2 && /Contrast/.test(r.r.undone[0]) && /Exposure/.test(r.r.undone[1]) && r.P.exposure === 0 && r.P.contrast === 0,
+      J([r.r, r.error]),
+    );
+    for (const steps of [0, -1, 1.5]) {
+      r = await call('undo', { steps });
+      check('undo refuses steps: ' + steps, !!r.error && r.steps === 0, r.error);
+    }
+
+    r = await call('set_geometry', { crop: [0.1, 0.2, 0.5, 0.4] });
+    check(
+      'set_geometry places a free crop',
+      near(r.geo.crop, [0.1, 0.2, 0.5, 0.4]) && r.geo.aspect === 'free' && r.label === 'Claude: Crop',
+      J([r.geo, r.error]),
+    );
+    r = await call('set_geometry', { flip: 'horizontal' });
+    check('a flip mirrors the crop with the photo', r.geo.flipH && near(r.geo.crop, [0.4, 0.2, 0.5, 0.4]), J([r.geo, r.error]));
+    r = await call('get_photo_state', {});
+    check(
+      'get_photo_state gives the framing',
+      near(r.r.crop, [0.4, 0.2, 0.5, 0.4]) && r.r.flipped_horizontal === true && r.r.rotated_clockwise_degrees === 0 && r.r.perspective_vertical === 0,
+      J([r.r.crop, r.r.flipped_horizontal]),
+    );
+    r = await call('set_geometry', { flip: 'horizontal', rotate: 'right' });
+    check(
+      'a turn right as the photo is seen and a flip back are one step, and net a turn left',
+      r.grown === 1 && r.geo.rot === 3 && !r.geo.flipH && near(r.geo.crop, [0, 0, 1, 1]),
+      J([r.geo, r.label, r.error]),
+    );
+    r = await call('set_geometry', { rotate: 'right' });
+    check('turning right takes that back', r.geo.rot === 0, J(r.geo));
+    r = await call('set_geometry', { rotate: 180 });
+    check('rotate: 180, as a number too', r.geo.rot === 2, J([r.geo, r.error]));
+    r = await call('set_geometry', { rotate: '180', straighten: 20, crop: [0, 0, 0.9, 0.9] });
+    check(
+      'a crop past the edges of a straightened picture is made smaller, with a note',
+      r.geo.rot === 0 && r.geo.crop[2] < 0.9 && /smaller/.test(r.r.note),
+      J([r.geo, r.r, r.error]),
+    );
+    for (const [what, args] of [
+      ['a crop outside the straightened picture', { crop: [0, 0, 0.03, 0.03] }],
+      ['a crop past the frame', { crop: [0.5, 0, 0.6, 1] }],
+      ['a crop of three numbers', { crop: [0, 0, 1] }],
+      ['a crop and an aspect', { crop: [0, 0, 0.5, 0.5], aspect: '1:1' }],
+      ['an unknown flip', { flip: 'sideways' }],
+      ['nothing to do', {}],
+    ]) {
+      r = await call('set_geometry', args);
+      check('set_geometry refuses ' + what + ', and changes nothing', !!r.error && r.same && r.grown === 0, r.error);
+    }
+    await call('reset_edits', {});
+
+    await call('add_mask', { type: 'radial', center: [0.4, 0.6], radius: [0.2, 0.1], feather: 30, adjustments: { blur: 40, nonsense: 3 } });
+    await call('update_mask', { index: 0, amount: 70 });
+    r = await call('get_photo_state', {});
+    check(
+      "get_photo_state gives a mask's place and amount",
+      J([r.r.masks[0].center, r.r.masks[0].radius, r.r.masks[0].feather, r.r.masks[0].amount]) === '[[0.4,0.6],[0.2,0.1],30,70]' &&
+        !('combined' in r.r.masks[0]),
+      J(r.r.masks),
+    );
+    await call('add_mask', { type: 'linear', from: [0, 0], to: [0, 1] });
+    await page.evaluate(() => (window.__s.B.P.masks[1].op = 'sub'));
+    r = await call('get_photo_state', {});
+    check('get_photo_state says how a mask is combined', r.r.masks[1].combined === 'subtract' && J(r.r.masks[1].to) === '[0,1]', J(r.r.masks[1]));
+    for (const index of [null, '', 0.4, true, [0], undefined])
+      for (const tool of ['update_mask', 'update_layer', 'copy_to_layer']) {
+        r = await call(tool, tool === 'copy_to_layer' ? { index } : { index, remove: true });
+        check(tool + ' refuses the index ' + J(index), /^index /.test(r.error) && r.same && r.grown === 0, r.error);
+      }
+    r = await call('update_mask', { index: 0, remove: 'false' });
+    check('a boolean as text is refused', /^remove must be true or false/.test(r.error) && r.n === 2, r.error);
+    await call('set_adjustments', { values: { exposure: 1 } });
+    r = await call('set_adjustments', { values: { exposure: null, contrast: 5 } });
+    check('a slider given as null keeps its value', r.P.exposure === 1 && r.P.contrast === 5, J([r.r, r.error]));
+    r = await call('set_adjustments', { values: { exposure: '' } });
+    check('a slider that is not a number is refused', /^values\.exposure must be a number/.test(r.error) && r.same, r.error);
+    r = await call('set_adjustments', { values: { contrast: 6, sparkle: 3 } });
+    check('set_adjustments names the sliders it does not know', J(r.r.ignored) === '["sparkle"]' && r.P.contrast === 6, J([r.r, r.error]));
+    r = await call('set_adjustments', { contrast: 8 });
+    check('set_adjustments still takes the sliders without values', r.P.contrast === 8, J([r.r, r.error]));
+    await call('set_tone_curve', {
+      channel: 'rgb',
+      points: [
+        [0, 0.1],
+        [1, 0.9],
+      ],
+    });
+    for (const points of [
+      [
+        ['a', 'b'],
+        ['c', 'd'],
+      ],
+      [null, null],
+      [
+        [0, 0],
+        [255, 255],
+      ],
+      [
+        [0, 0],
+        [0, 1],
+      ],
+      [[0], [1]],
+    ]) {
+      r = await call('set_tone_curve', { channel: 'rgb', points });
+      check('set_tone_curve refuses ' + J(points) + ', and keeps the curve', !!r.error && r.same && r.P.curve.rgb[0][1] === 0.1, r.error);
+    }
+    r = await page.evaluate(async () => {
+      const { DEF, MASK_ADJ } = await import('/js/core/model.js'),
+        d = Object.fromEntries(window.__vignetteAgent.tools().map(t => [t.name, t.description])),
+        has = (text, k) => new RegExp('\\b' + k + '\\b').test(text);
+      return [
+        ...Object.keys(DEF).filter(k => typeof DEF[k] === 'number' && !has(d.set_adjustments, k)),
+        ...MASK_ADJ.filter(k => !has(d.add_mask, k)).map(k => 'mask ' + k),
+      ];
+    });
+    check('the tools list every slider they take', !r.length, r.join(', '));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

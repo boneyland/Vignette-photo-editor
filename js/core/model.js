@@ -1466,6 +1466,17 @@ export function turnGeo(geo, d) {
   const sw = geo.aspect.split(':').reverse().join(':');
   if (ASPECTS.some(x => x[0] === sw)) geo.aspect = sw;
 }
+// a mirror image of the photo as it is seen, across ('h') or down ('v'), with its crop, angle and perspective
+export function flipGeo(geo, axis) {
+  const v = axis === 'v',
+    k = v ? 1 : 0;
+  if (v) geo.flipV = !geo.flipV;
+  else geo.flipH = !geo.flipH;
+  geo.crop[k] = 1 - geo.crop[k] - geo.crop[k + 2];
+  geo.angle = -geo.angle;
+  if (v) geo.perspV = -geo.perspV;
+  else geo.perspH = -geo.perspH;
+}
 // shrink a crop about its centre until it sits inside the picture
 export function fitCrop(img, geo, base) {
   if (cropInside(img, geo, base)) return base.slice();
