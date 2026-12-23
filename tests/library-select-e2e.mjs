@@ -1426,7 +1426,10 @@ async function choosing(name) {
     check('a key rates the photo under the pointer, and none once it has left', a === '' && b === 'p1:4:0:', JSON.stringify([a, b]));
     await fresh();
     await page.mouse.move(700, 20);
-    await tile('p2').locator('.lopen').focus();
+    // with Tab, as a person would
+    await page.evaluate(() => document.activeElement.blur());
+    for (let i = 0; i < 80 && !(await page.evaluate(() => document.activeElement.matches('.ltile[aria-label="p2"] .lopen'))); i++)
+      await page.keyboard.press('Tab');
     await page.keyboard.press('3');
     a = await meta();
     await tile('p4').hover();

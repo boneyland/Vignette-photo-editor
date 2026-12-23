@@ -451,6 +451,16 @@ function buildLibrary() {
   grid.addEventListener('mouseleave', () => {
     LV.at = null;
   });
+  grid.addEventListener(
+    'pointerdown',
+    e => {
+      clicked = /** @type {Element} */ (e.target).closest('.ltile')?.querySelector('.lopen') || null;
+    },
+    true,
+  );
+  grid.addEventListener('focusout', e => {
+    if (e.target === clicked) clicked = null;
+  });
   libMarquee(grid);
   appEl.appendChild(L);
   LIB.el = L;
@@ -1083,8 +1093,10 @@ function libMarquee(grid) {
     if (D) end({ type: 'contextmenu', pointerId: D.id });
   });
 }
-// The photo a key acts on when none are being selected: the one marked by the pointer or by the keyboard's focus (as the CSS
-// marks them), the later of the two. Looked up when the key is pressed: tiles scroll, move and go under a pointer at rest.
+/** the tile button a press focused, until focus leaves it: that is not the keyboard's mark (:focus-visible cannot tell in Firefox, see keyboard.js) */
+let clicked = /** @type {Element | null} */ (null);
+// The photo a key acts on when none are being selected: the one marked by the pointer or by the keyboard's focus,
+// the later of the two. Looked up when the key is pressed: tiles scroll, move and go under a pointer at rest.
 function libMarked() {
   const g = LIB.grid,
     tile = q => /** @type {(HTMLElement & { _img?: any }) | null | undefined} */ (q?.closest('.ltile')),
@@ -1092,7 +1104,8 @@ function libMarked() {
     p = LV.at && tile(document.elementFromPoint(LV.at[0], LV.at[1])),
     // a tile that has only just come under the pointer is not marked yet
     over = p && (p._img === LV.hover || p.matches(':hover')) ? p._img : null,
-    f = tile(g.querySelector('.lopen:focus-visible')),
+    k = document.activeElement,
+    f = k && k !== clicked && k.matches('.lopen') ? tile(k) : null,
     b = f && f.getBoundingClientRect(),
     // scrolled out of sight, its mark cannot be seen
     foc = b && b.bottom > r.top && b.top < r.bottom ? f._img : null,
