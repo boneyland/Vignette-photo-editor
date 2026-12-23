@@ -23,7 +23,7 @@ import {
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens } from '../app/render.js';
+import { syncAll, invalidate, schedule, impulseReady, deblockSrc, hdrOpts, sourceFor, tweenTo, cancelTweens, settlers, queueThumb } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { cutEdge, uncutEdge, dropMask, manualCrop, refitCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
@@ -124,12 +124,73 @@ export function makeTools(log, who = 'Claude') {
     chain = run.catch(() => {});
     return run;
   };
+  // A step belongs to the photo it began on. It commits there before anything it waits for can open another one, or in the
+  // tween's own callback, which a photo switch runs first; after a wait, stay() ends it when another photo is open.
+  const stay = (img, what) => {
+    if (S.cur !== img)
+      throw new Error(
+        'another photo was opened meanwhile: ' +
+          (what || 'this step was applied to "' + (img ? img.name : '') + '"') +
+          ', and the photo open now was not changed',
+      );
+  };
+  // waits for a mask's or a slider's animation, which is given a callback that commits; one that never landed was cancelled
+  const landing = async (img, run) => {
+    let landed = false;
+    await run(() => (landed = true));
+    if (!landed) throw new Error('the step was stopped: the edits were undone, reset or replaced meanwhile');
+    stay(img);
+  };
   const done = async (label, target, ms) => {
     log(label);
-    if (target) await tweenTo(target, ms || 520);
+    const land = () => {
+      syncAll();
+      invalidate(0);
+      commit(who + ': ' + label);
+    };
+    if (!target) return land();
+    await landing(S.cur, ok =>
+      tweenTo(target, ms || 520, () => {
+        ok();
+        land();
+      }),
+    );
+  };
+  // a source clean-up, whose settings are in the recipe already: committed at once, drawn when the cleaned source is ready
+  const doneReady = async label => {
+    const img = S.cur;
+    log(label);
     syncAll();
-    invalidate(0);
     commit(who + ': ' + label);
+    const r = await impulseReady(img, state.P);
+    queueThumb(img); // the one commit() asked for may have been drawn from the source as it was
+    stay(img);
+    invalidate(0);
+    return r;
+  };
+  // a pause before something that writes: a photo switch or a hidden tab ends it, and then() runs at once, on the photo it is for
+  const pause = (ms, then) =>
+    /** @type {Promise<void>} */ (
+      new Promise((res, rej) => {
+        let timer = 0;
+        const end = cut => {
+          settlers.delete(settle);
+          clearTimeout(timer);
+          new Promise(r => r(then(cut))).then(res, rej); // an error thrown at once rejects too
+        };
+        const settle = () => end(true);
+        if (still()) return end(true);
+        settlers.add(settle);
+        timer = window.setTimeout(end, ms, false);
+      })
+    );
+  // a new layer's result, after a moment to see it: read first, as another photo may be open afterwards
+  const shownLayer = async L => {
+    const img = S.cur,
+      applied = stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L));
+    await new Promise(r => setTimeout(r, still() ? 0 : 450));
+    stay(img);
+    return { applied };
   };
   const adjIn = (src, lim) => {
     const out = {};
@@ -192,8 +253,7 @@ export function makeTools(log, who = 'Claude') {
           win = Number(i.window) === 5 ? 5 : Number(i.window) === 3 ? 3 : state.P.impulseWin;
         state.P.impulse = Math.round(s);
         state.P.impulseWin = win;
-        const r = await impulseReady(S.cur, state.P);
-        await done(s > 0 ? 'Impulse noise ' + state.P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
+        const r = await doneReady(s > 0 ? 'Impulse noise ' + state.P.impulse + ', ' + win + '×' + win : 'Impulse noise off');
         if (!(s > 0)) return { applied: { strength: 0 } };
         if (!r)
           return {
@@ -246,12 +306,9 @@ export function makeTools(log, who = 'Claude') {
         state.P.stripes = s;
         state.P.stripeDir = dir;
         const dname = ['both', 'rows', 'columns'][dir];
-        if (s > 0) {
-          await impulseReady(S.cur, state.P);
-          deblockSrc(S.cur, state.P);
-        }
-        await done(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
+        await doneReady(s > 0 ? 'Stripes ' + s + ', ' + dname : 'Stripes off');
         if (!(s > 0)) return { applied: { strength: 0 } };
+        deblockSrc(S.cur, state.P);
         const st = curPhoto().stp;
         if (!st || !st.out.stats)
           return { applied: { strength: s, direction: dname }, note: GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2' };
@@ -282,9 +339,8 @@ export function makeTools(log, who = 'Claude') {
           hdrColor: Math.round(num(i.colour != null ? i.colour : i.color, -100, 100, state.P.hdrColor)),
         };
         Object.assign(state.P, v); // a source pass, made once per setting: set at once, not tweened
-        if (S.cur) await impulseReady(S.cur, state.P); // map the cleaned source, not the one it replaces
+        await doneReady(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off'); // map the cleaned source, not the one it replaces
         const out = GL && E.float && S.cur && hdrOpts(state.P) ? sourceFor(S.cur, state.P) : null;
-        await done(v.hdr > 0 ? 'HDR look ' + v.hdr : 'HDR look off');
         const applied = { strength: v.hdr, detail: v.hdrDetail, brightness: v.hdrBright, contrast: v.hdrContrast, colour: v.hdrColor };
         if (!out || !S.cur || !S.cur.tmo || out !== S.cur.tmo.out || !out.stats)
           return { applied, note: v.hdr > 0 ? (GL ? 'set; needs float render targets, which this browser lacks' : 'needs WebGL2') : undefined };
@@ -299,8 +355,7 @@ export function makeTools(log, who = 'Claude') {
       execute: q(async i => {
         const s = Math.round(num(i.strength, 0, 100, 60));
         state.P.descreen = s;
-        const r = await impulseReady(S.cur, state.P);
-        await done(s > 0 ? 'Descreen ' + s : 'Descreen off');
+        const r = await doneReady(s > 0 ? 'Descreen ' + s : 'Descreen off');
         if (!(s > 0)) return { applied: { strength: 0 } };
         if (!r || !r.ds)
           return { applied: { strength: s }, note: GL ? 'set; this photo (camera RAW, float source) is not descreened by this tool' : 'needs WebGL2' };
@@ -480,13 +535,17 @@ export function makeTools(log, who = 'Claude') {
         syncAll();
         invalidate(1);
         log('Mask: ' + m.name);
-        await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
-        const items = {};
-        for (const k in adj) items[k] = adj[k];
-        cancelTweens(true);
-        await tweenMask(m, items, 520);
-        commit(who + ': mask ' + m.name);
-        return { index: state.P.masks.length - 1, coverage_percent: cover, applied: adj, ...(m.cut ? { make_transparent: true } : {}) };
+        await landing(S.cur, ok =>
+          pause(450, cut => {
+            if (!state.P.masks.includes(m)) return; // undone during the pause
+            cancelTweens(true);
+            return tweenMask(m, { ...adj }, cut ? 0 : 520, () => {
+              ok();
+              commit(who + ': mask ' + m.name);
+            });
+          }),
+        );
+        return { index: state.P.masks.indexOf(m), coverage_percent: cover, applied: adj, ...(m.cut ? { make_transparent: true } : {}) };
       }),
     },
     {
@@ -526,13 +585,19 @@ export function makeTools(log, who = 'Claude') {
         const r = growRegion(S.cur, fg, bg, boxes);
         if (r.cover < 0.002) throw new Error('the selection came out empty; give points closer to the middle of it');
         log('Select: ' + String(i.name).slice(0, 30));
-        const m = await placeGrown(r, String(i.name || 'Selection'));
+        const img = S.cur,
+          m = await placeGrown(r, String(i.name || 'Selection'));
         if (!m) throw new Error('no room for another mask');
         const adj = adjIn(i.adjustments || {}, madj);
+        stay(img, 'the selection was added to "' + (img ? img.name : '') + '"' + (Object.keys(adj).length ? ' without its adjustments' : ''));
         if (Object.keys(adj).length) {
           cancelTweens(true);
-          await tweenMask(m, adj, 520);
-          commit(who + ': ' + m.name);
+          await landing(img, ok =>
+            tweenMask(m, adj, 520, () => {
+              ok();
+              commit(who + ': ' + m.name);
+            }),
+          );
         }
         return { index: state.P.masks.indexOf(m), coverage_percent: Math.round(r.cover * 100), applied: adj };
       }),
@@ -577,9 +642,13 @@ export function makeTools(log, who = 'Claude') {
         S.sel = ix;
         const a = adjIn(i.adjustments || {}, madj);
         log('Mask ' + m.name + ': ' + (short(a) || 'updated'));
-        await tweenMask(m, a, 480);
-        syncAll();
-        commit(who + ': mask ' + m.name + (cut === true ? ' made transparent' : cut === false ? ' no longer transparent' : ''));
+        await landing(S.cur, ok =>
+          tweenMask(m, a, 480, () => {
+            ok();
+            syncAll();
+            commit(who + ': mask ' + m.name + (cut === true ? ' made transparent' : cut === false ? ' no longer transparent' : ''));
+          }),
+        );
         return { applied: a, ...(typeof cut === 'boolean' ? { make_transparent: cut } : {}) };
       }),
     },
@@ -644,12 +713,13 @@ export function makeTools(log, who = 'Claude') {
         if (i.blend != null) o.blend = i.blend;
         if (i.opacity != null) o.opacity = i.opacity;
         if (typeof i.name === 'string') o.name = i.name;
+        const img = S.cur;
         await VL.fontsReady(Object.assign(VL.make({ kind: 'text' }), o));
+        stay(img, 'the text layer was not added');
         const L = addVectorLayer(o, 'Claude: text layer');
         if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
         log('Text layer: ' + L.name);
-        await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
-        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
+        return shownLayer(L);
       }),
     },
     {
@@ -700,8 +770,7 @@ export function makeTools(log, who = 'Claude') {
         const L = addVectorLayer(o, 'Claude: shape layer');
         if (!L) throw new Error(state.P.layers.length >= VL.MAX ? 'this photo already has ' + VL.MAX + ' layers' : 'could not add the layer (needs WebGL2)');
         log('Shape layer: ' + L.name);
-        await new Promise(r => setTimeout(r, state.reduceMotion ? 0 : 450));
-        return { applied: stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L)) };
+        return shownLayer(L);
       }),
     },
     {
@@ -840,20 +909,27 @@ export function makeTools(log, who = 'Claude') {
     },
   ];
 }
-/** @returns {Promise<void>} */
-function tweenMask(m, adj, ms) {
-  // animate one mask's adjustment sliders
+// no animation: instant mode or reduced motion, or a hidden tab, which gets no frames
+const still = () => state.reduceMotion || document.hidden;
+/**
+ * animate one mask's adjustment sliders; done as in tweenTo()
+ * @param {number} ms
+ * @param {() => void} done
+ * @returns {Promise<void>}
+ */
+function tweenMask(m, adj, ms, done) {
   return new Promise(res => {
     const items = [];
     for (const k in adj) if (m.adj[k] !== adj[k]) items.push({ o: m.adj, k, a: m.adj[k], b: adj[k] });
-    if (!items.length || state.reduceMotion) {
+    if (!items.length || !ms || still()) {
       for (const it of items) it.o[it.k] = it.b;
       syncAll();
       invalidate(1);
+      done();
       res();
       return;
     }
-    state.tweens.push({ items, t0: 0, ms, res });
+    state.tweens.push({ items, t0: 0, ms, res, done });
     schedule();
   });
 }

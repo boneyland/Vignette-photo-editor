@@ -73,6 +73,18 @@ export function compareSnap(snap) {
   invalidate(0);
 }
 let viewGen = 0;
+// renders what invalidate() marked
+function renderDirty() {
+  if (GL) {
+    const [w, h] = previewSize();
+    if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0;
+  }
+  S.fstat = { stage: state.dirtyStage };
+  renderMain(state.dirtyStage);
+  viewGen++;
+  state.dirtyStage = 3;
+  scopeDirty = true;
+}
 export function frame(ts) {
   state.raf = 0;
   if (document.hidden || !S.cur) return;
@@ -102,16 +114,8 @@ export function frame(ts) {
   if (fx.again) again = true;
   S.fxu = fx;
   if (state.dirtyStage < 3) {
-    if (GL) {
-      const [w, h] = previewSize();
-      if (w !== mainPipe.w || h !== mainPipe.h) state.dirtyStage = 0;
-    }
     const tr = performance.now();
-    S.fstat = { stage: state.dirtyStage };
-    renderMain(state.dirtyStage);
-    viewGen++;
-    state.dirtyStage = 3;
-    scopeDirty = true;
+    renderDirty();
     S.fstat.render = Math.round(performance.now() - tr);
     // a slider drag that cannot keep up at full resolution drops to the proxy until release
     if (S.dragging && GL && Math.max(mainPipe.w, mainPipe.h) > PROXY_MAX) {
@@ -287,6 +291,7 @@ const scopeLive = () => {
   return shown($('#scope')) || shown($('#curve')) || !!document.querySelector('.sl.drag .shist') || !!S.touch || S.tool === 'pick' || S.tool === 'wb';
 };
 export function scopeFresh() {
+  if (document.hidden && S.cur && state.dirtyStage < 3) renderDirty(); // frame() draws nothing in a hidden tab
   if (scopeDirty && S.cur && (!GL || mainPipe.fin)) {
     updateScope();
     scopeDirty = false;

@@ -24,7 +24,7 @@ import {
   I3,
 } from '../core/model.js';
 import { MAXM, MASK_RES, APP_NAME } from '../core/constants.js';
-import { syncAll, invalidate, cancelTweens, appEl, tweenTo, schedule, isPhone, viewEl } from '../app/render.js';
+import { syncAll, invalidate, cancelTweens, appEl, tweenTo, schedule, isPhone, viewEl, settlers } from '../app/render.js';
 import { refineRaster } from './refine.js';
 import { commit, goHist, fmtVal } from '../app/history.js';
 import { growRegion } from '../core/region.js';
@@ -160,15 +160,15 @@ export function placeGrown(r, name, adj) {
   S.sel = ix;
   S.overlay = true;
   syncAll();
-  const frames = state.reduceMotion ? [1] : [0.12, 0.26, 0.42, 0.6, 0.8, 1],
+  const frames = state.reduceMotion || document.hidden ? [1] : [0.12, 0.26, 0.42, 0.6, 0.8, 1],
     q = r.q,
     D = r.Df,
     tmp = new Float32Array(q.length);
   return new Promise(res => {
-    let k = 0;
-    const step = () => {
-      const t = frames[k],
-        lim = r.maxD * t * 1.02,
+    let k = 0,
+      timer = 0;
+    const draw = t => {
+      const lim = r.maxD * t * 1.02,
         soft = r.maxD * 0.08;
       for (let i = 0; i < q.length; i++) tmp[i] = t >= 1 ? q[i] : q[i] * clamp((lim - D[i]) / soft + 1, 0, 1);
       m.raster = upsampleMask(tmp, r.w, r.h);
@@ -177,21 +177,30 @@ export function placeGrown(r, name, adj) {
       S.glowSel = null;
       S.sel = ix;
       S.glow = { t0: 0, ms: 520 }; // the selection grows as a glowing edge
-      if (++k < frames.length) setTimeout(step, 70);
-      else {
-        if (GL && typeof refineRaster === 'function') {
-          m.raster = refineRaster(S.cur, m.raster);
-          m.base = m.raster;
-          m.refined = true;
-          m.edgeShift = 0;
-          m.edgeFeather = 0;
-          state.uploaded[ix] = null;
-          invalidate(1);
-        }
-        commit('Select: ' + m.name);
-        res(m);
-      }
     };
+    // a photo switch or a hidden tab lands it early, on the photo it began on
+    const land = () => {
+      settlers.delete(land);
+      clearTimeout(timer);
+      draw(1);
+      if (GL && typeof refineRaster === 'function') {
+        m.raster = refineRaster(S.cur, m.raster);
+        m.base = m.raster;
+        m.refined = true;
+        m.edgeShift = 0;
+        m.edgeFeather = 0;
+        state.uploaded[ix] = null;
+        invalidate(1);
+      }
+      commit('Select: ' + m.name);
+      res(m);
+    };
+    const step = () => {
+      if (frames[k] >= 1) return land();
+      draw(frames[k++]);
+      timer = window.setTimeout(step, 70);
+    };
+    settlers.add(land);
     step();
   });
 }

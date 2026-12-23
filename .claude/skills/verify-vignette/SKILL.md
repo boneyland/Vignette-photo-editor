@@ -98,7 +98,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | `js/app/library.js`, `js/app/hist-store.js`, `js/app/mask-px.js`, `js/ui/cull.js`, `js/app/folders.js`, `js/ui/folders.js`, `js/ui/library*.js`, IndexedDB, photos folder, sidecar files | `test:library`, `test:library-folders`, `test:library-sidecars`, `test:library-storage`, `test:library-select`, `test:library-scale` |
 | Photo info, `js/app/export.js` | `test:photo-info`, and `test:chromium` for `export_photo` |
 | Command palette, search, shortcuts | `test:palette` |
-| `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:chromium` (drives every MCP tool through the relay) |
+| `makeTools()`, `agent/`, `lib/webmcp`, `package.json` | `test:agent-steps` (a photo switched or the tab hidden during a step), then `test:chromium` (drives every MCP tool through the relay) |
 | The automatic masks: `skyMask()` (`js/core/analysis.js`), `subjectMask()` (`js/core/model.js`) | `test:sky`, `test:subject`, then `test:layers` (the double exposure preset) and `test:chromium` |
 | Mask groups, the masks Paste and Sync copy, rotate and flip (`js/core/model.js`), `js/ui/heal.js` | `test:mask-geo`, then `test:pointer` and `test:chromium` |
 | GPU engine, develop maths, masks, geometry, Before/After, render scheduling | `test:chromium`, plus screenshots (step 4) |

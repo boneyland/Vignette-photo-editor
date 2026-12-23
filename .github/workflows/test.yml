@@ -106,6 +106,9 @@ jobs:
           name: e2e-debug-${{ matrix.browser }}
           path: ${{ runner.temp }}/e2e-debug
           if-no-files-found: ignore
+      - name: Agent steps when the photo is switched or the tab hidden
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/agent-steps-e2e.mjs ${{ matrix.browser }}
       - name: TIFF and HEIC formats
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/formats.mjs ${{ matrix.browser }}

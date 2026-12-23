@@ -252,15 +252,16 @@ export async function renditionBlob(long) {
     return canvasBlob(cpuFlat(S.cur, state.P, ...fitWH(long)), 'image/jpeg', 0.86);
   }
   const img = S.cur,
-    [ow, oh] = outSize(img, state.P.geo),
+    P = state.P, // of this photo: another may be open once the waits below are over
+    [ow, oh] = outSize(img, P.geo),
     s = Math.min(1, long / Math.max(ow, oh)),
     w = Math.round(ow * s),
     h = Math.round(oh * s);
-  await impulseReady(img, state.P);
-  await layersReady(state.P);
+  await impulseReady(img, P);
+  await layersReady(P);
   const pipe = E.pipe();
-  syncMasks(img, state.P);
-  renderWith(pipe, img, state.P, w, h, 0, { scale: s, sel: -1 });
+  syncMasks(img, P);
+  renderWith(pipe, img, P, w, h, 0, { scale: s, sel: -1 });
   const px = applyCov(E.readFinal(pipe), pipe, false); // a transparent picture goes on white
   E.freePipe(pipe);
   const cv = document.createElement('canvas');
