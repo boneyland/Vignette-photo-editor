@@ -695,7 +695,7 @@ import { agentLinks } from '../js/core/agent-links.js';
         return;
       }
       if (m.type === 'hello/rejected') {
-        // only a refused token is final; a relay from before `reason` gave none, and refused nothing else
+        // only a refused token is final, and a refusal that gives no reason is taken for one
         if (m.reason && m.reason !== 'token') return refusedForNow(String(m.message || '').slice(0, 200));
         stop = true;
         setState('error', m.message || 'The relay refused the token.');
