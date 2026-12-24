@@ -926,6 +926,15 @@ async function run(name) {
     await tp.locator('#sec-tools [data-tool="crop"]').click();
     r = await tp.evaluate(() => [window.__app.S.tool, document.querySelector('#mtabs .on').dataset.tab]);
     check('Crop goes to its own tab', r.join() === 'crop,geo', r);
+    // its histogram starts at full height; a tap shows the waveform, the next folds it away, the third brings it back
+    await tp.locator('#mtabs [data-tab="tools"]').click();
+    await tp.locator('#sec-tools [data-tool="view"]').click();
+    r = [];
+    for (let i = 0; i < 4; i++) {
+      if (i) await tp.locator('#scope-c').click();
+      r.push(await tp.evaluate(() => window.__app.S.scope + ':' + (document.querySelector('#scope-c').offsetHeight >= 50 ? 'open' : 'folded')));
+    }
+    check('a tap on the phone histogram: waveform, folded, histogram again', r.join() === 'hist:open,wave:open,wave:folded,hist:open', r);
     await tall.close();
 
     // ---- Rectangle is the tool in hand by default, and the one that others go back to ----
