@@ -78,6 +78,7 @@ const PRECACHE = [
   'js/ui/templates.js',
   'js/ui/simple.js',
   'js/ui/actions.js',
+  'js/ui/menu.js',
   'js/ui/onboarding.js',
   'js/ui/palette.js',
   'js/ui/photo-menu.js',

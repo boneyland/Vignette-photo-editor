@@ -376,6 +376,55 @@ async function run(name) {
         };
       return [await go(li.querySelector('.nm')), await go(li.querySelector('.lth'))]`);
     check('a finger drags by the picture, and scrolls elsewhere', r[0] === '#develop,C,B,A,#background' && r[1] === '#develop,B,A,C,#background', r);
+
+    // ---- Add image…: a file, or a sample photo ----
+    await on(`await s.photo('three')`);
+    await page.locator('#layer-add').click();
+    r = await on(
+      `await Promise.all([...document.querySelectorAll('#menu img')].map(i => i.decode())); return [...document.querySelectorAll('#menu button')].map(b => b.textContent)`,
+    );
+    check('Add image… offers a file and every sample photo', r.join() === 'Choose a file…,Portrait,Manhattan,Waterfall,Beach,Camera', r);
+    await page.locator('#layer-add').click();
+    check('a second click closes the menu', (await page.locator('#menu').count()) === 0);
+    await page.locator('#layer-add').click();
+    await page.keyboard.press('Escape');
+    check('Escape closes it and goes back to the button', await on(`return !document.querySelector('#menu') && document.activeElement.id === 'layer-add'`));
+    await page.locator('#layer-add').click();
+    r = [];
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowUp', 'Tab']) {
+      await page.keyboard.press(k);
+      r.push(await on(`const f = document.activeElement; return (document.querySelector('#menu') ? 'open:' : 'closed:') + (f.dataset.sample || f.id)`));
+    }
+    check(
+      'the arrows move through the menu and round its ends, and Tab closes it and goes on',
+      r.join() === 'open:portrait,open:la-file,open:camera,closed:layer-add-text',
+      r,
+    );
+    await page.locator('#layer-add').click();
+    const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
+    await page.locator('#la-file').click();
+    check('Choose a file… opens the file picker', !!(await chooser));
+    await page.locator('#layer-add').click();
+    await page.locator('#menu [data-sample="beach"]').click();
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 15000 });
+    await idle();
+    r = await on(`const L = a.P.layers[0]; return [L.name, L.w > 500, S.layerSel === L.id, S.cur.name, S.cur.hist[S.cur.hi].label]`);
+    check('a sample photo becomes a layer of the open photo', (await rows()) === '#develop,Beach,#background' && r[1] && r[2] && r[3] === 'three', r);
+    await on(`await s.photo('four')`);
+    await page.locator('#layer-double').click();
+    r = await on(`return [document.querySelectorAll('#menu').length, document.querySelector('#menu').getAttribute('aria-label')]`);
+    check('Double exposure… opens the same menu', r.join() === '1,Double exposure…', r);
+    await page.locator('#menu [data-sample="portrait"]').click();
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 15000 });
+    await idle();
+    r = await on(`const L = a.P.layers[0]; return [L.name, L.blend, a.P.masks.filter(m => m.layer === L.id).length]`);
+    check('a sample photo there gets the preset', r[0] === 'Portrait' && r[1] !== 'normal', r);
+    await on(`await s.photo('five')`);
+    await page.locator('#layer-add').click();
+    await page.route('**/samples/camera.jpg', q => q.abort());
+    await page.locator('#menu [data-sample="camera"]').click();
+    await page.waitForFunction(() => /Could not load the sample photo Camera/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 });
+    check('one that does not load says so and adds nothing', (await rows()) === '#develop,#background');
     check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();

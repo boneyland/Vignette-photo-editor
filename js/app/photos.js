@@ -157,6 +157,7 @@ const SAMPLE_META = {
     about: 'flash-lit portrait of a person in a grey suit jacket hiding their face behind a cream compact film camera with a red lens ring, white wall',
   },
 };
+export const sampleName = key => SAMPLE_META[key].name;
 // a sample whose photo was swapped gets a new storage name, so a recipe saved for the old photo is not laid on the new one
 export const SAMPLE_REV = { skyline: '.nyc2', beach: '.v2' },
   sampleStore = key => 'img2.' + key + (SAMPLE_REV[key] || '');
@@ -165,6 +166,12 @@ const SAMPLE_BY = { skyline: 'Getty Images', beach: 'Luigi Comba', camera: 'Nata
 export const sampleCredit = key => (SAMPLE_BY[key] ? 'Photo by ' + SAMPLE_BY[key] + ' on Unsplash' : 'Photo from Unsplash');
 export const SAMPLE_SWAP = {}; // swapSample(key, base64) puts another JPEG in place of a sample's file
 export const sampleURL = key => (SAMPLE_SWAP[key] ? 'data:image/jpeg;base64,' + SAMPLE_SWAP[key] : 'samples/' + key + '.jpg');
+// a sample as a file, for what takes one (an image layer)
+export async function sampleFile(key) {
+  const r = await fetch(sampleURL(key));
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return new File([await r.blob()], sampleName(key) + '.jpg', { type: 'image/jpeg' });
+}
 async function decodeSample(key) {
   try {
     const r = await fetch(sampleURL(key));

@@ -3,13 +3,14 @@
 import { $, el, icon } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { newP, recipeDiff } from '../core/model.js';
-import { appEl, cancelTweens } from '../app/render.js';
+import { cancelTweens } from '../app/render.js';
 import { commit, pushStep, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
 import { histReady, histFree } from '../app/hist-store.js';
 import { asleep } from '../app/mask-px.js';
 import { closeImage } from '../app/photos.js';
 import { CLIP_DEFAULT, closeDialog, copySettings, groupList, openDialog, pasteSettings } from './actions.js';
+import { showMenu } from './menu.js';
 import { toast } from './toast.js';
 import { hooks } from '../core/hooks.js';
 
@@ -178,30 +179,7 @@ export function photoMenu(img, anchor) {
   it('reset', 'Reset edits', () => (isCur ? resetEdits() : resetMany([img])), 'pm-reset', !edited(img));
   m.appendChild(el('div', 'msep'));
   it('trash', inLib ? 'Delete photo' : 'Remove photo', () => deletePhoto(img), 'pm-del', !inLib && S.imgs.length < 2).classList.add('danger');
-  m.style.position = 'fixed';
-  m.style.visibility = 'hidden';
-  appEl.appendChild(m);
-  const a = anchor.getBoundingClientRect(),
-    w = m.offsetWidth,
-    h = m.offsetHeight,
-    W = innerWidth,
-    H = innerHeight;
-  let x = Math.min(Math.max(8, a.right - w), W - w - 8),
-    y = a.bottom + 6;
-  if (y + h > H - 8) y = Math.max(8, a.top - h - 6);
-  m.style.left = x + 'px';
-  m.style.top = y + 'px';
-  m.style.right = 'auto';
-  m.style.visibility = '';
-  m.addEventListener('keydown', e => {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      m.remove();
-      anchor.focus();
-    }
-  });
-  const f = m.querySelector('button:not(:disabled)');
-  if (f) f.focus({ preventScroll: true });
+  showMenu(m, anchor);
 }
 // the ⋯ button itself; pointer events stop here so a long press or a tile tap underneath does not fire
 export function moreBtn(img, cls) {
