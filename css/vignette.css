@@ -847,9 +847,9 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 #invite .ibody{display:flex;flex-direction:column;align-items:flex-start;text-align:left;position:relative;z-index:1;max-width:400px}
 #invite .ibody p{max-width:360px}
 #invite .ihero{position:relative;width:min(60vw,780px,calc((100vh - 150px) * 1.6));aspect-ratio:16/10;border-radius:3px;overflow:hidden;background:#141312;box-shadow:0 30px 80px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.06)}
-/* the .01deg, too small to see, keeps the slow zoom smooth in Firefox: it rounds an upright picture's edges to whole pixels in every frame, which shook it */
-#invite .ihf{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1),transform 3.6s linear;transform:scale(1.035) rotate(.01deg)}
-#invite .ihf.on{opacity:1;transform:scale(1) rotate(.01deg)}
+/* the .03deg, too small to see, keeps the slow zoom smooth in Firefox: it rounds an upright picture's edges to whole pixels in every frame, which shook it. While the zoom plays, .01deg still counts as upright (a screenshot of it paused does not show that) */
+#invite .ihf{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .9s cubic-bezier(.4,0,.2,1),transform 3.6s linear;transform:scale(1.035) rotate(.03deg)}
+#invite .ihf.on{opacity:1;transform:scale(1) rotate(.03deg)}
 #invite .ihcap{position:absolute;left:16px;bottom:14px;z-index:2;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:rgba(255,255,255,.9);text-shadow:0 1px 8px rgba(0,0,0,.6)}
 #invite .ihstrip{display:flex;gap:8px;height:48px}
 #invite .ihstrip:has(> :only-child){visibility:hidden}   /* the strip shows once there is a second look to move to */
