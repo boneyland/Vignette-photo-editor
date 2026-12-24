@@ -179,6 +179,10 @@ async function run(name) {
     check('Alt subtracts', (await at(P)) === '1010', await at(P));
     await drag([0.1, 0.1], [0.35, 0.9], ['Shift', 'Alt']);
     check('Shift and Alt intersect', (await at(P)) === '1000', await at(P));
+    r = await on(
+      `const o = document.querySelector('#sel-ops'); return [[...o.children].map(b => [b.getAttribute('aria-label'), b.textContent, b.title.startsWith(b.getAttribute('aria-label')), !!document.querySelector(b.querySelector('use').getAttribute('href'))].join()).join('|'), o.offsetWidth]`,
+    );
+    check('the operations are icons, each with its name', r[0] === 'New,,true,true|Add,,true,true|Subtract,,true,true|Intersect,,true,true' && r[1] < 140, r);
     for (const [i, op, want] of [
       [1, 'Add', '1011'],
       [2, 'Subtract', '1010'],

@@ -393,10 +393,10 @@ const barWanted = () => !!GL && appEl.dataset.mode !== 'simple' && (isSelTool(S.
 function buildBar() {
   const ops = seg(
       [
-        ['new', 'New'],
-        ['add', 'Add'],
-        ['sub', 'Subtract'],
-        ['int', 'Intersect'],
+        ['new', 'New', 'selnew'],
+        ['add', 'Add', 'seladd'],
+        ['sub', 'Subtract', 'selsub'],
+        ['int', 'Intersect', 'selint'],
       ],
       () => S.selOp,
       v => {
@@ -419,12 +419,12 @@ function buildBar() {
   ops.setAttribute('role', 'group');
   ops.setAttribute('aria-label', 'What the next shape does');
   [
-    'Drag inside the selection to move it, with Ctrl Alt to move its pixels, with Ctrl Shift Alt to move a copy of them',
-    'Shift',
-    'Alt',
-    'Shift and Alt',
+    'New: drag inside the selection to move it, with Ctrl Alt to move its pixels, with Ctrl Shift Alt to move a copy of them',
+    'Add to the selection, or hold Shift when a drag starts',
+    'Subtract from the selection, or hold Alt when a drag starts',
+    'Intersect: keep only what is in both, or hold Shift and Alt when a drag starts',
   ].forEach((t, i) => {
-    /** @type {HTMLElement} */ (ops.children[i]).title = i ? 'Or hold ' + t + ' when a drag starts' : t;
+    /** @type {HTMLElement} */ (ops.children[i]).title = t;
   });
   const acts = [
     ['adjust', 'overlay', 'Adjust', 'a mask with its own adjustments', adjustRegion],

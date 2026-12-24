@@ -77,7 +77,7 @@ Instead, the outlines are drawn at the resolution being rendered:
 - Rectangle is the tool in hand by default in Pro, not Pan. Crop, Heal and the others go back to it when they are done, or to Pan or another selection tool if that was picked since.
   The Layers panel does too while no layer is active: after the last one is deleted or undone, or with the Background picked.
   Simple mode and culling use Pan, and a mask's handle still moves the mask.
-- An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
+- An options bar (`#toolbar2`) has New, Add, Subtract and Intersect as icons, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
 - With a selection tool, dragging inside the selection in New mode moves the outline only.
   A click inside keeps the selection and a click beside it deselects, as in GIMP.

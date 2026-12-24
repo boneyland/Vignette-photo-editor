@@ -723,6 +723,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 #app.selbar #toolbar2{max-width:calc(100% - 130px)}
 #app.selbar #hint{top:14px;bottom:auto!important}
 #toolbar2 #sel-ops~.sl{grid-template-columns:auto 56px 26px}#toolbar2 #sel-ops~.sl input{width:26px}
+#sel-ops button{padding:0 6px}
 #toolbar2 .chip:disabled{opacity:.4;pointer-events:none}
 @media (max-width:820px), (pointer:coarse) and (max-height:500px){#app.selbar #toolbar2{max-width:calc(100% - 24px)}#app.selbar.selnone #toolbar2{max-width:calc(100% - 76px)}}
 .dlg .box.wide2{width:min(760px,100%)}
