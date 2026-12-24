@@ -943,6 +943,47 @@ async function run(name) {
       dng && JSON.stringify({ left: dng.left, right: dng.right, top: dng.top, bottom: dng.bottom }),
     );
 
+    // a RAW that flashraw can give only the preview of is as large as that preview, not as the sensor
+    r = await page.evaluate(async () => {
+      const { RAW } = await import('/js/core/state.js'),
+        { decodeRaw } = await import('/js/app/raw.js'),
+        { originalSource } = await import('/js/app/export.js'),
+        lib = RAW.lib,
+        w = 300,
+        h = 200;
+      RAW.lib = Promise.resolve({
+        open: async () => ({
+          metadata: { width: 6000, height: 4000, orientation: 1, format: 'DNG' },
+          decode: async () => ({ data: new Uint8Array(w * h * 4).fill(200), width: w, height: h, source: 'preview' }),
+          preview: async () => null,
+          close() {},
+        }),
+      });
+      try {
+        const file = new File([await (await fetch('/tests/fixtures/mini.dng')).arrayBuffer()], 'only-preview.dng', { type: 'image/x-adobe-dng' }),
+          dec = await decodeRaw(file, 4096);
+        await window.__app.openFiles([file]);
+        await window.__t.opened('only-preview');
+        const I = window.__app.S.cur,
+          first = [I.name, I.origW, I.origH, I.w];
+        // noted at the sensor's size by an earlier version, or by a folder's thumbnail: put right when it is opened
+        const other = window.__app.S.imgs.find(i => i !== I);
+        await window.__app.libOpen(other);
+        window.__app.libUnload(I);
+        I.origW = 6000;
+        I.origH = 4000;
+        await window.__app.libOpen(I);
+        return { size: dec.size, first, again: [I.origW, I.origH], big: await originalSource(I) };
+      } finally {
+        RAW.lib = lib;
+      }
+    });
+    check(
+      'a RAW of which only the preview can be read has the size of the preview',
+      r.size.join() === '300,200' && r.first.slice(1).join() === '300,200,300' && r.again.join() === '300,200' && r.big === null,
+      JSON.stringify(r),
+    );
+
     // limits: the page's own modules, handed crafted bytes
     r = await page.evaluate(async () => {
       const out = {},

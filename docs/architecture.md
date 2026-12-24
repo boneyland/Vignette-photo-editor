@@ -42,7 +42,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it imports `E`, `GL` and `RAW` directly
   - `js/app/formats.js`: every other original: `decodeOriginal()`, the alpha split and `applyCov()` (which reads the coverage for `coverPixels()`), SVG drawing (`decodeSvg()`, `svgDoc()`, `svgSize()`), and the TIFF and HEIF/HEIC sniffers and decoder with its worker;
     the SVG size dialog is in `js/ui/svg-size.js`
-  - `js/app/png16.js`: `encodePng16()`, the 16-bit PNG writer: Sub-filtered rows, zlib from `CompressionStream`, stored blocks without it, and `iccpChunk()`, the sRGB profile as a PNG chunk;
+  - `js/app/png16.js`: `encodePng16()`, the 16-bit PNG writer: Sub-filtered rows, zlib from `CompressionStream`, stored blocks (`js/zlib-stored.js`) without it or when it fails, and `iccpChunk()`, the sRGB profile as a PNG chunk;
     imports `crc32` and `SRGB_ICC` only;
     export.js reads a deep pipe's float frame back with `E.readFinalF()`, `samples16()` makes 16-bit samples of it, and export.js writes the PNG here or a TIFF with `VignetteStack.tiff16()`
   - `js/app/zip.js`: `makeZip()`, the stored zip writer, and `crc32()`, which export.js also uses for PNG chunks;
@@ -67,10 +67,10 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/components.js`: the slider and the shared panel pieces: `slider()`, `pslider()`, `seg()`, `ibtn()`, `section()` with `SEC`, `resetKeys()`, `syncModDots()`, and `lumHist`, the histogram its drag overlay reads
   - `js/ui/frames.js`: frames, borders, the date stamp, text and the designed templates: `paintFrame()`, `composeFrame()`, `drawFrameOverlay()`, `TPL`, the Frame pane and the Pro Frame section;
     it reads `hooks.dial` and `hooks.shimmer` from `core/hooks.js`
-  - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
+  - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `fillAutoMasks()` (finds Sky and Subject masks that came without their pixels, from a link, a sidecar or a sample photo's saved edits), `scr2src()`, `setZoom()`, `stamp()`;
     it reads ten names from `core/hooks.js`, such as `hooks.endIntro`
   - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` (its Add image… and Double exposure… menu offers a file or a sample photo) and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
-  - `js/ui/layer-list.js`: the Layers panel's rows, `buildLayerList()` and `syncLayerList()` (they are made again only when what they say changes): picking a layer or its mask (`pickLayer()`, `pickMask()`), dragging, Alt and the arrows, renaming;
+  - `js/ui/layer-list.js`: the Layers panel's rows, `buildLayerList()` and `syncLayerList()` (they are made again only when what they say changes): picking a layer or its mask (`pickLayer()`, `pickMask()`), dragging, Alt and the arrows (a live region says where the layer went), renaming;
     it reads five names from `core/hooks.js`, such as `hooks.pickFile`;
     the layer textures, `layerTex()`, `layerSource()` and `sharpLayersAt()` are in `js/app/layer-tex.js`
   - `js/ui/interactions.js`: direct interactions on the photo: the pointer handlers, `drawOverlay()`, hold to compare `wipeStart()`, touch to adjust `targetStart()`, painting light and shadow, the 100% loupe, pan inertia, `lightUp()`, `shimmer()`, `stepFx()`, `drawDirect()` and the steerable looks;
@@ -160,7 +160,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/ui/keyboard.js`: the keyboard: the one `keydown`, `keyup` and `blur` listener set, the side panels hidden with Ctrl/⌘ + .
     (Shift: the filmstrip too) (`setPanels()`), before/after, split and clipping (`setBefore()`, `setSplit()`, `setClip()`), `stepPhoto()`, `rateCur()` and the pan-by-H readers `hPanNote()` and `hHeld()`;
     it reads `hooks.setScope` from `core/hooks.js`
-  - `js/app/layer-tex.js`: the textures of the image and vector layers: `layerTex()`, the `layerTexes` cache, `layerSource()`, `trimLayerTex()`, `sharpLayersAt()` and `layersReady()`;
+  - `js/app/layer-tex.js`: the textures of the image and vector layers: `layerTex()`, the `layerTexes` cache, `layerSource()`, `layerSee()` (the part of a cut piece that shows, inside its clear margin), `trimLayerTex()`, `sharpLayersAt()` and `layersReady()`;
     it imports only modules
   - `js/wiring.js`: fills `core/hooks.js` once with every slot, so `main.js` imports it first: the hooks are filled before `pwa.js`, the agent script and boot run;
     its imports keep the old evaluation order on purpose, because modules register listeners when they run
@@ -216,6 +216,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   and the hooks, typed as the object `js/wiring.js` fills them with (`Hooks`).
 - `render.yaml` Render Blueprint: the editor as a static site and the relay as a web service.
 - `js/srgb-icc.js` `SRGB_ICC`, the sRGB profile (ICC v2, 968 bytes, built from the published primaries and curve) that every exported picture and stacked TIFF carries; no imports.
+- `js/zlib-stored.js` `stored()`, zlib without compression, for the 16-bit PNG and TIFF writers where `CompressionStream` is missing or fails; no imports.
 - `js/stack.js` multi-shot stacking (align, merge, write a 16-bit TIFF; a module exporting `VignetteStack`), run in the module worker `js/stack-worker.js`, or imported on the page when workers are unavailable; `stackPhotos()` in `js/app/stacking.js` decodes the originals and opens the result.
 - `js/layers.js` image layers (blend modes, placement, presets, the GPU pass; a module exporting `VL`, with no imports).
   A layer's mask is one of the photo's masks marked `layer: id`; the layer pass runs right after the geometry pass, so develop applies to the composite and Before stays the photo.

@@ -27,6 +27,8 @@ import { setTool } from './masks.js';
 
 /** @type {HTMLElement} */
 let list;
+/** @type {HTMLElement} */
+let said; // where screen readers hear what a move did
 let shown = ''; // what the rows were made from: they are made again only when it changes, so that a click, a drag and the keyboard's focus last
 /** @type {{ img: any, done: (ok: boolean) => void } | null} */
 let renaming = null;
@@ -63,10 +65,19 @@ function moved(L, was) {
   syncAll();
   invalidate(0);
   const behind = L.blend === 'behind';
+  sayPlace(L);
   commit((behind === was ? 'Move layer: ' : behind ? 'Layer behind the photo: ' : 'Layer over the photo: ') + L.name);
   if (behind && !was && S.cur && !isClear(S.cur, state.P)) hooks.toast('Under the photo, a layer shows only where the photo is transparent', 3600);
 }
 
+// where a layer now is: "Sun, 2 of 4", counted from the top, or its place among those behind the photo
+function sayPlace(L) {
+  const { over, under } = VL.stack(state.P.layers),
+    behind = under.includes(L),
+    side = behind ? under : over;
+  // a new text node each time, as the same words again would not be read
+  said.replaceChildren(L.name + (behind ? ', behind the photo' : '') + ', ' + (side.indexOf(L) + 1) + ' of ' + side.length);
+}
 // one row up (d < 0) or down
 export function stepRow(L, d) {
   const was = L.blend === 'behind';
@@ -373,11 +384,15 @@ function onKey(e) {
     startRename(L.id);
   }
 }
+// the list, and the live region that says where a moved layer went
 export function buildLayerList() {
   list = el('div', 'list');
   list.id = 'layer-list';
   list.setAttribute('role', 'group');
   list.setAttribute('aria-label', 'Layers, from top to bottom');
+  said = el('div');
+  said.id = 'layer-said';
+  said.setAttribute('aria-live', 'polite');
   list.addEventListener('pointerdown', onDown);
   list.addEventListener('keydown', onKey);
   list.addEventListener('dblclick', e => {
@@ -397,5 +412,5 @@ export function buildLayerList() {
     },
     true,
   );
-  return list;
+  return [list, said];
 }

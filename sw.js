@@ -101,6 +101,7 @@ const PRECACHE = [
   'js/app/layer-tex.js',
   'js/layers.js',
   'js/srgb-icc.js',
+  'js/zlib-stored.js',
   'js/stack.js',
   'js/stack-worker.js',
   'js/superres.js',

@@ -21,7 +21,7 @@ import { makeImage } from './app/photos.js';
 import { render2D } from './app/fallback2d.js';
 import { syncModDots } from './ui/components.js';
 import { composeFrame } from './ui/frames.js';
-import { dropTool, setTool } from './ui/masks.js';
+import { dropTool, fillAutoMasks, setTool } from './ui/masks.js';
 import { layerCommands, selectionToLayer } from './ui/layers-panel.js';
 import { noRoomFor, pushRegion, regionMask, selBar } from './ui/selection.js';
 import { addDetected, buildMaskEdge, refineRaster } from './ui/refine.js';
@@ -138,6 +138,7 @@ const filled = {
   composeFrame,
   selectionToLayer,
   layerCommands,
+  fillAutoMasks,
   setTool,
   dropTool,
   selBar,

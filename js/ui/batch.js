@@ -3,7 +3,7 @@
 import { APP_SLUG, LOOK_AMT0 } from '../core/constants.js';
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { S, state, __last, dlgBox } from '../core/state.js';
-import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, lookById, rangeOf, recipeDiff } from '../core/model.js';
+import { LOOKS, DEVELOP_KEYS, NAMES, autoParams, cloneP, isEdited, lookById, rangeOf } from '../core/model.js';
 import { syncAll, syncers, invalidate, cancelTweens } from '../app/render.js';
 import { commit, pushStep, afterChange, setP, fmtVal } from '../app/history.js';
 import { libSave, libDirty, libCanvas, storedRecipes, blobOf, thumbUrl, uid } from '../app/library.js';
@@ -72,7 +72,7 @@ async function batchMeta(list) {
       camera: [x.make, x.model].filter(Boolean).join(' '),
       size: [img.origW || img.w, img.origH || img.h],
       look: curP(img).look === 'none' ? '' : lookById(curP(img).look).name,
-      edited: Object.keys(recipeDiff(curP(img))).length > 0,
+      edited: isEdited(curP(img)),
       brightness: st ? +st.p50.toFixed(2) : null,
       warmth: st ? +(-hooks.warmOf(st)).toFixed(2) : null,
     });
@@ -206,7 +206,7 @@ export function batchRules(text, list) {
       return !!f && f.path.toLowerCase().split('/').slice(0, -1).indexOf(named) >= 0;
     });
   if (/\b(picks|picked)\b/.test(t)) ph = ph.filter(i => list[i - 1].lib.flag === 1);
-  if (/\b(unedited|untouched)\b/.test(t)) ph = ph.filter(i => !Object.keys(recipeDiff(curP(list[i - 1]))).length);
+  if (/\b(unedited|untouched)\b/.test(t)) ph = ph.filter(i => !isEdited(curP(list[i - 1])));
   const amt = /(a touch|a little|slightly|a bit|a tad)/.test(t) ? 0.5 : /(a lot|much|really|very)/.test(t) ? 2 : 1,
     ops = [],
     adj = {};

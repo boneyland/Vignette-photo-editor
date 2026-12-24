@@ -84,7 +84,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | The other source clean-ups: JPEG blocks and halos (`deblockSrc`, `blockScale`), stripes (`E.destripe`), a clean-up that fails (`impulseFailed`) or lands late | `test:impulse`, then `test:compare`, `test:export16-e2e`, `test:cutout`, `test:chromium` |
 | Auto's detectors (`impulseEst`, `stripeEst`, `printPeaks`, `printLevels`) | `test:auto`, then `test:chromium` |
 | `js/stack.js`, `js/stack-worker.js`, `js/app/stacking.js` | `test:stack`, then `test:stack-e2e` |
-| `js/app/png16.js` | `test:png16`, then `test:export16-e2e` |
+| `js/app/png16.js`, `js/zlib-stored.js` (also the TIFF writer's fallback) | `test:png16`, `test:stack`, then `test:export16-e2e` |
 | `js/srgb-icc.js` (the sRGB profile in every export) | `test:export-data`, `test:png16`, `test:stack`, then `test:export16-e2e`, `test:photo-info` |
 | `js/app/zip.js` | `test:zip`, then `test:chromium` |
 | `js/app/export-data.js` (export's pixel conversion and metadata writers) | `test:export-data`, then `test:export16-e2e`, `test:photo-info`, `test:svg` |

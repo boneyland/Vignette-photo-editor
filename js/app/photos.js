@@ -469,6 +469,7 @@ export function selectImage(img) {
   hooks.attachPhotoLooks(img);
   S.closed.delete(img);
   S.cur = img;
+  hooks.fillAutoMasks(img, [img.P, ...img.snaps.map(s => s.P)]);
   state.P = img.P;
   S.cmpSnap = null;
   state.snapKey = '';

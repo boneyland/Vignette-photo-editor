@@ -4,7 +4,7 @@
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { APP_SLUG } from '../core/constants.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
-import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, lookById, rangeOf, recipeDiff } from '../core/model.js';
+import { DEF, DEVELOP_KEYS, LOOKS, autoParams, cloneP, computeStats, editedKeys, lookById, rangeOf, recipeDiff } from '../core/model.js';
 import { exifLine } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { appEl, syncAll, invalidate, settleAnims } from '../app/render.js';
@@ -1065,7 +1065,7 @@ function libInfo(img) {
   row('Exposure', exifLine(img.exif));
   row('Rating', img.lib.rating ? '★'.repeat(img.lib.rating) : 'none');
   row('Albums', img.lib.albums.join(', '));
-  row('Edits', Object.keys(recipeDiff(img.P)).filter(k => k !== 'geo').length + ' settings changed');
+  row('Edits', editedKeys(img.P).filter(k => k !== 'geo').length + ' settings changed');
   if (!img.exif) b.appendChild(el('p', 'note', 'This file carries no camera information (EXIF).'));
   openDialog(img.name, b);
 }

@@ -6,7 +6,7 @@ import { MASK_TYPES, isCut, maskGroupEnd, newMask, subjectMask } from '../core/m
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { coarse, isPhone, syncers, syncAll, invalidate, settleAnims, floatReady } from '../app/render.js';
+import { coarse, isPhone, viewEl, syncers, syncAll, invalidate, settleAnims, floatReady } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
@@ -16,7 +16,7 @@ import { toast, busy } from './toast.js';
 import { showMenu } from './menu.js';
 import { whyNot } from '../app/formats.js';
 import { SAMPLE_ORDER, sampleFile, sampleName, sampleURL } from '../app/photos.js';
-import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
+import { layerMax, layerSee, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
 import { BACKGROUND, duplicateLayer, inHand, layerMaskHead, layersFull, maskNameOf, photoLook, selLayer, textName } from '../app/layer-stack.js';
 import { addingLayers } from '../app/layer-blobs.js';
 import { groupHead, liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
@@ -58,7 +58,7 @@ export async function addLayer(file, o) {
   busy(true, 'Adding ' + name, 0.4);
   addingLayers.add(key); // the clean-up of unused originals leaves it alone until the recipe has it
   try {
-    src = await layerSource(file, layerMax(o.piece));
+    src = await layerSource(file, layerMax(o.piece), !!o.piece);
     if (!fits()) return null;
     stored = true;
     await dbPut('blobs', file, key);
@@ -448,8 +448,7 @@ export function buildLayers() {
   cCopy.title = 'Copy the selected part of the photo to a new layer, in the same place  (Ctrl J)';
   cCut.title = 'Move the selected part of the photo to a new layer: the photo becomes transparent there  (Ctrl Shift J)';
   sel.append(el('span', null, 'Selection'), cCopy, cCut);
-  const list = buildLayerList();
-  b.append(head, list, sel, top);
+  b.append(head, ...buildLayerList(), sel, top);
   const ed = el('div');
   ed.id = 'layer-edit';
   b.appendChild(ed);
@@ -899,10 +898,15 @@ export function buildLayers() {
     cFill,
     ch('layer-fit', 'Fit inside', 'one', () =>
       place('fit inside', L => {
-        L.scale = VL.fitScale(L, layerAspect());
+        const A = layerAspect(),
+          see = layerSee(L);
+        L.scale = VL.fitScale(L, A, see);
         L.x = 0.5;
         L.y = 0.5;
         L.rot = 0;
+        const c = VL.middle(L, A, see); // a piece is seldom in the middle of its picture
+        L.x += 0.5 - c[0];
+        L.y += 0.5 - c[1];
       }),
     ),
     ch('layer-flip', 'Flip', 'fliph', () =>
@@ -1036,38 +1040,54 @@ export function buildLayers() {
   syncers.unshift(sync);
 }
 // ---- on the photo: the selected layer's box, dragged to move, scaled from a corner, turned from the round handle ----
+// round what shows of a piece of the photo (layerSee), and round the whole of any other layer
 function layerBox(L) {
   const A = layerAspect(),
-    c = [
-      [0, 0],
-      [1, 0],
-      [1, 1],
-      [0, 1],
-    ].map(([u, v]) => src2scr(VL.toSrc(L, A, L.flipH ? 1 - u : u, v)));
-  const ctr = src2scr([L.x, L.y]),
-    tm = src2scr(VL.toSrc(L, A, 0.5, 0)),
+    [u0, v0, u1, v1] = layerSee(L) || [0, 0, 1, 1],
+    [l, r] = L.flipH ? [u1, u0] : [u0, u1],
+    at = (u, v) => src2scr(VL.toSrc(L, A, u, v));
+  const ctr = src2scr(VL.middle(L, A, layerSee(L))),
+    tm = at((u0 + u1) / 2, v0),
     d = [tm[0] - ctr[0], tm[1] - ctr[1]],
     n = Math.hypot(d[0], d[1]) || 1;
-  return { c, ctr, tm, rh: [tm[0] + (d[0] / n) * 26, tm[1] + (d[1] / n) * 26] };
+  return { c: [at(l, v0), at(r, v0), at(r, v1), at(l, v1)], ctr, tm, rh: [tm[0] + (d[0] / n) * 26, tm[1] + (d[1] / n) * 26] };
+}
+// what a drag from here would do: turn, scale (from the corner i) or move the layer; null outside the box
+/** @returns {{ h: 'rot' | 'scale' | 'move', i: number } | null} */
+function gripAt(bx, x, y) {
+  const R = coarse ? 22 : 11,
+    far = bx.c.map(p => Math.hypot(p[0] - x, p[1] - y)),
+    i = far.indexOf(Math.min(...far));
+  if (Math.hypot(bx.rh[0] - x, bx.rh[1] - y) < R) return { h: 'rot', i: -1 };
+  if (far[i] < R) return { h: 'scale', i };
+  let inside = false;
+  for (let k = 0, j = 3; k < 4; j = k++) {
+    const a = bx.c[k],
+      b = bx.c[j];
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside ? { h: 'move', i: -1 } : null;
 }
 export function layerDown(x, y) {
   const L = selLayer();
   if (!L || !L.on) return null;
   const bx = layerBox(L),
-    R = coarse ? 22 : 11,
-    near = p => Math.hypot(p[0] - x, p[1] - y) < R;
-  const l0 = { x: L.x, y: L.y, scale: L.scale, rot: L.rot },
+    grip = gripAt(bx, x, y),
     s0 = scr2src(x, y),
-    A = layerAspect();
-  if (near(bx.rh)) return { kind: 'layer', h: 'rot', L, l0, a0: Math.atan2(y - bx.ctr[1], x - bx.ctr[0]), ctr: bx.ctr };
-  if (bx.c.some(near)) return { kind: 'layer', h: 'scale', L, l0, d0: Math.hypot((s0[0] - L.x) * A, s0[1] - L.y) };
-  let inside = false;
-  for (let i = 0, j = 3; i < 4; j = i++) {
-    const a = bx.c[i],
-      b = bx.c[j];
-    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
-  }
-  return inside ? { kind: 'layer', h: 'move', L, l0, s0 } : null;
+    A = layerAspect(),
+    mid = VL.middle(L, A, layerSee(L)); // stays in place while the layer is scaled or turned
+  if (!grip) return null;
+  return {
+    kind: 'layer',
+    ...grip,
+    L,
+    l0: { x: L.x, y: L.y, scale: L.scale, rot: L.rot },
+    s0,
+    mid,
+    ctr: bx.ctr,
+    a0: Math.atan2(y - bx.ctr[1], x - bx.ctr[0]),
+    d0: Math.hypot((s0[0] - mid[0]) * A, s0[1] - mid[1]),
+  };
 }
 export function layerMove(g, x, y, e) {
   const L = g.L,
@@ -1077,22 +1097,40 @@ export function layerMove(g, x, y, e) {
   if (g.h === 'move') {
     L.x = clamp(g.l0.x + s[0] - g.s0[0], -1, 2);
     L.y = clamp(g.l0.y + s[1] - g.s0[1], -1, 2);
-  } else if (g.h === 'scale') {
-    const r = VL.scaleRange(L);
-    L.scale = clamp((g.l0.scale * Math.hypot((s[0] - L.x) * A, s[1] - L.y)) / Math.max(1e-4, g.d0), r[0], r[1]);
   } else {
-    let r = g.l0.rot + ((Math.atan2(y - g.ctr[1], x - g.ctr[0]) - g.a0) * 180) / Math.PI;
-    r = ((r + 540) % 360) - 180;
-    if (e && e.shiftKey) r = Math.round(r / 15) * 15;
-    L.rot = Math.round(r * 10) / 10;
+    if (g.h === 'scale') {
+      const r = VL.scaleRange(L);
+      L.scale = clamp((g.l0.scale * Math.hypot((s[0] - g.mid[0]) * A, s[1] - g.mid[1])) / Math.max(1e-4, g.d0), r[0], r[1]);
+    } else {
+      let r = g.l0.rot + ((Math.atan2(y - g.ctr[1], x - g.ctr[0]) - g.a0) * 180) / Math.PI;
+      r = ((r + 540) % 360) - 180;
+      if (e && e.shiftKey) r = Math.round(r / 15) * 15;
+      L.rot = Math.round(r * 10) / 10;
+    }
+    const see = layerSee(L);
+    if (see) {
+      const c = VL.middle(L, A, see);
+      L.x = clamp(L.x + g.mid[0] - c[0], -1, 2);
+      L.y = clamp(L.y + g.mid[1] - c[1], -1, 2);
+    }
   }
   syncAll();
   invalidate(0);
 }
-export function drawLayerBox(x) {
-  const L = selLayer();
-  if (!L || !L.on || !S.cur) return;
-  const bx = layerBox(L);
+// the cursor for a corner: the way it is dragged, from the middle of the box out
+const SCALE_CURSORS = ['ew', 'nwse', 'ns', 'nesw'];
+// mouse: where it is over the photo, or null; g: the drag of the layer under way, if any
+export function drawLayerBox(x, mouse, g) {
+  const L = selLayer(),
+    bx = L && L.on && S.cur ? layerBox(L) : null,
+    grip = bx && (g || (mouse && gripAt(bx, mouse[0], mouse[1])));
+  let cursor = grip ? grip.h : '';
+  if (bx && grip && grip.h === 'scale') {
+    const p = bx.c[grip.i];
+    cursor = SCALE_CURSORS[(Math.round(Math.atan2(p[1] - bx.ctr[1], p[0] - bx.ctr[0]) / (Math.PI / 4)) + 4) % 4];
+  }
+  if (viewEl.dataset.grip !== cursor) viewEl.dataset.grip = cursor;
+  if (!bx) return;
   for (const [col, lw] of [
     ['rgba(0,0,0,.55)', 3],
     ['#fff', 1],
@@ -1106,18 +1144,30 @@ export function drawLayerBox(x) {
     x.lineTo(bx.rh[0], bx.rh[1]);
     x.stroke();
   }
-  x.fillStyle = '#fff';
-  x.strokeStyle = 'rgba(0,0,0,.7)';
-  x.lineWidth = 1.5;
-  for (const p of bx.c) {
-    x.beginPath();
-    x.rect(p[0] - 4.5, p[1] - 4.5, 9, 9);
+  // the handles; the one under the mouse is larger, in a ring
+  const handle = (hot, path) => {
+    if (hot) {
+      x.fillStyle = 'rgba(255,255,255,.35)';
+      path(5);
+      x.fill();
+    }
+    x.fillStyle = '#fff';
+    x.strokeStyle = 'rgba(0,0,0,.7)';
+    x.lineWidth = 1.5;
+    path(hot ? 1.5 : 0);
     x.fill();
     x.stroke();
-  }
-  x.beginPath();
-  x.arc(bx.rh[0], bx.rh[1], 5.5, 0, 7);
-  x.fill();
-  x.stroke();
+  };
+  bx.c.forEach((p, i) =>
+    handle(!!grip && grip.h === 'scale' && grip.i === i, more => {
+      const r = 4.5 + more;
+      x.beginPath();
+      x.rect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+    }),
+  );
+  handle(!!grip && grip.h === 'rot', more => {
+    x.beginPath();
+    x.arc(bx.rh[0], bx.rh[1], 5.5 + more, 0, 7);
+  });
   x.lineWidth = 1;
 }

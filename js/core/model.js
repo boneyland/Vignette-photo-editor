@@ -3120,6 +3120,12 @@ export function recipeDiff(P, link) {
   if (vl.length) d.layers = vl;
   return JSON.parse(JSON.stringify(d, (k, v) => (typeof v === 'number' ? rnd(v) : v)));
 }
+// which settings of a recipe differ from the defaults, with what recipeDiff() leaves out as a link cannot carry it: painted masks, and
+// picture layers with their masks
+export const editedKeys = P =>
+  Object.keys(DEF).filter(k => (k === 'masks' || k === 'layers' ? (P[k] || []).length > 0 : JSON.stringify(P[k]) !== JSON.stringify(DEF[k])));
+// has the photo with this recipe been touched at all
+export const isEdited = P => !!P && editedKeys(P).length > 0;
 // does a link carry every drawn selection a sidecar would
 export const areasFitLink = P => (recipeDiff(P, true).masks || []).length === (recipeDiff(P).masks || []).length;
 // does a text or shape layer go in a recipe without its mask, which needs pixels

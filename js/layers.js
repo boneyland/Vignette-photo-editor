@@ -218,16 +218,16 @@ export const VL = (() => {
       s = L.scale;
     return la > A ? [la * s, s] : [A * s, (A / la) * s];
   }
-  // the scale at which the whole layer fits inside the photo
-  function fitScale(L, A) {
-    if (isVec(L)) {
-      const b = box(L),
-        r = scaleRange(L);
-      return clamp(Math.min(A / b.w, 1 / b.h) * 0.9, r[0], r[1]);
-    }
-    const la = L.w / L.h;
-    return la > A ? A / la : la / A;
+  // the scale at which the whole layer fits inside the photo, reaching its edges one way. see: the part of the layer that shows,
+  // [left, top, right, bottom] in 0..1, when that is not all of it
+  function fitScale(L, A, see) {
+    const [w, h] = size(Object.assign({}, L, { scale: 1 }), A),
+      [u0, v0, u1, v1] = see || [0, 0, 1, 1],
+      r = scaleRange(L);
+    return clamp(Math.min(A / (w * (u1 - u0)), 1 / (h * (v1 - v0))), r[0], r[1]);
   }
+  // the middle of the part that shows, in the photo's source uv
+  const middle = (L, A, see) => (see ? toSrc(L, A, (see[0] + see[2]) / 2, (see[1] + see[3]) / 2) : [L.x, L.y]);
   // Where a piece cut from the photo goes. box: [x, y, w, h], what the selection covers in a render of the whole photo at
   // W x H; A: the photo's aspect. Returns the box to keep, with a clear margin and wide enough for the smallest scale of
   // an image layer (a piece can then be made smaller still), and the placement that puts it exactly back: w and h only give the
@@ -608,6 +608,7 @@ void main(){
     restack,
     size,
     fitScale,
+    middle,
     pieceAt,
     toSrc,
     fromSrc,

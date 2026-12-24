@@ -5,6 +5,7 @@
 // crc32 and the profile.
 import { crc32 } from './zip.js';
 import { SRGB_ICC } from '../srgb-icc.js';
+import { stored } from '../zlib-stored.js';
 
 const SIG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 export function pngChunk(type, data) {
@@ -62,34 +63,6 @@ function idatWriter() {
       return out;
     },
   };
-}
-// zlib through stored (uncompressed) deflate blocks, for browsers without CompressionStream; total: the bytes in src
-function stored(src, total, emit) {
-  emit(new Uint8Array([0x78, 0x01]));
-  let a = 1,
-    b = 0,
-    left = total;
-  for (const p of src) {
-    for (let i = 0; i < p.length; i++) {
-      a = (a + p[i]) % 65521;
-      b = (b + a) % 65521;
-    }
-    for (let i = 0; i < p.length; i += 65535) {
-      const n = Math.min(65535, p.length - i),
-        h = new Uint8Array(5);
-      left -= n;
-      h[0] = left ? 0 : 1; // the last block of the stream says so
-      h[1] = n & 255;
-      h[2] = n >> 8;
-      h[3] = ~n & 255;
-      h[4] = (~n >> 8) & 255;
-      emit(h);
-      emit(p.subarray(i, i + n));
-    }
-  }
-  const ad = new Uint8Array(4);
-  new DataView(ad.buffer).setUint32(0, ((b << 16) | a) >>> 0);
-  emit(ad);
 }
 // the sRGB profile as an iCCP chunk: its name, 0, the compression method (0), then a zlib stream. Stored blocks do: deflating
 // 1 KB would save a couple of hundred bytes and need the async stream that some browsers lack

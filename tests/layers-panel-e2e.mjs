@@ -200,13 +200,18 @@ async function run(name) {
     // ---- keyboard ----
     await nm('A').focus();
     await key('Alt+ArrowUp');
+    const said = () => on(`const e = document.querySelector('#layer-said'); return e.getAttribute('aria-live') + ': ' + e.textContent`);
+    r = [await said()];
     await key('Alt+ArrowUp');
+    r.push(await said());
     await idle();
     check(
       'Alt and Up move the layer, which keeps the focus',
       (await rows()) === '#develop,A,C,B,#background' && (await on('return document.activeElement.textContent')) === 'A',
     );
     for (let i = 0; i < 3; i++) await key('Alt+ArrowDown');
+    r.push(await said());
+    check('and a screen reader hears its new place', r.join(' | ') === 'polite: A, 2 of 3 | polite: A, 1 of 3 | polite: A, behind the photo, 1 of 1', r);
     await idle();
     check('Alt and Down pass the Background', (await rows()) === '#develop,C,B,#background,A' && /A:behind/.test((await st()).layers), await st());
     await key('ArrowUp');
@@ -451,6 +456,108 @@ async function run(name) {
     await page.locator('#menu [data-sample="camera"]').click();
     await page.waitForFunction(() => /Could not load the sample photo Camera/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 });
     check('one that does not load says so and adds nothing', (await rows()) === '#develop,#background');
+
+    // ---- the box on the photo ----
+    await on(`await s.photo('six')`);
+    // a hard-edged piece from 0.3 to 0.6 across and 0.3 to 0.55 down, whose picture has a clear margin
+    await on(`const { selectionToLayer } = await import('/js/ui/layers-panel.js');
+      await s.set([s.newMask('area', { feather: 0, parts: [{ op: 'add', pts: [[0.3, 0.3], [0.6, 0.3], [0.6, 0.55], [0.3, 0.55]] }] })], []);
+      await selectionToLayer(0); await a.idle();
+      Object.assign(s, { m: await import('/js/ui/masks.js'), t: await import('/js/app/layer-tex.js') });
+      // the corners of what shows, in the photo's 0..1; and where a point of the photo is on the page
+      s.shown = () => {
+        const L = a.P.layers[0], [u0, v0, u1, v1] = s.t.layerSee(L) || [0, 0, 1, 1];
+        return [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(p => s.VL.toSrc(L, S.cur.w / S.cur.h, ...p));
+      };
+      s.at = (u, v) => { const r = document.querySelector('#view').getBoundingClientRect(), p = s.m.src2scr([u, v]); return [r.left + p[0], r.top + p[1]]; }`);
+    const pt = (u, v) => on('return s.at(...arg)', [u, v]),
+      grip = async (u, v) => {
+        await page.mouse.move(...(await pt(u, v)));
+        await idle();
+        return on(`const v = document.querySelector('#view'); return v.dataset.grip + ' ' + getComputedStyle(v).cursor.split(' ').pop()`);
+      },
+      span = q => [q[0][0], q[0][1], q[2][0], q[2][1]];
+    r = span(await on('return s.shown()'));
+    check('a piece’s box follows what shows of it', near(r, [0.3, 0.3, 0.6, 0.55], 0.003), r);
+    r = [await grip(0.6, 0.55), await grip(0.6, 0.3), await grip(0.45, 0.42), await grip(0.9, 0.9)];
+    check('the cursor says what a drag does', r.join() === 'nwse nwse-resize,nesw nesw-resize,move move, auto', r);
+    const top = await pt(0.45, 0.3);
+    await page.mouse.move(top[0], top[1] - 26);
+    await idle();
+    r = await on(`const v = document.querySelector('#view'); return [v.dataset.grip, getComputedStyle(v).cursor]`);
+    check('and the round handle has one for turning', r[0] === 'rot' && /^url\(.*grab$/.test(r[1]), r);
+    await page.mouse.down();
+    await page.mouse.move(top[0] + 60, top[1], { steps: 5 });
+    await page.mouse.up();
+    await idle();
+    r = await on('const q = s.shown(); return [a.P.layers[0].rot, (q[0][0] + q[2][0]) / 2, (q[0][1] + q[2][1]) / 2]');
+    check('turning goes round the middle of what shows', r[0] > 10 && near(r.slice(1), [0.45, 0.425], 0.002), r);
+    await on('a.undo(); await a.idle()');
+    await page.mouse.move(...(await pt(0.6, 0.55)));
+    await page.mouse.down();
+    await page.mouse.move(...(await pt(0.75, 0.675)), { steps: 5 });
+    await page.mouse.up();
+    await idle();
+    r = span(await on('return s.shown()'));
+    check('a corner follows the mouse, about the middle of what shows', near(r, [0.15, 0.175, 0.75, 0.675], 0.006), r);
+    await page.locator('#layer-fit').click();
+    await idle();
+    r = span(await on('return s.shown()')); // 0.3 x 0.25 of a 3:2 photo: the width reaches the edges
+    check('Fit inside takes what shows to the photo’s edges', near(r, [0, 0.0833, 1, 0.9167], 0.003), r);
+    for (const [kind, L] of [
+      ['a shape', shape(1, 'A', { w: 0.6, h: 0.2 })],
+      ['a text', { id: 1, kind: 'text', text: 'Hello', name: 'Hello' }],
+    ]) {
+      await on(`await s.set([], [arg])`, L);
+      await page.locator('#layer-fit').click();
+      await idle();
+      r = await on('return s.VL.size(a.P.layers[0], 1.5)');
+      check('Fit inside takes ' + kind + ' to them too', Math.abs(Math.max(r[0] / 1.5, r[1]) - 1) < 1e-6 && r[0] <= 1.500001 && r[1] <= 1.000001, r);
+    }
+
+    // ---- photos edited with nothing but a painted mask or a picture ----
+    r = await on(`const { newP, isEdited } = await import('/js/core/model.js'), { LIB_SEL_BY } = await import('/js/ui/library.js'),
+        by = n => LIB_SEL_BY.find(q => q[0] === n)[1],
+        out = [];
+      for (const o of [{}, { masks: [s.newMask('brush')] }, { layers: s.VL.sanitize([{ id: 1, src: 'layer:x', w: 4, h: 3 }]) }, { exposure: 1 }]) {
+        const i = { P: { ...newP(), ...o } };
+        out.push([isEdited(i.P), by('Edited')(i), by('Not edited')(i)].map(Number).join(''));
+      }
+      return out`);
+    check('a photo with only a painted mask or a picture layer counts as edited', r.join() === '001,110,110,110', r);
+
+    // ---- Sky and Subject masks that come without their pixels ----
+    r =
+      await on(`const beach = S.imgs.find(i => i.key === 'beach'), { selectImage } = await import('/js/app/photos.js'), { addMask } = await import('/js/ui/masks.js');
+      selectImage(beach); await a.idle();
+      a.P.masks = []; a.commit('none');
+      const m = addMask('sky', true);
+      m.adj.exposure = -3; a.commit('dark');
+      (await import('/js/app/render.js')).invalidate(0); await a.idle();
+      const was = m.raster.slice(), px = a.pixel(0.5, 0.05), code = a.recipeCode(a.P);
+      a.undo(); a.undo(); await a.idle();
+      const none = a.pixel(0.5, 0.05), ok = a.applyCode(code);
+      await a.idle();
+      const n = a.P.masks[0].raster;
+      return { ok, off: n ? n.reduce((q, v, i) => Math.max(q, Math.abs(v - was[i])), 0) : 'no pixels', px, none, now: a.pixel(0.5, 0.05), kept: !!S.cur.hist[S.cur.hi].P.masks[0].raster }`);
+    check(
+      'a Sky mask from a link is found again in the photo',
+      r.ok && r.off === 0 && r.kept && near(r.now, r.px.slice(0, 3), 2) && !near(r.now, r.none.slice(0, 3), 12),
+      r,
+    );
+    const sky = r.px;
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(() => window.__app.libReady() && window.__app.S.cur && window.__app.S.imgs.some(i => i.key === 'beach'), null, {
+      timeout: 30000,
+    });
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        { selectImage } = await import('/js/app/photos.js');
+      selectImage(a.S.imgs.find(i => i.key === 'beach'));
+      await a.idle();
+      return { raster: !!a.P.masks[0].raster, now: a.pixel(0.5, 0.05) };
+    });
+    check('and so is one in a sample photo’s saved edits', r.raster && near(r.now, sky.slice(0, 3), 2), r);
     check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();
