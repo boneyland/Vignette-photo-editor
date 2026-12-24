@@ -37,6 +37,7 @@ It can be installed as an app and works offline.
   Both run locally.
 - **Local tools**: crop and straighten, heal, and masks (brush, linear, radial, Subject, Sky, luminance and colour range), plus frames, borders and text.
 - **Selections** (Pro): drag a rectangle or an ellipse, or draw around something with the lasso; Shift adds, Alt subtracts, both intersect.
+  Drag inside to move the outline, or with Ctrl Alt to move the pixels on a layer of their own.
   Then adjust what is inside, copy or cut it to a layer, or erase it, with an edge that stays sharp at full size.
 - **Cutouts**: a mask's Make transparent erases the photo where the mask selects it: remove a background with Subject inverted, or a sky with Sky and put a new one under it as a layer with the blend mode Behind.
   Copy to layer puts what the mask selects on a layer of its own, in place, ready to move, scale or duplicate; Cut to layer leaves the photo transparent there.

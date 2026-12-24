@@ -277,8 +277,10 @@ async function run(name) {
     await key('Control+z');
     r = await on('return s.box()');
     check('and are taken back as one', close(r, [0.4, 0.3, 0.6, 0.5]), r);
+    await m.click(...pt(0.5, 0.4));
+    check('a click inside keeps it', close(await on('return s.box()'), [0.4, 0.3, 0.6, 0.5]));
     await m.click(...pt(0.8, 0.8));
-    check('a click deselects', !(await state()).sel);
+    check('a click beside it deselects', !(await state()).sel);
     await key('Control+Shift+d');
     check('Ctrl Shift D brings it back', close(await on('return s.box()'), [0.4, 0.3, 0.6, 0.5]));
 
@@ -492,6 +494,55 @@ async function run(name) {
     await key('Control+j');
     await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
     check('but can still copy', (await state()).layers === 1);
+
+    // ---- Ctrl Alt drags the pixels, with Shift a copy of them ----
+    for (const [keys, what] of [
+      [['Control', 'Alt'], 'cut'],
+      [['Control', 'Shift', 'Alt'], 'copy'],
+    ]) {
+      await fresh({ rot: 1, crop: [0.1, 0.1, 0.8, 0.8] });
+      await drag([0.2, 0.2], [0.4, 0.4]);
+      const q0 = await state(),
+        from = await on(
+          `const { scr2src } = await import('/js/ui/masks.js'), v = document.querySelector('#view').getBoundingClientRect();
+          return arg.map(p => scr2src(p[0] - v.left, p[1] - v.top))`,
+          [pt(0.3, 0.3), pt(0.6, 0.5)],
+        );
+      for (const k of keys) await page.keyboard.down(k);
+      await m.move(...pt(0.8, 0.8));
+      await m.down();
+      await m.move(...pt(0.9, 0.9), { steps: 3 });
+      await m.up();
+      const beside = await state();
+      await m.move(...pt(0.3, 0.3));
+      await idle();
+      const cursor = await on(`return document.querySelector('#view').classList.contains('selmove')`);
+      await m.click(...pt(0.3, 0.3));
+      const clicked = await state();
+      await m.move(...pt(0.3, 0.3));
+      await m.down();
+      await m.move(...pt(0.6, 0.5), { steps: 3 });
+      await m.up();
+      for (const k of keys) await page.keyboard.up(k);
+      await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
+      await idle();
+      const q1 = await state();
+      r = await on(`const L = a.P.layers[0]; return [L.x, L.y, S.tool]`);
+      check(
+        'Ctrl ' + (what === 'copy' ? 'Shift ' : '') + 'Alt drag moves ' + (what === 'copy' ? 'a copy of the pixels' : 'the pixels') + ' in one step',
+        cursor && q1.n === q0.n + 1 && q1.masks === (what === 'cut' ? 'area:cut' : '') && !q1.sel && r[2] === 'layer',
+        [q0, q1, r],
+      );
+      // the piece has a margin on a grid of 16, so its centre is near the selection's, not on it
+      check('to where they were dropped', close([r[0], r[1]], from[1], 0.03), [r, from]);
+      check(
+        'and beside the selection, or without a drag, those keys do nothing',
+        [beside, clicked].every(z => z.sel && z.n === q0.n && !z.layers),
+        [beside, clicked],
+      );
+      await key('Control+z');
+      check('which one Undo takes back', !(await state()).layers && !(await state()).masks);
+    }
 
     // ---- touch, a second finger, Esc ----
     await fresh();

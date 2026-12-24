@@ -76,8 +76,11 @@ Instead, the outlines are drawn at the resolution being rendered:
 
 - An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
-- With a selection tool, dragging inside the selection in New mode moves the outline only; a click deselects.
-  Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
+- With a selection tool, dragging inside the selection in New mode moves the outline only.
+  A click inside keeps the selection and a click beside it deselects, as in GIMP.
+- Ctrl Alt and a drag inside the selection cuts its pixels to a layer and moves them; Ctrl Shift Alt moves a copy.
+  These are GIMP's floating selection, but the result is an ordinary layer. GIMP's own keys for the copy, Shift Alt, are Intersect here.
+- Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
 - The options bar shows while something is selected, whatever the tool, and with a selection tool also before that.
   With another tool it leaves out the operations, Reselect and Done; Brush, Heal and the Touch tools show their own options instead, and cropping hides the selection and its bar.
