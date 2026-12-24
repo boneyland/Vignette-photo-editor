@@ -47,7 +47,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     export.js reads a deep pipe's float frame back with `E.readFinalF()`, `samples16()` makes 16-bit samples of it, and export.js writes the PNG here or a TIFF with `VignetteStack.tiff16()`
   - `js/app/zip.js`: `makeZip()`, the stored zip writer, and `crc32()`, which export.js also uses for PNG chunks;
     no imports
-  - `js/app/photos.js`: the photos: `SRC_MAX`, the working size limit, `curP()` (a photo's recipe, live for the open one), `makeImage()`, `setProxy()` (the 320 px proxy and its statistics), the built-in demo photographs (`addDemo()`, `demoPlaceholder()`, `upgradeDemo()`) and the sample photographs (`SAMPLE_ORDER`, `sampleStore()`, `sampleURL()`, `sampleCredit()`, `addSample()`, `addSamples()`), `openFiles()`, `closeImage()`, `selectImage()` and `askFor()`, the photo last asked for;
+  - `js/app/photos.js`: the photos: `SRC_MAX`, the working size limit, `curP()` (a photo's recipe, live for the open one), `makeImage()`, `setProxy()` (the 320 px proxy and its statistics), the built-in demo photographs (`addDemo()`, `demoPlaceholder()`, `upgradeDemo()`) and the sample photographs (`SAMPLE_ORDER`, `sampleStore()`, `sampleURL()`, `sampleName()`, `sampleFile()`, `sampleCredit()`, `addSample()`, `addSamples()`), `openFiles()`, `closeImage()`, `selectImage()` and `askFor()`, the photo last asked for;
     it reads twenty-two names from `core/hooks.js`, such as `hooks.toast`;
     history, stacking and the `ui/` modules import from it
   - `js/app/restore.js`: `restoreContext()`, after a lost graphics context: the pipes emptied (any pipe made elsewhere empties itself at its next render, by `E.gen`) and every loaded photo's textures made again;
@@ -69,7 +69,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.dial` and `hooks.shimmer` from `core/hooks.js`
   - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
     it reads ten names from `core/hooks.js`, such as `hooks.endIntro`
-  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
+  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` (its Add image… menu offers a file or a sample photo) and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
   - `js/ui/layer-list.js`: the Layers panel's rows, `buildLayerList()` and `syncLayerList()` (they are made again only when what they say changes): picking a layer or its mask (`pickLayer()`, `pickMask()`), dragging, Alt and the arrows, renaming;
     it reads five names from `core/hooks.js`, such as `hooks.pickFile`;
     the layer textures, `layerTex()`, `layerSource()` and `sharpLayersAt()` are in `js/app/layer-tex.js`
@@ -103,6 +103,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads twenty-eight names from `core/hooks.js`, such as `hooks.applyDevelop`
   - `js/ui/photo-menu.js`: reset, delete and paste onto many: `edited()`, `resetEdits()`, `deletePhoto()`, `pasteMany()`, `resetMany()`, and the ⋯ menu `photoMenu()` and `moreBtn()`;
     it reads six names from `core/hooks.js`, such as `hooks.libDeleteDialog`
+  - `js/ui/menu.js`: `showMenu()`, which places a menu by its button;
   - `js/ui/library.js`: the library UI: `libLoad()`, `libUnload()`, `libTrimOpen()`, `libOpen()` and `libBoot()`, which reads the library and reopens the last photo;
     callers of `libLoad()` for the same photo share one decode, and `openPhoto()`, behind `libOpen()` and `openImg()`, shows a photo only if it is still the last one asked for (`askFor()` in `js/app/photos.js`);
     `libLeave()`, which takes photos out of view and out of the library, and `libTurn()`, which keeps it and `withPhoto()` from running at the same time;

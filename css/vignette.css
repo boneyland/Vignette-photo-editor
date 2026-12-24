@@ -1052,6 +1052,9 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .lselg #lib-select{border-top-right-radius:0;border-bottom-right-radius:0}
 .lselg #lib-selmenu{border-top-left-radius:0;border-bottom-left-radius:0;border-left:0;padding:0 6px;min-width:0}
 .lselg #lib-selmenu svg{width:14px;height:14px}
+#menu.laymenu{max-height:calc(100vh - 16px);overflow-y:auto}
+#menu.laymenu button{height:36px}
+#menu.laymenu img{width:40px;height:28px;object-fit:cover;border-radius:2px;flex:none}
 #menu.lselmenu{max-width:260px;max-height:calc(100vh - 16px);overflow-y:auto}
 #menu .mdot{flex:none;width:10px;height:10px;margin:0 3px;border-radius:50%;background:transparent}
 .lqsel{display:flex;gap:2px;padding-right:6px;margin-right:4px;border-right:1px solid var(--ln2);flex:none}

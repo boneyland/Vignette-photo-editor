@@ -13,7 +13,9 @@ import { section, seg, slider, ibtn } from './components.js';
 import { cutEdge, dropMask, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
+import { showMenu } from './menu.js';
 import { whyNot } from '../app/formats.js';
+import { SAMPLE_ORDER, sampleFile, sampleName, sampleURL } from '../app/photos.js';
 import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
 import { BACKGROUND, duplicateLayer, inHand, layerMaskHead, layersFull, maskNameOf, photoLook, selLayer, textName } from '../app/layer-stack.js';
 import { addingLayers } from '../app/layer-blobs.js';
@@ -316,6 +318,50 @@ export const layerCommands = {
   duplicate: () => copyLayer(selLayer()),
   remove: () => deleteLayer(selLayer()),
 };
+// Add image…: a file of your own, or one of the sample photos
+function addImageMenu(anchor) {
+  const old = $('#menu'),
+    again = old && old.classList.contains('laymenu');
+  if (old) old.remove();
+  if (again) return;
+  const m = el('div', 'pmenu laymenu');
+  m.id = 'menu';
+  m.setAttribute('role', 'menu');
+  m.setAttribute('aria-label', 'Add image');
+  const it = (pic, label, fn) => {
+    const b = el('button');
+    b.type = 'button';
+    b.setAttribute('role', 'menuitem');
+    b.append(pic, el('span', null, label));
+    b.onclick = () => {
+      m.remove();
+      fn();
+    };
+    m.appendChild(b);
+    return b;
+  };
+  it(icon('open'), 'Choose a file…', () => hooks.pickFile(f => addLayer(f))).id = 'la-file';
+  m.append(el('div', 'msep'), el('div', 'mhead', 'Sample photos'));
+  for (const key of SAMPLE_ORDER) {
+    const pic = el('img');
+    pic.src = sampleURL(key);
+    pic.alt = '';
+    it(pic, sampleName(key), () => addSampleLayer(key)).dataset.sample = key;
+  }
+  showMenu(m, anchor);
+}
+async function addSampleLayer(key) {
+  const on = S.cur; // the photo it is for, should another be opened while the sample loads
+  let f;
+  try {
+    f = await sampleFile(key);
+  } catch (e) {
+    console.warn(e);
+    toast('Could not load the sample photo ' + sampleName(key), 4200);
+    return;
+  }
+  await addLayer(f, { on });
+}
 export function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers', 'bg'] });
   const ch = (id, label, ic, fn) => {
@@ -331,8 +377,11 @@ export function buildLayers() {
   head.id = 'layer-head';
   const top = el('div', 'row');
   top.id = 'layer-foot';
+  const add = ch('layer-add', 'Add image…', 'plus', () => addImageMenu(add));
+  add.setAttribute('aria-haspopup', 'menu');
+  add.addEventListener('pointerdown', e => e.stopPropagation()); // a press elsewhere closes the menu; a press here toggles it
   top.append(
-    ch('layer-add', 'Add image…', 'plus', () => hooks.pickFile(f => addLayer(f))),
+    add,
     ch('layer-add-text', 'Text', 'text', () => {
       const L = addVectorLayer({ kind: 'text', text: S.cur && S.cur.kind === 'demo' ? S.cur.name : 'Your words', scale: 0.08 });
       if (L)
