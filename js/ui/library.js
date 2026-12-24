@@ -4,10 +4,10 @@
 // library-bar.js.
 import { $, el, icon, clamp } from '../core/util.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
-import { recipeDiff } from '../core/model.js';
+import { isEdited } from '../core/model.js';
 import { E, GL } from '../app/gl.js';
 import { appEl, isPhone, invalidate, settleAnims, freeDeblock, freeImpulse, freeStripes, freeTone } from '../app/render.js';
-import { LABELS, labelCol, libStart, dbAll, imgFromRec, libSave, smallCanvas, libQueue } from '../app/library.js';
+import { LABELS, labelCol, libStart, dbAll, imgFromRec, libSave, markSeen, smallCanvas, libQueue } from '../app/library.js';
 import { histReady, histFree, wakePhoto, packOldMasks } from '../app/hist-store.js';
 import { dropLayerBlobs, sweepSoon, tabHeld } from '../app/layer-blobs.js';
 import { RAW_RX, sourceOfDecoded } from '../app/raw.js';
@@ -59,7 +59,9 @@ export async function libLoad(img, quiet, say = toast) {
     if (!quiet) say('The masks of ' + img.name + ' could not be read just now, so it was not opened. Try again.', 5200);
     return false;
   }
-  return !!(img.src || img.bitmap) || libLoad(img, quiet, say); // let go of meanwhile
+  if (!img.src && !img.bitmap) return libLoad(img, quiet, say); // let go of meanwhile
+  if (hooks.fillAutoMasks(img, [img.P, ...img.snaps.map(s => s.P)]) && img.lib.sig) markSeen(img); // not an edit
+  return true;
 }
 // null when the photo is loaded, else what to say about it (nothing for one deleted meanwhile)
 async function decodeInto(img, quiet) {
@@ -97,6 +99,8 @@ async function decodeInto(img, quiet) {
         setAlpha(img, dec);
       }
     }
+    // what was noted before may be the sensor's size (a folder's thumbnail, folderThumb()), or a developed RAW's before its preview had to do
+    if (dec.size && (dec.preview || (dec.exif && dec.exif.raw))) [img.origW, img.origH] = dec.size;
     img.trans = null;
     setProxy(img);
   } catch (e) {
@@ -305,7 +309,7 @@ export function openLibrary() {
   renderLibrary();
   for (const img of S.lib) {
     if (img.lib.pending || img.lib.missing) continue;
-    if (img.lib.fsrc && !img.lib.thumb && !Object.keys(recipeDiff(img.P)).length) continue;
+    if (img.lib.fsrc && !img.lib.thumb && !isEdited(img.P)) continue;
     if (img.lib.stale || !img.lib.thumb) libQueue(img);
   }
 }
@@ -522,7 +526,7 @@ export function libFiltered() {
     if (LV.filter === 'picks' && m.flag !== 1) return false;
     if (LV.filter === 'rated' && m.rating < 3) return false;
     if (LV.filter === 'rejected' ? m.flag !== -1 : LV.filter !== 'all' && m.flag === -1) return false;
-    if (LV.filter === 'edited' && !Object.keys(recipeDiff(i.P)).length) return false;
+    if (LV.filter === 'edited' && !isEdited(i.P)) return false;
     if (LV.label && m.label !== LV.label) return false;
     if (LV.album && m.albums.indexOf(LV.album) < 0) return false;
     return true;
@@ -963,8 +967,8 @@ export const LIB_SEL_BY = [
   ['4 stars or more', i => i.lib.rating >= 4],
   ['3 stars or more', i => i.lib.rating >= 3],
   ['Unrated', i => !i.lib.rating],
-  ['Edited', i => Object.keys(recipeDiff(i.P)).length > 0],
-  ['Not edited', i => !Object.keys(recipeDiff(i.P)).length],
+  ['Edited', i => isEdited(i.P)],
+  ['Not edited', i => !isEdited(i.P)],
   ...LABELS.slice(1).map(([id]) => /** @type {[string, (img: any) => boolean]} */ ([id[0].toUpperCase() + id.slice(1) + ' label', i => i.lib.label === id])),
 ];
 function libSelMenu(anchor) {

@@ -46,6 +46,7 @@ import { histReady } from '../app/hist-store.js';
 import { cutEdge, uncutEdge, dropMask, manualCrop, maxCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
 import { BACKGROUND, duplicateLayer, layerMaskHead, moveLayer, renameLayer, textName } from '../app/layer-stack.js';
+import { layerSee } from '../app/layer-tex.js';
 import { stateForClaude, geoForClaude, photoState, ADJ_DOC, ADJ_MORE } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
 import { growRegion } from '../core/region.js';
@@ -971,7 +972,7 @@ export function makeTools(log, who = 'Claude') {
         if (typeof i.name === 'string') renameLayer(L, i.name);
         {
           const r = VL.scaleRange(L);
-          if (i.scale === 'fit') L.scale = VL.fitScale(L, curPhoto().w / curPhoto().h);
+          if (i.scale === 'fit') L.scale = VL.fitScale(L, curPhoto().w / curPhoto().h, layerSee(L));
           else if (i.scale != null) L.scale = clamp(scale, r[0], r[1]);
         }
         if (i.rotation != null) L.rot = num(i.rotation, -180, 180, L.rot);

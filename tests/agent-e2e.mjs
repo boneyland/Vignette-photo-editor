@@ -1173,11 +1173,17 @@ async function runSuite(name) {
         };
         const rev = [];
         let drop = 0;
-        const y = Math.round(h * 0.93);
+        // the ramp is the same in every row but for the export's dither, half a level either way, which alone can make a step
+        // back of two levels in one row: the mean of 40 rows is without it, so a step back of half a level is one of the picture's
+        const ramp = Array.from({ length: w }, (_, x) => {
+          let s = 0;
+          for (let y = Math.round(h * 0.93) - 20, k = 0; k < 40; k++) s += G(x, y + k);
+          return s / 40;
+        });
         for (let x = 1; x < w; x++)
-          if (G(x, y) < G(x - 1, y) - 1) {
-            rev.push(x + ':' + G(x - 1, y) + '>' + G(x, y));
-            drop = Math.max(drop, G(x - 1, y) - G(x, y));
+          if (ramp[x] < ramp[x - 1] - 0.5) {
+            rev.push(x + ':' + ramp[x - 1].toFixed(2) + '>' + ramp[x].toFixed(2));
+            drop = Math.max(drop, ramp[x - 1] - ramp[x]);
           }
         return { dark: box(0.05, 0.45, 0.15, 0.65), bright: box(0.62, 0.88, 0.2, 0.6), reversals: rev, drop, px: Array.from(d.filter((_, i) => i % 97 === 0)) };
       });

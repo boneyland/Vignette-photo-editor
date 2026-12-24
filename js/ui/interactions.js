@@ -62,6 +62,7 @@ const ptrs = new Map();
 let gest = null,
   /** @type {number[] | null} */
   hover = null,
+  byMouse = false, // is hover the mouse's, and not a finger's
   lastTapT = 0,
   lastTapP = [0, 0];
 // the heal tool takes its presses before the handlers here (ui/heal.js). When a second finger lands it hands the first one
@@ -197,13 +198,14 @@ viewEl.addEventListener('pointerdown', e => {
 viewEl.addEventListener('pointermove', e => {
   const p = vpos(e);
   hover = p;
+  byMouse = e.pointerType === 'mouse';
   if (ptrs.has(e.pointerId)) ptrs.set(e.pointerId, p);
   if (!gest) {
     if (e.pointerType === 'mouse' && S.cur) {
       selHover(p[0], p[1], e);
       const o = scr2out(p[0], p[1]);
       hooks.readoutAt(cropMode() ? null : o[0], o[1]);
-      if (S.tool === 'brush' || S.tool === 'crop' || selMask()) schedule();
+      if (S.tool === 'brush' || S.tool === 'crop' || S.tool === 'layer' || selMask()) schedule();
     }
     return;
   }
@@ -577,7 +579,7 @@ export function drawOverlay() {
       dot(h.y1);
     }
   }
-  if (S.tool === 'layer') drawLayerBox(x);
+  if (S.tool === 'layer') drawLayerBox(x, byMouse ? hover : null, gest && gest.kind === 'layer' ? gest : null);
   if (S.tool === 'brush' && hover && !coarse) {
     const rr = brushRadiusSrc() * curZoom() * (r[2] / (fullOut()[0] * curZoom()));
     x.strokeStyle = 'rgba(0,0,0,.6)';

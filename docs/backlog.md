@@ -11,20 +11,11 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
-| HDR look at full strength and detail steps back on a GPU | Bug | S | `apply_hdr_look at full strength and detail keeps the ramp smooth` fails on a real GPU (Radeon 610M, Chromium 159 and 160): one step back of 2 levels (`230:75>73`). Passes on llvmpipe in CI. Cause not found. |
 | Subject on photos without one | Bug | M | On Beach, Skyline and Waterfall the mask is everything that is not sky. Two checks were tried and dropped in #148: the strength of the Otsu split does not separate them (Skyline 0.77, the portraits 0.79), and the mask's shape changes its answer on Beach when pixels move by one level, so it depended on the graphics card. |
 | Subject takes in Portrait's sofa | Bug | M | It comes in through the colour vote in `subjectRefine()` (`js/core/model.js`). |
 | Fade check tests the single brightest pixel | Test | S | `set_adjustments accepts fade and lifts the blacks` needs the brightest pixel below 255 after Fade 60; on a GPU 5 of 137,728 pixels stay at 255 and it fails, though the 99.9th percentile drops 252 to 247 (in CI the max is 254.86, a near miss). Test a high percentile instead. Fade itself works. |
-| Photos edited only with a brush or picture layers count as unedited | Bug | S | The Library's Edited filter, batch's "unedited" photos and thumbnails test `recipeDiff()`, which leaves those masks and layers out. `edited()` in `js/ui/photo-menu.js` has the right test. |
-| Sky and Subject masks from a link have no pixels | Bug | S | They do nothing until Recompute, and masks combined with them act alone until then; the saved edits of the sample photos too. From reading the code, not reproduced. |
-| A failed `update_layer` leaves part of its change | Bug | S | It changes the layer field by field and throws at the first bad value (`js/ui/tools.js`), so what came before stays without a History step. L-L1 in the [state and masks audit](../audits/2026-12-20-state-masks-layers.md). |
-| RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
-| TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
-| Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
-| A cut piece's box stands off its pixels | Bug | S | The box, handles and Fit inside count the clear margin `VL.pieceAt()` leaves, up to about 18 photo pixels a side. Step 3d of [selections-and-layers.md](selections-and-layers.md#the-box-on-the-photo). |
-| Fit inside leaves a gap for text and shapes only | Bug | S | `VL.fitScale()` (`js/layers.js`) scales them to 90% of the photo; it should reach the edge for every layer. Step 3d, as above. |
-| Layer handles do not react to the mouse | Bug | S | No highlight and no cursor for move, scale or turn. Step 3d, as above. |
+| Try the Layers panel with a screen reader | Test | S | Moving a layer with Alt ↑ and Alt ↓ says its new place in a live region (`#layer-said`), but nobody has listened to the panel yet. |
 
 ## Features
 

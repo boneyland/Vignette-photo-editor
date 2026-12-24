@@ -27,7 +27,7 @@ import {
 import { pushStep } from './history.js';
 import { histDrop, openNow } from './hist-store.js';
 import { layerRefs, checkLater, dropLayerBlobs, otherTabs } from './layer-blobs.js';
-import { cloneP, sanitizeRecipe, recipeDiff } from '../core/model.js';
+import { cloneP, isEdited, sanitizeRecipe, recipeDiff } from '../core/model.js';
 import { el, clamp } from '../core/util.js';
 import { appEl } from './render.js';
 import { TIFF_RX, HEIF_RX, SVG_RX, decodeOriginal } from './formats.js';
@@ -702,7 +702,7 @@ export async function folderThumb(img) {
   }
   libSave(img);
   // a transparent one is drawn over checks, as an open photo's tile is; one edited already, or with a sidecar's edits, shows them
-  if (img.lib.thumb0?.type !== 'image/jpeg' || Object.keys(recipeDiff(curP(img))).length) libDirty(img);
+  if (img.lib.thumb0?.type !== 'image/jpeg' || isEdited(curP(img))) libDirty(img);
   hooks.libTile(img);
 }
 // ---- sidecars ------------------------------------------------------------------------------------------------------

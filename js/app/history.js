@@ -73,6 +73,7 @@ export function dropReward() {
 export function setP(np) {
   const I = curPhoto();
   I.P = state.P = np;
+  hooks.fillAutoMasks(I, [np]);
   S.sel = clamp(S.sel, state.P.masks.length ? 0 : -1, state.P.masks.length - 1);
   syncAll();
   invalidate(0);

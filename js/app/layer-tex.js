@@ -149,7 +149,7 @@ function loadLayer(key, piece) {
     try {
       const blob = await dbGet('blobs', key);
       if (!blob) ent.missing = true;
-      else ent.src = await layerSource(blob, layerMax(piece));
+      else ent.src = await layerSource(blob, layerMax(piece), piece);
     } catch (e) {
       console.warn('layer', e);
       ent.missing = true;
@@ -167,7 +167,8 @@ function loadLayer(key, piece) {
   return ent.loading;
 }
 // long: the long edge to decode at, LAYER_MAX unless it is a piece of the photo (layerMax) or an export asks for one or an SVG layer larger (sharpLayersAt); alpha: true keeps the bitmap's own transparency, not matted on black, and E.premul() readies it for filtering
-export async function layerSource(blob, long) {
+// piece: it was cut from the photo; `see` on the result is then the part of it that shows (layerSee)
+export async function layerSource(blob, long, piece = false) {
   if (!GL) throw new Error('needs WebGL2');
   const lim = long || LAYER_MAX,
     svg = await isSvgFile(blob);
@@ -181,7 +182,8 @@ export async function layerSource(blob, long) {
     k = Math.min(1, lim / Math.max(bmp.width, bmp.height)),
     w = Math.max(1, Math.round(bmp.width * k)),
     h = Math.max(1, Math.round(bmp.height * k));
-  let src = bmp;
+  let src = bmp,
+    see = /** @type {number[] | null} */ (null);
   // a transparent picture goes through a canvas: WebGL takes a bitmap's colours as they are kept, already times the alpha, but
   // gives a canvas's straight, as E.premul() needs them
   const clear = svg || dec.transparent || (await mayHaveAlpha(blob));
@@ -192,11 +194,40 @@ export async function layerSource(blob, long) {
     const x = ctx2d(src);
     x.imageSmoothingQuality = 'high';
     x.drawImage(bmp, 0, 0, w, h);
+    if (piece && clear) see = shows(x, w, h);
   }
   const t = E.sourceFrom(src, w, h);
   if (bmp.close) bmp.close();
-  return Object.assign(clear ? E.premul(t) : t, { whole: k === 1 && !svg }); // whole: all the pixels it has
+  return Object.assign(clear ? E.premul(t) : t, { whole: k === 1 && !svg, see }); // whole: all the pixels it has
 }
+// The part of a picture that is not clear, [left, top, right, bottom] in 0..1; null when all of it is clear. A piece has only a
+// narrow clear margin (VL.pieceAt), so it is read in strips from each edge until something shows
+const STRIP = 32;
+function shows(x, w, h) {
+  // how many clear lines there are at one edge; across: rows, else columns
+  const margin = (across, end) => {
+    const all = across ? h : w;
+    for (let from = 0; from < all; from += STRIP) {
+      const n = Math.min(STRIP, all - from),
+        o = end ? all - from - n : from,
+        d = (across ? x.getImageData(0, o, w, n) : x.getImageData(o, 0, n, h)).data;
+      let first = n;
+      for (let i = 3, p = 0; i < d.length; i += 4, p++) {
+        if (!d[i]) continue;
+        const line = across ? Math.floor(p / w) : p % n;
+        first = Math.min(first, end ? n - 1 - line : line);
+      }
+      if (first < n) return from + first;
+    }
+    return all;
+  };
+  const top = margin(true, false);
+  if (top === h) return null;
+  return [margin(false, false) / w, top / h, 1 - margin(false, true) / w, 1 - margin(true, true) / h];
+}
+// the part that shows of a piece cut from the photo, which has a clear margin round it: its box and Fit inside go by this. Null for
+// any other layer, and until the piece is decoded: then it is all of it
+export const layerSee = L => (L.piece && layerTexes.get(L.src)?.src?.see) || null;
 // at most eight decoded layers stay on the GPU; the least recently drawn that neither the open photo, the snapshot compared with it nor one being rendered uses go first
 export function trimLayerTex() {
   const used = new Set(

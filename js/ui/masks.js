@@ -290,10 +290,35 @@ export function addMask(type, quiet) {
 }
 // a Sky or Subject mask worked out again from the photo. Its soft edge suits an adjustment, but as the edge of a cutout
 // it leaves a glow of the old background: with no feather, a mask that makes the photo transparent follows the picture's own edge
-function autoRaster(m) {
-  const r = m.type === 'sky' ? skyMask(S.cur, { feather: m.feather }) : subjectMask(S.cur, { feather: m.feather });
-  if (r.cover >= 0.01 && m.cut && !m.feather) r.raster = hooks.refineRaster(S.cur, r.raster);
+function autoRaster(m, img = S.cur) {
+  const r = m.type === 'sky' ? skyMask(img, { feather: m.feather }) : subjectMask(img, { feather: m.feather });
+  if (r.cover >= 0.01 && m.cut && !m.feather) r.raster = hooks.refineRaster(img, r.raster);
   return r;
+}
+/** @type {WeakMap<object, Map<string, Uint8Array | null>>} by the pixels it was found in (img.proxy), so an undo finds the same mask at once */
+const refound = new WeakMap();
+// A share link, a sidecar and a sample photo's saved edits carry Sky and Subject masks without their pixels (recipeDiff): each such mask
+// of these recipes is found again in the photo. One that is not found stays without, and selects nothing.
+// Tells whether any was found
+export function fillAutoMasks(img, recipes) {
+  if (!GL || !img || !img.src || !img.proxy) return false;
+  let any = false;
+  for (const P of recipes)
+    for (const m of P.masks) {
+      if (!(m.type === 'sky' || m.type === 'subject') || m.raster) continue;
+      const had = refound.get(img.proxy) || new Map(),
+        key = [m.type, m.feather, !!m.cut].join();
+      refound.set(img.proxy, had);
+      if (!had.has(key)) {
+        const r = autoRaster(m, img);
+        had.set(key, r.cover < 0.01 ? null : r.raster);
+      }
+      const raster = had.get(key);
+      if (!raster) continue;
+      m.raster = raster;
+      any = true;
+    }
+  return any;
 }
 // a mask that has just been made to cut: a Sky or Subject one still at the default feather loses it, and follows the edge.
 // One whose edge was refined or shifted by hand is left as it is

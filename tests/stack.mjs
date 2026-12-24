@@ -338,6 +338,48 @@ for (const [raw, w, h] of [
   for (let i = 0; same && i < px.length; i++) if (got[i] !== px[i]) same = false;
   check('16-bit TIFF (' + (raw ? 'uncompressed' : 'Deflate + predictor') + ', ' + w + ' x ' + h + ') reads back exactly', same, tif.length + ' bytes');
 }
+// ---- compressing that fails, at once or after some strips: the file is larger, and still whole ----------------------------
+for (const good of [0, 2]) {
+  const Real = globalThis.CompressionStream,
+    warn = console.warn,
+    w = 1500,
+    h = 400,
+    px = new Uint16Array(w * h * 3);
+  for (let i = 0; i < px.length; i++) px[i] = (i * 2654435761) >>> 16;
+  let made = 0,
+    warned = 0;
+  globalThis.CompressionStream = /** @type {any} */ (
+    function (f) {
+      if (made++ >= good) throw new Error('compression failed');
+      return new Real(f);
+    }
+  );
+  console.warn = () => warned++;
+  let tif = null,
+    why = '';
+  try {
+    const t = new S.TiffWriter(w, h);
+    await t.add(px, h);
+    tif = new Uint8Array(await t.finish().arrayBuffer());
+  } catch (e) {
+    why = String(e);
+  } finally {
+    globalThis.CompressionStream = Real;
+    console.warn = warn;
+  }
+  let same = !!tif;
+  if (tif) {
+    const ifd = UTIF.decode(tif.buffer)[0];
+    UTIF.decodeImage(tif.buffer, ifd);
+    const v = new DataView(ifd.data.buffer, ifd.data.byteOffset);
+    for (let i = 0; i < px.length && same; i++) same = v.getUint16(i * 2, true) === px[i];
+  }
+  check(
+    'a 16-bit TIFF whose compression fails after ' + good + ' strips is written without it',
+    same && made === good + 1 && warned === 1,
+    why || String(made),
+  );
+}
 // ---- 16-bit TIFF with alpha: four samples, the fourth unassociated alpha; three samples are written as they always were -----
 const bytesOf = async t => new Uint8Array(await new Blob([t]).arrayBuffer());
 for (const raw of [false, true]) {

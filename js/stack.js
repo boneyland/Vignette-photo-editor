@@ -23,6 +23,7 @@
 //                     (passers-by), at about 80 % of the averaging's noise reduction. Best with 5 or more frames.
 //   mean              a plain average of every frame: the most noise reduction, for a tripod and a still scene.
 import { SRGB_ICC } from './srgb-icc.js';
+import { stored } from './zlib-stored.js';
 
 export const VignetteStack = (function () {
   'use strict';
@@ -712,6 +713,13 @@ export const VignetteStack = (function () {
     const s = new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate'));
     return new Response(s).blob();
   }
+  // the same without compressing: one tag names the compression of every strip, so a strip that fails must still be zlib
+  function wrapped(u8) {
+    /** @type {Uint8Array<ArrayBuffer>[]} */
+    const out = [];
+    stored([u8], u8.length, p => out.push(p));
+    return new Blob(out);
+  }
   // A 16-bit RGB TIFF (o.spp 4: RGB with unassociated alpha, straight colours) written a band of rows at a time, so a big
   // picture never has to be held whole: little-endian,
   // chunky, strips of about 1 MB, Deflate (zlib) with the horizontal predictor where CompressionStream exists, else
@@ -723,6 +731,7 @@ export const VignetteStack = (function () {
     this.w = w;
     this.h = h;
     this.zip = !o.raw && typeof CompressionStream === 'function';
+    this.failed = false; // compressing failed once: the strips after it are not tried
     this.sw = o.software || 'Vignette (stacked)';
     // more tags, as [tag, type, values]: o.ifd0 beside the image's own (one the writer sets itself is left out, so an ICC
     // profile, 34675, gives way to the sRGB one), o.exif in an Exif IFD. Types 2 (a string, written as UTF-8, or bytes
@@ -768,7 +777,16 @@ export const VignetteStack = (function () {
       if (this.cy * rowB === this.cur.length) {
         const raw = this.cur;
         this.cur = null;
-        this.strips.push(zip ? await deflate(raw) : new Blob([raw])); // Blobs: not held in the heap, nor copied by finish()
+        /** @type {Blob | null} */
+        let strip = zip ? null : new Blob([raw]);
+        if (zip && !this.failed)
+          try {
+            strip = await deflate(raw);
+          } catch (e) {
+            console.warn('tiff compression', e); // a larger file is still a valid one
+            this.failed = true;
+          }
+        this.strips.push(strip || wrapped(raw)); // Blobs: not held in the heap, nor copied by finish()
       }
     }
   };

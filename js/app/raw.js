@@ -439,7 +439,9 @@ export async function decodeRaw(file, long, o) {
         ms: Math.round(performance.now() - t0),
         fit: RAW.fit || null,
       };
-      return { bmp, exif, size, hdr, preview: f.source === 'preview', ms: performance.now() - t0 };
+      // the file's own preview is all there is of it, at its own size and not the sensor's
+      const preview = f.source === 'preview';
+      return { bmp, exif, size: preview ? [bmp.width, bmp.height] : size, hdr, preview, ms: performance.now() - t0 };
     } catch (e) {
       console.warn('RAW decode failed, trying the embedded preview', e);
       RAW.err = String((e && e.message) || e);
@@ -453,7 +455,7 @@ export async function decodeRaw(file, long, o) {
     p = await previewFromBytes(u8);
   if (p) {
     RAW.last = { source: 'embedded-jpeg', how: RAW.how, w: p.bmp.width, h: p.bmp.height, ms: Math.round(performance.now() - t0) };
-    return { bmp: p.bmp, exif: null, preview: true };
+    return { bmp: p.bmp, exif: null, size: [p.bmp.width, p.bmp.height], preview: true };
   }
   throw Object.assign(new Error('This RAW file could not be read' + (RAW.err ? ': ' + RAW.err : '')), { told: true });
 }

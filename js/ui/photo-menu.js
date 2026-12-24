@@ -2,7 +2,7 @@
 
 import { $, el, icon } from '../core/util.js';
 import { S, state } from '../core/state.js';
-import { newP, recipeDiff } from '../core/model.js';
+import { isEdited, newP, recipeDiff } from '../core/model.js';
 import { cancelTweens } from '../app/render.js';
 import { commit, pushStep, setP } from '../app/history.js';
 import { libDirty, libSave } from '../app/library.js';
@@ -16,10 +16,7 @@ import { hooks } from '../core/hooks.js';
 
 // ---- reset, delete, and the same on many photos from the library ------------------------------------------------
 // has this photo been touched at all? (develop, crop, masks, heal spots, frame, text)
-export function edited(img) {
-  const p = img === S.cur ? state.P : img.P;
-  return !!p && (Object.keys(recipeDiff(p)).length > 0 || p.masks.length > 0 || (p.layers || []).length > 0 || (p.spots || []).length > 0);
-}
+export const edited = img => isEdited(img === S.cur ? state.P : img.P);
 // back to the photo as it came in: one undo step, so Undo brings everything back
 export function resetEdits() {
   if (!S.cur) return;
