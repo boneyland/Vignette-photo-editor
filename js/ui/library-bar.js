@@ -15,7 +15,7 @@ import { asked, curP, makeImage } from '../app/photos.js';
 import { commit, pushStep } from '../app/history.js';
 import { histFreeAll, maskRest } from '../app/hist-store.js';
 import { seg } from './components.js';
-import { openDialog, closeDialog, fmtBytes, copySettings, mergeGroups } from './actions.js';
+import { openDialog, closeDialog, fmtBytes, copySettings, groupList, mergeGroups } from './actions.js';
 import { pasteMany, resetMany } from './photo-menu.js';
 import { openCompare, openSurvey } from './cull.js';
 import { openStory } from './templates.js';
@@ -494,23 +494,7 @@ export function libSyncDialog(list, srcIn, onIn) {
       ),
     );
   }
-  const grid = el('div', 'lgroups');
-  const diff = recipeDiff(src === S.cur ? state.P : src.P);
-  for (const [id, name, keys] of SYNC_GROUPS) {
-    const lab = el('label', 'lgrp'),
-      cb = el('input');
-    cb.type = 'checkbox';
-    cb.checked = on.has(id);
-    cb.dataset.g = id;
-    cb.onchange = () => {
-      if (cb.checked) on.add(id);
-      else on.delete(id);
-    };
-    const used = keys.some(k => k in diff);
-    lab.append(cb, el('span', null, name), el('i', null, used ? 'set' : 'default'));
-    lab.classList.toggle('used', used);
-    grid.appendChild(lab);
-  }
+  const grid = groupList(on, recipeDiff(src === S.cur ? state.P : src.P));
   const quick = el('div', 'lchips');
   const all = el('button', 'lchip', 'All'),
     none = el('button', 'lchip', 'None'),

@@ -447,6 +447,82 @@ async function run(name) {
       J(r.asked) === '[1,0,20]' && r.btn !== 'Undo' && r.checked && !/history step/.test(r.steps),
       J(r),
     );
+
+    // ---- update_layer: arguments that are refused change nothing ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        s = window.__s,
+        out = [];
+      await s.run('reset_edits', {});
+      await s.run('add_shape_layer', { shape: 'rect' });
+      await s.run('add_text_layer', { text: 'Hello' });
+      for (const args of [
+        { index: 0, from: [0.1, 0.1], to: [0.9, 0.9] },
+        { index: 0, fill: 'red' },
+        { index: 1, color: 'red' },
+        { index: 1, font: 'nope' },
+        { index: 1, blend: 'nope' },
+        { index: 1, preset: 'nope' },
+      ]) {
+        const was = JSON.stringify(a.P.layers),
+          n = s.B.hist.length,
+          e = await s.settled(s.run('update_layer', { duplicate: true, opacity: 40, center: [0.2, 0.2], ...args }), 5000);
+        out.push([Object.keys(args)[1], !!e.error && e.error !== 'timeout', JSON.stringify(a.P.layers) === was, s.B.hist.length === n].join());
+      }
+      const ln = await s.run('update_layer', { index: 0, shape: 'line', from: [0.1, 0.5], to: [0.9, 0.5] });
+      return { out, line: ln.applied.shape + ln.applied.from + ln.applied.to };
+    });
+    check(
+      'update_layer: a refused argument leaves no copy and no half of the change',
+      r.out.length === 6 && r.out.every(v => /,true,true,true$/.test(v)),
+      J(r),
+    );
+    check('update_layer: a rectangle still becomes a line with from and to', r.line === 'line0.1,0.50.9,0.5', r.line);
+
+    // ---- a selection still growing ----
+    r = await page.evaluate(async () => {
+      const a = window.__app,
+        s = window.__s,
+        { makeTools } = await import('/js/ui/tools.js'),
+        { objectAt } = await import('/js/ui/assist.js'),
+        logs = [],
+        still = s.state.reduceMotion,
+        sel = makeTools(l => logs.push(l)).find(t => t.name === 'select_region');
+      await s.run('reset_edits', {});
+      await sel.execute({ inside: [[500, 500]], outside: [[100, 100]] }, {});
+      const out = { log: logs[0], name: a.P.masks[0].name };
+      s.state.reduceMotion = false; // it grows only then
+      // Undo while it grows stops it, as it does a moving slider: no step is made of it, and what was undone can be redone
+      const now = () => [a.P.exposure, a.P.masks.length, s.B.hist.length, s.B.hist.length - 1 - s.B.hi].join();
+      await s.run('reset_edits', {});
+      await s.run('set_adjustments', { values: { exposure: 1 } });
+      const n = s.B.hist.length;
+      objectAt(0.5, 0.5);
+      await s.wait(100);
+      out.growing = now() === [1, 1, n, 0].join();
+      a.undo();
+      await s.wait(700);
+      out.undone = now() === [0, 0, n, 1].join();
+      a.redo();
+      out.redone = now() === [1, 0, n, 0].join();
+      out.now = now();
+      objectAt(0.5, 0.5);
+      await s.wait(700);
+      out.whole = [a.P.masks.length, a.P.masks[0]?.refined, s.B.hist[s.B.hi].label].join();
+      a.undo();
+      // an agent is told
+      const p = s.settled(s.run('select_region', { inside: [[500, 500]], outside: [[100, 100]], adjustments: { exposure: 1 } }), 5000);
+      await s.wait(100);
+      a.undo();
+      out.told = (await p).error;
+      out.masks = a.P.masks.length;
+      s.state.reduceMotion = still;
+      return out;
+    });
+    check('select_region without a name says "Selection" in the steps', r.log === 'Select: Selection' && r.name === 'Selection', J([r.log, r.name]));
+    check('Undo while a selection grows stops it, with no empty History step, and Redo still works', r.growing && r.undone && r.redone, J(r));
+    check('left alone, it lands as one step', r.whole === '1,true,Select: Object', r.whole);
+    check('select_region undone while it grows: the agent is told', /undone/.test(r.told) && r.masks === 0, J([r.told, r.masks]));
     check('no page errors', !errs.length, errs.join(' | '));
   } finally {
     if (browser) await browser.close();

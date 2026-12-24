@@ -146,7 +146,8 @@ export function outToSrc(u, v) {
   const s = m3ap(M, u, v);
   return [clamp(s[0], 0, 1), clamp(s[1], 0, 1)];
 }
-// show it growing out from the seeds, then settle; the mask is a brush mask so it can be refined by hand
+// show it growing out from the seeds, then settle; the mask is a brush mask so it can be refined by hand.
+// Resolves to null when the mask left the recipe meanwhile (Undo, Reset, another History step): no step is made of it
 export function placeGrown(r, name, adj) {
   if (state.P.masks.length >= MAXM) {
     toast('A photo can carry ' + MAXM + ' masks. Delete one to add another.');
@@ -182,6 +183,7 @@ export function placeGrown(r, name, adj) {
     const land = () => {
       settlers.delete(land);
       clearTimeout(timer);
+      if (!state.P.masks.includes(m)) return res(null);
       draw(1);
       if (GL && typeof refineRaster === 'function') {
         m.raster = refineRaster(S.cur, m.raster);
@@ -196,7 +198,7 @@ export function placeGrown(r, name, adj) {
       res(m);
     };
     const step = () => {
-      if (frames[k] >= 1) return land();
+      if (frames[k] >= 1 || !state.P.masks.includes(m)) return land();
       draw(frames[k++]);
       timer = window.setTimeout(step, 70);
     };
@@ -214,7 +216,8 @@ export function objectAt(u, v) {
     return;
   }
   const placed = placeGrown(r, 'Object'); // null when the photo has no room for another mask (placeGrown said so)
-  if (placed) placed.then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
+  if (placed)
+    placed.then(m => m && state.P.masks.includes(m) && toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
   dropTool();
 }
 // select by description: Claude looks at a 512 px rendition and returns boxes and points on it
@@ -312,6 +315,10 @@ export async function selectByDescription(desc, ui) {
   }
   const label = typeof data.label === 'string' && data.label.trim() ? data.label.trim().slice(0, 32) : desc.slice(0, 32);
   const m = await placeGrown(r, label.charAt(0).toUpperCase() + label.slice(1));
+  if (!m || !state.P.masks.includes(m)) {
+    say('');
+    return null;
+  }
   say('Selected ' + label + ' (' + Math.round(r.cover * 100) + '% of the frame). Its sliders are below; paint or erase to refine.');
   __last.select = {
     desc,
@@ -321,7 +328,7 @@ export async function selectByDescription(desc, ui) {
     inside: fg.length,
     outside: bg.length,
     polygon: poly.length,
-    refined: !!m && !!m.refined,
+    refined: !!m.refined,
   };
   return m;
 }
@@ -1010,7 +1017,7 @@ viewEl.addEventListener(
       dropMask(old);
     }
     const m = await placeGrown(g, 'Where you pointed');
-    if (!m || S.cur !== I) return;
+    if (!m || S.cur !== I || !state.P.masks.includes(m)) return;
     S.pointMask = m;
     cap('Got it. Now say what to do with it', 'For example: "this, but warmer" or "make it pop".', true);
     const ai = $('#ask-in');
