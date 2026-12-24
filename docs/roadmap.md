@@ -25,6 +25,7 @@ All five are built: try them with a GIMP or Photoshop user now, before the steps
 
 ## Next
 
+- **A better box round layers** ([step 3d](selections-and-layers.md#the-box-on-the-photo)): it hugs a cut piece, Fit inside reaches the photo's edge for every layer, and the handles react to the mouse. Small, and found while trying the steps above.
 - **Move the unlocked Background** ([step 3c](selections-and-layers.md#unlocking-the-background)): position, scale, rotation and flip like any layer, then its place among the layers and a blend mode.
 - **The rest of selections and layers** ([steps 4 to 8](selections-and-layers.md#steps)): masks that move with their layer, selections on layers, fill, polygon and magic wand, a right-click menu, and Photoshop shortcuts.
 - **Drawing layer**: draw on the photo with a brush, on a layer that saves each stroke as a path with a colour, size and softness, not as pixels.

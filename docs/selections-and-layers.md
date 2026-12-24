@@ -175,6 +175,20 @@ Select all and Cut to layer comes close to unlocking it, but makes an 8-bit copy
   Masks, heal spots and drawn selections are stored as places on the photo, so they must move with it.
   Its place among the layers and a blend mode come last: blending the photo with what is behind it is new to the layer pass.
 
+### The box on the photo
+
+Decided on 24 December 2026, after trying steps 3 to 3b by hand; it is step 3d.
+
+- **A cut or copied piece:** its box, handles and Fit inside follow the visible pixels.
+  `VL.pieceAt()` keeps a clear margin round a piece and rounds it out to a grid of 16 photo pixels, so the box stands up to about 18 photo pixels off on each side, and further once the piece is enlarged.
+  The margin stays in the stored picture, as filtering and the smaller copies a view is drawn from need it.
+  Pieces in saved edits must be drawn where they are now, so the visible part is found or stored apart from `w`, `h` and `scale`.
+- **Fit inside** goes right to the photo's edge for every kind of layer.
+  Today `VL.fitScale()` leaves 5% on each side for text and shapes, and nothing for pictures.
+- **Shapes and text** keep the boxes they have, with the padding round text, and it is that box that reaches the edge.
+- **Hover:** the handle under the mouse is highlighted, and the cursor says whether a drag moves, scales or turns the layer.
+  Today neither changes.
+
 ### Masks that move with their layer
 
 A mask is evaluated at the photo's position today, so it stays when its layer moves.
@@ -229,6 +243,7 @@ Existing edits must stay pixel-exact after every one.
 | [x] 3a | Selection commands in reach: the options bar whenever something is selected, and a Tools tab on phones                | S    | 2       |
 | [x] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                  | M    | 3       |
 | [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode   | L    | 3b      |
+| [ ] 3d | The box on the photo: round a piece's visible pixels, Fit inside to the photo's edge, and hover states                | S    | 3       |
 | [ ] 4  | Linked layer masks                                                                                                    | M    |         |
 | [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                          | M    | 2, 3, 4 |
 | [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                         | M    | 2       |

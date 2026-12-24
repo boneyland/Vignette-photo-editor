@@ -22,6 +22,9 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
 | Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
+| A cut piece's box stands off its pixels | Bug | S | The box, handles and Fit inside count the clear margin `VL.pieceAt()` leaves, up to about 18 photo pixels a side. Step 3d of [selections-and-layers.md](selections-and-layers.md#the-box-on-the-photo). |
+| Fit inside leaves a gap for text and shapes only | Bug | S | `VL.fitScale()` (`js/layers.js`) scales them to 90% of the photo; it should reach the edge for every layer. Step 3d, as above. |
+| Layer handles do not react to the mouse | Bug | S | No highlight and no cursor for move, scale or turn. Step 3d, as above. |
 
 ## Features
 
