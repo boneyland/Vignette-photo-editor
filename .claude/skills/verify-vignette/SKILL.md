@@ -94,6 +94,7 @@ Then run the union of the rows that match, in the order given (cheapest first):
 | The Layers panel's list: `js/ui/layer-list.js`, `js/app/layer-stack.js`, `js/app/layer-thumbs.js` | `test:layers-panel` in both browsers, then `test:layers` |
 | Drawn selections: `js/gpu/area.js`, masks of type `area` | `test:mask-geo`, `test:share-codes`, then `test:area` in both browsers |
 | The selection tools: `js/core/outline.js`, `js/app/selection.js`, `js/ui/selection.js` | `test:outline`, then `test:selection` in both browsers and `test:pointer` |
+| The unlocked Background: `P.bg`, `bgActs()`, `lockPhoto()`, its tone and opacity in `FS_CUT` | `test:background` in both browsers, then `test:layers-panel`, `test:cutout` |
 | Make transparent: `FS_CUT`, `isCut()`, `cutEdge()`, and anything that decides whether a frame is transparent (`pipe.clear`, `applyCov()`) | `test:mask-geo`, `test:cutout`, `test:svg`, `test:formats` |
 | `js/app/layer-blobs.js` (deleting unused originals), `js/app/hist-store.js` | `test:library`, `test:library-storage`, `test:library-select` |
 | `js/core/frame-layout.js`, `js/ui/frames.js` | `test:frame-size`, `test:frame-no`, then `test:chromium` |

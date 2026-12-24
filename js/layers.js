@@ -148,6 +148,20 @@ export const VL = (() => {
     return out;
   }
 
+  // what the photo itself takes once the Background is unlocked: these to begin with, and validated like a layer's; null: never unlocked
+  const PHOTO = { on: true, opacity: 100, exposure: 0, contrast: 0, saturation: 0 };
+  function photo(s) {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
+    return {
+      on: s.on !== false,
+      opacity: num(s.opacity, 0, 100, 100),
+      exposure: num(s.exposure, -3, 3, 0),
+      contrast: num(s.contrast, -100, 100, 0),
+      saturation: num(s.saturation, -100, 100, 0),
+      ...(s.lock === true ? { lock: true } : {}),
+    };
+  }
+
   // the layers as a panel lists them, each part from top to bottom: over the photo, and those with the blend mode Behind,
   // which are under it wherever they are in the list
   function stack(layers) {
@@ -307,7 +321,7 @@ export const VL = (() => {
   // the same uniforms (uMA, uMB, uMC) and the same group arithmetic, over the group [uMH, uME)
   const fs = MAXM => `
 uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex,uAreaTex; uniform mat3 uH; uniform float uSrcAspect;
-uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight,uPremul; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
+uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight,uPremul,uBare; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
 uniform int uMH,uME; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 vec3 oklab(vec3 c){
@@ -346,7 +360,7 @@ void main(){
   vec4 L=texture(uLay,clamp(lu,0.,1.)); a*=L.a;   // read outside the layer too: a read some pixels skip has no sure level of detail beside its edge
   if(uPremul>.5) L.rgb/=max(L.a,1e-4);
   if(a>0.&&uMH>=0) a*=clamp(groupW(s,c),0.,1.);
-  if(a<=0.){ o=vec4(ST(c),b0.a); return; }
+  if(a<=0.){ o=vec4(ST(uBare>.5&&b0.a<=0.?vec3(0.):c),b0.a); return; }   // uBare: a hidden photo's colours end here, or blurs and glows would bring them back round the layers
   vec3 l=L.rgb*exp2(uAdj.x);
   vec3 S=toSRGB(l); S=clamp((S-.5)*(1.+uAdj.y)+.5,0.,1.); S=clamp(mix(vec3(lum(S)),S,1.+uAdj.z),0.,1.);
   // a picture matted on black (uStraight: a mask made it transparent, and its colours are whole, not matted) is divided out
@@ -388,6 +402,7 @@ void main(){
       U.f('uFlip', L.flip ? 1 : 0);
       U.f('uStraight', u.cut ? 1 : 0);
       U.f('uPremul', L.premul ? 1 : 0);
+      U.f('uBare', u.bg && !u.bg.opac && k === u.layers.length - 1 ? 1 : 0); // the last one: until then a layer's mask may measure them
       U.i('uMode', L.mode);
       U.f('uOpac', L.opac);
       U.v3('uAdj', L.adj);
@@ -587,6 +602,8 @@ void main(){
     PRESETS,
     make,
     sanitize,
+    PHOTO,
+    photo,
     stack,
     restack,
     size,

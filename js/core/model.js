@@ -142,6 +142,7 @@ export const DEF = {
   text: /** @type {any[]} */ ([]), // text layers: {t, font, size, x, y, color, align, hide}
   layers: /** @type {any[]} */ ([]), // layers, bottom to top (js/layers.js): {id, name, on, blend, opacity, x, y, scale, rot, flipH, exposure, contrast, saturation} and, for a picture,
   // {src, w, h}; for text {kind: 'text', text, font, color, align, ls, lh, outline, outlineW}; for a shape {kind: 'shape', shape, fill, stroke, strokeW, radius, w, h}
+  bg: /** @type {{ on: boolean, opacity: number, exposure: number, contrast: number, saturation: number, lock?: boolean } | null} */ (null), // the Background: what the photo itself takes, under its layers, and with lock, that it is locked again; null until it is unlocked
 };
 // slider ranges: [min, max, step, decimals]
 const RANGE = {
@@ -1537,8 +1538,11 @@ export const isCut = (masks, i) => {
   const m = masks[i];
   return !!(m && m.cut && m.on && m.layer == null && !(i > 0 && m.op) && i < MAXM);
 };
+// the Background's own settings (P.bg), locked or not: do they change the photo at all, and do they let what is behind it through
+export const bgActs = P => !!P.bg && (bgClear(P) || !!(P.bg.exposure || P.bg.contrast || P.bg.saturation));
+const bgClear = P => !!P.bg && (!P.bg.on || P.bg.opacity < 100);
 // does the recipe make part of the photo transparent (it needs the GPU: without WebGL2 there are no masks)
-export const cutsOut = P => !!hooks.GL && P.masks.some((m, i) => isCut(P.masks, i));
+export const cutsOut = P => !!hooks.GL && (bgClear(P) || P.masks.some((m, i) => isCut(P.masks, i)));
 // will the photo with this recipe be transparent anywhere: a transparent original, or a mask that makes it so. A frame
 // that is already rendered says so itself (pipe.clear)
 export const isClear = (img, P) => !!img.alphaTex || cutsOut(P);
@@ -1605,7 +1609,9 @@ export function buildUniforms(img, P, o) {
   u.deband = (e.deband || 0) / 100;
   u.mot = (e.mottle || 0) / 100;
   u.moire = (e.moire || 0) / 100;
-  u.cut = cutsOut(P);
+  // the photo's own tone and opacity (FS_CUT). The tone of a transparent original needs its colours whole, as a cut does
+  u.bg = hooks.GL && P.bg && bgActs(P) ? { opac: P.bg.on ? P.bg.opacity / 100 : 0, tone: [P.bg.exposure, P.bg.contrast / 100, P.bg.saturation / 100] } : null;
+  u.cut = cutsOut(P) || !!(u.bg && u.alphaTex);
   u.moLocal = P.masks.some(m => m.on && m.adj && m.adj.moire > 0);
   u.light = [e.exposure, e.contrast / 100, e.highlights / 100, e.shadows / 100];
   u.wb = wbGain(e.temp / 100, e.tint / 100);
@@ -3217,6 +3223,7 @@ export function sanitizeRecipe(d, base) {
         ...(t.hide ? { hide: true } : {}),
       }));
   if (Array.isArray(d.layers)) P.layers = VL.sanitize(d.layers);
+  if ('bg' in d) P.bg = VL.photo(d.bg);
   if (Array.isArray(d.masks)) {
     P.masks = [];
     for (const s of d.masks.slice(0, MAXM)) {
@@ -3301,7 +3308,9 @@ export function decodeRecipe(str) {
   }
 }
 // what "copy settings" carries: the look of the picture, not its framing or painted masks
-export const DEVELOP_KEYS = Object.keys(DEF).filter(k => k !== 'geo' && k !== 'masks' && k !== 'spots' && k !== 'frame' && k !== 'text' && k !== 'layers');
+export const DEVELOP_KEYS = Object.keys(DEF).filter(
+  k => k !== 'geo' && k !== 'masks' && k !== 'spots' && k !== 'frame' && k !== 'text' && k !== 'layers' && k !== 'bg',
+);
 export const FRAME_STYLES = [
   ['none', 'None'],
   ['white', 'White'],

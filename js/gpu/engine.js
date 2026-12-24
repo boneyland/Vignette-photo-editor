@@ -556,7 +556,8 @@ export function Engine(canvas, force) {
     p.D = sh.D;
     p.area = sh.area;
   }
-  // the framed photo with what its "Make transparent" masks select taken out of its alpha (FS_CUT), into p.LC
+  // the framed photo with what its "Make transparent" masks select taken out of its alpha, and the unlocked Background's tone and
+  // opacity (FS_CUT), into p.LC
   function cutPass(p, u) {
     if (!p.LC) p.LC = target(p.w, p.h, 'f');
     // luminance and colour range masks measure a slightly blurred picture, as in the develop pass at its default radius;
@@ -581,6 +582,9 @@ export function Engine(canvas, force) {
     U.m3('uH', u.H);
     U.f('uSrcAspect', u.srcAspect);
     U.f('uHasA', u.alphaTex ? 1 : 0);
+    U.f('uOpac', u.bg ? u.bg.opac : 1);
+    U.v3('uTone', u.bg ? u.bg.tone : [0, 0, 0]);
+    U.f('uTop', p.hdr ? 64 : 1); // as uHi of the develop pass
     U.i('uNM', u.nm);
     U.a4('uMA[0]', u.MA);
     U.a4('uMB[0]', u.MB);
@@ -1003,7 +1007,7 @@ export function Engine(canvas, force) {
         p.bmip = false;
         use(progs.geom);
       }
-      const l0 = u.cut && !share ? cutPass(p, u) : p.L0;
+      const l0 = (u.cut || u.bg) && !share ? cutPass(p, u) : p.L0;
       if (u.lift) {
         p.cov = l0;
         return;

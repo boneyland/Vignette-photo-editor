@@ -138,6 +138,9 @@ jobs:
       - name: Layers panel
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/layers-panel-e2e.mjs ${{ matrix.browser }}
+      - name: The unlocked Background
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/background-e2e.mjs ${{ matrix.browser }}
       - name: Text and shape layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/vector-layers-e2e.mjs ${{ matrix.browser }}

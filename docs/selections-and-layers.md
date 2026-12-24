@@ -1,6 +1,6 @@
 # Selections and layers that feel familiar
 
-Status: **steps 1 to 3a built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+Status: **steps 1 to 3b built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
 How they work is in [architecture.md](architecture.md#drawn-selections); the Layers panel is under `js/layers.js` there.
 Order and scope are in the [roadmap](roadmap.md); the gaps this closes are in [missing-features.md](missing-features.md#selections-and-cutouts).
 
@@ -141,7 +141,7 @@ A headless browser cannot show whether a desktop one keeps Ctrl Shift J or Ctrl 
 
 Each layer's row has an eye, a thumbnail, a mask thumbnail, its name, and its blend mode and opacity when they are not the defaults.
 The link between the two thumbnails comes with step 4.
-Develop and the Background have no eye: nothing hides them (Before shows the photo alone).
+Develop has no eye, and the Background only once it has been [unlocked](#unlocking-the-background) (Before shows the photo alone).
 Above the list are Blend mode and Opacity for the active layer; below it are Add, Mask, Duplicate and Delete.
 The layer's other settings stay under the list.
 
@@ -156,17 +156,21 @@ The layer's other settings stay under the list.
 - Mask below the list adds a brush mask that hides nothing yet, to paint away from; for a layer that has a mask it edits that one.
 - Duplicate copies the mask too, so it needs room for it among the photo's 10.
 - Clicking the mask thumbnail makes the mask the thing being edited, with a visible frame around it; clicking the layer's goes back.
-- Background and Develop are rows of the panel only, never entries in `P.layers`, so saved edits do not change.
+- Background and Develop are rows of the panel only, never entries in `P.layers`, so saved edits do not change; what an unlocked Background takes is in `P.bg`.
 
 ### Unlocking the Background
 
 In GIMP the Background is an ordinary layer; in Photoshop it is locked until its lock is clicked.
-Today it is locked here with no way to unlock it: Select all and Cut to layer comes close, but makes an 8-bit copy, which loses what a RAW keeps above white.
+Select all and Cut to layer comes close to unlocking it, but makes an 8-bit copy, which loses what a RAW keeps above white.
 
 - An Unlock button on the row; locked stays the default, and a recipe without the new fields renders as it does now.
 - Unlocked, the photo itself takes the settings, not a copy, so a RAW keeps its range.
-- Step 3b: an eye, opacity, and exposure, contrast and saturation of the photo alone, applied before the layers are added.
+- Step 3b, built: an eye, opacity, and exposure, contrast and saturation of the photo alone, applied before the layers are added.
   Develop still applies to everything.
+  They are `P.bg` in the recipe, `null` until it is unlocked.
+- Locking it again keeps the settings (`P.bg.lock`): they still show, dimmed, and only the eye still works, as in Photoshop.
+- Copy to layer and Cut to layer give the new layer the photo's opacity and tone as its own, so the piece looks the same.
+- A mask by luminance or colour that erases the photo measures it without its own tone, so moving a slider does not move the hole.
 - Step 3c: position, scale, rotation and flip, with the frame staying where it is.
   Masks, heal spots and drawn selections are stored as places on the photo, so they must move with it.
   Its place among the layers and a blend mode come last: blending the photo with what is behind it is new to the layer pass.
@@ -223,7 +227,7 @@ Existing edits must stay pixel-exact after every one.
 | [x] 2  | The selection: Rectangle, Ellipse and Lasso, combining, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
 | [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                             | M    |         |
 | [x] 3a | Selection commands in reach: the options bar whenever something is selected, and a Tools tab on phones                | S    | 2       |
-| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                  | M    | 3       |
+| [x] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                  | M    | 3       |
 | [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode   | L    | 3b      |
 | [ ] 4  | Linked layer masks                                                                                                    | M    |         |
 | [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                          | M    | 2, 3, 4 |
@@ -241,6 +245,7 @@ After steps 2 and 3, try it with someone who uses GIMP or Photoshop before build
 - **Combining:** add, subtract and intersect against the same shapes drawn on a canvas.
 - **Pointer:** every tool and modifier in `test:pointer`, with touch and the option buttons.
 - **Undo:** selection changes and edits interleaved, a photo switched halfway, and a reload.
+- **The unlocked Background:** untouched it changes no pixel; its tone against a layer's, its opacity against the exported alpha, and a RAW's highlights.
 - **Linked masks:** move, scale, turn and flip a layer, then compare it with the layer and mask moved as one picture.
 
 ## Open questions

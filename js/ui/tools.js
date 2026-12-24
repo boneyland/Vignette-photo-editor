@@ -45,8 +45,8 @@ import { commit, goHist, setP } from '../app/history.js';
 import { histReady } from '../app/hist-store.js';
 import { cutEdge, uncutEdge, dropMask, manualCrop, maxCrop } from './masks.js';
 import { addVectorLayer, applyLayerPreset, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
-import { duplicateLayer, layerMaskHead, moveLayer, renameLayer, textName } from '../app/layer-stack.js';
-import { stateForClaude, geoForClaude, ADJ_DOC, ADJ_MORE } from './claude.js';
+import { BACKGROUND, duplicateLayer, layerMaskHead, moveLayer, renameLayer, textName } from '../app/layer-stack.js';
+import { stateForClaude, geoForClaude, photoState, ADJ_DOC, ADJ_MORE } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
 import { growRegion } from '../core/region.js';
 import { renderStrip } from './panels.js';
@@ -211,6 +211,30 @@ export function makeTools(log, who = 'Claude') {
         timer = window.setTimeout(end, ms, false);
       })
     );
+  // update_layer on the Background: unlocks it, or with remove takes its settings off and locks it
+  const photoItself = async i => {
+    const takes = ['index', 'visible', 'opacity', 'exposure', 'contrast', 'saturation', 'remove'],
+      other = Object.keys(i).filter(k => i[k] != null && !takes.includes(k));
+    if (other.length) throw new Error('the photo itself takes only ' + takes.slice(1).join(', ') + '; not ' + other.join(', '));
+    if (!GL) throw new Error('this needs WebGL2');
+    if (i.remove) {
+      state.P.bg = null;
+      S.layerSel = BACKGROUND;
+      await done('Background reset');
+      return { applied: 'locked' };
+    }
+    const b = state.P.bg || VL.PHOTO;
+    state.P.bg = VL.photo({
+      on: typeof i.visible === 'boolean' ? i.visible : b.on,
+      opacity: num(i.opacity, 0, 100, b.opacity),
+      exposure: num(i.exposure, -3, 3, b.exposure),
+      contrast: num(i.contrast, -100, 100, b.contrast),
+      saturation: num(i.saturation, -100, 100, b.saturation),
+    });
+    S.layerSel = BACKGROUND;
+    await done('Background');
+    return { applied: photoState() };
+  };
   // a new layer's result, after a moment to see it: read first, as another photo may be open afterwards
   const shownLayer = async L => {
     const img = S.cur,
@@ -847,7 +871,7 @@ export function makeTools(log, who = 'Claude') {
         VL.BLENDS.map(b => b[0]).join(', ') +
         ' (behind puts it under the picture: it shows only where that is transparent). opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
         VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') +
-        '. order: up, down, top, bottom. duplicate: true copies the layer with its mask, in the same place and right above it, and makes the other changes to the copy, whose index it returns. remove: true deletes it.',
+        '. order: up, down, top, bottom. duplicate: true copies the layer with its mask, in the same place and right above it, and makes the other changes to the copy, whose index it returns. remove: true deletes it. Index -1 is the photo itself (photo_itself in get_photo_state): it takes only visible, opacity, exposure, contrast and saturation, applied to the photo alone before the layers are added, which unlock it, or remove: true, which takes these settings off again, locks it and leaves the photo.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -891,6 +915,7 @@ export function makeTools(log, who = 'Claude') {
         required: ['index'],
       },
       execute: q(async i => {
+        if (i.index === -1) return photoItself(i);
         let L = state.P.layers[i.index];
         if (!L) throw new Error('no layer at that index (' + state.P.layers.length + ' layers)');
         if (i.remove) {

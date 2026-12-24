@@ -55,7 +55,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/app/export.js`: the export: `renderExport()`, `renderTiled()` and its tiles, the encoders, `exportName()`, `safeBase()` (the one file-name rule), `savedMeta()` (the dialog's saved Camera details, Author and Copyright, which `renderExport()` uses for any caller that passes none) with `metaReserve()` and `capHonoured()` (the File size limit and the formats it applies to), the pair and corner-mark helpers and `canvasBlob()`, and `exportZip()`, which renders many library photos into a zip and names those that failed (the Library's export, a batch and a set use it);
     it reads `hooks.composeFrame` and `hooks.withPhoto` from `core/hooks.js`;
     the export dialog and `EXP` are in `js/ui/actions.js`
-  - `js/app/layer-stack.js`: the stack of layers as the panel shows it: `selLayer()` (the active layer; `S.layerSel` is 0 for the Background), `layerMaskHead()`, `maskInHand()`, `placeLayer()`, `stepLayer()`, `moveLayer()`, `renameLayer()` and `duplicateLayer()`;
+  - `js/app/layer-stack.js`: the stack of layers as the panel shows it: `selLayer()` (the active layer; `S.layerSel` is 0 for the Background), `layerMaskHead()`, `maskInHand()`, `placeLayer()`, `stepLayer()`, `moveLayer()`, `renameLayer()` and `duplicateLayer()`, and the unlocked Background: `photoLocked()`, `lockPhoto()`, `inHand()` (what Opacity and the tone sliders act on) and `photoLook()` (what a piece copied out of the photo keeps);
   - `js/app/layer-thumbs.js`: the panel's thumbnails, `layerThumb()`, `maskThumb()` and `photoThumb()`, each drawn again only when its key changes, between renders (`runLayerThumb()`, from `runThumbJob()`);
     a mask's and the Background's come from the geometry and cut passes (`liftThumb()` in lift.js), a picture's from its texture (`E.readPicture()`);
   - `js/app/lift.js`: a mask group's part of the photo as a picture of its own (Copy to layer, Cut to layer): `liftSelection()` draws the undeveloped photo in tiles at the original's size and crops it, with `liftRecipe()`, `liftHead()` and `watchGroup()` (whether the group changed meanwhile);
@@ -221,6 +221,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   Originals live in the library blob store under `layer:` keys.
   A layer's mask stays where it is on the photo when the layer moves.
   The panel lists the layers with the blend mode Behind under the photo (`VL.stack()`), and moving one there or back changes its blend mode and their order (`VL.restack()`); the Background and Develop rows are the panel's only, never in `P.layers`.
+  The Background's own settings are `P.bg` (`null` until it is unlocked, with `lock` once it is locked again; `VL.photo()` validates them): `FS_CUT` applies its tone, past white for a float source, and its opacity to the framed photo before the layers.
+  The last layer pass blackens what a hidden photo leaves (`uBare`), so that no blur or glow brings it back.
   A piece copied or cut out of the photo (`piece: true`) therefore has the selection in its own alpha, as a cropped PNG, and no mask.
   It is drawn by `E.lift()`: `FS_GEOM` over the whole photo, with the lens correction centred on the crop (`frameOverPhoto()` in `js/core/model.js`), then `FS_CUT`, which leaves only the group marked 2.
   `VL.pieceAt()` gives its placement, `addLayer()` puts it right above the photo, under the other layers, and `sharpLayersAt()` decodes it at an export's full size.
