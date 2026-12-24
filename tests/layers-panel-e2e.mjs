@@ -303,6 +303,32 @@ async function run(name) {
     await page.locator('.li[data-layer="1"] span.lth').click();
     await idle();
     check('clicking the layer goes back', (await ed()).slice(0, 3).join() === 'layer,1,1', await ed());
+    // a mask with no tool of its own puts Move and zoom in hand for now, and the tool that others go back to stays Rectangle
+    await on(`a.setTool('rect');
+      s.kept = a.P.masks[0];
+      a.P.masks[0] = s.newMask('lum', { layer: 1, name: 'Layer mask: A' });
+      (await import('/js/app/render.js')).syncAll();
+      await a.idle()`);
+    await page.locator('.li[data-layer="1"] .lmk').click();
+    await idle();
+    r = [await on('return S.tool')];
+    await key('r');
+    await key('Enter');
+    r.push(await on('return S.tool'));
+    check('the thumbnail of a mask with no tool leaves Rectangle as the tool to go back to', r.join() === 'view,rect', r);
+    // Sync, Copy and Paste agree that a layer's own masks are not masks to copy
+    r = await on(`
+      const { libSyncDialog } = await import('/js/ui/library-bar.js'),
+        set = () => [...document.querySelectorAll('.dlg .lgrp')].find(l => l.querySelector('input').dataset.g === 'masks').classList.contains('used'),
+        out = [];
+      libSyncDialog([S.imgs.find(i => i !== S.cur)], S.cur);
+      out.push(set());
+      (await import('/js/ui/actions.js')).closeDialog();
+      return out`);
+    check('the Sync dialog does not count a layer’s masks', r.join() === 'false', r);
+    await on(
+      `a.P.masks[0] = s.kept; (await import('/js/app/render.js')).syncAll(); document.querySelector('#rtabs [data-tab="layers"]').click(); await a.idle()`,
+    );
     const v1 = await on('return s.view()');
     await page.locator('#layer-dup').click();
     await idle();

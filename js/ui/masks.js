@@ -93,8 +93,9 @@ export function toggleTool(t) {
   if (S.tool !== t) setTool(t);
   else if (!isResting(t)) dropTool();
 }
-export function setTool(t, quiet) {
-  if (isResting(t) && GL && appEl.dataset.mode === 'pro' && !S.cull) resting = t;
+// passing: the switch is not the person's choice of tool, so the one that others go back to stays
+export function setTool(t, quiet, passing) {
+  if (!passing && isResting(t) && GL && appEl.dataset.mode === 'pro' && !S.cull) resting = t;
   if (S.tool === t) return;
   const prev = S.tool;
   if (!GL && t !== 'view' && t !== 'crop' && t !== 'wb' && t !== 'frame') {

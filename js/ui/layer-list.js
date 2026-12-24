@@ -54,7 +54,7 @@ export function pickMask(L) {
   S.sel = state.P.masks.indexOf(m);
   S.overlay = true;
   const t = maskTool(m);
-  setTool(t, t === 'view');
+  setTool(t, t === 'view', true);
   S.layerMask = m.id;
   syncAll();
   invalidate(1);

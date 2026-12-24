@@ -675,12 +675,14 @@ export function makeTools(log, who = 'Claude') {
         if (!fg.length && !boxes.length) throw new Error('give inside points or a box');
         const r = growRegion(S.cur, fg, bg, boxes);
         if (r.cover < 0.002) throw new Error('the selection came out empty; give points closer to the middle of it');
-        log('Select: ' + String(i.name).slice(0, 30));
+        if (state.P.masks.length >= MAXM) throw new Error('no room for another mask');
+        const name = String(i.name || 'Selection');
+        log('Select: ' + name.slice(0, 30));
         const img = S.cur,
-          m = await placeGrown(r, String(i.name || 'Selection'));
-        if (!m) throw new Error('no room for another mask');
+          m = await placeGrown(r, name);
         const adj = adjIn(i.adjustments || {}, madj);
         stay(img, 'the selection was added to "' + (img ? img.name : '') + '"' + (Object.keys(adj).length ? ' without its adjustments' : ''));
+        if (!m || !state.P.masks.includes(m)) throw new Error('the step was stopped: the edits were undone, reset or replaced meanwhile');
         if (Object.keys(adj).length) {
           cancelTweens(true);
           await landing(img, ok =>
@@ -923,7 +925,13 @@ export function makeTools(log, who = 'Claude') {
           await done('Remove layer ' + L.name);
           return { removed: true };
         }
-        const scale = i.scale == null || i.scale === 'fit' ? 0 : numberArg(i.scale, 'scale'); // before anything is changed
+        // every argument that can be refused is checked before anything is changed
+        const scale = i.scale == null || i.scale === 'fit' ? 0 : numberArg(i.scale, 'scale');
+        if (i.preset != null && !VL.PRESETS.some(p => p.id === i.preset)) throw new Error('unknown preset');
+        if (i.blend != null && !VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend');
+        const own = VL.isVec(L) ? vecFromTool(i, L.kind, L) : null,
+          ends = L.kind === 'shape' && (Array.isArray(i.from) || Array.isArray(i.to));
+        if (ends && (own?.shape || L.shape) !== 'line') throw new Error('from and to are for lines');
         if (i.duplicate) {
           const { layer, why } = duplicateLayer(L);
           if (!layer) throw new Error(why);
@@ -932,16 +940,13 @@ export function makeTools(log, who = 'Claude') {
         S.layerSel = L.id;
         const notes = [];
         if (i.preset != null) {
-          if (!applyLayerPreset(L, i.preset)) throw new Error('unknown preset');
+          applyLayerPreset(L, i.preset);
           const want = (VL.PRESETS.find(p => p.id === i.preset) || { mask: 'none' }).mask,
             h = layerMaskHead(L);
           if (want && want !== 'none' && !(h >= 0 && state.P.masks[h].type === want))
             notes.push('the preset’s ' + want + ' mask could not be made (none found, or no room for another mask); its other settings are applied');
         }
-        if (i.blend != null) {
-          if (!VL.BLENDS.some(b => b[0] === i.blend)) throw new Error('unknown blend');
-          L.blend = i.blend;
-        }
+        if (i.blend != null) L.blend = i.blend;
         if (i.opacity != null) L.opacity = num(i.opacity, 0, 100, L.opacity);
         if (typeof i.visible === 'boolean') L.on = i.visible;
         if (typeof i.flip === 'boolean') L.flipH = i.flip;
@@ -949,19 +954,17 @@ export function makeTools(log, who = 'Claude') {
           L.x = num(i.center[0], -1, 2, L.x);
           L.y = num(i.center[1], -1, 2, L.y);
         }
-        if (VL.isVec(L)) {
-          const o = vecFromTool(i, L.kind, L);
-          if (L.kind === 'shape' && (Array.isArray(i.from) || Array.isArray(i.to))) {
-            if ((o.shape || L.shape) !== 'line') throw new Error('from and to are for lines');
+        if (own) {
+          if (ends) {
             const v = vecState(L),
               ln = lineFrom(Array.isArray(i.from) ? i.from : v.from || [0.3, 0.5], Array.isArray(i.to) ? i.to : v.to || [0.7, 0.5]);
             L.x = ln.x;
             L.y = ln.y;
             L.rot = Math.round(ln.rot * 10) / 10;
-            o.w = ln.w / L.scale;
+            own.w = ln.w / L.scale;
           }
           const follows = L.kind === 'text' && L.name === textName(L.text);
-          Object.assign(L, VL.vecProps(Object.assign({}, L, o), L));
+          Object.assign(L, VL.vecProps(Object.assign({}, L, own), L));
           if (L.kind === 'text' && i.size != null) L.scale = num(i.size, 0.5, 150, L.scale * 100) / 100;
           if (follows) L.name = textName(L.text); // a name it was given stays
         }
