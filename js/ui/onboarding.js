@@ -1225,7 +1225,3 @@ export function readoutExtra(r, g, b) {
   mk.hidden = S.scope !== 'hist';
   mk.style.left = 'calc(9px + (100% - 18px) * ' + y.toFixed(3) + ')';
 }
-if (isPhone()) {
-  $('#scope').classList.add('min');
-  $('#scope').addEventListener('click', () => $('#scope').classList.toggle('min'));
-} // on a phone the histogram starts folded so it does not sit on the photo

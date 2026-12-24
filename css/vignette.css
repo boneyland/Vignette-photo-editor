@@ -527,7 +527,6 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #app[data-tool="crop"] #hint{display:none}
   #app.selbar:not(.selnone) #b-claude{display:none}
   #app.selbar #view:has(#hint:not([hidden])) #scope{visibility:hidden}
-  #scope.min canvas{height:14px;opacity:.55}
   #scope-mk,#scope-hsl{display:none}
   #cta{bottom:8px}
   #cta .btn{height:32px;padding:0 10px;font-size:12px}
@@ -581,7 +580,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   .th-i .x{display:flex;width:24px;height:24px}
   .th-i .more{display:flex;width:26px;height:24px;border-radius:12px}
   #scope{position:absolute;right:8px;top:8px;width:108px;padding:0;border:0;z-index:3}
-  #scope canvas{height:56px;background:rgba(0,0,0,.55);border-color:rgba(255,255,255,.14)}
+  #scope canvas{height:56px;opacity:.55;background:rgba(0,0,0,.55);border-color:rgba(255,255,255,.14)}
   #scope .meta,#scope .clipdot{display:none}
   #lab-a{right:auto;left:50%;transform:translateX(8px)}
   #ask{bottom:8px}
