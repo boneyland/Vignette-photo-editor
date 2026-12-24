@@ -46,6 +46,8 @@ An export, an agent's preview and Copy to layer asked for meanwhile wait for the
 It also checks that the waveform leaves transparent pixels out, and that Before works without WebGL2.
 `test:layers` checks image layers (blend maths, placement, masks, undo, reload).
 `test:layers-panel` drives the Layers panel's list with real pointer and key events: rows and thumbnails, dragging and Alt with the arrows (behind the Background too), renaming, duplicating with a mask, picking a layer or its mask, undo, and an old edit that must be listed without being reordered.
+`test:background` unlocks the Background: untouched it must change no pixel, its tone must match the same tone on a layer, and its opacity the exported alpha.
+It also checks a hidden photo under Bloom, Glow and Clarity, a RAW's highlights, the panel with real clicks and keys, Copy to layer, undo, a reload and the agent's `update_layer` with index -1.
 `test:cutout` checks masks that make the photo transparent: the alpha and colours of PNG, 16-bit PNG, JPEG and tiled exports against the mask's own maths, and the view against an export of its size.
 It also checks Before, thumbnails and library tiles, groups, hidden and layer masks, layers over and behind the gap, a transparent original, undo, a recipe code, a reload, and the agent's `make_transparent`.
 The rest covers framed PNGs, balancing a set, the Before side after a histogram read, the soft edge coming back when it is turned off, and masks made by pointing.

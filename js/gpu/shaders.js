@@ -441,12 +441,17 @@ const GLSL_MASKW = `float maskW(int i,vec2 s,vec3 lab,float lg){
 // "Make transparent": the geometry pass again, its alpha less what the mask groups marked for it (uM5.y of a group's first
 // mask) select. The colours stay whole, straight rather than matted on black: the layers and the develop see the photo as
 // it was, so no dark or light rim forms along the cut, and the finish pass mats the finished colours by this alpha.
-// A group marked 2 is being copied to a layer (E.lift): only what it selects is left, of what the other groups leave
+// A group marked 2 is being copied to a layer (E.lift): only what it selects is left, of what the other groups leave.
+// The unlocked Background is here too: its tone (uTone, a layer's arithmetic in js/layers.js, but up to uTop, so a RAW keeps what is
+// above white) and its opacity. The masks measure the photo without them
 export const FS_CUT = `
-uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex,uAreaTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA;
+uniform sampler2D uBase,uBf; uniform sampler2DArray uMaskTex,uAreaTex; uniform vec2 uPxF; uniform mat3 uH; uniform float uSrcAspect,uHasA,uOpac,uTop; uniform vec3 uTone;
 uniform int uNM; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}],uM5[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
-${GLSL_OKLAB}${GLSL_MASKW}void main(){
+${GLSL_OKLAB}${GLSL_MASKW}vec3 enc(vec3 c){return mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(.0031308,c));}   // toSRGB(), past white as well
+vec3 tone(vec3 c){ vec3 S=enc(clamp(c*exp2(uTone.x),0.,uTop)); float top=enc(vec3(uTop)).x;
+  S=clamp((S-.5)*(1.+uTone.y)+.5,0.,top); return toLin(clamp(mix(vec3(dot(S,vec3(.3,.59,.11))),S,1.+uTone.z),0.,top)); }
+void main(){
   vec4 b=texture(uBase,vUv); vec3 bf=tent(uBf,vUv,uPxF); vec2 s=suv(vUv);
   vec3 lab=oklab(bf); float lg=pow(max(luma(bf),0.),1./2.2);
   float keep=1.,lift=1.,gw=0.,on=0.;   // the groups as in the develop pass; each one cuts from what the ones before it left
@@ -455,7 +460,8 @@ ${GLSL_OKLAB}${GLSL_MASKW}void main(){
     else if(op==1) gw=max(gw,w); else if(op==2) gw*=1.-w; else gw*=w; }
   if(on>1.5) lift=gw; else keep*=1.-gw*on;
   if(uHasA>.5&&b.a>0.&&b.a<1.) b.rgb=ST(toLin(min(toSRGB(LD(b.rgb))/b.a,1.)));   // a transparent original comes matted on black; at most white, as a lens or heal shift can put a bright colour on a nearly clear pixel
-  o=vec4(b.rgb,b.a*clamp(keep,0.,1.)*clamp(lift,0.,1.));
+  if(uTone!=vec3(0.)) b.rgb=ST(tone(LD(b.rgb)));
+  o=vec4(b.rgb,b.a*clamp(keep,0.,1.)*clamp(lift,0.,1.)*uOpac);
 }`;
 
 export const FS_DEV = `

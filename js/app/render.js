@@ -9,6 +9,7 @@ import {
   darkKeep,
   buildUniforms,
   cpuReadable,
+  bgActs,
   cutsOut,
   guided,
   isCut,
@@ -465,6 +466,7 @@ export function devIdentity(p, e) {
     DEV_KEYS.every(k => !e[k]) &&
     !p.masks.length &&
     !(p.layers || []).some(l => l.on) &&
+    !bgActs(p) &&
     p.hsl.every(b => !b[0] && !b[1] && !b[2]) &&
     ['sh', 'mid', 'hi'].every(k => !p.grade[k][1] && !p.grade[k][2]) &&
     ['rgb', 'r', 'g', 'b'].every(k => JSON.stringify(p.curve[k]) === '[[0,0],[1,1]]')
@@ -484,11 +486,11 @@ export function renderWith(pipe, img, p, w, h, stage, o) {
   return u;
 }
 // what the masks of the first stage look like now, those of layers and those that make the photo transparent (their shapes,
-// which raster or outlines, and every brush dab), so a change re-runs it
+// which raster or outlines, and every brush dab), and the unlocked Background's settings, so a change re-runs it
 const rasterIds = new WeakMap();
 state.stampGen = 0;
 let rasterSeq = 0,
-  firstMaskKey = '',
+  firstStageKey = '',
   lastCut = false;
 // a number for an object that is replaced rather than changed (mask pixels, outlines, a source)
 export const objId = r => (r ? rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq) : 0);
@@ -501,12 +503,12 @@ export const maskStamp = (p, ix) =>
     }),
     state.stampGen,
   ]);
-function firstMaskState(p) {
+function firstStageState(p) {
   const ix = p.layers && p.layers.some(l => l.on) ? VL.maskIndices(p.masks) : new Set();
   p.masks.forEach((m, i) => {
     if (isCut(p.masks, i)) for (let k = i, e = maskGroupEnd(p.masks, i); k < e; k++) ix.add(k);
   });
-  return ix.size ? maskStamp(p, ix) : '';
+  return (ix.size ? maskStamp(p, ix) : '') + (p.bg ? JSON.stringify(p.bg) : '');
 }
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
 export function cmpSnapP() {
@@ -531,9 +533,9 @@ export function renderMain(stage) {
     stage = 0;
     state.lastPipeKey = key;
   }
-  const mk = firstMaskState(state.P);
-  if (mk !== firstMaskKey) {
-    firstMaskKey = mk;
+  const mk = firstStageState(state.P);
+  if (mk !== firstStageKey) {
+    firstStageKey = mk;
     stage = 0;
     if (cutsOut(state.P) !== lastCut) queueLooks(); // the Look previews show the photo transparent too
     lastCut = cutsOut(state.P);

@@ -19,12 +19,13 @@ The design, with every step and its open questions, is in [selections-and-layers
 2. **A real selection**: rectangle, ellipse and lasso with add, subtract and intersect, then adjust, copy, cut or erase it: done.
 3. **A familiar Layers panel**: the photo as Background, thumbnails, drag to reorder, rename and duplicate: done.
 4. **Selection commands in reach**: the options bar whenever something is selected, and a Tools tab on phones: done.
+5. **Unlock the Background**: the photo takes an eye, opacity and tone of its own, like any layer: done.
 
-All four are built: try them with a GIMP or Photoshop user now, before the steps under Next.
+All five are built: try them with a GIMP or Photoshop user now, before the steps under Next.
 
 ## Next
 
-- **Unlock the Background** ([steps 3b and 3c](selections-and-layers.md#unlocking-the-background)): the photo takes an eye, opacity and tone of its own like any layer, and then moves like one.
+- **Move the unlocked Background** ([step 3c](selections-and-layers.md#unlocking-the-background)): position, scale, rotation and flip like any layer, then its place among the layers and a blend mode.
 - **The rest of selections and layers** ([steps 4 to 8](selections-and-layers.md#steps)): masks that move with their layer, selections on layers, fill, polygon and magic wand, a right-click menu, and Photoshop shortcuts.
 - **Drawing layer**: draw on the photo with a brush, on a layer that saves each stroke as a path with a colour, size and softness, not as pixels.
   Saved edits stay small, strokes stay sharp at any export size, and the layer moves and masks like any other. After step 5; smudging and textured brushes are out of scope.

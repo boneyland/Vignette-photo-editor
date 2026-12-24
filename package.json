@@ -42,6 +42,7 @@
     "test:area": "node tests/area-e2e.mjs",
     "test:selection": "node tests/selection-e2e.mjs",
     "test:layers-panel": "node tests/layers-panel-e2e.mjs",
+    "test:background": "node tests/background-e2e.mjs",
     "test:vector-layers": "node tests/vector-layers-e2e.mjs",
     "test:superres": "node tests/superres.mjs",
     "test:superres-e2e": "node tests/superres-e2e.mjs",

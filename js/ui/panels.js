@@ -967,6 +967,7 @@ export function buildLeft() {
     delete d.frame;
     delete d.text;
     delete d.layers;
+    delete d.bg;
     S.presets.push({ name, P: d, group: (pgrp.value || '').trim().slice(0, 24) });
     store.set('presets', S.presets);
     pin.value = '';
@@ -1178,6 +1179,7 @@ export function importPresetCode(code) {
   delete clean.frame;
   delete clean.text;
   delete clean.layers;
+  delete clean.bg;
   const name = d.n.replace(/[<>]/g, '').trim().slice(0, 40) || 'Imported preset';
   S.presets.push({ name, P: clean, group: typeof d.g === 'string' ? d.g.slice(0, 24) : 'Imported' });
   store.set('presets', S.presets);

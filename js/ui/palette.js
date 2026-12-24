@@ -12,6 +12,7 @@ import { setTool, zoom100, zoomFit, selMask } from './masks.js';
 import { addDetected, refineSel, setOvMode } from './refine.js';
 import { liftHead } from '../app/lift.js';
 import { selLayer } from '../app/layer-stack.js';
+import { setLock, togglePhoto } from './layer-list.js';
 import { adjustRegion, canReselect, canSelect, deselect, eraseRegion, hasRegion, invertRegion, liftRegion, reselect, selectAll } from './selection.js';
 import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
@@ -668,6 +669,9 @@ CMD_EXTRA.push(() =>
         { g: 'Layers', name: 'Move layer down', keys: 'Alt ↓', ic: 'layers', run: () => hooks.layerCommands.step(1), when: hasLayer },
         { g: 'Layers', name: 'Duplicate layer', keys: '', ic: 'copy', run: () => hooks.layerCommands.duplicate(), when: hasLayer },
         { g: 'Layers', name: 'Delete layer', keys: '', ic: 'trash', run: () => hooks.layerCommands.remove(), when: hasLayer },
+        { g: 'Layers', name: 'Unlock the Background', keys: '', ic: 'unlock', run: () => setLock(false), when: () => !!S.cur && !state.P.bg },
+        { g: 'Layers', name: 'Lock the Background', keys: '', ic: 'lock', run: () => setLock(true), when: () => !!S.cur && !!state.P.bg },
+        { g: 'Layers', name: 'Show or hide the photo', keys: '', ic: 'eye', run: togglePhoto, when: () => !!S.cur && !!state.P.bg },
         { g: 'Masks', name: 'Overlay: red', keys: '', run: () => setOvMode('red') },
         { g: 'Masks', name: 'Overlay: white on black', keys: '', run: () => setOvMode('bw') },
         { g: 'Masks', name: 'Overlay: marching edge', keys: '', run: () => setOvMode('edge') },

@@ -17,6 +17,7 @@ const MAX_PX = 50e6, // the whole photo at the size the piece is cut from: more 
 export function liftRecipe(P) {
   const p = cloneP(P);
   p.layers = [];
+  p.bg = null; // the piece takes the unlocked Background's tone and opacity as its layer's own (photoLook)
   for (const m of p.masks) if (m.raster) m.raster = m.raster.slice();
   return p;
 }
@@ -106,7 +107,7 @@ export function liftThumb(img, P, head, long) {
     s = long / Math.max(ow, oh),
     w = Math.max(2, Math.round(ow * s)),
     h = Math.max(2, Math.round(oh * s)),
-    p = Object.assign({}, P, { layers: [], masks: P.masks.map((m, i) => (i === head ? Object.assign({}, m, { on: true }) : m)) });
+    p = Object.assign({}, P, { layers: [], bg: null, masks: P.masks.map((m, i) => (i === head ? Object.assign({}, m, { on: true }) : m)) });
   syncMasks(img, p);
   const u = buildUniforms(mask ? Object.assign({}, img, { alphaTex: null }) : img, p, { scale: s, sel: -1, seed: 0 });
   if (mask) for (let i = 0; i < u.nm; i++) u.M5[i * 4 + 1] = i === head ? 2 : 0;

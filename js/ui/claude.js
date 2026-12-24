@@ -15,6 +15,7 @@ import { layerMaskHead } from '../app/layer-stack.js';
 import { toast } from './toast.js';
 import { layersReady } from '../app/layer-tex.js';
 import { hooks } from '../core/hooks.js';
+import { VL } from '../layers.js';
 import { AI } from '../core/ai.js';
 
 // whether a request is running (for the keyboard and the ghost tip), and a reset for the test double
@@ -344,10 +345,15 @@ export function geoForClaude() {
     perspective_horizontal: g.perspH,
   };
 }
+// the settings of the unlocked Background, as update_layer names them
+export function photoState() {
+  const { on, opacity, exposure, contrast, saturation } = state.P.bg || VL.PHOTO;
+  return { visible: on, opacity, exposure, contrast, saturation };
+}
 export function stateForClaude() {
   const d = recipeDiff(state.P),
     o = {};
-  for (const k in d) if (k !== 'masks' && k !== 'geo') o[k] = d[k];
+  for (const k in d) if (k !== 'masks' && k !== 'geo' && k !== 'bg') o[k] = d[k];
   return {
     settings_changed_from_neutral: o,
     crop_aspect: state.P.geo.aspect,
@@ -390,6 +396,7 @@ export function stateForClaude() {
         hooks.vecState(L),
       );
     }),
+    photo_itself: state.P.bg ? photoState() : 'locked', // the Background
     rendered_result: renderedStats(),
   };
 }

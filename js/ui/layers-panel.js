@@ -15,7 +15,7 @@ import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
 import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
-import { BACKGROUND, duplicateLayer, layerMaskHead, layersFull, maskNameOf, selLayer, textName } from '../app/layer-stack.js';
+import { BACKGROUND, duplicateLayer, inHand, layerMaskHead, layersFull, maskNameOf, photoLook, selLayer, textName } from '../app/layer-stack.js';
 import { addingLayers } from '../app/layer-blobs.js';
 import { groupHead, liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
 import { buildLayerList, pickLayer, pickMask, startRename, stepRow, syncLayerList } from './layer-list.js';
@@ -78,7 +78,7 @@ export async function addLayer(file, o) {
   const L = VL.make({ id: Math.max(0, ...state.P.layers.map(l => l.id)) + 1, src: key, name, w: src.w, h: src.h });
   if (o.piece) {
     // right above the photo, under the other layers: where it came from, so nothing changes until it is moved
-    state.P.layers.unshift(Object.assign(L, o.piece.place, { piece: true }));
+    state.P.layers.unshift(Object.assign(L, o.piece.place, photoLook(state.P), { piece: true }));
     o.piece.then();
   } else state.P.layers.push(L);
   S.layerSel = L.id;
@@ -317,7 +317,7 @@ export const layerCommands = {
   remove: () => deleteLayer(selLayer()),
 };
 export function buildLayers() {
-  const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
+  const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers', 'bg'] });
   const ch = (id, label, ic, fn) => {
     const c = el('button', 'chip');
     c.type = 'button';
@@ -400,11 +400,11 @@ export function buildLayers() {
     el(
       'p',
       'note',
-      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. In the list, drag a layer to reorder it (by its picture on a touch screen), and double-click its name to rename it; under the Background it shows only where the photo is transparent. Before shows the photo alone.',
+      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. In the list, drag a layer to reorder it (by its picture on a touch screen), and double-click its name to rename it; under the Background it shows only where the photo is transparent. The lock on the Background gives the photo an eye, an opacity and a tone of its own; Develop still applies to everything. Before shows the photo alone.',
     ),
   );
   const set = (k, inv) => v => {
-    const L = selLayer();
+    const L = inHand();
     if (!L) return;
     L[k] = v;
     invalidate(inv == null ? 0 : inv);
@@ -763,13 +763,15 @@ export function buildLayers() {
     slider({
       id: 'layer-' + k,
       label,
-      name: 'Layer ' + label.toLowerCase(),
+      get name() {
+        return (selLayer() ? 'Layer ' : 'Background ') + label.toLowerCase();
+      },
       min,
       max,
       def,
       step,
       dec,
-      get: () => (selLayer() ? selLayer()[k] : def),
+      get: () => (inHand() || { [k]: def })[k],
       set: set(k),
     });
   const row = (label, c) => {
@@ -854,7 +856,8 @@ export function buildLayers() {
   );
   ed.appendChild(pr);
   const tone = el('div');
-  tone.appendChild(sub('Tone of the layer'));
+  const toneSub = sub('Tone of the layer');
+  tone.appendChild(toneSub);
   tone.appendChild(lsl('exposure', 'Exposure', -3, 3, 0, 0.01, 2));
   tone.appendChild(lsl('contrast', 'Contrast', -100, 100, 0));
   tone.appendChild(lsl('saturation', 'Saturation', -100, 100, 0));
@@ -942,17 +945,22 @@ export function buildLayers() {
   ed.appendChild(ps);
   function sync() {
     syncLayerList();
-    const sl = selLayer();
+    const sl = selLayer(),
+      own = inHand(); // the unlocked Background has an opacity and a tone, and nothing else of a layer
     // not `inert`, which the dialogs' focus trap puts on and takes off
-    for (const c of head.querySelectorAll('select,input')) /** @type {HTMLInputElement} */ (c).disabled = !sl;
+    for (const c of head.querySelectorAll('input')) c.disabled = !own;
+    bl.disabled = !sl;
     const tr = /** @type {HTMLElement} */ (head.querySelector('.tr'));
-    tr.tabIndex = sl ? 0 : -1;
-    tr.setAttribute('aria-disabled', String(!sl));
-    head.classList.toggle('off', !sl);
+    tr.tabIndex = own ? 0 : -1;
+    tr.setAttribute('aria-disabled', String(!own));
+    head.classList.toggle('off', !own);
+    blr.classList.toggle('off', !sl);
     sel.hidden = !S.region;
     for (const c of acts) c.disabled = !sl;
     bl.value = sl ? sl.blend : 'normal';
-    ed.hidden = !sl;
+    ed.hidden = !own;
+    for (const c of ed.children) /** @type {HTMLElement} */ (c).hidden = !sl && c !== tone;
+    /** @type {HTMLElement} */ (toneSub.firstChild).textContent = 'Tone of the ' + (sl ? 'layer' : 'photo');
     if (!sl) return;
     const vec = VL.isVec(sl);
     scl.hidden = vec && sl.kind === 'text';

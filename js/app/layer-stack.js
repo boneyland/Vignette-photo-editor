@@ -3,13 +3,28 @@
 // recipe holds no such row, only P.layers in the order they are drawn (VL.stack).
 import { AREA_ALL_PTS, MAXM } from '../core/constants.js';
 import { S, state } from '../core/state.js';
-import { areaPts, cloneP, freeName, maskGroupEnd } from '../core/model.js';
+import { areaPts, bgActs, cloneP, freeName, maskGroupEnd } from '../core/model.js';
 import { VL } from '../layers.js';
 
 export const BACKGROUND = 0; // S.layerSel when the photo itself is the active row: no layer has this id
 // the active layer: the top one until another is chosen; null for the Background, or without layers
 export const selLayer = () =>
   S.layerSel === BACKGROUND ? null : state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
+// what Opacity and the tone sliders act on: the active layer, or the photo once the Background is unlocked
+export const inHand = () => selLayer() || state.P.bg;
+// Unlocked, the photo takes settings of its own (P.bg). Locking puts it back as it was; true when that changed the picture
+export function lockPhoto(on) {
+  const was = bgActs(state.P);
+  state.P.bg = on ? null : { ...VL.PHOTO };
+  S.layerSel = BACKGROUND;
+  return on && was;
+}
+// the settings of the photo that a piece copied out of it keeps, as a layer
+export function photoLook(P) {
+  if (!P.bg) return {};
+  const { opacity, exposure, contrast, saturation } = P.bg;
+  return { opacity, exposure, contrast, saturation };
+}
 export const layerById = id => state.P.layers.find(l => l.id === id) || null;
 export function layerMaskHead(L) {
   return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op));
