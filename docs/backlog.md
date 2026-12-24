@@ -21,7 +21,6 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
-| The phone's mode button names the other mode | Bug | S | `#b-mode` says Simple in Pro mode and Pro in Simple mode (`js/ui/simple.js`), because it names what a tap switches to, but it reads as the current mode. Show both with the current one marked, as the desktop's Simple / Pro switch does. |
 | Heal has no button on phones | Bug | S | The toolbar is hidden there and no tab has it, so only search finds it; Paint light and shadow is the same in Pro mode. The Tools tab in step 3a of [selections-and-layers.md](selections-and-layers.md#steps) fixes both. |
 | Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
 
@@ -45,6 +44,8 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | Vertical flip for layers | Feature | S | Only `flipH` exists in the layer model (`js/layers.js`). |
 | Transform a selection or mask on its own | Feature | M | Same handles as Free Transform, applied to the mask only. |
 | Right-click context menu | Feature | M | Photo, layer, mask and Library items; step 7 of [selections-and-layers.md](selections-and-layers.md#steps). |
+| Clearer mode button on phones | Design improvement | S | It works as designed: `#b-mode` (`js/ui/simple.js`) names the mode a tap switches to, so it says Simple in Pro mode, but it reads as the current mode. Show both with the current one marked, as the desktop's Simple / Pro switch does. |
+| Say in Simple mode that a photo has layers | Feature | S | Simple mode shows a photo's layers but has no list or controls for them, and nothing says they are there. A small chip such as "3 layers", only when there are any, could open the Layers panel in Pro mode. No layer editing in Simple mode. |
 | Open OpenRaster and Krita files | Feature | M | ZIP of PNG layers; maps onto image layers. |
 | Open PSD, PSB and layered TIFF | Feature | L | Parser library; partial blend and adjustment-layer support. |
 | Animated GIF, WebP, APNG and AVIF frames, and GIF export | Feature | M | Only the first frame is imported today. WebCodecs `ImageDecoder` could read every frame where the browser has it; otherwise a WebAssembly decoder. |
