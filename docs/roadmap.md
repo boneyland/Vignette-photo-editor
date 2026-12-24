@@ -32,7 +32,6 @@ All five are built: try them with a GIMP or Photoshop user now, before the steps
 - **Faster stripe removal**: the slider takes about a second at 12 MP.
   Profile it first: the heavy passes already run on the GPU, so a worker alone may not help.
 - **Free Transform for layers**: corner handles for skew, four-corner distort and perspective, plus Transform Again, for image, text and shape layers. Large, and mostly for compositing.
-- **Vertical flip for layers**: layers only flip horizontally (`flipH` in `js/layers.js`); small, and fits in the Free Transform work. The photo itself already has `flipV`.
 - **Transform a selection or mask on its own**: move, scale, rotate or distort a mask without its layer, with the Free Transform handles.
 - **Cleaner cutout edges**: a matte along the mask's edge at export size, with the old background's colour taken out; see Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts).
 

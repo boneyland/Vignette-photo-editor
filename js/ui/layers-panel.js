@@ -909,9 +909,14 @@ export function buildLayers() {
         L.y += 0.5 - c[1];
       }),
     ),
-    ch('layer-flip', 'Flip', 'fliph', () =>
-      place('flip', L => {
+    ch('layer-flip', 'Flip horizontal', 'fliph', () =>
+      place('flip horizontal', L => {
         L.flipH = !L.flipH;
+      }),
+    ),
+    ch('layer-flipv', 'Flip vertical', 'flipv', () =>
+      place('flip vertical', L => {
+        L.flipV = !L.flipV;
       }),
     ),
   );
@@ -1049,12 +1054,13 @@ function layerBox(L) {
   const A = layerAspect(),
     [u0, v0, u1, v1] = layerSee(L) || [0, 0, 1, 1],
     [l, r] = L.flipH ? [u1, u0] : [u0, u1],
+    [t, b] = L.flipV ? [v1, v0] : [v0, v1],
     at = (u, v) => src2scr(VL.toSrc(L, A, u, v));
   const ctr = src2scr(VL.middle(L, A, layerSee(L))),
-    tm = at((u0 + u1) / 2, v0),
+    tm = at((u0 + u1) / 2, t),
     d = [tm[0] - ctr[0], tm[1] - ctr[1]],
     n = Math.hypot(d[0], d[1]) || 1;
-  return { c: [at(l, v0), at(r, v0), at(r, v1), at(l, v1)], ctr, tm, rh: [tm[0] + (d[0] / n) * 26, tm[1] + (d[1] / n) * 26] };
+  return { c: [at(l, t), at(r, t), at(r, b), at(l, b)], ctr, tm, rh: [tm[0] + (d[0] / n) * 26, tm[1] + (d[1] / n) * 26] };
 }
 // what a drag from here would do: turn, scale (from the corner i) or move the layer; null outside the box
 /** @returns {{ h: 'rot' | 'scale' | 'move', i: number } | null} */

@@ -75,6 +75,7 @@ export const VL = (() => {
       scale: 1,
       rot: 0,
       flipH: false,
+      flipV: false,
       exposure: 0,
       contrast: 0,
       saturation: 0,
@@ -134,6 +135,7 @@ export const VL = (() => {
         scale: num(s.scale, sr[0], sr[1], s.kind === 'text' ? 0.08 : 1),
         rot: num(s.rot, -180, 180, 0),
         flipH: !!s.flipH,
+        flipV: !!s.flipV,
         exposure: num(s.exposure, -3, 3, 0),
         contrast: num(s.contrast, -100, 100, 0),
         saturation: num(s.saturation, -100, 100, 0),
@@ -266,7 +268,7 @@ export const VL = (() => {
       c = Math.cos(t),
       s = Math.sin(t);
     const x = (L.flipH ? 0.5 - u : u - 0.5) * w,
-      y = (v - 0.5) * h;
+      y = (L.flipV ? 0.5 - v : v - 0.5) * h;
     return [L.x + (c * x - s * y) / A, L.y + (s * x + c * y)];
   }
   // source uv -> layer uv
@@ -279,8 +281,9 @@ export const VL = (() => {
       Y = sy - L.y,
       x = c * X + s * Y,
       y = -s * X + c * Y;
-    const u = x / w + 0.5;
-    return [L.flipH ? 1 - u : u, y / h + 0.5];
+    const u = x / w + 0.5,
+      v = y / h + 0.5;
+    return [L.flipH ? 1 - u : u, L.flipV ? 1 - v : v];
   }
 
   // Presets: blend, opacity and, where it helps, a mask made from the photo. The double exposure puts the layer inside
@@ -321,7 +324,7 @@ export const VL = (() => {
   // the same uniforms (uMA, uMB, uMC) and the same group arithmetic, over the group [uMH, uME)
   const fs = MAXM => `
 uniform sampler2D uBase,uLay; uniform sampler2DArray uMaskTex,uAreaTex; uniform mat3 uH; uniform float uSrcAspect;
-uniform vec2 uLC,uLS,uLR; uniform float uFlip,uStraight,uPremul,uBare; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
+uniform vec2 uLC,uLS,uLR,uFlip; uniform float uStraight,uPremul,uBare; uniform int uMode; uniform float uOpac; uniform vec3 uAdj;
 uniform int uMH,uME; uniform vec4 uMA[${MAXM}],uMB[${MAXM}],uMC[${MAXM}];
 vec2 suv(vec2 uv){vec3 p=uH*vec3(uv,1.);return p.xy/p.z;}
 vec3 oklab(vec3 c){
@@ -354,7 +357,7 @@ vec3 blend(int m,vec3 b,vec3 s){
   if(m==10) return setLum(s,lum(b)); if(m==11) return setLum(b,lum(s)); return s; }
 void main(){
   vec4 b0=rd(uBase,vUv); vec3 c=b0.rgb; vec2 s=suv(vUv);
-  vec2 q=(s-uLC)*vec2(uSrcAspect,1.); q=vec2(uLR.x*q.x+uLR.y*q.y,-uLR.y*q.x+uLR.x*q.y); vec2 lu=q/uLS+.5; if(uFlip>.5) lu.x=1.-lu.x;
+  vec2 q=(s-uLC)*vec2(uSrcAspect,1.); q=vec2(uLR.x*q.x+uLR.y*q.y,-uLR.y*q.x+uLR.x*q.y); vec2 lu=q/uLS+.5; lu=mix(lu,1.-lu,uFlip);
   float ins=step(0.,s.x)*step(s.x,1.)*step(0.,s.y)*step(s.y,1.);   // inside the frame; b0.a is also less where a transparent photo is
   float a=uOpac*ins*step(0.,lu.x)*step(lu.x,1.)*step(0.,lu.y)*step(lu.y,1.);
   vec4 L=texture(uLay,clamp(lu,0.,1.)); a*=L.a;   // read outside the layer too: a read some pixels skip has no sure level of detail beside its edge
@@ -399,7 +402,7 @@ void main(){
       U.v2('uLC', L.c[0], L.c[1]);
       U.v2('uLS', L.size[0], L.size[1]);
       U.v2('uLR', L.cs[0], L.cs[1]);
-      U.f('uFlip', L.flip ? 1 : 0);
+      U.v2('uFlip', L.flip[0], L.flip[1]);
       U.f('uStraight', u.cut ? 1 : 0);
       U.f('uPremul', L.premul ? 1 : 0);
       U.f('uBare', u.bg && !u.bg.opac && k === u.layers.length - 1 ? 1 : 0); // the last one: until then a layer's mask may measure them
@@ -440,7 +443,7 @@ void main(){
         c: [L.x, L.y],
         size: size(L, A),
         cs: [Math.cos(r), Math.sin(r)],
-        flip: L.flipH,
+        flip: [L.flipH ? 1 : 0, L.flipV ? 1 : 0],
         mode: Math.max(
           0,
           BLENDS.findIndex(b => b[0] === L.blend),

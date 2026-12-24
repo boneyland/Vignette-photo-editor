@@ -388,6 +388,7 @@ export function stateForClaude() {
           scale: +L.scale.toFixed(3),
           rotation: L.rot,
           flip: L.flipH,
+          flip_vertical: L.flipV,
           exposure: L.exposure,
           contrast: L.contrast,
           saturation: L.saturation,
