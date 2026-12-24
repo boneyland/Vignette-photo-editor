@@ -1,7 +1,8 @@
 // Places the small #menu by the button that opens it (the ⋯ on a photo, Add image… in the Layers panel).
 import { appEl } from '../app/render.js';
 
-// puts a filled #menu under its button, or above when there is no room below; Escape closes it and goes back to the button
+// puts a filled #menu under its button, or above when there is no room below; the arrows move in it, Escape closes it and
+// goes back to the button, Tab closes it and goes on from there
 export function showMenu(m, anchor) {
   m.style.position = 'fixed';
   m.style.visibility = 'hidden';
@@ -23,6 +24,16 @@ export function showMenu(m, anchor) {
       e.stopPropagation();
       m.remove();
       anchor.focus();
+    } else if (e.key === 'Tab') {
+      m.remove();
+      anchor.focus(); // the browser then moves on from the button
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      const bs = [...m.querySelectorAll('button:not(:disabled)')],
+        i = bs.indexOf(document.activeElement);
+      const nx = bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length];
+      if (nx) nx.focus();
     }
   });
   const f = m.querySelector('button:not(:disabled)');

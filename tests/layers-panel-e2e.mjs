@@ -390,6 +390,17 @@ async function run(name) {
     await page.keyboard.press('Escape');
     check('Escape closes it and goes back to the button', await on(`return !document.querySelector('#menu') && document.activeElement.id === 'layer-add'`));
     await page.locator('#layer-add').click();
+    r = [];
+    for (const k of ['ArrowDown', 'ArrowUp', 'ArrowUp', 'Tab']) {
+      await page.keyboard.press(k);
+      r.push(await on(`const f = document.activeElement; return (document.querySelector('#menu') ? 'open:' : 'closed:') + (f.dataset.sample || f.id)`));
+    }
+    check(
+      'the arrows move through the menu and round its ends, and Tab closes it and goes on',
+      r.join() === 'open:portrait,open:la-file,open:camera,closed:layer-add-text',
+      r,
+    );
+    await page.locator('#layer-add').click();
     const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
     await page.locator('#la-file').click();
     check('Choose a file… opens the file picker', !!(await chooser));
