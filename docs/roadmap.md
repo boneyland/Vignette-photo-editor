@@ -23,7 +23,7 @@ All three are built: try them with a GIMP or Photoshop user now, before the step
 
 ## Next
 
-- **Selection commands in reach** ([step 3a](selections-and-layers.md#steps)): the options bar whenever something is selected, with Select all and Reselect in it; small.
+- **Selection commands in reach** ([step 3a](selections-and-layers.md#steps)): the options bar whenever something is selected, with Select all and Reselect in it, and a Tools tab on phones, so that the selection tools leave the Masks panel.
 - **Unlock the Background** ([steps 3b and 3c](selections-and-layers.md#unlocking-the-background)): the photo takes an eye, opacity and tone of its own like any layer, and then moves like one.
 - **The rest of selections and layers** ([steps 4 to 8](selections-and-layers.md#steps)): masks that move with their layer, selections on layers, fill, polygon and magic wand, a right-click menu, and Photoshop shortcuts.
 - **Faster stripe removal**: the slider takes about a second at 12 MP.

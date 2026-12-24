@@ -80,7 +80,9 @@ Instead, the outlines are drawn at the resolution being rendered:
   Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
 - The options bar shows only with a selection tool, so Ctrl A with another tool shows no buttons, and Select all and Reselect have none: step 3a.
-- The options bar has buttons for the commands too, as touch users have no keys, and the Masks panel has the tools, as phones have no toolbar.
+- The options bar has buttons for the commands too, as touch users have no keys.
+- The selection tools do not belong under Masks: a selection is temporary, and a mask is only one of the things it can become.
+  They are there because phones have no toolbar, so step 3a gives phones a Tools tab and takes them out of the Masks panel.
 - The marching edge is a line on the view's overlay canvas, traced round what the shapes come to together.
   The mask overlay's own (`uOvMode` 2 in `js/gpu/shaders.js`) needs a mask in the recipe, and one of its 10 places.
   It stands still when reduced motion is set.
@@ -205,20 +207,20 @@ Layer masks do not need them: giving each layer pass only its own group separate
 Each is one pull request, and each is useful alone.
 Existing edits must stay pixel-exact after every one.
 
-| Step   | What                                                                                                                                    | Size | Needs   |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
-| [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                                               | L    |         |
-| [x] 2  | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
-| [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                               | M    |         |
-| [ ] 3a | Selection commands in reach: the options bar whenever something is selected, whatever the tool; Select all and Reselect in it           | S    | 2       |
-| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                                    | M    | 3       |
-| [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode                     | L    | 3b      |
-| [ ] 4  | Linked layer masks                                                                                                                      | M    |         |
-| [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                            | M    | 2, 3, 4 |
-| [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                           | M    | 2       |
-| [ ] 7  | Right-click menu                                                                                                                        | M    | 3       |
-| [ ] 8  | Photoshop shortcuts setting, and separate limits for layer masks                                                                        | M    | 2, 3    |
-| [ ] 9  | Adjustment layers, then groups                                                                                                          | L    | 3, 8    |
+| Step   | What                                                                                                                                                                                                                 | Size | Needs   |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
+| [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                                                                                                                            | L    |         |
+| [x] 2  | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo                                                                              | L    | 1       |
+| [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                                                                                                            | M    |         |
+| [ ] 3a | Selection commands in reach: the options bar whenever something is selected, with Select all and Reselect in it; a Tools tab on phones, with the desktop toolbar's tools; the selection tools out of the Masks panel | S    | 2       |
+| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                                                                                                                 | M    | 3       |
+| [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode                                                                                                  | L    | 3b      |
+| [ ] 4  | Linked layer masks                                                                                                                                                                                                   | M    |         |
+| [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                                                                                                         | M    | 2, 3, 4 |
+| [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                                                                                                        | M    | 2       |
+| [ ] 7  | Right-click menu                                                                                                                                                                                                     | M    | 3       |
+| [ ] 8  | Photoshop shortcuts setting, and separate limits for layer masks                                                                                                                                                     | M    | 2, 3    |
+| [ ] 9  | Adjustment layers, then groups                                                                                                                                                                                       | L    | 3, 8    |
 
 After steps 2 and 3, try it with someone who uses GIMP or Photoshop before building the rest.
 

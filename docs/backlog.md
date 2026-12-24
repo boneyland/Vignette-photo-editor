@@ -21,6 +21,8 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
+| The phone's mode button names the other mode | Bug | S | `#b-mode` says Simple in Pro mode and Pro in Simple mode (`js/ui/simple.js`), because it names what a tap switches to, but it reads as the current mode. Show both with the current one marked, as the desktop's Simple / Pro switch does. |
+| Heal has no button on phones | Bug | S | The toolbar is hidden there and no tab has it, so only search finds it; Paint light and shadow is the same in Pro mode. The Tools tab in step 3a of [selections-and-layers.md](selections-and-layers.md#steps) fixes both. |
 | Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
 
 ## Features
