@@ -90,19 +90,20 @@ Instead, the outlines are drawn at the resolution being rendered:
 
 ### Commands
 
-| Command                            | Keys                           | Result                                                                                                                                                        |
-| ---------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Select all, Deselect, Invert       | Ctrl A, Ctrl D, Ctrl I         | As in the Library.                                                                                                                                            |
-| Reselect                           | Ctrl Shift D                   | Brings back the last selection.                                                                                                                               |
-| Feather, Grow, Shrink, Refine edge |                                | Change the selection. Refine makes it a pixel selection.                                                                                                      |
-| Adjust                             |                                | A new `area` mask, with the Masks panel open.                                                                                                                 |
-| Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                                                                                                            |
-| Mask layer                         |                                | The selection becomes the active layer's mask.                                                                                                                |
-| Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.                                                                                           |
-| Erase                              | Delete                         | On the Background, Make transparent. On a layer, takes the area out of the layer's mask (step 5; until then the key only says so while the layer tool is on). |
-| Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                                                                                               |
+| Command                            | Keys                           | Result                                                                           |
+| ---------------------------------- | ------------------------------ | -------------------------------------------------------------------------------- |
+| Select all, Deselect, Invert       | Ctrl A, Ctrl D, Ctrl I         | As in the Library.                                                               |
+| Reselect                           | Ctrl Shift D                   | Brings back the last selection.                                                  |
+| Feather, Grow, Shrink, Refine edge |                                | Change the selection. Refine makes it a pixel selection.                         |
+| Adjust                             |                                | A new `area` mask, with the Masks panel open.                                    |
+| Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                               |
+| Mask layer                         |                                | The selection becomes the active layer's mask.                                   |
+| Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.              |
+| Erase                              | Delete                         | Makes the Background transparent there, or takes the area out of a layer's mask. |
+| Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                  |
 
 Commands act on the active layer, as in Photoshop.
+Erase on a layer comes with step 5; until then, Delete with the layer tool on only says that it takes from the photo.
 Copy to layer can only cut from the photo at first; on another layer it duplicates the layer with the selection as its mask.
 A linear, radial, luminance or colour mask loads as pixels.
 
@@ -208,20 +209,20 @@ Layer masks do not need them: giving each layer pass only its own group separate
 Each is one pull request, and each is useful alone.
 Existing edits must stay pixel-exact after every one.
 
-| Step   | What                                                                                                                                                                                                                 | Size | Needs   |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
-| [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                                                                                                                            | L    |         |
-| [x] 2  | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo                                                                              | L    | 1       |
-| [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                                                                                                            | M    |         |
-| [x] 3a | Selection commands in reach: the options bar whenever something is selected, with Select all and Reselect in it; a Tools tab on phones, with the desktop toolbar's tools; the selection tools out of the Masks panel | S    | 2       |
-| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                                                                                                                 | M    | 3       |
-| [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode                                                                                                  | L    | 3b      |
-| [ ] 4  | Linked layer masks                                                                                                                                                                                                   | M    |         |
-| [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                                                                                                         | M    | 2, 3, 4 |
-| [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                                                                                                        | M    | 2       |
-| [ ] 7  | Right-click menu                                                                                                                                                                                                     | M    | 3       |
-| [ ] 8  | Photoshop shortcuts setting, and separate limits for layer masks                                                                                                                                                     | M    | 2, 3    |
-| [ ] 9  | Adjustment layers, then groups                                                                                                                                                                                       | L    | 3, 8    |
+| Step   | What                                                                                                                  | Size | Needs   |
+| ------ | --------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
+| [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                             | L    |         |
+| [x] 2  | The selection: Rectangle, Ellipse and Lasso, combining, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
+| [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                             | M    |         |
+| [x] 3a | Selection commands in reach: the options bar whenever something is selected, and a Tools tab on phones                | S    | 2       |
+| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                  | M    | 3       |
+| [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode   | L    | 3b      |
+| [ ] 4  | Linked layer masks                                                                                                    | M    |         |
+| [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                          | M    | 2, 3, 4 |
+| [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                         | M    | 2       |
+| [ ] 7  | Right-click menu                                                                                                      | M    | 3       |
+| [ ] 8  | Photoshop shortcuts setting, and separate limits for layer masks                                                      | M    | 2, 3    |
+| [ ] 9  | Adjustment layers, then groups                                                                                        | L    | 3, 8    |
 
 After steps 2 and 3, try it with someone who uses GIMP or Photoshop before building the rest.
 
