@@ -313,7 +313,6 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 .ftile span{white-space:nowrap;max-width:60px;overflow:hidden;text-overflow:ellipsis}
 .fsep{flex:none;width:1px;align-self:stretch;margin:8px 4px 22px;background:var(--ln2)}
 .srow.pro.ftiles{padding-left:0!important;padding-right:0!important}
-#view:has(#toolbar2:not([hidden])) #hint{bottom:64px}
 .cpt{display:flex;align-items:center;gap:8px;margin:2px 0 8px;font-size:12px;color:var(--t2)}
 .cpt input{width:56px;height:28px;background:var(--bg2,#151515);border:1px solid var(--ln2);border-radius:4px;color:var(--t1);padding:0 6px;font:500 12px var(--f);font-variant-numeric:tabular-nums}
 .cpt .sp{flex:1}
@@ -333,7 +332,8 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 #app[data-tool="linear"] #view,#app[data-tool="radial"] #view{cursor:crosshair}
 .hud{position:absolute;pointer-events:none;font:600 10px var(--f);letter-spacing:.14em;text-transform:uppercase;color:#fff;background:rgba(0,0,0,.55);padding:4px 7px;border-radius:2px;transition:opacity .25s}
 #lab-b{left:12px;top:12px}#lab-a{right:12px;top:12px}
-#hint{left:50%;bottom:14px;transform:translateX(-50%);letter-spacing:.04em;text-transform:none;font-weight:500;font-size:11.5px;padding:6px 10px;color:var(--t1);white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+/* at the top of the photo, where the toast is: the bottom belongs to the tools' bars. --hd moves it below a toast that is up */
+#hint{left:50%;top:calc(var(--ht,12px) + var(--hd,0px));transform:translateX(-50%);z-index:5;width:max-content;box-sizing:border-box;letter-spacing:.04em;text-transform:none;font-weight:500;font-size:11.5px;padding:6px 10px;color:var(--t1);white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
 #toolbar2{position:absolute;left:12px;bottom:12px;display:flex;gap:6px;align-items:center;background:rgba(14,14,14,.86);border:1px solid var(--ln2);border-radius:4px;padding:5px 8px;max-width:calc(100% - 24px);flex-wrap:wrap}
 #toolbar2 .sl{grid-template-columns:auto 84px 30px;height:22px;gap:6px}
 #toolbar2 .sl input{width:30px}
@@ -369,6 +369,9 @@ aside{background:var(--bg1);display:flex;flex-direction:column;min-height:0;min-
 .pulse{width:7px;height:7px;border-radius:50%;background:#fff;margin-top:5px;flex:none;animation:pu 1.1s ease-in-out infinite}
 @keyframes pu{0%,100%{opacity:.25;transform:scale(.8)}50%{opacity:1;transform:scale(1)}}
 #ask.has-hint ~ #hint{display:none}
+#app:has(#toast.show) #hint{--hd:42px}
+#app.cull #hint{--ht:70px}
+#view:has(#cap:not([hidden])) #hint,#view:has(#lookname.show) #hint{visibility:hidden}
 
 /* filmstrip */
 #strip{flex:none;height:84px;background:var(--bg1);border-top:1px solid #000;display:flex;align-items:center;gap:8px;padding:0 12px;overflow-x:auto;overflow-y:hidden}
@@ -527,7 +530,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #app[data-tool="crop"] #scope,#app[data-tool="heal"] #scope,#app[data-tool="brush"] #scope,#app[data-tool="radial"] #scope,#app[data-tool="linear"] #scope{display:none}
   #app[data-tool="crop"] #hint{display:none}
   #app.selbar:not(.selnone) #b-claude{display:none}
-  #app.selbar #view:has(#hint:not([hidden])) #scope{visibility:hidden}
+  #view:has(#hint:not([hidden])) #scope{visibility:hidden}
   #scope-mk,#scope-hsl{display:none}
   #cta{bottom:8px}
   #cta .btn{height:32px;padding:0 10px;font-size:12px}
@@ -587,7 +590,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #ask{bottom:8px}
   #ask input{font-size:16px}
   #ask .sug{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 28px),transparent)} /* phone, whatever the bar's width: one swipeable row, fading out where it continues */
-  #hint{bottom:8px;font-size:11px}
+  #hint{font-size:11px}
   .wheel canvas{max-width:104px}
   .madd button{height:54px;font-size:11px}
   .tgh{margin:10px 0 5px;font-size:11px;color:var(--t3)}.tgh:first-child{margin-top:0}
@@ -721,7 +724,6 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 #app[data-tool="layer"] #view[data-grip="nesw"]{cursor:nesw-resize}
 #app[data-tool="rect"] #view.selmove,#app[data-tool="ellipse"] #view.selmove,#app[data-tool="lasso"] #view.selmove{cursor:move}
 #app.selbar #toolbar2{max-width:calc(100% - 130px)}
-#app.selbar #hint{top:14px;bottom:auto!important}
 #toolbar2 #sel-ops~.sl{grid-template-columns:auto 56px 26px}#toolbar2 #sel-ops~.sl input{width:26px}
 #sel-ops button{padding:0 6px}
 #toolbar2 .chip:disabled{opacity:.4;pointer-events:none}
@@ -921,7 +923,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #invite .big{width:100%;margin-top:18px}
   #invite .ilab{margin:20px 0 8px}
   #b-claude{right:10px;bottom:10px}
-  #app[data-mode="simple"] #hint{left:10px;bottom:12px;transform:none;white-space:normal;max-width:calc(100% - 128px);line-height:1.35}
+  #app[data-mode="simple"] #hint{--ht:62px;white-space:normal;text-align:center;line-height:1.35}
   .lhd{flex-wrap:nowrap;gap:6px}
   .lttl{flex-direction:column;gap:0}
   .lttl .num{font-size:10px}

@@ -693,6 +693,64 @@ async function run(name) {
     );
     await cp.context().close();
     clean('the cull bar');
+
+    // the hint line shows at the top of the photo, clear of the bars at its bottom and of a toast
+    for (const [w, h] of [
+      [1400, 900],
+      [390, 844],
+    ]) {
+      const hp = await (await browser.newContext({ viewport: { width: w, height: h } })).newPage();
+      await exposeHooks(hp);
+      hp.on('pageerror', e => errs.push(String(e)));
+      await hp.addInitScript(() => {
+        try {
+          localStorage.setItem('lumens.inviteOff', 'true');
+        } catch (e) {}
+      });
+      await hp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+      await until(() => hp.evaluate(() => !!window.__vignetteAgent?.current()?.name));
+      for (const mode of ['pro', 'simple']) {
+        const got = await hp.evaluate(async mode => {
+          const a = window.__app,
+            { hint } = await import('/js/ui/intro.js'),
+            { toast } = await import('/js/ui/toast.js'),
+            $ = q => document.querySelector(q),
+            out = [];
+          a.setMode(mode);
+          for (const tool of mode === 'pro' ? ['brush', 'heal', 'rect', 'linear'] : ['view']) {
+            a.setTool(tool);
+            $('#cta').hidden = $('#cap').hidden = true;
+            $('#toast').classList.remove('show');
+            $('#lookname').classList.remove('show');
+            hint('Drag to paint. Hold Alt to erase.', 4000);
+            await new Promise(requestAnimationFrame);
+            const v = $('#view').getBoundingClientRect(),
+              b = $('#hint').getBoundingClientRect(),
+              bar = $('#toolbar2').getBoundingClientRect();
+            toast('Undo: Exposure', 4000);
+            const moved = $('#hint').getBoundingClientRect(),
+              t = $('#toast').getBoundingClientRect();
+            const ok =
+              b.height > 0 &&
+              b.top >= v.top &&
+              b.bottom < v.top + v.height / 3 &&
+              b.left >= v.left &&
+              b.right <= v.right &&
+              (!bar.height || b.bottom <= bar.top) &&
+              moved.top >= t.bottom;
+            out.push({ tool, ok, hint: [b.top, b.bottom], bar: bar.top, moved: moved.top, toast: t.bottom });
+          }
+          return out;
+        }, mode);
+        check(
+          w + ' px wide, ' + mode + ': hints show at the top, clear of the tool bar and a toast',
+          got.every(g => g.ok),
+          JSON.stringify(got),
+        );
+      }
+      await hp.context().close();
+    }
+    clean('the hint line');
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();
