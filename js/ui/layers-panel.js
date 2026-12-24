@@ -10,7 +10,7 @@ import { coarse, isPhone, viewEl, syncers, syncAll, invalidate, settleAnims, flo
 import { commit } from '../app/history.js';
 import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
-import { cutEdge, dropMask, setTool, scr2src, src2scr } from './masks.js';
+import { cutEdge, dropMask, dropTool, setTool, scr2src, src2scr } from './masks.js';
 import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { showMenu } from './menu.js';
@@ -1037,6 +1037,10 @@ export function buildLayers() {
     cInv.classList.toggle('on', !!(m && m.invert));
     cPaint.classList.toggle('on', S.tool === 'brush');
   }
+  // with no layer to move (it was deleted or undone, or the Background is active) the layer tool would only pan the photo
+  syncers.push(() => {
+    if (S.tool === 'layer' && !selLayer()) dropTool();
+  });
   syncers.unshift(sync);
 }
 // ---- on the photo: the selected layer's box, dragged to move, scaled from a corner, turned from the round handle ----

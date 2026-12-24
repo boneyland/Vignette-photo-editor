@@ -105,7 +105,7 @@ export function commands() {
     { g: 'Edit', name: 'Reset edits', keys: '', run: () => resetEdits(), when: () => has() && !lib() },
     { g: 'File', name: 'Delete photo…', keys: '', run: () => deletePhoto(), when: () => has() && !lib() && !!(S.cur && S.cur.dbid) },
     { g: 'Edit', name: 'Reset all develop settings', keys: '', run: () => hooks.applyDevelop({}, 'Reset develop'), when: () => has() && !lib() },
-    T('view', 'Move and zoom'),
+    T('view', 'Pan'),
     T('crop', 'Crop and straighten'),
     T('wb', 'White balance picker'),
     T('heal', 'Heal dust spots'),
@@ -511,7 +511,7 @@ export function openKeys() {
     [
       'Tools (Pro)',
       [
-        ['V', 'Move and zoom'],
+        ['V', 'Pan'],
         ['R', 'Crop and straighten'],
         ['W', 'White balance picker'],
         ['K', 'Brush mask (K is Claude in Simple)'],

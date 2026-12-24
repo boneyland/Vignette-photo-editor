@@ -289,6 +289,52 @@ async function run(name) {
       await rows(),
     ]);
 
+    // ---- the tool in hand once no layer is active ----
+    const tool = () => on('return S.tool'),
+      photoDrag = async () => {
+        const q = await on(
+          `const v = document.querySelector('#view').getBoundingClientRect(), q = a.viewRect(); return [v.left + q[0], v.top + q[1], q[2], q[3]]`,
+        );
+        await page.mouse.move(q[0] + q[2] * 0.3, q[1] + q[3] * 0.3);
+        await page.mouse.down();
+        await page.mouse.move(q[0] + q[2] * 0.6, q[1] + q[3] * 0.6, { steps: 4 });
+        await page.mouse.up();
+        await idle();
+        const out = await on(`return !!S.region + ':' + document.querySelector('#g-tools [data-tool="rect"]').classList.contains('on')`);
+        await key('Control+d');
+        return out;
+      };
+    await on(`a.setTool('rect', true); await s.set([], arg)`, [shape(1, 'A')]);
+    await nm('A').click();
+    r = [await tool()];
+    await page.locator('#layer-del').click();
+    await idle();
+    r.push(await tool(), await photoDrag());
+    check('deleting the last layer puts Rectangle back in hand, and a drag on the photo selects', r.join() === 'layer,rect,true:true', r);
+    await three();
+    await nm('A').click();
+    r = [await tool()];
+    await page.locator('#layer-del').click();
+    await idle();
+    r.push(await tool(), await rows());
+    check('so does deleting the one above the Background', r.join() === 'layer,rect,#develop,C,B,#background', r);
+    await nm('B').click();
+    r = [await tool()];
+    await nm('Background').click();
+    r.push(await tool());
+    check('and picking the Background', r.join() === 'layer,rect', r);
+    await nm('C').click();
+    await page.locator('#layer-del').click();
+    await idle();
+    check('with another layer active next, that one is ready to move', (await tool()) === 'layer', await tool());
+    await on('await s.set([], [])');
+    await on(`const L = await import('/js/ui/layers-panel.js'); L.addVectorLayer({ kind: 'shape' }); await a.idle()`);
+    r = [await tool()];
+    await key('Control+z');
+    await idle();
+    r.push(await tool());
+    check('undoing the only layer puts Rectangle back too', r.join() === 'layer,rect', r);
+
     // ---- masks, and a copy with one ----
     await on(
       `await s.set([s.newMask('linear', { layer: 1, name: 'Layer mask: A', p0: [0.45, 0.5], p1: [0.55, 0.5] }), s.newMask('radial', { layer: 1, op: 'add', on: false })], arg)`,
@@ -308,7 +354,7 @@ async function run(name) {
     await page.locator('.li[data-layer="1"] span.lth').click();
     await idle();
     check('clicking the layer goes back', (await ed()).slice(0, 3).join() === 'layer,1,1', await ed());
-    // a mask with no tool of its own puts Move and zoom in hand for now, and the tool that others go back to stays Rectangle
+    // a mask with no tool of its own puts Pan in hand for now, and the tool that others go back to stays Rectangle
     await on(`a.setTool('rect');
       s.kept = a.P.masks[0];
       a.P.masks[0] = s.newMask('lum', { layer: 1, name: 'Layer mask: A' });

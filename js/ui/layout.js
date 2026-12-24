@@ -90,7 +90,7 @@ export function buildTabs() {
 const toolsSec = el('section', 'sec');
 toolsSec.id = 'sec-tools';
 const TOOL_NAMES = {
-  view: 'Move',
+  view: 'Pan',
   crop: 'Crop',
   wb: 'White bal.',
   heal: 'Heal',

@@ -4,7 +4,6 @@ import { $, el } from '../core/util.js';
 import { S, state } from '../core/state.js';
 import { GL } from '../app/gl.js';
 import { appEl, syncers } from '../app/render.js';
-import { selLayer } from '../app/layer-stack.js';
 import { hoverAt } from './interactions.js';
 import { MODK } from './palette.js';
 import { selState } from './selection.js';
@@ -35,7 +34,7 @@ function selTips(s) {
       ...shaping,
       [MODK + ' A', 'select all'],
       ...(S.zoom != null ? /** @type {Tip[]} */ ([['H drag', 'pan']]) : []),
-      ['V', 'move and zoom'],
+      ['V', 'pan'],
     ];
   const inside = s.inside && !!hoverAt();
   if (keys.alt && keys.mod) {
@@ -113,16 +112,12 @@ const TIPS = {
           ],
   paint: () => [['Drag', S.paint.erase ? 'erase painted light and shadow' : 'paint ' + (S.paint.mode === 'shadow' ? 'shadow' : 'light')]],
   frame: () => [['Drag', 'text to move it']],
-  layer: () => {
-    const L = selLayer();
-    if (!L) return [['Click', 'a layer in the Layers list to move it on the photo']];
-    return [
-      ['Drag', 'move the layer'],
-      ['Corner', 'scale'],
-      ['Round handle', keys.shift ? 'turn, in steps of 15°' : 'turn'],
-      ...(keys.shift ? [] : /** @type {Tip[]} */ ([['Shift', 'turn in steps']])),
-    ];
-  },
+  layer: () => [
+    ['Drag', 'move the layer'],
+    ['Corner', 'scale'],
+    ['Round handle', keys.shift ? 'turn, in steps of 15°' : 'turn'],
+    ...(keys.shift ? [] : /** @type {Tip[]} */ ([['Shift', 'turn in steps']])),
+  ],
 };
 function tips() {
   if (!S.cur) return [];
