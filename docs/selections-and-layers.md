@@ -115,7 +115,7 @@ A linear, radial, luminance or colour mask loads as pixels.
 
 Selecting changes no picture, so it adds no History step.
 Selection changes made since the last step have their own short list, which Ctrl Z takes back first; the next edit clears it.
-A step that uses the selection up (Adjust, Copy to layer, Cut to layer) gives it back when undone, and uses it again when redone.
+A step that uses the selection up (Adjust, Copy to layer, Cut to layer) gives it back when undone, with the tool that was in hand, and uses it again when redone.
 Closing the photo or the page drops the selection.
 
 ### Keys

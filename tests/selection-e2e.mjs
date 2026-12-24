@@ -748,23 +748,28 @@ async function run(name) {
     r = [await box()];
     await key('Control+z');
     r.push(await box(), (await state()).masks);
+    const tool1 = await on('return S.tool');
     await key('Control+Shift+z');
     r.push(await box(), (await state()).masks);
+    check('Undo of Adjust brings back the tool too', tool1 === 'rect', tool1);
     check('Undo of Adjust gives the selection back, and Redo uses it again', r.join(' ') === `none ${A}  none area`, r);
     await fresh();
     await drag([0.2, 0.2], [0.4, 0.4]);
     await key('Control+Shift+j');
     await layers(1);
-    await on(`await a.idle(); a.setTool('rect', true)`);
+    await on(`await a.idle(); a.setTool('ellipse', true)`);
     await drag([0.6, 0.6], [0.8, 0.8]);
     await key('Control+j');
     await layers(2);
     await idle();
     r = [];
+    const tools = [await on('return S.tool')];
     for (const k of ['z', 'z', 'Shift+z', 'Shift+z']) {
       await key('Control+' + k);
       r.push(await box());
+      if (k === 'z') tools.push(await on('return S.tool'));
     }
+    check('each with the tool it was made with', tools.join() === 'layer,ellipse,rect', tools);
     check('of two layers made one after the other, each step has its own', r.join(' ') === `${B} ${A} none none`, r);
     const top = await on('return S.cur.hi');
     await on(`document.querySelectorAll('#sec-history .li')[2].click()`);

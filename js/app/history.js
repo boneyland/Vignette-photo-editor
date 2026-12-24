@@ -82,10 +82,12 @@ export function goHist(i) {
   if (i < 0 || i >= I.hist.length || i === I.hi) return;
   cancelTweens();
   forgetSteps();
-  travelSpent(I.hist, I.hi, i);
+  const tool = travelSpent(I.hist, I.hi, i);
   I.hi = i;
   setP(cloneP(I.hist[i].P));
   afterChange();
+  // with a selection given back comes the tool it was used with, unless another was taken since: those steps leave these in hand
+  if (/^(view|rect|ellipse|lasso)$/.test(tool) && /^(view|layer|rect|ellipse|lasso)$/.test(S.tool) && !S.cull) hooks.setTool(tool, true);
 }
 // changes of the selection since the last step come first (selection.js)
 export const undo = () => {

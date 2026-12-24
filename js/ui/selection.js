@@ -324,7 +324,8 @@ export const regionMask = (r, extra) => newMask('area', { parts: r.parts, invert
 export function adjustRegion() {
   const r = need();
   if (!r) return;
-  const m = addArea(r);
+  const m = addArea(r),
+    { tool } = S;
   if (!m) return;
   S.overlay = true;
   setTool('view');
@@ -332,7 +333,7 @@ export function adjustRegion() {
   syncAll();
   invalidate(1);
   commit('Add mask: ' + m.name);
-  spendRegion();
+  spendRegion(tool);
 }
 // the photo made transparent there; the selection stays, as in other editors
 export function eraseRegion() {
@@ -352,8 +353,9 @@ export function eraseRegion() {
 export async function liftRegion(cut, by) {
   const r = need();
   if (!r) return;
-  const { layer } = await hooks.selectionToLayer(-1, { cut, region: r, by });
-  if (layer && S.region === r) spendRegion();
+  const { tool } = S,
+    { layer } = await hooks.selectionToLayer(-1, { cut, region: r, by });
+  if (layer && S.region === r) spendRegion(tool);
 }
 // the keys of the selection, before the editor's plain ones; true when it took the key. onControl: a control has the keyboard
 export function selKey(e, k, onControl) {
