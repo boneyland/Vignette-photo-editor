@@ -21,7 +21,6 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
-| A layer's handles stay on the photo after the Background is picked | Bug | S | Seen in headless ungoogled-chromium, not in Firefox: `drawOverlay()` clears `#ov` and draws nothing more, but the old pixels stay until the next redraw. Check it in a desktop Chromium first. |
 | Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
 
 ## Features

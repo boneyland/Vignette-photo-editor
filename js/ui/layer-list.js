@@ -7,7 +7,19 @@ import { hooks } from '../core/hooks.js';
 import { VL } from '../layers.js';
 import { commit } from '../app/history.js';
 import { layerTexes } from '../app/layer-tex.js';
-import { BACKGROUND, layerById, layerMaskHead, lockPhoto, maskInHand, maskTool, placeLayer, renameLayer, selLayer, stepLayer } from '../app/layer-stack.js';
+import {
+  BACKGROUND,
+  layerById,
+  layerMaskHead,
+  lockPhoto,
+  maskInHand,
+  maskTool,
+  photoLocked,
+  placeLayer,
+  renameLayer,
+  selLayer,
+  stepLayer,
+} from '../app/layer-stack.js';
 import { keepThumbs, layerThumb, maskThumb, photoThumb } from '../app/layer-thumbs.js';
 import { invalidate, isPhone, schedule, settleAnims, syncAll } from '../app/render.js';
 import { ibtn } from './components.js';
@@ -123,26 +135,30 @@ export function togglePhoto() {
   commit('Background ' + (bg.on ? 'shown' : 'hidden'));
 }
 export function setLock(on) {
-  if (!S.cur || on === !state.P.bg) return;
+  if (!S.cur || on === photoLocked()) return;
   settleAnims(); // a slider's reset may still be moving one of its settings
-  const lost = lockPhoto(on),
-    focused = list.contains(document.activeElement);
+  lockPhoto(on);
+  const focused = list.contains(document.activeElement);
   pickLayer(null);
   invalidate(0);
   commit('Background ' + (on ? 'locked' : 'unlocked'));
   if (focused) /** @type {HTMLElement | null} */ (list.querySelector('.li.base .lock'))?.focus();
-  if (lost) hooks.toast('The photo is as it was before it was unlocked. Undo brings its settings back.', 3600);
 }
 function photoRow() {
   const { bg } = state.P,
+    locked = photoLocked(),
     li = row('base', 'Background', (S.cur ? S.cur.name + ': the' : 'The') + ' photo. It stays where it is; drag a layer under it to put the layer behind');
   li.classList.toggle('off', !!bg && !bg.on);
   li.prepend(bg ? ibtn(bg.on ? 'eye' : 'eyeoff', bg.on ? 'Hide the photo' : 'Show the photo', togglePhoto) : gap(), pic(photoThumb()));
   if (bg) li.append(el('em', 'lay-bl', blendText({ blend: 'normal', opacity: bg.opacity })));
   const lock = ibtn(
-    bg ? 'unlock' : 'lock',
-    bg ? 'Lock the Background: the photo goes back to how it was' : 'Unlock the Background, to hide the photo or give it an opacity and tone of its own',
-    () => setLock(!!bg),
+    locked ? 'lock' : 'unlock',
+    locked
+      ? bg
+        ? 'Unlock the Background, to change the opacity and tone of the photo'
+        : 'Unlock the Background, to hide the photo or give it an opacity and tone of its own'
+      : 'Lock the Background: the photo keeps its opacity and tone',
+    () => setLock(!locked),
   );
   lock.classList.add('lock');
   li.append(lock);
@@ -205,7 +221,7 @@ export function syncLayerList() {
       S.cur.id,
       S.cur.name,
       P.text.map(t => [String(t.t).split('\n')[0], !!t.hide]),
-      P.bg && [P.bg.on, P.bg.opacity],
+      P.bg && [P.bg.on, P.bg.opacity, photoLocked()],
       ...[over, under].map(s => s.map(L => [looks(L), mask(L) ? mask(L).on : null])),
     ]);
   const visible = !!list.offsetParent;

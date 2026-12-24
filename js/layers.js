@@ -148,7 +148,7 @@ export const VL = (() => {
     return out;
   }
 
-  // what the photo itself takes once the Background is unlocked: these to begin with, and validated like a layer's; null: locked
+  // what the photo itself takes once the Background is unlocked: these to begin with, and validated like a layer's; null: never unlocked
   const PHOTO = { on: true, opacity: 100, exposure: 0, contrast: 0, saturation: 0 };
   function photo(s) {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return null;
@@ -158,6 +158,7 @@ export const VL = (() => {
       exposure: num(s.exposure, -3, 3, 0),
       contrast: num(s.contrast, -100, 100, 0),
       saturation: num(s.saturation, -100, 100, 0),
+      ...(s.lock === true ? { lock: true } : {}),
     };
   }
 

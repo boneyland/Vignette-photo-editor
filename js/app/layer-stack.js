@@ -10,14 +10,16 @@ export const BACKGROUND = 0; // S.layerSel when the photo itself is the active r
 // the active layer: the top one until another is chosen; null for the Background, or without layers
 export const selLayer = () =>
   S.layerSel === BACKGROUND ? null : state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
-// what Opacity and the tone sliders act on: the active layer, or the photo once the Background is unlocked
-export const inHand = () => selLayer() || state.P.bg;
-// Unlocked, the photo takes settings of its own (P.bg). Locking puts it back as it was; true when that changed the picture
+// the Background is locked until it is unlocked, and can be locked again with the settings it has (P.bg.lock)
+export const photoLocked = () => !state.P.bg || !!state.P.bg.lock;
+// what Opacity and the tone sliders act on: the active layer, or the photo while the Background is unlocked
+export const inHand = () => selLayer() || (photoLocked() ? null : state.P.bg);
+// locking changes nothing in the picture; with nothing set there is nothing to keep either
 export function lockPhoto(on) {
-  const was = bgActs(state.P);
-  state.P.bg = on ? null : { ...VL.PHOTO };
+  const bg = { ...VL.PHOTO, ...state.P.bg };
+  delete bg.lock;
+  state.P.bg = !on ? bg : bgActs(state.P) ? { ...bg, lock: true } : null;
   S.layerSel = BACKGROUND;
-  return on && was;
 }
 // the settings of the photo that a piece copied out of it keeps, as a layer
 export function photoLook(P) {

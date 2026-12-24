@@ -286,9 +286,33 @@ async function run(name) {
     await page.locator('.li.base .lock').click();
     await on('await a.idle()');
     r = [await st(), await on('return (await b.out()).at(0.1, 0.5)[3]')];
-    check('locked again, the photo is as it was', r[0].bg === null && r[0].label === 'Background locked' && r[1] === 255, r);
-    r = await on(`a.undo(); await a.idle(); return a.P.bg && a.P.bg.opacity`);
-    check('and undo brings its settings back', r === 30, r);
+    check(
+      'locked again, the photo keeps its settings, which show and cannot be changed',
+      r[0].bg.opacity === 30 &&
+        r[0].bg.lock === true &&
+        r[0].label === 'Background locked' &&
+        r[0].lock === 'Unlock' &&
+        r[0].text === '30%' &&
+        r[0].op &&
+        r[0].tone &&
+        Math.abs(r[1] - 76.5) <= 1,
+      r,
+    );
+    r = await on(`
+      const q = s => document.querySelector(s), out = [q('#sl-layer-opacity').value, q('#sl-layer-exposure').disabled, q('#layer-tone .tr').tabIndex, b.model.sanitizeRecipe(b.model.decodeRecipe(b.model.encodeRecipe(a.P))).bg.lock];
+      q('.li.base .ib:not(.lock)').click(); await a.idle();
+      out.push(a.P.bg.on, a.P.bg.lock); a.undo(); await a.idle();
+      return out`);
+    check('its eye still works, and a recipe code keeps the lock', r.join() === '30,true,-1,true,false,true', r);
+    await page.locator('.li.base .lock').click();
+    await on('await a.idle()');
+    r = await st();
+    check('unlocked, they are there to change', r.bg.opacity === 30 && !r.bg.lock && !r.op && r.label === 'Background unlocked', r);
+    r = await on(`
+      await b.set({ bg: {}, layers: [b.shape()] }); a.commit('test');
+      document.querySelector('.li.base .lock').click(); await a.idle();
+      return a.P.bg`);
+    check('with nothing set, locking leaves nothing in the recipe', r === null, r);
     await page.locator('.li[data-layer="1"] .nm').click();
     r = await on(
       `return [document.querySelector('#layer-blend').disabled, !!document.querySelector('#sl-layer-rot').offsetParent, document.querySelector('#sl-layer-opacity').value]`,

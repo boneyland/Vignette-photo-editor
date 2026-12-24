@@ -400,7 +400,7 @@ export function buildLayers() {
     el(
       'p',
       'note',
-      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. In the list, drag a layer to reorder it (by its picture on a touch screen), and double-click its name to rename it; under the Background it shows only where the photo is transparent. The lock on the Background gives the photo an eye, an opacity and a tone of its own; Develop still applies to everything. Before shows the photo alone.',
+      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. In the list, drag a layer to reorder it (by its picture on a touch screen), and double-click its name to rename it; under the Background it shows only where the photo is transparent. Unlock the Background to give the photo an eye, an opacity and a tone of its own, and lock it to keep them as they are; Develop still applies to everything. Before shows the photo alone.',
     ),
   );
   const set = (k, inv) => v => {
@@ -771,7 +771,7 @@ export function buildLayers() {
       def,
       step,
       dec,
-      get: () => (inHand() || { [k]: def })[k],
+      get: () => (selLayer() || state.P.bg || { [k]: def })[k], // a locked Background's too: they show, and cannot be moved
       set: set(k),
     });
   const row = (label, c) => {
@@ -856,6 +856,7 @@ export function buildLayers() {
   );
   ed.appendChild(pr);
   const tone = el('div');
+  tone.id = 'layer-tone';
   const toneSub = sub('Tone of the layer');
   tone.appendChild(toneSub);
   tone.appendChild(lsl('exposure', 'Exposure', -3, 3, 0, 0.01, 2));
@@ -946,19 +947,22 @@ export function buildLayers() {
   function sync() {
     syncLayerList();
     const sl = selLayer(),
-      own = inHand(); // the unlocked Background has an opacity and a tone, and nothing else of a layer
+      own = inHand(); // the Background has an opacity and a tone, and nothing else of a layer
     // not `inert`, which the dialogs' focus trap puts on and takes off
-    for (const c of head.querySelectorAll('input')) c.disabled = !own;
+    for (const part of [head, tone]) {
+      for (const c of part.querySelectorAll('input')) c.disabled = !own;
+      for (const tr of /** @type {NodeListOf<HTMLElement>} */ (part.querySelectorAll('.tr'))) {
+        tr.tabIndex = own ? 0 : -1;
+        tr.setAttribute('aria-disabled', String(!own));
+      }
+      part.classList.toggle('off', !own);
+    }
     bl.disabled = !sl;
-    const tr = /** @type {HTMLElement} */ (head.querySelector('.tr'));
-    tr.tabIndex = own ? 0 : -1;
-    tr.setAttribute('aria-disabled', String(!own));
-    head.classList.toggle('off', !own);
     blr.classList.toggle('off', !sl);
     sel.hidden = !S.region;
     for (const c of acts) c.disabled = !sl;
     bl.value = sl ? sl.blend : 'normal';
-    ed.hidden = !own;
+    ed.hidden = !own && !state.P.bg;
     for (const c of ed.children) /** @type {HTMLElement} */ (c).hidden = !sl && c !== tone;
     /** @type {HTMLElement} */ (toneSub.firstChild).textContent = 'Tone of the ' + (sl ? 'layer' : 'photo');
     if (!sl) return;

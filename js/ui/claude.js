@@ -345,10 +345,10 @@ export function geoForClaude() {
     perspective_horizontal: g.perspH,
   };
 }
-// the settings of the unlocked Background, as update_layer names them
+// the Background's own settings, as update_layer names them
 export function photoState() {
-  const { on, opacity, exposure, contrast, saturation } = state.P.bg || VL.PHOTO;
-  return { visible: on, opacity, exposure, contrast, saturation };
+  const { on, lock, opacity, exposure, contrast, saturation } = state.P.bg || VL.PHOTO;
+  return { locked: !!lock, visible: on, opacity, exposure, contrast, saturation };
 }
 export function stateForClaude() {
   const d = recipeDiff(state.P),
