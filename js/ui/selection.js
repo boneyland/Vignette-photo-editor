@@ -228,6 +228,12 @@ function edgePath(r) {
   Object.assign(edge, { r, key, path });
   return path;
 }
+// what the status line needs to know (ui/status.js); null when no selection tool is in use
+export function selState() {
+  if (!isSelTool(S.tool) || !canSelect()) return null;
+  const r = S.region;
+  return { region: r, live, inside: !!(r && over && inRegion(r, scr2src(over.at[0], over.at[1]))) };
+}
 export function drawSelection() {
   clearTimeout(ants);
   moveCursor();

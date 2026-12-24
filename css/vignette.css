@@ -48,7 +48,7 @@
 @keyframes rin{from{opacity:0;transform:translate(-50%,16px) scale(.98)}}
 @media (max-width:520px){.etargets{grid-template-columns:repeat(2,minmax(0,1fr))}.etg{min-height:96px}}
 /* cull mode */
-#app.cull #left,#app.cull #right,#app.cull #g-tools,#app.cull #toolbar2,#app.cull #ask,#app.cull #b-claude,#app.cull #ghosttip,#app.cull #crit,#app.cull #simple,#app.cull #mtabs{display:none!important}
+#app.cull #left,#app.cull #right,#app.cull #g-tools,#app.cull #toolbar2,#app.cull #ask,#app.cull #b-claude,#app.cull #ghosttip,#app.cull #crit,#app.cull #simple,#app.cull #status,#app.cull #mtabs{display:none!important}
 #cullhud{position:absolute;left:12px;right:12px;top:12px;z-index:7;display:flex;align-items:center;gap:12px;padding:6px 8px 6px 14px;background:rgba(12,12,12,.78);border:1px solid rgba(255,255,255,.12);border-radius:12px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:13px;color:#eee;flex-wrap:wrap}
 #cullhud b{font-weight:600;max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cullhud .sp{flex:1}#cullhud .ckeys{color:#9a9a9a;font-size:12px}
@@ -1067,3 +1067,9 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 #menu.lpop button.on kbd{margin-left:auto}
 #menu.lpop .lstarrow span{letter-spacing:2px;color:#f0d9a0}
 #menu .mdot.none{box-shadow:inset 0 0 0 1px var(--ln3)}
+
+/* the status line (js/ui/status.js): Pro only, and not where there is no mouse or keyboard to describe */
+#status{flex:none;height:24px;display:flex;align-items:center;gap:14px;padding:0 12px;background:var(--bg1);border-top:1px solid var(--ln);color:var(--t2);font-size:11px;white-space:nowrap;overflow:hidden}
+#status span{flex:none}
+#app[data-mode="simple"] #status,#app.hide-strip #status{display:none}
+@media (max-width:820px),(pointer:coarse) and (max-height:500px),(hover:none){#status{display:none}}
