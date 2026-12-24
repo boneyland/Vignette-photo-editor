@@ -699,7 +699,7 @@ export async function cullDialog(list) {
   const still = libStill(list);
   const b = el('div'),
     msg = el('p', 'note', 'Measuring sharpness and exposure here…'),
-    out = el('div', 'cull');
+    out = el('div', 'cullist');
   b.append(msg, out);
   const ft = el('div', 'ft'),
     go = el('button', 'btn pri', 'Flag the suggested picks');

@@ -695,8 +695,9 @@ export function syncCullBadge() {
     m = S.cur.lib || null;
   const nm = el('b', null, S.cur.name),
     pos = el('span', 'num', i + 1 + ' / ' + L.length);
+  // only a photo in the library has somewhere to keep a rating
   const stars = el('span', 'cstars');
-  for (let k = 1; k <= 5; k++) {
+  for (let k = 1; m && k <= 5; k++) {
     const st = el('button', 'cst' + (m && m.rating >= k ? ' on' : ''));
     st.type = 'button';
     st.setAttribute('aria-label', k + ' stars');
@@ -712,7 +713,15 @@ export function syncCullBadge() {
   const fl = el(
     'span',
     'cflag' + (m && m.flag === 1 ? ' pick' : m && m.flag === -1 ? ' rej' : ''),
-    m ? (m.flag === 1 ? 'Pick' : m.flag === -1 ? 'Rejected' : 'Unflagged') : 'Built-in photo',
+    m
+      ? m.flag === 1
+        ? 'Pick'
+        : m.flag === -1
+          ? 'Rejected'
+          : 'Unflagged'
+      : S.cur.kind === 'user'
+        ? 'Not in the library, so it can’t be rated'
+        : 'Sample photos can’t be rated',
   );
   const adv = el('button', 'chip' + (S.cullAdvance ? ' on' : ''));
   adv.type = 'button';
@@ -728,8 +737,9 @@ export function syncCullBadge() {
   x.type = 'button';
   x.id = 'cull-done';
   x.onclick = () => setCull(false);
-  const keys = el('span', 'ckeys', '\u2190 \u2192 move  \u00b7  0\u20135 stars  \u00b7  P pick  \u00b7  X reject  \u00b7  U clear  \u00b7  Z zoom');
-  h.append(nm, pos, stars, fl, el('span', 'sp'), keys, adv, x);
+  const rate = m ? '0\u20135 stars  \u00b7  P pick  \u00b7  X reject  \u00b7  U clear  \u00b7  ' : '',
+    keys = el('span', 'ckeys', '\u2190 \u2192 move  \u00b7  ' + rate + 'Z zoom');
+  h.append(nm, pos, ...(m ? [stars] : []), fl, el('span', 'sp'), keys, adv, x);
 }
 export function cullFlash(txt) {
   let f = $('#cullflash');

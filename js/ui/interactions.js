@@ -74,7 +74,7 @@ const vpos = e => {
   return [e.clientX - r.left, e.clientY - r.top];
 };
 viewEl.addEventListener('pointerdown', e => {
-  if (e.target.closest('#ask,#toolbar2,#scope')) return;
+  if (e.target.closest('#ask,#toolbar2,#scope,#cullhud')) return; // capturing the pointer would take their clicks
   if (e.pointerType === 'mouse' && e.button > 1) return;
   e.preventDefault();
   hooks.endIntro();

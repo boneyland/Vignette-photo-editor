@@ -613,6 +613,86 @@ async function run(name) {
     );
     await pg.context().close();
     clean('animations across a rebind and a photo switch');
+
+    // the cull bar: its buttons lie on the photo, whose own press handler must leave them alone
+    const cp = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+    await exposeHooks(cp);
+    cp.on('pageerror', e => errs.push(String(e) + ' @ ' + String(e.stack).split('\n')[1]));
+    await cp.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    cp.setDefaultTimeout(5000);
+    await cp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await cp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    await cp.evaluate(() => window.__app.setMode('pro'));
+    const bar = () =>
+      cp.evaluate(() => {
+        const S = window.__app.S,
+          q = s => document.querySelector(s);
+        return {
+          cull: !!S.cull,
+          rating: S.cur.lib ? S.cur.lib.rating : null,
+          advance: S.cullAdvance,
+          stars: document.querySelectorAll('#cullhud .cst').length,
+          text: q('#cullhud').textContent,
+          size: [q('#view').clientWidth / innerWidth, q('#app').clientHeight / innerHeight],
+        };
+      });
+    await cp.keyboard.press('c');
+    const sb = await bar();
+    check('the cull bar of a sample photo has no stars, and says why', sb.cull && sb.stars === 0 && /can’t be rated/.test(sb.text), JSON.stringify(sb));
+    const kept = () => cp.evaluate(() => JSON.stringify([window.__app.S.cur.name, window.__app.S.cur.lib || null, window.__app.S.brush.erase]));
+    const k0 = await kept();
+    const moved = [];
+    for (const k of ['1', '5', '0', 'p', 'x', 'u', '6']) {
+      await cp.keyboard.press(k);
+      await sleep(300); // auto-advance waits 260 ms
+      if ((await kept()) !== k0) moved.push(k + ' ' + (await kept()));
+    }
+    check('the rating keys do nothing to a sample photo, nor to the brush', moved.length === 0, JSON.stringify([k0, moved]));
+    await cp.click('#cull-done');
+    check('Done leaves cull', !(await bar()).cull);
+    await cp.evaluate(async () => {
+      const a = window.__app,
+        cv = new OffscreenCanvas(90, 60);
+      cv.getContext('2d').fillRect(0, 0, 90, 60);
+      await a.openFiles([new File([await cv.convertToBlob()], 'cullme.png', { type: 'image/png' })]);
+    });
+    await cp.waitForFunction(() => window.__app.S.cur.name === 'cullme' && window.__app.S.cur.lib, null, { timeout: 15000 });
+    for (const mode of ['pro', 'simple']) {
+      await cp.evaluate(m => window.__app.setMode(m), mode);
+      await cp.keyboard.press('c');
+      await cp.click('#cull-adv');
+      const b0 = await bar();
+      await cp.click('#cullhud .cst:nth-child(' + (mode === 'pro' ? 3 : 4) + ')');
+      const b1 = await bar();
+      await cp.click('#cull-adv');
+      await cp.click('#cull-done');
+      const b2 = await bar();
+      check(
+        mode + ': a click on the cull bar rates the photo, turns auto-advance off and on, and leaves',
+        b0.cull && !b0.advance && b1.rating === (mode === 'pro' ? 3 : 4) && b2.advance && !b2.cull,
+        JSON.stringify([b0, b1, b2]),
+      );
+    }
+    await cp.evaluate(() => window.__app.setMode('pro'));
+    const sizes = [];
+    for (const c of ['', 'hide-l', 'hide-r', 'hide-l hide-r']) {
+      await cp.evaluate(k => k && document.querySelector('#app').classList.add(...k.split(' ')), c);
+      await cp.keyboard.press('c');
+      sizes.push(...(await bar()).size);
+      await cp.keyboard.press('c');
+      await cp.evaluate(() => document.querySelector('#app').classList.remove('hide-l', 'hide-r'));
+    }
+    check(
+      'culling in Pro fills the window, with either panel hidden or not',
+      sizes.every(v => v === 1),
+      JSON.stringify(sizes),
+    );
+    await cp.context().close();
+    clean('the cull bar');
   } finally {
     if (browser) await browser.close();
     if (srv) await srv.stop();

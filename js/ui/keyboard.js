@@ -323,6 +323,7 @@ window.addEventListener('keydown', e => {
   }
   if (PRO_KEYS.has(k) && appEl.dataset.mode !== 'pro') return;
   if (S.cull && (k === 's' || k === 'l')) return; // culling hides the selection and its bar
+  if (S.cull && k === 'x' && S.tool !== 'brush') return; // Reject, on a photo that is not in the library: not the brush's erase
   if (map[k]) {
     e.preventDefault();
     map[k]();
