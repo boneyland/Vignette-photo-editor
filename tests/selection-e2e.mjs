@@ -997,7 +997,7 @@ async function run(name) {
         out = [S.tool + (document.querySelector('#toolbar2').offsetParent ? '+bar' : '')];
       for (const f of [
         ...['r', 'Enter', 'w', 'Escape', 's'].map(press),
-        () => tab('layers'),
+        () => tab('layers'), // with no layer to move
         () => tab('develop'),
         () => a.selectImage(S.imgs.find(i => i !== S.cur)),
         ...['c', 'c'].map(press),
@@ -1012,7 +1012,7 @@ async function run(name) {
     });
     check(
       'Rectangle is in hand from the start and after other tools, until another is picked',
-      r.join() === 'rect+bar,crop,rect,wb,rect,rect,layer,rect,rect,view,rect,view,rect,view,crop,view',
+      r.join() === 'rect+bar,crop,rect,wb,rect,rect,rect,rect,rect,view,rect,view,rect,view,crop,view',
       r,
     );
     r = await dp.evaluate(async () => {

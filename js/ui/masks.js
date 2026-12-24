@@ -79,7 +79,7 @@ const TOOL_HINT = {
   ellipse: () => selectHint('round'),
   lasso: () => 'Draw around what to select. ' + addHint(''),
 };
-// The tool that others go back to when they are done: Rectangle, until Move and zoom or another selection tool is picked in Pro
+// The tool that others go back to when they are done: Rectangle, until Pan or another selection tool is picked in Pro
 let resting = 'rect';
 export const restTool = () => (GL && appEl.dataset.mode === 'pro' && !S.cull ? resting : 'view');
 // done with a tool; one that is resting already stays
