@@ -49,6 +49,7 @@
 @media (max-width:520px){.etargets{grid-template-columns:repeat(2,minmax(0,1fr))}.etg{min-height:96px}}
 /* cull mode */
 #app.cull #left,#app.cull #right,#app.cull #g-tools,#app.cull #toolbar2,#app.cull #ask,#app.cull #b-claude,#app.cull #ghosttip,#app.cull #crit,#app.cull #simple,#app.cull #status,#app.cull #mtabs{display:none!important}
+#app.cull #main{grid-template-columns:minmax(0,1fr)!important}
 #cullhud{position:absolute;left:12px;right:12px;top:12px;z-index:7;display:flex;align-items:center;gap:12px;padding:6px 8px 6px 14px;background:rgba(12,12,12,.78);border:1px solid rgba(255,255,255,.12);border-radius:12px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:13px;color:#eee;flex-wrap:wrap}
 #cullhud b{font-weight:600;max-width:30ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cullhud .sp{flex:1}#cullhud .ckeys{color:#9a9a9a;font-size:12px}
@@ -703,7 +704,7 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
 .refme{color:var(--t3);font-size:11.5px}
 .refdesc{color:var(--t2);font-style:italic;margin-top:8px!important}
 #ref-name{width:100%;height:34px;font-size:15px}
-.cull{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
+.cullist{display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow:auto}
 .cullr{display:grid;grid-template-columns:20px 64px minmax(0,1fr);gap:10px;align-items:center;padding:5px;border-radius:6px}
 .cullr img{width:64px;height:44px;object-fit:cover;border-radius:3px}
 .cullr b{display:block;color:var(--t1);font-weight:500}
