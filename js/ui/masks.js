@@ -18,6 +18,7 @@ import {
   newMask,
   removeMask,
   subjectMask,
+  SCENERY,
   turnGeo,
   flipGeo,
 } from '../core/model.js';
@@ -270,7 +271,11 @@ export function addMask(type, quiet) {
       return null;
     }
     m = newMask(type, { raster: r.raster });
-    toast((type === 'sky' ? 'Sky' : 'Subject') + ' mask covers ' + Math.round(r.cover * 100) + '% of the frame');
+    const wide = type === 'subject' && 'scenery' in r && r.scenery;
+    toast(
+      (type === 'sky' ? 'Sky' : 'Subject') + ' mask covers ' + Math.round(r.cover * 100) + '% of the frame' + (wide ? '. ' + SCENERY : ''),
+      wide ? 4200 : undefined,
+    );
   } else if (type === 'brush') m = newMask('brush', { raster: new Uint8Array(MASK_RES * MASK_RES) });
   else m = newMask(type);
   m.name = freeName(state.P.masks, m.name);

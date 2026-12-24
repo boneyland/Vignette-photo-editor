@@ -3,7 +3,7 @@
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { clamp, el, icon } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
-import { boxBlur, upsampleMask, skinMask, subjectMask, newMask } from '../core/model.js';
+import { boxBlur, upsampleMask, skinMask, subjectMask, SCENERY, newMask } from '../core/model.js';
 import { skyMask } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { syncAll, syncers, invalidate, schedule, isPhone } from '../app/render.js';
@@ -305,6 +305,7 @@ export function addDetected(kind) {
   } finally {
     busy(false);
   }
+  const wide = 'scenery' in r && r.scenery;
   const m = placeRefined(ras, name);
   if (m)
     toast(
@@ -312,8 +313,9 @@ export function addDetected(kind) {
         ': ' +
         Math.round(maskCover(ras) * 100) +
         '% of the frame, edges refined. ' +
+        (wide ? SCENERY + ' ' : '') +
         (isPhone() ? 'Paint or Erase to fix it.' : 'Paint to add, Alt-paint to remove.'),
-      2800,
+      wide ? 4200 : 2800,
     );
   return m;
 }

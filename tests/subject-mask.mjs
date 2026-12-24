@@ -52,10 +52,24 @@ const CASES = [
 for (const [name, [lo, hi], yes, no] of CASES) {
   const r = subjectMask(load(name));
   check(`${name}: the subject covers ${lo * 100}-${hi * 100}%`, r.cover >= lo && r.cover <= hi, (r.cover * 100).toFixed(1) + '%');
+  check(`${name}: it is not taken for scenery`, r.scenery === false);
   for (const [u, v, what] of yes) check(`${name}: ${what} is in it`, at(r, u, v) > 200, String(at(r, u, v)));
   for (const [u, v, what] of no) check(`${name}: ${what} is not`, at(r, u, v) < 60, String(at(r, u, v)));
 }
 
-// Not checked: Beach, Skyline and Waterfall have no subject, and the mask there is whatever is not sky (docs/backlog.md).
+// Beach, Skyline and Waterfall have no subject: the mask there is whatever is not sky (docs/backlog.md), and says so,
+// also when the pixels are a few levels off, as another graphics card's are
+for (const name of ['beach', 'skyline', 'waterfall', 'portrait', 'camera'])
+  for (const amount of [0, 1, 2, 4]) {
+    const img = load(name),
+      { px } = img.proxy;
+    let s = 1 + amount;
+    for (let i = 0; i < px.length; i++) {
+      s = (s * 1103515245 + 12345) % 2147483648;
+      if (i % 4 < 3) px[i] = Math.max(0, Math.min(255, px[i] + Math.round((s / 2147483648 - 0.5) * 2 * amount)));
+    }
+    const want = !['portrait', 'camera'].includes(name);
+    check(`${name}, pixels up to ${amount} levels off: ${want ? 'taken for scenery' : 'a subject'}`, subjectMask(img).scenery === want);
+  }
 console.log(fails ? fails + ' failed' : 'All subject-mask checks passed');
 process.exit(fails ? 1 : 0);

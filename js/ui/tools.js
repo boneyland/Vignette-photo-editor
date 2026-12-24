@@ -20,6 +20,7 @@ import {
   sanitizeMask,
   sanitizeRecipe,
   subjectMask,
+  SCENERY,
   toLin,
   turnGeo,
 } from '../core/model.js';
@@ -607,13 +608,15 @@ export function makeTools(log, who = 'Claude') {
         }
         const m = sanitizeMask(spec);
         /** @type {number | null} */
-        let cover = null;
+        let cover = null,
+          scenery = false;
         if (type === 'sky' || type === 'subject') {
           const r = type === 'sky' ? skyMask(S.cur) : subjectMask(S.cur);
           if (r.cover < 0.01) throw new Error('no ' + type + ' found in this photo');
           m.raster = r.raster;
           if (m.cut) cutEdge(m);
           cover = Math.round(r.cover * 100);
+          scenery = 'scenery' in r && !!r.scenery;
         }
         const adj = m.adj;
         m.adj = newAdj();
@@ -638,6 +641,7 @@ export function makeTools(log, who = 'Claude') {
           applied: adj,
           ...strays(i.adjustments, madj),
           ...(m.cut ? { make_transparent: true } : {}),
+          ...(scenery ? { note: SCENERY + ' Check it with get_preview; select_region can pick one thing.' } : {}),
         };
       }),
     },

@@ -2636,7 +2636,7 @@ export function upsampleMask(q, w, h) {
 }
 // Sky: grow from the top edge through smooth, similar-coloured, low-texture pixels
 // Subject: colour contrast against the frame's border + centre prior + local sharpness. It always finds
-// something: on a photo with no subject, that is whatever is not sky
+// something: on a photo with no subject, that is whatever is not sky. scenery: it probably did, see isScenery()
 export function subjectMask(img, o) {
   const { Y, L, A, B, w, h } = proxyPlanes(img),
     n = w * h;
@@ -2726,8 +2726,21 @@ export function subjectMask(img, o) {
     cover += g[i];
     ys += g[i] * Y[i];
   }
-  return { raster: upsampleMask(g, w, h), cover: cover / n, ym: cover > 0 ? ys / cover : 0.5 };
+  return { raster: upsampleMask(g, w, h), cover: cover / n, ym: cover > 0 ? ys / cover : 0.5, scenery: isScenery(g, w, h) };
 }
+// Ground, a street or a wood runs off both sides of the frame; a person seldom does. The share of the height that the mask
+// meets on its lesser side is 0.4 or more on Beach, Skyline and Waterfall (0.18 at the least with noise added) and 0 on the
+// portraits. A group or a close-up can fill the frame too, so this is only a reason to say so, never to refuse the mask.
+function isScenery(g, w, h) {
+  let left = 0,
+    right = 0;
+  for (let y = 0; y < h; y++) {
+    left += g[y * w + 2] > 0.5 ? 1 : 0;
+    right += g[y * w + w - 3] > 0.5 ? 1 : 0;
+  }
+  return Math.min(left, right) > h * 0.1;
+}
+export const SCENERY = 'It reaches both sides of the photo, so it may be the scenery and not a subject.';
 // The first guess above (colour against the border) misses whatever is coloured like the background: a pale face
 // against a pale wall, a grey jacket that also runs off the frame's sides. A GrabCut-style pass mends it: colour models
 // of the subject (the guess) and of the background (the top and the upper sides, which a subject seldom fills), and each
