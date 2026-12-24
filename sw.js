@@ -43,6 +43,7 @@ const PRECACHE = [
   'js/core/outline.js',
   'js/app/selection.js',
   'js/ui/selection.js',
+  'js/ui/status.js',
   'js/gpu/engine.js',
   'js/app/gl.js',
   'js/app/cleanup.js',

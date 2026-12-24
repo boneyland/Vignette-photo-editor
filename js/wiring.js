@@ -121,6 +121,7 @@ import { hint, openedHint, endIntro } from './ui/intro.js';
 import { frame, drawOver, compareSnap, compareBase, readoutAt, scopeFresh, setScope } from './ui/view.js';
 import { svgSizeDialog } from './ui/svg-size.js';
 import './ui/heal.js';
+import './ui/status.js';
 import { fillHooks } from './core/hooks.js';
 
 // the hooks' type (core/hooks.js casts its object to it), so a hook is checked as the function it is

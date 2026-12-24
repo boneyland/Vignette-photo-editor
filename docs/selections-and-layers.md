@@ -80,6 +80,7 @@ Instead, the outlines are drawn at the resolution being rendered:
   A click inside keeps the selection and a click beside it deselects, as in GIMP.
 - Ctrl Alt and a drag inside the selection cuts its pixels to a layer and moves them; Ctrl Shift Alt moves a copy.
   These are GIMP's floating selection, but the result is an ordinary layer. GIMP's own keys for the copy, Shift Alt, are Intersect here.
+- A status line along the bottom of the window says what a click, a drag and the held keys do, for these tools and all the others.
 - Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
 - The options bar shows while something is selected, whatever the tool, and with a selection tool also before that.

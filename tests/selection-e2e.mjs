@@ -737,6 +737,59 @@ async function run(name) {
       return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
     check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
 
+    // ---- the status line ----
+    await fresh();
+    const line = async () => {
+      await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+      return on(`return [...document.querySelectorAll('#status span')].map(t => t.textContent).join(' | ')`);
+    };
+    r = [await line()];
+    await m.move(...pt(0.2, 0.2));
+    await m.down();
+    await m.move(...pt(0.5, 0.5), { steps: 3 });
+    r.push(await line());
+    await m.up();
+    await m.move(...pt(0.8, 0.8));
+    r.push(await line());
+    await m.move(...pt(0.3, 0.3));
+    r.push(await line());
+    check(
+      'the status line says what a drag does: before, during, beside and inside a selection',
+      /^Drag select a rectangle \| Shift square/.test(r[0]) &&
+        /^Release select this .*Esc cancel/.test(r[1]) &&
+        /^Drag new selection \| Click deselect/.test(r[2]) &&
+        /^Drag move the outline .*Ctrl Alt drag move the pixels .*Ctrl Shift Alt drag move a copy/.test(r[3]),
+      r,
+    );
+    r = [];
+    for (const held of [['Shift'], ['Alt'], ['Shift', 'Alt'], ['Control', 'Alt'], ['Control', 'Shift', 'Alt']]) {
+      for (const k of held) await page.keyboard.down(k);
+      r.push(await line());
+      for (const k of held) await page.keyboard.up(k);
+    }
+    check(
+      'and follows the keys that are held, with the mouse at rest',
+      r.join(' / ') ===
+        'Drag add to the selection / Drag subtract from the selection / Drag keep only what is in both / Drag cut the pixels and move them, on a new layer / Drag move a copy of the pixels, on a new layer',
+      r,
+    );
+    r = await on(`const out = [], wait = () => new Promise(f => requestAnimationFrame(() => requestAnimationFrame(f)));
+      for (const b of document.querySelectorAll('#g-tools [data-tool]')) {
+        a.setTool(b.dataset.tool, true);
+        await wait();
+        if (!document.querySelector('#status').textContent) out.push(b.dataset.tool);
+      }
+      a.setTool('view', true);
+      await wait();
+      const e = document.querySelector('#status');
+      return [out.join(), e.scrollWidth <= e.clientWidth, e.getBoundingClientRect().bottom <= innerHeight];`);
+    check('every tool has a line, and it fits the window', r.join() === ',true,true', r);
+    await on(`a.setMode('simple')`);
+    r = [await on(`return document.querySelector('#status').offsetHeight`)];
+    await on(`a.setMode('pro')`);
+    r.push(await on(`return document.querySelector('#status').offsetHeight`));
+    check('Simple mode has none', r[0] === 0 && r[1] > 0, r);
+
     // ---- the options bar, whatever the tool ----
     await fresh({}, 'view');
     const bar = () =>

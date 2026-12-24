@@ -138,6 +138,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/core/outline.js`: the geometry of the selection tools: `toPhoto()`, `combine()`, `moveRegion()`, `simplify()`, `inRegion()` and `traceEdges()` (see [The selection](#the-selection));
     imports `clamp` and constants only
   - `js/app/selection.js`: the open photo's selection and its own undo list: `setRegion()`, `undoRegion()`, `dropRegion()`
+  - `js/ui/status.js`: the status line along the bottom of the window (Pro, with a mouse): what a click, a drag and each held key do with the tool in hand;
   - `js/ui/selection.js`: the selection tools' pointer handling, the options bar (there while something is selected, or a selection tool is on), `drawSelection()` (the marching edge), and the commands and keys;
     `ui/masks.js` and `ui/layers-panel.js` reach it through `core/hooks.js`
   - `js/core/curve-edit.js`: the tone curve's point editing without the DOM: `insertPoint()`, `movePoint()`, `parseLevel()`;
