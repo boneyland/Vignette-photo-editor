@@ -363,20 +363,6 @@ export function buildMasks() {
     bt.onclick = hooks.blurBackground;
     add.appendChild(bt);
   }
-  [
-    ['rect', 'marquee', 'Rectangle', 'Select a rectangle, to adjust, copy, cut or erase it'],
-    ['ellipse', 'ellipse', 'Ellipse', 'Select an ellipse, to adjust, copy, cut or erase it'],
-    ['lasso', 'lasso', 'Lasso', 'Draw around a part of the photo to select it'],
-  ].forEach(([t, ic, name, tip]) => {
-    const bt = el('button');
-    bt.type = 'button';
-    bt.dataset.add = t;
-    bt.append(icon(ic), el('span', null, name));
-    bt.title = tip;
-    bt.onclick = () => setTool(S.tool === t ? 'view' : t);
-    add.appendChild(bt);
-    syncers.push(() => bt.classList.toggle('on', S.tool === t));
-  });
   b.appendChild(add);
   {
     const dr = el('div', 'descr');

@@ -277,8 +277,10 @@ async function run(name) {
     await key('Control+z');
     r = await on('return s.box()');
     check('and are taken back as one', close(r, [0.4, 0.3, 0.6, 0.5]), r);
+    await m.click(...pt(0.5, 0.4));
+    check('a click inside keeps it', close(await on('return s.box()'), [0.4, 0.3, 0.6, 0.5]));
     await m.click(...pt(0.8, 0.8));
-    check('a click deselects', !(await state()).sel);
+    check('a click beside it deselects', !(await state()).sel);
     await key('Control+Shift+d');
     check('Ctrl Shift D brings it back', close(await on('return s.box()'), [0.4, 0.3, 0.6, 0.5]));
 
@@ -493,6 +495,55 @@ async function run(name) {
     await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
     check('but can still copy', (await state()).layers === 1);
 
+    // ---- Ctrl Alt drags the pixels, with Shift a copy of them ----
+    for (const [keys, what] of [
+      [['Control', 'Alt'], 'cut'],
+      [['Control', 'Shift', 'Alt'], 'copy'],
+    ]) {
+      await fresh({ rot: 1, crop: [0.1, 0.1, 0.8, 0.8] });
+      await drag([0.2, 0.2], [0.4, 0.4]);
+      const q0 = await state(),
+        from = await on(
+          `const { scr2src } = await import('/js/ui/masks.js'), v = document.querySelector('#view').getBoundingClientRect();
+          return arg.map(p => scr2src(p[0] - v.left, p[1] - v.top))`,
+          [pt(0.3, 0.3), pt(0.6, 0.5)],
+        );
+      for (const k of keys) await page.keyboard.down(k);
+      await m.move(...pt(0.8, 0.8));
+      await m.down();
+      await m.move(...pt(0.9, 0.9), { steps: 3 });
+      await m.up();
+      const beside = await state();
+      await m.move(...pt(0.3, 0.3));
+      await idle();
+      const cursor = await on(`return document.querySelector('#view').classList.contains('selmove')`);
+      await m.click(...pt(0.3, 0.3));
+      const clicked = await state();
+      await m.move(...pt(0.3, 0.3));
+      await m.down();
+      await m.move(...pt(0.6, 0.5), { steps: 3 });
+      await m.up();
+      for (const k of keys) await page.keyboard.up(k);
+      await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 20000 });
+      await idle();
+      const q1 = await state();
+      r = await on(`const L = a.P.layers[0]; return [L.x, L.y, S.tool]`);
+      check(
+        'Ctrl ' + (what === 'copy' ? 'Shift ' : '') + 'Alt drag moves ' + (what === 'copy' ? 'a copy of the pixels' : 'the pixels') + ' in one step',
+        cursor && q1.n === q0.n + 1 && q1.masks === (what === 'cut' ? 'area:cut' : '') && !q1.sel && r[2] === 'layer',
+        [q0, q1, r],
+      );
+      // the piece has a margin on a grid of 16, so its centre is near the selection's, not on it
+      check('to where they were dropped', close([r[0], r[1]], from[1], 0.03), [r, from]);
+      check(
+        'and beside the selection, or without a drag, those keys do nothing',
+        [beside, clicked].every(z => z.sel && z.n === q0.n && !z.layers),
+        [beside, clicked],
+      );
+      await key('Control+z');
+      check('which one Undo takes back', !(await state()).layers && !(await state()).masks);
+    }
+
     // ---- touch, a second finger, Esc ----
     await fresh();
     await page.evaluate(() => {
@@ -685,6 +736,90 @@ async function run(name) {
       addMask('radial', true);
       return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
     check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
+
+    // ---- the options bar, whatever the tool ----
+    await fresh({}, 'view');
+    const bar = () =>
+      on(`const v = id => { const e = document.querySelector(id); return !!e && !!e.offsetParent && !e.disabled; };
+        return [v('#toolbar2') && v('#sel-adjust'), v('#sel-ops'), v('#sel-all'), v('#sel-again')].map(Number).join('')`);
+    r = [await bar()];
+    await key('Control+a');
+    r.push(await bar());
+    check('Ctrl A with another tool shows the options bar, without what only a selection tool uses', r.join() === '0000,1010', r);
+    await on(`document.querySelector('#sel-none').click()`);
+    r = [await bar(), (await state()).sel];
+    await key('Control+Shift+d');
+    r.push(await bar());
+    check('Deselect puts it away and Reselect brings it back', r.join() === '0000,false,1010', r);
+    r = [];
+    for (const t of ['brush', 'view', 'heal', 'layer', 'crop', 'view']) {
+      await on('a.setTool(arg, true)', t);
+      r.push(await on(`return document.querySelector('#toolbar2').offsetParent ? (document.querySelector('#toolbar2 #sel-adjust') ? 'sel' : 'own') : 'none'`));
+    }
+    check('a tool with options of its own keeps its bar, and cropping has none', r.join() === 'own,sel,own,sel,none,sel', r);
+    await on(`await s.fresh({}); a.setTool('rect', true)`);
+    r = [await bar()];
+    await on(`document.querySelector('#sel-all').click()`);
+    r.push(await at([[0.01, 0.01]]));
+    await on(`document.querySelector('#sel-none').click()`);
+    r.push(await bar());
+    await on(`document.querySelector('#sel-again').click()`);
+    r.push(await at([[0.99, 0.99]]));
+    check('Select all and Reselect are buttons in it', /^011[01],1,0111,1$/.test(r.join()), r);
+    await on(`document.querySelector('#sel-adjust').click()`);
+    r = await on(
+      `return [S.tool, a.P.masks.length, !!document.querySelector('#toolbar2').offsetParent, document.querySelectorAll('#sec-masks [data-add="rect"],#sec-masks [data-add="lasso"]').length]`,
+    );
+    check('Adjust leaves no bar behind, and the Masks panel has no selection tools', r.join() === 'view,1,false,0', r);
+
+    // ---- the Tools tab on a phone (clicked: Playwright's tap() sends nothing to an installed Firefox) ----
+    const tall = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
+    const tp = await tall.newPage();
+    tp.on('pageerror', e => errs.push(String(e)));
+    await exposeHooks(tp);
+    await tp.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await tp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await tp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    await tp.evaluate(() => window.__app.setMode('pro'));
+    await tp.locator('#mtabs [data-tab="tools"]').click();
+    r = await tp.evaluate(() => {
+      const ids = q => [...document.querySelectorAll(q)].filter(b => q[1] === 'g' || b.offsetParent).map(b => b.dataset.tool);
+      return [ids('#g-tools [data-tool]').join(), ids('#sec-tools [data-tool]').join()];
+    });
+    check('on a phone the Tools tab has every tool of the desktop toolbar', r[0].length > 40 && r[0] === r[1], r);
+    r = [];
+    for (const t of ['heal', 'paint', 'lasso']) {
+      await tp.locator('#sec-tools [data-tool="' + t + '"]').click();
+      r.push(
+        await tp.evaluate(
+          () =>
+            window.__app.S.tool + ':' + [...document.querySelectorAll('#sec-tools .on')].map(b => b.dataset.tool + b.getAttribute('aria-pressed')).join('+'),
+        ),
+      );
+    }
+    check('its buttons take the tools and show which is on', r.join() === 'heal:healtrue,paint:painttrue,lasso:lassotrue', r);
+    await tp.locator('#sel-all').click();
+    r = await tp.evaluate(() => {
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        b = document.querySelector('#toolbar2').getBoundingClientRect();
+      return [
+        !!window.__app.S.region,
+        b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom,
+        Math.round((100 * b.height) / v.height),
+      ];
+    });
+    check('the options bar fits over the photo there', r[0] && r[1] && r[2] < 40, r);
+    await tp.locator('#sec-tools [data-tool="lasso"]').click();
+    r = await tp.evaluate(() => [window.__app.S.tool, !!document.querySelector('#sel-adjust')?.offsetParent]);
+    check('a second tap puts the tool down, and the selection keeps its bar', r.join() === 'view,true', r);
+    await tp.locator('#sec-tools [data-tool="crop"]').click();
+    r = await tp.evaluate(() => [window.__app.S.tool, document.querySelector('#mtabs .on').dataset.tab]);
+    check('Crop goes to its own tab', r.join() === 'crop,geo', r);
+    await tall.close();
 
     // ---- the top bar on a phone held sideways ----
     const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });

@@ -530,6 +530,8 @@ export function openKeys() {
         ['Shift  Alt', 'As a drag starts: add, subtract (both: intersect)'],
         ['Shift  Alt', 'While dragging: square or round, from the centre'],
         ['← → ↑ ↓', 'Move the selection by a pixel (Shift: 10)'],
+        ['Drag inside', 'Move the outline (click beside it: deselect)'],
+        [MODK + ' Alt drag', 'Inside: cut the pixels to a layer and move them (Shift: a copy)'],
         [MODK + ' A  ' + MODK + ' D', 'Select all, deselect'],
         [MODK + ' Shift D', 'Reselect'],
         [MODK + ' I', 'Invert'],

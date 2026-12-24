@@ -97,7 +97,7 @@ export async function addLayer(file, o) {
 }
 // Copy to layer and Cut to layer: what the group of mask i selects in the photo becomes an image layer in its own place, and
 // a cut makes the photo transparent there too (Make transparent), in one step. o: { cut, name, who: the agent, for the
-// History, region: the selection (app/selection.js) to take instead of a mask }.
+// History, region: the selection (app/selection.js) to take instead of a mask, by: how far to move the layer, on the photo (0..1) }.
 // Resolves { layer }, or { why } when there is none, which has been shown as a toast
 let lifting = false;
 export async function selectionToLayer(i, o = {}) {
@@ -141,13 +141,15 @@ export async function selectionToLayer(i, o = {}) {
     if (S.cur !== I) return no(name + ' was not added: another photo was opened meanwhile');
     if (I.src !== src) return no('The photo was still loading: try again');
     if (!got) return no(R ? 'There is nothing of the photo in the selection' : 'Nothing is selected: the mask is empty');
+    const { place } = got;
+    if (o.by) [place.x, place.y] = [clamp(place.x + o.by[0], -1, 2), clamp(place.y + o.by[1], -1, 2)];
     let changed = false;
     const L = await addLayer(new File([got.blob], name + '.png', { type: 'image/png' }), {
       name,
       on: I,
       label: (o.who ? o.who + ': ' : '') + (o.cut ? 'Cut to layer: ' : 'Copy to layer: ') + m.name,
       piece: {
-        place: got.place,
+        place,
         still() {
           const gone = full();
           changed = !!o.cut && (live ? !live(state.P.masks) : !!gone);

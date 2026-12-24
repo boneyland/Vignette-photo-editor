@@ -11,7 +11,7 @@ import { appEl, cropMode, DPR, fullOut, invalidate, ovc, schedule, settleAnims, 
 import { commit } from '../app/history.js';
 import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
 import { seg, slider } from './components.js';
-import { Hcur, scr2out, scr2src, setTool } from './masks.js';
+import { buildToolbar2, Hcur, scr2out, scr2src, setTool } from './masks.js';
 import { toast } from './toast.js';
 import { selLayer } from '../app/layer-stack.js';
 import { hooks } from '../core/hooks.js';
@@ -29,13 +29,18 @@ export function selDown(e, x, y) {
   if (!isSelTool(S.tool) || !canSelect()) return null;
   settleAnims(); // as in need(): the drag is dropped if the selection changes under it
   const r = S.region,
-    held = r && (e.shiftKey || e.altKey) ? (e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : 'sub') : '',
-    op = r ? held || S.selOp : 'new',
-    move = op === 'new' && r && r.parts.length > 0 && inRegion(r, scr2src(x, y));
+    inside = !!r && inRegion(r, scr2src(x, y)),
+    lift = r && lifts(e) ? (e.shiftKey ? 'copy' : 'cut') : '';
+  if (lift && !inside) return { kind: 'none' };
+  const held = r && !lift && (e.shiftKey || e.altKey) ? (e.shiftKey && e.altKey ? 'int' : e.shiftKey ? 'add' : 'sub') : '',
+    op = r && !lift ? held || S.selOp : 'new',
+    move = !!lift || (op === 'new' && inside && r.parts.length > 0); // all of the photo, with no shapes, has nothing to move
   // a key that chose the operation does not also shape the drag, until it is pressed again
   live = {
     kind: 'select',
     move,
+    lift,
+    inside,
     tool: S.tool,
     img: S.cur,
     r,
@@ -49,6 +54,8 @@ export function selDown(e, x, y) {
   schedule();
   return live;
 }
+// Ctrl (⌘) and Alt: the drag takes the pixels along, on a layer of their own; with Shift too, a copy of them
+const lifts = e => (e.ctrlKey || e.metaKey) && e.altKey;
 function modifiers(g, e) {
   if (!e.shiftKey) g.used.shift = false;
   if (!e.altKey) g.used.alt = false;
@@ -108,7 +115,14 @@ export function selUp(g) {
   const pts = g.tool === 'lasso' && !g.move ? inView(g.pts) : [...inView([g.a]), g.b],
     far = [0, 1].some(c => Math.max(...pts.map(p => p[c])) - Math.min(...pts.map(p => p[c])) >= 3);
   if (!far) {
-    if (g.op === 'new' && g.r) deselect(); // a click
+    if (g.op === 'new' && g.r && !g.inside) deselect(); // a click beside it; one inside keeps it
+    return;
+  }
+  if (g.lift) {
+    const [ax, ay] = inView([g.a])[0],
+      from = scr2src(ax, ay),
+      to = scr2src(g.b[0], g.b[1]);
+    liftRegion(g.lift === 'cut', [to[0] - from[0], to[1] - from[1]]);
     return;
   }
   if (g.move) {
@@ -140,25 +154,26 @@ function nudge(d, key) {
   // all of the photo, with no shapes, has nothing to move
   if (S.region && S.region.parts.length) put(moveRegion(S.region, d, M, m3inv(M)), 'Move selection', key);
 }
-/** @type {{ at: number[], held: boolean } | null} where the mouse last was over the photo, and whether it was with Shift or Alt */
+/** @type {{ at: number[], held: boolean, lift: boolean } | null} where the mouse last was over the photo, and whether it was with Shift or Alt, or would take the pixels */
 let over = null;
 // the pointer over the photo with no button down
 export function selHover(x, y, e) {
-  over = { at: [x, y], held: e.shiftKey || e.altKey };
+  over = { at: [x, y], held: e.shiftKey || e.altKey, lift: lifts(e) };
   moveCursor();
 }
 // inside the selection a drag would move it. Also looked at with each frame, as the selection can change under a mouse at rest
 function moveCursor() {
   const r = S.region,
-    can = !!(over && r && r.parts.length && isSelTool(S.tool) && canSelect());
-  viewEl.classList.toggle('selmove', live ? live.move : can && S.selOp === 'new' && !over?.held && inRegion(r, scr2src(over?.at[0], over?.at[1])));
+    can = !!(over && r && isSelTool(S.tool) && canSelect()) && (over.lift || (r.parts.length > 0 && S.selOp === 'new' && !over.held));
+  viewEl.classList.toggle('selmove', live ? live.move : can && inRegion(r, scr2src(over?.at[0], over?.at[1])));
 }
 for (const t of ['keydown', 'keyup'])
   window.addEventListener(t, ev => {
     const e = /** @type {KeyboardEvent} */ (ev);
-    if (e.key !== 'Shift' && e.key !== 'Alt') return;
+    if (!/^(Shift|Alt|Control|Meta)$/.test(e.key)) return;
     if (over) {
       over.held = e.shiftKey || e.altKey;
+      over.lift = lifts(e);
       moveCursor();
     }
     if (!live) return;
@@ -170,7 +185,7 @@ for (const t of ['keydown', 'keyup'])
 // the key can come up in another window (Alt Tab), which tells this one nothing
 window.addEventListener('blur', () => {
   if (!over) return;
-  over.held = false;
+  over.held = over.lift = false;
   moveCursor();
 });
 
@@ -327,10 +342,11 @@ export function eraseRegion() {
   invalidate(0);
   commit('Erase selection');
 }
-export async function liftRegion(cut) {
+// by: how far the layer is moved from where it was cut, on the photo (0..1)
+export async function liftRegion(cut, by) {
   const r = need();
   if (!r) return;
-  const { layer } = await hooks.selectionToLayer(-1, { cut, region: r });
+  const { layer } = await hooks.selectionToLayer(-1, { cut, region: r, by });
   if (layer && S.region === r) spendRegion();
 }
 // the keys of the selection, before the editor's plain ones; true when it took the key. onControl: a control has the keyboard
@@ -363,7 +379,14 @@ export function selKey(e, k, onControl) {
 
 // ---- the options bar -----------------------------------------------------------------------------------------
 /** @type {HTMLElement[] | null} */
-let bar = null;
+let bar = null,
+  shown = false;
+/** @type {HTMLElement[]} what is only there with a selection tool: the operations, Done, and Reselect, as with another tool
+ * the bar goes away with the selection */
+let forTool = [];
+// tools that fill the bar with options of their own; the selection is not shown while cropping
+const OWN_BAR = /^(brush|target|paint|heal|crop)$/;
+const barWanted = () => !!GL && appEl.dataset.mode !== 'simple' && (isSelTool(S.tool) || (!!S.region && !OWN_BAR.test(S.tool)));
 function buildBar() {
   const ops = seg(
       [
@@ -392,7 +415,12 @@ function buildBar() {
   ops.id = 'sel-ops';
   ops.setAttribute('role', 'group');
   ops.setAttribute('aria-label', 'What the next shape does');
-  ['Drag inside the selection to move it', 'Shift', 'Alt', 'Shift and Alt'].forEach((t, i) => {
+  [
+    'Drag inside the selection to move it, with Ctrl Alt to move its pixels, with Ctrl Shift Alt to move a copy of them',
+    'Shift',
+    'Alt',
+    'Shift and Alt',
+  ].forEach((t, i) => {
     /** @type {HTMLElement} */ (ops.children[i]).title = i ? 'Or hold ' + t + ' when a drag starts' : t;
   });
   const acts = [
@@ -400,9 +428,11 @@ function buildBar() {
     ['copy', 'copy', 'Copy to layer', 'in the same place  (Ctrl J)', () => liftRegion(false)],
     ['cut', 'layers', 'Cut to layer', 'the photo becomes transparent there  (Ctrl Shift J)', () => liftRegion(true)],
     ['erase', 'erase', 'Erase', 'make the photo transparent there  (Delete)', eraseRegion],
+    ['all', 'select', 'Select all', 'the whole photo  (Ctrl A)', selectAll, () => true],
     ['invert', 'invert', 'Invert', 'select everything else  (Ctrl I)', invertRegion],
     ['none', 'x', 'Deselect', 'back to no selection  (Ctrl D)', deselect],
-  ].map(([id, ic, name, tip, run]) => {
+    ['again', 'reset', 'Reselect', 'bring back the last selection  (Ctrl Shift D)', reselect, () => !S.region && !!lastRegion()],
+  ].map(([id, ic, name, tip, run, can = () => !!S.region]) => {
     const b = /** @type {HTMLButtonElement} */ (el('button', id === 'adjust' ? 'chip' : 'ib'));
     b.type = 'button';
     b.id = 'sel-' + id;
@@ -411,20 +441,29 @@ function buildBar() {
     b.append(icon(ic));
     if (id === 'adjust') b.append(el('span', null, /** @type {string} */ (name)));
     b.onclick = /** @type {() => void} */ (run);
-    syncers.push(() => (b.disabled = !S.region));
-    b.disabled = !S.region;
+    const sync = () => (b.disabled = !(/** @type {() => boolean} */ (can)()));
+    syncers.push(sync);
+    sync();
     return b;
   });
   const done = /** @type {HTMLButtonElement} */ (el('button', 'btn ln', 'Done'));
   done.type = 'button';
   done.onclick = () => setTool('view');
+  forTool = [ops, acts[acts.length - 1], done];
   return [ops, feather, ...acts, done];
 }
-// fills the bar under the photo (buildToolbar2 in ui/masks.js); false when no selection tool is on
+// fills the bar under the photo (buildToolbar2 in ui/masks.js); false when there is neither a selection nor a tool to make one
 export function selBar() {
-  if (!isSelTool(S.tool) || appEl.dataset.mode === 'simple') return false;
+  shown = barWanted();
+  appEl.classList.toggle('selbar', shown);
+  if (!shown) return false;
   bar = bar || buildBar();
+  for (const e of forTool) e.hidden = !isSelTool(S.tool);
   $('#toolbar2').append(...bar);
   syncAll();
   return true;
 }
+// something was selected, or deselected, with another tool in hand
+syncers.push(() => {
+  if (barWanted() !== shown) buildToolbar2();
+});
