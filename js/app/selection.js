@@ -13,7 +13,11 @@ let steps = [],
   /** @type {Region | null} for Reselect */
   last = null,
   /** @type {Region | null | undefined} the selection before a slider began to change it */
-  held;
+  held,
+  /** @type {WeakMap<object, Region>} the selection that a step of the History used up, by that step */
+  spent = new WeakMap(),
+  /** @type {Region | null} the last one that Undo gave back */
+  given = null;
 S.region = null;
 
 const STEPS = 50;
@@ -46,11 +50,23 @@ export function previewRegion(r) {
   S.region = r;
   schedule();
 }
-// the selection became a mask or a layer, by a step of the History: nothing for its own list
+// the selection became a mask or a layer, by the step of the History just made: nothing for its own list
 export function spendRegion() {
+  const step = S.cur && S.cur.hist[S.cur.hi];
+  if (step && S.region) spent.set(step, S.region);
   put(null);
   forgetSteps();
   show();
+}
+// the History goes from step `from` to step `to`: what the steps on the way had used up is given back, or used again. A selection
+// drawn since then stays
+/** @param {object[]} hist @param {number} from @param {number} to */
+export function travelSpent(hist, from, to) {
+  for (let i = from; i > to; i--) {
+    const r = spent.get(hist[i]);
+    if (r && (!S.region || S.region === given)) put((given = r));
+  }
+  for (let i = from + 1; i <= to; i++) if (S.region && spent.get(hist[i]) === S.region) put(null);
 }
 export function forgetSteps() {
   steps = [];
@@ -59,7 +75,8 @@ export function forgetSteps() {
 }
 // another photo, or Simple mode, which has no selections
 export function dropRegion() {
-  S.region = last = null;
+  S.region = last = given = null;
+  spent = new WeakMap();
   forgetSteps();
 }
 export const lastRegion = () => last;

@@ -8,7 +8,7 @@ import { sampleStore } from './photos.js';
 import { histSave, HIST_MAX } from './hist-store.js';
 import { hooks } from '../core/hooks.js';
 import { addStep } from '../core/steps.js';
-import { forgetSteps, nextRedo, nextUndo, redoRegion, undoRegion } from './selection.js';
+import { forgetSteps, nextRedo, nextUndo, redoRegion, travelSpent, undoRegion } from './selection.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur;
@@ -82,6 +82,7 @@ export function goHist(i) {
   if (i < 0 || i >= I.hist.length || i === I.hi) return;
   cancelTweens();
   forgetSteps();
+  travelSpent(I.hist, I.hi, i);
   I.hi = i;
   setP(cloneP(I.hist[i].P));
   afterChange();

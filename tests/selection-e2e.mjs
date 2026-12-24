@@ -737,6 +737,54 @@ async function run(name) {
       return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
     check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
 
+    // ---- undo gives back a selection that a mask or a layer was made from ----
+    await fresh();
+    const box = async () => ((await state()).sel ? (await on('return s.box()')).map(v => v.toFixed(1)).join() : 'none'),
+      A = '0.2,0.2,0.4,0.4',
+      B = '0.6,0.6,0.8,0.8',
+      layers = n => page.waitForFunction(n => window.__app.P.layers.length === n, n, { timeout: 20000 });
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await page.click('#sel-adjust');
+    r = [await box()];
+    await key('Control+z');
+    r.push(await box(), (await state()).masks);
+    await key('Control+Shift+z');
+    r.push(await box(), (await state()).masks);
+    check('Undo of Adjust gives the selection back, and Redo uses it again', r.join(' ') === `none ${A}  none area`, r);
+    await fresh();
+    await drag([0.2, 0.2], [0.4, 0.4]);
+    await key('Control+Shift+j');
+    await layers(1);
+    await on(`await a.idle(); a.setTool('rect', true)`);
+    await drag([0.6, 0.6], [0.8, 0.8]);
+    await key('Control+j');
+    await layers(2);
+    await idle();
+    r = [];
+    for (const k of ['z', 'z', 'Shift+z', 'Shift+z']) {
+      await key('Control+' + k);
+      r.push(await box());
+    }
+    check('of two layers made one after the other, each step has its own', r.join(' ') === `${B} ${A} none none`, r);
+    const top = await on('return S.cur.hi');
+    await on(`document.querySelectorAll('#sec-history .li')[2].click()`);
+    r = [top - (await on('return S.cur.hi')), await box()];
+    check('and a step chosen in the History list gives back the one it had', r.join(' ') === `2 ${A}`, r);
+    await on(`const { goHist } = await import('/js/app/history.js'); goHist(arg)`, top);
+    await on(`a.setTool('rect', true)`);
+    await drag([0.1, 0.1], [0.5, 0.3]);
+    await on(`a.set('contrast', 20)`);
+    await key('Control+z');
+    await key('Control+z');
+    r = [(await state()).layers, await box()];
+    check('a selection drawn since then is not taken away for it', r.join(' ') === '1 0.1,0.1,0.5,0.3', r);
+    await key('Control+d');
+    await on(`a.setMode('simple')`);
+    await key('Control+z');
+    r = [(await state()).layers, await box()];
+    await on(`a.setMode('pro')`);
+    check('nor does Simple mode get one', r.join(' ') === '0 none', r);
+
     // ---- the status line ----
     await fresh();
     const line = async () => {
