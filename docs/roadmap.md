@@ -17,12 +17,14 @@ The design, with every step and its open questions, is in [selections-and-layers
 1. **Sharp outline masks**, the base for drawn selections: done.
    Release it before step 2 merges, so that open tabs on an older version cannot drop such a mask.
 2. **A real selection**: rectangle, ellipse and lasso with add, subtract and intersect, then adjust, copy, cut or erase it: done.
-3. **A familiar Layers panel**: the photo as Background, thumbnails, drag to reorder, rename and duplicate.
+3. **A familiar Layers panel**: the photo as Background, thumbnails, drag to reorder, rename and duplicate: done.
 
-Try it with a GIMP or Photoshop user here, before the steps under Next.
+All three are built: try them with a GIMP or Photoshop user now, before the steps under Next.
 
 ## Next
 
+- **Selection commands in reach** ([step 3a](selections-and-layers.md#steps)): the options bar whenever something is selected, with Select all and Reselect in it; small.
+- **Unlock the Background** ([steps 3b and 3c](selections-and-layers.md#unlocking-the-background)): the photo takes an eye, opacity and tone of its own like any layer, and then moves like one.
 - **The rest of selections and layers** ([steps 4 to 8](selections-and-layers.md#steps)): masks that move with their layer, selections on layers, fill, polygon and magic wand, a right-click menu, and Photoshop shortcuts.
 - **Faster stripe removal**: the slider takes about a second at 12 MP.
   Profile it first: the heavy passes already run on the GPU, so a worker alone may not help.

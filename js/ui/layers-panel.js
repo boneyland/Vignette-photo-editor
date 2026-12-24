@@ -6,7 +6,7 @@ import { MASK_TYPES, isCut, maskGroupEnd, newMask, subjectMask } from '../core/m
 import { skyMask } from '../core/analysis.js';
 import { VL } from '../layers.js';
 import { E, GL } from '../app/gl.js';
-import { coarse, isPhone, syncers, syncAll, invalidate, schedule, settleAnims, floatReady } from '../app/render.js';
+import { coarse, isPhone, syncers, syncAll, invalidate, settleAnims, floatReady } from '../app/render.js';
 import { commit } from '../app/history.js';
 import { uid, dbPut, dbDel } from '../app/library.js';
 import { section, seg, slider, ibtn } from './components.js';
@@ -15,20 +15,21 @@ import { refineRaster } from './refine.js';
 import { toast, busy } from './toast.js';
 import { whyNot } from '../app/formats.js';
 import { layerMax, layerSource, layerTexes, trimLayerTex, vecEditing } from '../app/layer-tex.js';
+import { BACKGROUND, duplicateLayer, layerMaskHead, layersFull, maskNameOf, selLayer, textName } from '../app/layer-stack.js';
 import { addingLayers } from '../app/layer-blobs.js';
 import { groupHead, liftHead, liftRecipe, liftSelection, watchGroup } from '../app/lift.js';
+import { buildLayerList, pickLayer, pickMask, startRename, stepRow, syncLayerList } from './layer-list.js';
+import { liftRegion } from './selection.js';
 import { hooks } from '../core/hooks.js';
-const selLayer = () => state.P.layers.find(l => l.id === S.layerSel) || state.P.layers[state.P.layers.length - 1] || null;
 const layerName = n =>
   String(n || 'Layer')
     .replace(/\.[a-z0-9]+$/i, '')
     .slice(0, 60) || 'Layer';
 // room for another layer on the open photo, or say why not
 function layerRoom(image) {
-  const l = state.P.layers,
-    max = l.length >= VL.MAX ? VL.MAX + ' layers' : image && l.filter(x => !VL.isVec(x)).length >= VL.MAX_IMAGE ? VL.MAX_IMAGE + ' image layers' : '';
-  if (max) toast('A photo can carry ' + max);
-  return !max;
+  const full = layersFull(image);
+  if (full) toast(full);
+  return !full;
 }
 // A picture becomes the top layer, covering the photo; o: { preset, blend, opacity, mask, name, on: the photo it is for, the
 // open one by default; piece: { place, still, then } for a piece of the photo itself (selectionToLayer) }. Resolves the layer, or null. When another photo is open by the time the picture is decoded and
@@ -189,13 +190,7 @@ export function addVectorLayer(o, label) {
   if (!layerRoom(false)) return null;
   const id = Math.max(0, ...state.P.layers.map(l => l.id)) + 1,
     A = layerAspect();
-  const name =
-    o.name ||
-    (o.kind === 'text'
-      ? String(o.text || 'Text')
-          .split('\n')[0]
-          .slice(0, 40) || 'Text'
-      : (VL.SHAPES.find(x => x[0] === o.shape) || [0, 'Shape'])[1]);
+  const name = o.name || (o.kind === 'text' ? textName(o.text) : (VL.SHAPES.find(x => x[0] === o.shape) || [0, 'Shape'])[1]);
   const L = VL.sanitize([Object.assign({ x: 0.5, y: 0.5 }, o, { id, name })])[0];
   if (!L) return null;
   if (o.kind === 'shape' && o.w == null && o.h == null && L.shape !== 'line') {
@@ -211,9 +206,6 @@ export function addVectorLayer(o, label) {
   if (!hooks.rtabIs('layers') && !isPhone()) hooks.setRightTab('layers');
   else if (S.tool !== 'layer') setTool('layer', true);
   return L;
-}
-export function layerMaskHead(L) {
-  return state.P.masks.findIndex((m, i) => m.layer === L.id && !(i > 0 && m.op));
 }
 function dropLayerMask(L) {
   const h = layerMaskHead(L);
@@ -262,7 +254,7 @@ export function setLayerMask(L, type) {
   if (type === 'radial') m.c = [clamp(L.x, 0.05, 0.95), clamp(L.y, 0.05, 0.95)];
   dropLayerMask(L);
   m.layer = L.id;
-  m.name = ('Layer mask: ' + L.name).slice(0, 40);
+  m.name = maskNameOf(L);
   state.P.masks.push(m);
   S.sel = state.P.masks.length - 1;
   return m;
@@ -279,14 +271,6 @@ export function applyLayerPreset(L, id) {
   if (pr.mask) setLayerMask(L, pr.mask);
   return true;
 }
-export function moveLayer(L, to) {
-  const i = state.P.layers.indexOf(L),
-    j = clamp(to, 0, state.P.layers.length - 1);
-  if (i < 0 || i === j) return false;
-  state.P.layers.splice(i, 1);
-  state.P.layers.splice(j, 0, L);
-  return true;
-}
 export function removeLayer(L) {
   const i = state.P.layers.indexOf(L);
   if (i < 0) return;
@@ -295,6 +279,41 @@ export function removeLayer(L) {
   if (S.layerSel === L.id) S.layerSel = null;
 }
 const layerAspect = () => curPhoto().w / curPhoto().h;
+function copyLayer(L) {
+  const { layer, why } = duplicateLayer(L);
+  if (!layer) return toast(why, 4200);
+  pickLayer(layer);
+  invalidate(0);
+  commit('Duplicate layer: ' + L.name);
+}
+// the row under it is active next, as in other editors
+function deleteLayer(L) {
+  const { over, under } = VL.stack(state.P.layers),
+    rows = [...over, null, ...under],
+    i = rows.indexOf(L),
+    next = rows[i + 1] === undefined ? rows[i - 1] : rows[i + 1];
+  removeLayer(L);
+  S.layerSel = next ? next.id : BACKGROUND;
+  syncAll();
+  invalidate(0);
+  commit('Delete layer: ' + L.name);
+}
+// the active layer's commands for the palette
+export const layerCommands = {
+  rename() {
+    const L = selLayer();
+    if (!L) return;
+    if (isPhone()) hooks.setMobileTab('layers');
+    else hooks.setRightTab('layers');
+    startRename(L.id);
+  },
+  step(d) {
+    const L = selLayer();
+    if (L) stepRow(L, d);
+  },
+  duplicate: () => copyLayer(selLayer()),
+  remove: () => deleteLayer(selLayer()),
+};
 export function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers'] });
   const ch = (id, label, ic, fn) => {
@@ -306,8 +325,10 @@ export function buildLayers() {
     c.onclick = fn;
     return c;
   };
+  const head = el('div');
+  head.id = 'layer-head';
   const top = el('div', 'row');
-  top.style.cssText = 'flex-wrap:wrap;gap:6px';
+  top.id = 'layer-foot';
   top.append(
     ch('layer-add', 'Add image…', 'plus', () => hooks.pickFile(f => addLayer(f))),
     ch('layer-add-text', 'Text', 'text', () => {
@@ -333,11 +354,43 @@ export function buildLayers() {
       } else hooks.pickFile(f => addLayer(f, { preset: 'double' }));
     }),
   );
-  b.appendChild(top);
-  const list = el('div', 'list');
-  list.id = 'layer-list';
-  list.style.marginTop = '10px';
-  b.appendChild(list);
+  // of the active layer
+  const act = (id, ic, tip, fn) => {
+    const c = ibtn(ic, tip, () => {
+      const L = selLayer();
+      if (L) fn(L);
+    });
+    c.id = id;
+    return c;
+  };
+  const acts = [
+    act('layer-add-mask', 'cutout', 'Mask', L => {
+      if (layerMaskHead(L) >= 0) return pickMask(L);
+      // a mask that shows all of the layer, to paint away from
+      const m = setLayerMask(L, 'brush');
+      if (!m || m === true) return;
+      m.raster.fill(255);
+      pickMask(L);
+      invalidate(0);
+      commit('Add layer mask: ' + L.name);
+      hooks.hint(coarse ? 'Turn on Erase and paint to hide parts of the layer.' : 'Hold Alt and paint to hide parts of the layer.', 4200);
+    }),
+    act('layer-dup', 'copy', 'Duplicate layer', copyLayer),
+    act('layer-del', 'trash', 'Delete layer', deleteLayer),
+  ];
+  const actRow = el('span', 'row lacts');
+  actRow.append(...acts);
+  top.append(actRow);
+  // what is selected on the photo, while something is
+  const sel = el('div', 'row');
+  sel.id = 'layer-sel';
+  const cCopy = ch('layer-sel-copy', 'Copy to layer', 'copy', () => liftRegion(false)),
+    cCut = ch('layer-sel-cut', 'Cut to layer', 'layers', () => liftRegion(true));
+  cCopy.title = 'Copy the selected part of the photo to a new layer, in the same place  (Ctrl J)';
+  cCut.title = 'Move the selected part of the photo to a new layer: the photo becomes transparent there  (Ctrl Shift J)';
+  sel.append(el('span', null, 'Selection'), cCopy, cCut);
+  const list = buildLayerList();
+  b.append(head, list, sel, top);
   const ed = el('div');
   ed.id = 'layer-edit';
   b.appendChild(ed);
@@ -345,7 +398,7 @@ export function buildLayers() {
     el(
       'p',
       'note',
-      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. Develop settings, looks and masks apply to the whole picture; Before shows the photo alone.',
+      'Layers sit over the photo, under the frame’s text. Pictures, text and shapes take blend modes, opacity and masks; text and shapes stay sharp at any size and in every export. Drag a layer on the photo to move it, its corners to scale and the round handle to turn it. In the list, drag a layer to reorder it (by its picture on a touch screen), and double-click its name to rename it; under the Background it shows only where the photo is transparent. Before shows the photo alone.',
     ),
   );
   const set = (k, inv) => v => {
@@ -363,10 +416,11 @@ export function buildLayers() {
   const vset = (f, label) => {
     const L = vk();
     if (!L) return;
-    const o = Object.assign({ kind: L.kind }, L);
+    const o = Object.assign({ kind: L.kind }, L),
+      own = L.kind !== 'text' || L.name !== textName(L.text); // a name it was given stays
     f(o);
     Object.assign(L, VL.vecProps(o, L));
-    if (L.kind === 'text') L.name = String(L.text).split('\n')[0].slice(0, 40) || 'Text';
+    if (!own) L.name = textName(L.text);
     invalidate(0);
     if (label) {
       syncAll();
@@ -734,11 +788,13 @@ export function buildLayers() {
     const L = selLayer();
     if (!L) return;
     L.blend = bl.value;
+    syncAll();
     invalidate(0);
     commit('Layer blend: ' + bl.selectedOptions[0].textContent);
   };
-  row('Blend', bl);
-  ed.appendChild(lsl('opacity', 'Opacity', 0, 100, 100));
+  const blr = el('div', 'frow sm');
+  blr.append(el('span', null, 'Blend'), bl);
+  head.append(blr, lsl('opacity', 'Opacity', 0, 100, 100));
   const plSub = sub('Placement');
   ed.appendChild(plSub);
   const scl = slider({
@@ -827,7 +883,7 @@ export function buildLayers() {
     invalidate(0);
     commit(mk.value === 'none' ? 'Layer mask removed' : 'Layer mask: ' + mk.selectedOptions[0].textContent);
     if (mk.value === 'brush') {
-      setTool('brush');
+      pickMask(L);
       hooks.hint('Paint where the layer should show. Alt erases.', 4200);
     }
   };
@@ -848,10 +904,10 @@ export function buildLayers() {
     commit('Layer mask ' + (m.invert ? 'inverted' : 'not inverted'));
   });
   const cPaint = ch('layer-mask-paint', 'Paint', 'brush', () => {
-    const m = lmask();
-    if (!m) return;
-    S.sel = state.P.masks.indexOf(m);
-    setTool(S.tool === 'brush' ? 'layer' : 'brush');
+    const L = selLayer();
+    if (!L || !lmask()) return;
+    if (S.tool === 'brush') pickLayer(L);
+    else pickMask(L);
   });
   const cEdit = ch('layer-mask-edit', 'Edit in Masks', 'overlay', () => {
     const m = lmask();
@@ -882,105 +938,23 @@ export function buildLayers() {
     ps.appendChild(c);
   }
   ed.appendChild(ps);
-  const rowOf = (cls, ic, name, on) => {
-    const li = el('div', 'li ' + cls + (on ? ' on' : '')),
-      sw = el('span', 'sw');
-    sw.appendChild(icon(ic));
-    li.append(sw, el('span', 'nm', name));
-    return li;
-  };
   function sync() {
-    list.textContent = '';
-    state.P.text
-      .map((t, i) => [t, i])
-      .reverse()
-      .forEach(([t, i]) => {
-        const li = rowOf('lay text', 'text', String(t.t).split('\n')[0].slice(0, 40) || 'Text', false);
-        li.title = 'Text layer: edit it in Frame';
-        li.appendChild(
-          ibtn(t.hide ? 'eyeoff' : 'eye', t.hide ? 'Show text' : 'Hide text', () => {
-            if (t.hide) delete t.hide;
-            else t.hide = true;
-            syncAll();
-            schedule();
-            commit('Text ' + (t.hide ? 'hidden' : 'shown'));
-          }),
-        );
-        li.onclick = () => {
-          S.textSel = i;
-          S.fsub = 'text';
-          if (isPhone()) hooks.setMobileTab('frame');
-          else hooks.setRightTab('frame');
-          syncAll();
-          schedule();
-        };
-        list.appendChild(li);
-      });
+    syncLayerList();
     const sl = selLayer();
-    state.P.layers
-      .map((L, i) => [L, i])
-      .reverse()
-      .forEach(([L, i]) => {
-        const e = VL.isVec(L) ? null : layerTexes.get(L.src),
-          li = rowOf(
-            'lay ' + (L.kind || 'img'),
-            L.kind === 'text' ? 'text' : L.kind === 'shape' ? 'shape' : 'layers',
-            L.name + (e && e.missing ? ' (missing)' : ''),
-            L === sl,
-          );
-        li.dataset.layer = L.id;
-        const bn = el('em', 'lay-bl', (VL.BLENDS.find(b => b[0] === L.blend) || [0, ''])[1] + (L.opacity < 100 ? ' ' + Math.round(L.opacity) + '%' : ''));
-        li.appendChild(bn);
-        const mv = (d, tip) => {
-          const bt = el('button', 'ib', d > 0 ? '↑' : '↓');
-          bt.type = 'button';
-          bt.title = tip;
-          bt.setAttribute('aria-label', tip);
-          bt.disabled = d > 0 ? i === state.P.layers.length - 1 : i === 0;
-          bt.onclick = ev => {
-            ev.stopPropagation();
-            if (moveLayer(L, i + d)) {
-              syncAll();
-              invalidate(0);
-              commit('Layer ' + (d > 0 ? 'up' : 'down') + ': ' + L.name);
-            }
-          };
-          return bt;
-        };
-        li.append(mv(1, 'Move layer up'), mv(-1, 'Move layer down'));
-        li.appendChild(
-          ibtn(L.on ? 'eye' : 'eyeoff', L.on ? 'Hide layer' : 'Show layer', () => {
-            L.on = !L.on;
-            syncAll();
-            invalidate(0);
-            commit('Layer ' + (L.on ? 'shown' : 'hidden') + ': ' + L.name);
-          }),
-        );
-        li.appendChild(
-          ibtn('trash', 'Delete layer', () => {
-            removeLayer(L);
-            syncAll();
-            invalidate(0);
-            commit('Delete layer: ' + L.name);
-          }),
-        );
-        li.onclick = () => {
-          if (S.layerSel !== L.id) {
-            S.layerSel = L.id;
-            syncAll();
-            schedule();
-          }
-          if (S.tool !== 'layer' && S.tool !== 'brush') setTool('layer', true);
-        };
-        list.appendChild(li);
-      });
-    list.appendChild(rowOf('lay base', 'open', S.cur ? S.cur.name + ' (photo)' : 'Photo', false));
+    // not `inert`, which the dialogs' focus trap puts on and takes off
+    for (const c of head.querySelectorAll('select,input')) /** @type {HTMLInputElement} */ (c).disabled = !sl;
+    const tr = /** @type {HTMLElement} */ (head.querySelector('.tr'));
+    tr.tabIndex = sl ? 0 : -1;
+    tr.setAttribute('aria-disabled', String(!sl));
+    head.classList.toggle('off', !sl);
+    sel.hidden = !S.region;
+    for (const c of acts) c.disabled = !sl;
+    bl.value = sl ? sl.blend : 'normal';
     ed.hidden = !sl;
     if (!sl) return;
     const vec = VL.isVec(sl);
     scl.hidden = vec && sl.kind === 'text';
     cFill.hidden = tone.hidden = psSub.hidden = ps.hidden = vec;
-    bl.value = sl.blend;
     const m = lmask();
     mk.value = m ? m.type : 'none';
     cInv.hidden = cEdit.hidden = !m;

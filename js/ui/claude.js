@@ -11,7 +11,7 @@ import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
 import { goHist } from '../app/history.js';
 import { setTool } from './masks.js';
-import { layerMaskHead } from './layers-panel.js';
+import { layerMaskHead } from '../app/layer-stack.js';
 import { toast } from './toast.js';
 import { layersReady } from '../app/layer-tex.js';
 import { hooks } from '../core/hooks.js';

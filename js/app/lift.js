@@ -4,7 +4,7 @@
 // layer is moved, so the selection is in the picture's own alpha, which moves with it.
 import { E, GL } from './gl.js';
 import { state } from '../core/state.js';
-import { buildUniforms, cloneP, frameOverPhoto, maskGroupEnd, newP } from '../core/model.js';
+import { buildUniforms, cloneP, frameOverPhoto, maskGroupEnd, newP, outSize } from '../core/model.js';
 import { ctx2d } from '../core/util.js';
 import { VL } from '../layers.js';
 import { freeDeblock, freeImpulse, freeStripes, freeTone, impulseFailed, impulseReady, sourceFor, syncMasks, withoutImpulse } from './render.js';
@@ -95,6 +95,28 @@ export async function liftSelection(img, p, head, alive) {
   cv.width = cv.height = 0;
   if (!blob) throw new Error('the piece could not be encoded');
   return { blob, place: at.place, small: k > 1.001 && !big, uncleaned };
+}
+let layerPipe = /** @type {any} */ (null); // the thumbnails' own: the filmstrip's keeps its size
+// A thumbnail for the Layers panel, framed as the photo is, `long` pixels on its long edge. head >= 0: the mask group it starts, as
+// white on black, also when it is hidden; -1: the undeveloped photo, clear where masks make it transparent
+export function liftThumb(img, P, head, long) {
+  if (!GL || !img || !img.src) return null;
+  const mask = head >= 0,
+    [ow, oh] = outSize(img, P.geo),
+    s = long / Math.max(ow, oh),
+    w = Math.max(2, Math.round(ow * s)),
+    h = Math.max(2, Math.round(oh * s)),
+    p = Object.assign({}, P, { layers: [], masks: P.masks.map((m, i) => (i === head ? Object.assign({}, m, { on: true }) : m)) });
+  syncMasks(img, p);
+  const u = buildUniforms(mask ? Object.assign({}, img, { alphaTex: null }) : img, p, { scale: s, sel: -1, seed: 0 });
+  if (mask) for (let i = 0; i < u.nm; i++) u.M5[i * 4 + 1] = i === head ? 2 : 0;
+  const px = E.lift((layerPipe = layerPipe || E.pipe()), img.src, u, w, h);
+  if (mask)
+    for (let i = 0; i < px.length; i += 4) {
+      px[i] = px[i + 1] = px[i + 2] = px[i + 3];
+      px[i + 3] = 255;
+    }
+  return new ImageData(new Uint8ClampedArray(px.buffer), w, h);
 }
 // the part of a tile (tw x th at tx, ty of px, which is w wide) that is not clear, or null
 function cropped(px, w, tx, ty, tw, th) {

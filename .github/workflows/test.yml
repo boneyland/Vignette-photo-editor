@@ -135,6 +135,9 @@ jobs:
       - name: Selection tools
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/selection-e2e.mjs ${{ matrix.browser }}
+      - name: Layers panel
+        if: ${{ !cancelled() }}
+        run: xvfb-run -a node tests/layers-panel-e2e.mjs ${{ matrix.browser }}
       - name: Text and shape layers
         if: ${{ !cancelled() }}
         run: xvfb-run -a node tests/vector-layers-e2e.mjs ${{ matrix.browser }}

@@ -94,7 +94,7 @@ const s0 = {
  * @property {boolean} [cull] cull mode (ui/cull.js) @property {boolean} [cullAdvance] cull moves on after a rating
  * @property {any} [wipe] @property {any} [scrub] @property {boolean} [dragging] @property {any} [touch] @property {boolean} [touchOv]
  * @property {any} [loupe] @property {any} [trail] @property {any} [steer] @property {any} [panV] the pointer and touch gestures (ui/interactions.js, ui/simple.js)
- * @property {string|null} [layerSel] the selected image layer
+ * @property {number|null} [layerSel] the active layer's id, 0 for the photo, null for the top layer (app/layer-stack.js) @property {number|null} [layerMask] the id of the layer mask being edited
  * @property {import('./outline.js').Region | null} [region] the selection (app/selection.js), never changed in place @property {string} [selOp] what the next shape does to it: new, add, sub or int @property {number} [selFeather] the feather of the next one
  * @property {any} [rendering] the library photo withPhoto() is rendering (ui/library-bar.js)
  * @property {any} [baseCmp] @property {any} [clipP] @property {any[]} [clipGroups] @property {string} [clipFrom] copy and paste (ui/actions.js)

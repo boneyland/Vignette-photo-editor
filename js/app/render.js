@@ -19,6 +19,7 @@ import {
 } from '../core/model.js';
 import { frameLayout } from '../core/frame-layout.js';
 import { E, GL } from './gl.js';
+import { maskInHand } from './layer-stack.js';
 import { VL } from '../layers.js';
 import { impulseOpts, impulseRun, descreenRun, screenFor, screenF0, descreenOpts } from './cleanup.js';
 import { hooks } from '../core/hooks.js';
@@ -489,24 +490,23 @@ state.stampGen = 0;
 let rasterSeq = 0,
   firstMaskKey = '',
   lastCut = false;
-const rasterId = r => (r ? rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq) : 0);
+// a number for an object that is replaced rather than changed (mask pixels, outlines, a source)
+export const objId = r => (r ? rasterIds.get(r) || (rasterIds.set(r, ++rasterSeq), rasterSeq) : 0);
+// what these masks (indices) of a recipe look like: another string whenever a pixel of them may differ
+export const maskStamp = (p, ix) =>
+  JSON.stringify([
+    [...ix].map(i => {
+      const m = p.masks[i];
+      return [JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' || k === 'adj' || k === 'parts' ? undefined : v)), objId(m.raster), objId(m.parts)];
+    }),
+    state.stampGen,
+  ]);
 function firstMaskState(p) {
   const ix = p.layers && p.layers.some(l => l.on) ? VL.maskIndices(p.masks) : new Set();
   p.masks.forEach((m, i) => {
     if (isCut(p.masks, i)) for (let k = i, e = maskGroupEnd(p.masks, i); k < e; k++) ix.add(k);
   });
-  if (!ix.size) return '';
-  return JSON.stringify([
-    [...ix].map(i => {
-      const m = p.masks[i];
-      return [
-        JSON.stringify(m, (k, v) => (k === 'raster' || k === 'base' || k === 'adj' || k === 'parts' ? undefined : v)),
-        rasterId(m.raster),
-        rasterId(m.parts),
-      ];
-    }),
-    state.stampGen,
-  ]);
+  return ix.size ? maskStamp(p, ix) : '';
 }
 // the snapshot shown left of the split, if any: its recipe with the current framing, so both halves line up
 export function cmpSnapP() {
@@ -579,7 +579,8 @@ export function renderMain(stage) {
       layerTex: lt(img),
     });
 }
-export const showOverlayNow = () => S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel);
+export const showOverlayNow = () =>
+  S.sel >= 0 && (S.tool === 'brush' || S.tool === 'linear' || S.tool === 'radial' || S.tool === 'pick' || S.maskPanel || maskInHand());
 // ---- tweens: sliders that move by themselves (Auto, Claude, paste, looks) ----------------
 state.tweens = [];
 // Animations that would write or commit on the open photo (dial coasts, springs, the look glide) list a function

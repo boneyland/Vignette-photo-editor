@@ -28,7 +28,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | --- | --- | --- | --- |
 | Cleaner cutout edges at export size | Feature | L | Make transparent erases by the 768 × 768 mask, so thin or hairy edges keep a rim of the old background. See Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts). |
 | Copy a selection to another photo | Feature | M | Copy to layer puts the piece on the same photo only. The piece is a PNG of its own under a `layer:` key, so pasting it needs a clipboard for layers and a placement for a photo of another size. |
-| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections are built; a Layers panel with the photo in it and the wand are next: steps 3 to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
+| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections and the Layers panel are built; an options bar for every selection, unlocking the Background and masks that move with their layer are next: steps 3a to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |
 | Auto: detect mottling and purple fringing | Feature | M | Moiré and lens corrections stay manual; detection is unreliable. |
 | Stacking from 16-bit sources | Feature | M | Shots are decoded at 8 bits per channel today. |

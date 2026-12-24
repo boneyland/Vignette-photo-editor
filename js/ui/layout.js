@@ -145,6 +145,7 @@ function buildDrawerHandle(mt) {
   h.addEventListener('pointercancel', end);
 }
 function tabTool(id) {
+  if (id !== 'layers') S.layerMask = null;
   if (id === 'geo' && S.tool !== 'crop') setTool('crop');
   else if (id === 'frame' && S.tool !== 'frame') setTool('frame', true);
   else if (id === 'layers' && S.tool !== 'layer' && GL) setTool('layer', true);

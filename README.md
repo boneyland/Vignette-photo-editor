@@ -41,7 +41,9 @@ It can be installed as an app and works offline.
 - **Cutouts**: a mask's Make transparent erases the photo where the mask selects it: remove a background with Subject inverted, or a sky with Sky and put a new one under it as a layer with the blend mode Behind.
   Copy to layer puts what the mask selects on a layer of its own, in place, ready to move, scale or duplicate; Cut to layer leaves the photo transparent there.
   Hair, leaves and other fine edges are approximate.
-- **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools). Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
+- **Layers**: pictures, text and shapes stacked over the photo, each with a blend mode, opacity, placement, its own tone and an optional mask (any of the mask tools).
+  The list has thumbnails and the photo as its Background: drag to reorder, or under the Background to put a layer behind the photo.
+  Text, shape and SVG layers are drawn again at the export's size, so they stay sharp.
 - **Looks and presets**: built-in looks with strength and mood, "Match a vibe" from a reference picture, presets you can save, group and share as links.
 - **Before and after**: Space shows the original (a tap toggles it, a hold shows it while held); Y splits the view, with a line to drag between before and after. A snapshot can take Before's place in the split.
 - **History and snapshots**: every edit is a named history step, and a library photo's history is still there after a reload; snapshots save named states to return to.
@@ -129,7 +131,7 @@ The ones most often run alone:
 - `test:library-storage` checks what happens when the Library's storage is full or fails, the page is closed in the middle of an edit, a second tab shares a photo, or the database opens late.
 - `test:formats` opens the TIFF and HEIC files in `tests/fixtures` by every route and compares them with their PNG references.
 - `test:area` checks drawn selections: sharp at any size, with no seams between export tiles. `test:selection` drives the selection tools; `test:outline` checks their geometry without a browser.
-- `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
+- `test:cutout` checks masks that make the photo transparent, and Copy to layer and Cut to layer; `test:layers` and `test:vector-layers` check image, text and shape layers, and `test:layers-panel` the Layers panel; `test:pointer` drives every tool and gesture on the photo with real pointer events; `test:palette` the command palette; `test:pwa` the service worker and offline use.
 - `test:relay` and `test:relay-e2e` check the hosted relay (OAuth, private sessions) without and with a browser; `test:render-build` the Render static build.
 - `test:png16` checks the 16-bit PNG writer without a browser (RGB and RGBA, compressed and stored, every sample read back, one sRGB profile). `test:export16-e2e` exports a 16-bit PNG and TIFF in the browser and checks they carry more than 8 bits of tone and agree with the 8-bit export.
 - `test:svg` opens SVG files (the size dialog, default sizes, the photos folder), checks transparency (grey checks in the view, alpha in PNG exports, white in JPEG, a transparent PNG too) and that an SVG layer stays transparent and sharp in a large export.

@@ -343,10 +343,10 @@ async function run(name) {
     let rs = await rows();
     check(
       'the Layers tab lists text, line and ellipse over the photo',
-      rs.length === 4 && /text:Hi/.test(rs[0]) && /shape/.test(rs[1]) && /shape/.test(rs[2]) && /photo/.test(rs[3]),
+      rs.length === 5 && /Develop/.test(rs[0]) && /text:Hi/.test(rs[1]) && /shape/.test(rs[2]) && /shape/.test(rs[3]) && /Background/.test(rs[4]),
       JSON.stringify(rs),
     );
-    await page.evaluate(() => document.querySelectorAll('#layer-list .li')[0].click());
+    await page.evaluate(() => document.querySelectorAll('#layer-list .li[data-layer]')[0].click());
     const vis = await page.evaluate(() => ({
       text: !document.querySelector('#layer-text').closest('[hidden]'),
       val: document.querySelector('#layer-text').value,
@@ -471,7 +471,7 @@ async function run(name) {
     x = await call('get_photo_state');
     j = jp(x.t);
     check('undo takes the typeface back', j && j.layers[2].font === 'serif' && j.layers[2].text === 'Hello\nworld', JSON.stringify(j && j.layers[2]));
-    await page.evaluate(() => document.querySelectorAll('#layer-list .li')[2].click());
+    await page.evaluate(() => document.querySelectorAll('#layer-list .li[data-layer]')[2].click());
     const sv = await page.evaluate(() => ({
       shape: !document.querySelector('#layer-stroke').closest('[hidden]'),
       text: !document.querySelector('#layer-text').closest('[hidden]'),

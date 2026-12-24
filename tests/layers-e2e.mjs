@@ -313,7 +313,7 @@ async function run(name) {
     let pn = await panel();
     check(
       'the Layers tab lists the layer over the photo and picks the layer tool',
-      pn.rows.length === 2 && /forest/.test(pn.rows[0]) && /photo/.test(pn.rows[1]) && pn.blend === 'normal',
+      pn.rows.length === 3 && /Develop/.test(pn.rows[0]) && /forest/.test(pn.rows[1]) && /Background/.test(pn.rows[2]) && pn.blend === 'normal',
       JSON.stringify(pn),
     );
     await page.evaluate(() => document.querySelector('#layer-list .li.img [aria-label="Show layer"]').click());
@@ -431,8 +431,26 @@ async function run(name) {
       );
       check('and redo puts it back', (await painted()) === sum0);
     }
-    x = await call('update_layer', { index: 0, remove: true });
-    x = await call('update_layer', { index: 0, remove: true });
+    x = await call('get_photo_state');
+    const was = jp(x.t);
+    x = await call('update_layer', { index: 1, duplicate: true, opacity: 40, name: 'Second' });
+    const dup = jp(x.t);
+    x = await call('get_photo_state');
+    j = jp(x.t);
+    check(
+      'update_layer duplicates a layer with its mask, and changes only the copy',
+      dup &&
+        dup.applied &&
+        dup.applied.index === 2 &&
+        dup.applied.name === 'Second' &&
+        dup.applied.opacity === 40 &&
+        j.layers.length === 3 &&
+        JSON.stringify(j.layers.slice(0, 2)) === JSON.stringify(was.layers) &&
+        j.masks.length === was.masks.length + was.masks.filter(m => m.shapes_layer === 1).length &&
+        j.masks.some(m => m.shapes_layer === 2),
+      JSON.stringify(dup),
+    );
+    for (let n = 0; n < 3; n++) x = await call('update_layer', { index: 0, remove: true });
     x = await call('get_photo_state');
     j = jp(x.t);
     check('remove deletes layers and their masks', j && j.layers.length === 0 && !j.masks.some(m => m.shapes_layer != null), x.t.slice(0, 300));
