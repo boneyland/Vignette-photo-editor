@@ -308,11 +308,15 @@ export function pslider(key, extra) {
   );
 }
 export function seg(items, get, set) {
-  // items: [[value,label]]
+  // items: [[value, label, icon]]; with an icon the label is the button's name only
   const s = el('div', 'seg');
-  const bs = items.map(([v, l]) => {
-    const b = el('button', null, l);
+  const bs = items.map(([v, l, ic]) => {
+    const b = el('button', null, ic ? null : l);
     b.type = 'button';
+    if (ic) {
+      b.append(icon(ic));
+      b.setAttribute('aria-label', l);
+    }
     b.onclick = () => {
       set(v);
       sync();
