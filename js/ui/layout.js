@@ -6,7 +6,7 @@ import { store, S, state, __last } from '../core/state.js';
 import { GL } from '../app/gl.js';
 import { viewEl, appEl, isPhone, invalidate, schedule, syncers } from '../app/render.js';
 import { SEC } from './components.js';
-import { setTool } from './masks.js';
+import { setTool, dropTool, toggleTool } from './masks.js';
 import { drawCurve, wheelDraws } from './panels.js';
 // ---- tabs and layout -------------------------------------------------------------------------------------------
 export const LTABS = [
@@ -118,7 +118,7 @@ function buildToolsTab() {
       b.dataset.tool = t;
       b.setAttribute('aria-label', from.getAttribute('aria-label'));
       b.append(icon(from.querySelector('use').getAttribute('href').slice(3)), el('span', null, TOOL_NAMES[t]));
-      b.onclick = () => setTool(S.tool === t ? 'view' : t);
+      b.onclick = () => toggleTool(t);
       syncers.push(() => {
         b.classList.toggle('on', S.tool === t);
         b.setAttribute('aria-pressed', String(S.tool === t));
@@ -194,7 +194,7 @@ function tabTool(id) {
   if (id === 'geo' && S.tool !== 'crop') setTool('crop');
   else if (id === 'frame' && S.tool !== 'frame') setTool('frame', true);
   else if (id === 'layers' && S.tool !== 'layer' && GL) setTool('layer', true);
-  else if ((id !== 'geo' && S.tool === 'crop') || (id !== 'frame' && S.tool === 'frame') || (id !== 'layers' && S.tool === 'layer')) setTool('view');
+  else if ((id !== 'geo' && S.tool === 'crop') || (id !== 'frame' && S.tool === 'frame') || (id !== 'layers' && S.tool === 'layer')) dropTool();
 }
 export function setRightTab(id) {
   rtab = id;

@@ -8,7 +8,7 @@ import { sampleStore } from './photos.js';
 import { histSave, HIST_MAX } from './hist-store.js';
 import { hooks } from '../core/hooks.js';
 import { addStep } from '../core/steps.js';
-import { forgetSteps, nextRedo, nextUndo, redoRegion, travelSpent, undoRegion } from './selection.js';
+import { forgetSteps, isResting, nextRedo, nextUndo, redoRegion, travelSpent, undoRegion } from './selection.js';
 // ---- history ---------------------------------------------------------------------------
 export function commit(label, key) {
   const I = S.cur;
@@ -87,7 +87,7 @@ export function goHist(i) {
   setP(cloneP(I.hist[i].P));
   afterChange();
   // with a selection given back comes the tool it was used with, unless another was taken since: those steps leave these in hand
-  if (/^(view|rect|ellipse|lasso)$/.test(tool) && /^(view|layer|rect|ellipse|lasso)$/.test(S.tool) && !S.cull) hooks.setTool(tool, true);
+  if (isResting(tool) && (S.tool === 'layer' || isResting(S.tool)) && !S.cull) hooks.setTool(tool, true);
 }
 // changes of the selection since the last step come first (selection.js)
 export const undo = () => {

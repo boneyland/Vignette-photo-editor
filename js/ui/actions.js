@@ -31,7 +31,7 @@ import { capHonoured, deep16, exportName, exportOutDims, renderExport } from '..
 import { askFor, SAMPLE_ORDER, selectImage } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
 import { askDismiss, askShown, askUI } from './claude.js';
-import { manualCrop, refitCrop, setTool } from './masks.js';
+import { manualCrop, refitCrop, dropTool } from './masks.js';
 import { openCarousel, openStory } from './templates.js';
 import { sfx } from './simple.js';
 import { agentLinks } from '../core/agent-links.js';
@@ -606,7 +606,7 @@ if (typeof EXP.tpl === 'string') EXP.tpl = EXP.tpl.replace(/\b(safelight|lumens|
 if (!EXP.size || typeof EXP.size !== 'object') EXP.size = { mode: 'full', long: 2048, mp: 12, mb: 2 };
 export function openExport() {
   if (!S.cur) return;
-  if (S.tool === 'crop') setTool('view');
+  if (S.tool === 'crop') dropTool();
   const img = S.cur,
     b = el('div', 'expd'),
     msg = el('span', 'msg');

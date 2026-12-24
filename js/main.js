@@ -13,7 +13,7 @@ import { asked, openFiles, addSamples, addDemo, selectImage } from './app/photos
 import { linkDropped } from './app/folders.js';
 import { $, el, icon } from './core/util.js';
 import { appEl, syncers, isPhone, clampPan, invalidate, viewEl, phoneMQ, schedule } from './app/render.js';
-import { setTool, zoomFit, zoom100, buildMasks, buildGeo } from './ui/masks.js';
+import { zoomFit, zoom100, buildMasks, buildGeo, toggleTool } from './ui/masks.js';
 import { S, state, store, LIB } from './core/state.js';
 import { runAuto, copySettings, pasteSettings, openShare, openAbout, openExport, openRelay, applyCode } from './ui/actions.js';
 import { keyOffered, openApiKey } from './ui/api-key.js';
@@ -48,7 +48,7 @@ function wire() {
     if (f.length) openFiles(f, { ask: true });
   });
   appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => {
-    b.onclick = () => setTool(S.tool === b.dataset.tool ? 'view' : b.dataset.tool);
+    b.onclick = () => toggleTool(b.dataset.tool);
   });
   syncers.push(() => appEl.querySelectorAll('#g-tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === S.tool)));
   $('#b-split').onclick = () => setSplit(!S.splitOn);

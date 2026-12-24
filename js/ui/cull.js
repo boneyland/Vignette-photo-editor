@@ -9,7 +9,7 @@ import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/format
 import { isRawFile } from '../app/raw.js';
 import { ibtn } from './components.js';
 import { trapFocus } from './actions.js';
-import { setTool, zoomFit } from './masks.js';
+import { dropTool, setTool, zoomFit } from './masks.js';
 import { hideInvite } from './simple.js';
 import { LV, libTile, libVisible, renderLibrary } from './library.js';
 import { CMD_EXTRA } from './palette.js';
@@ -675,7 +675,7 @@ export function setCull(on) {
     setTool('view');
     zoomFit();
     hideInvite(true);
-  }
+  } else dropTool();
   const b = $('#b-cull');
   if (b) b.classList.toggle('on', !!on);
   syncCullBadge();

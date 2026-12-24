@@ -3,7 +3,7 @@ import { store, S, state, curPhoto } from '../core/state.js';
 import { appEl, isPhone, viewRect, syncAll, invalidate, schedule } from '../app/render.js';
 import { libSave } from '../app/library.js';
 import { dropReward, undo, redo } from '../app/history.js';
-import { zoomFit, zoom100, setTool, buildToolbar2 } from './masks.js';
+import { zoomFit, zoom100, setTool, buildToolbar2, dropTool, toggleTool, restTool } from './masks.js';
 import { hoverAt, wipeStart, wipeEnd } from './interactions.js';
 import { closeDialog, openExport, runAuto, copySettings, pasteSettings } from './actions.js';
 import { openKeys } from './palette.js';
@@ -211,15 +211,14 @@ window.addEventListener('keydown', e => {
     return;
   }
   if (e.repeat) return;
-  const pickTool = t => setTool(S.tool === t ? 'view' : t);
   const map = {
     v: () => setTool('view'),
-    r: () => setTool(S.tool === 'crop' ? 'view' : 'crop'),
-    w: () => setTool(S.tool === 'wb' ? 'view' : 'wb'),
-    k: () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
+    r: () => toggleTool('crop'),
+    w: () => toggleTool('wb'),
+    k: () => toggleTool('brush'),
     m: () => setTool(e.shiftKey ? 'radial' : 'linear'),
-    s: () => pickTool(e.shiftKey ? 'ellipse' : 'rect'),
-    l: () => pickTool('lasso'),
+    s: () => setTool(e.shiftKey ? 'ellipse' : 'rect'),
+    l: () => setTool('lasso'),
     y: () => setSplit(!S.splitOn),
     j: () => setClip(S.clip ? 0 : 3),
     o: () => {
@@ -258,16 +257,17 @@ window.addEventListener('keydown', e => {
         syncCullBadge();
       }
     },
-    t: () => setTool(S.tool === 'target' ? 'view' : 'target'),
-    b: () => setTool(S.tool === 'paint' ? 'view' : 'paint'),
+    t: () => toggleTool('target'),
+    b: () => toggleTool('paint'),
     g: () => openLibrary(),
     Escape: () => {
       if (S.cull) setCull(false);
+      else if (S.tool !== restTool()) dropTool();
       else if (S.tool !== 'view') setTool('view');
       else if (S.splitOn) setSplit(false);
     },
     Enter: () => {
-      if (S.tool === 'crop') setTool('view');
+      if (S.tool === 'crop') dropTool();
     },
     ArrowLeft: () => stepPhoto(-1),
     ArrowRight: () => stepPhoto(1),

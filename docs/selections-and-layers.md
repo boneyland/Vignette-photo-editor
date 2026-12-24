@@ -74,6 +74,8 @@ Instead, the outlines are drawn at the resolution being rendered:
 | Magic wand                 | Tolerance and Contiguous. New code: today's object tool grows to edges and has no tolerance.                              |
 | Object, Subject, Sky, Skin | Today's detectors, giving a selection rather than a mask.                                                                 |
 
+- Rectangle is the tool in hand by default in Pro, not Move and zoom. Crop, Heal and the others go back to it when they are done, or to Move and zoom or another selection tool if that was picked since.
+  Simple mode and culling use Move and zoom, and a mask's handle still moves the mask.
 - An options bar (`#toolbar2`) has New, Add, Subtract and Intersect, then Feather and the tool's own options.
   Holding Shift, Alt or both when a drag starts picks Add, Subtract or Intersect for that drag; touch users have the buttons.
 - With a selection tool, dragging inside the selection in New mode moves the outline only.
@@ -84,7 +86,8 @@ Instead, the outlines are drawn at the resolution being rendered:
 - Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
 - The options bar shows while something is selected, whatever the tool, and with a selection tool also before that.
-  With another tool it leaves out the operations, Reselect and Done; Brush, Heal and the Touch tools show their own options instead, and cropping hides the selection and its bar.
+  Until something is selected it has only Feather, Select all and, when there is one to bring back, Reselect.
+  With another tool it leaves out the operations; Brush, Heal and the Touch tools show their own options instead, and cropping hides the selection and its bar.
 - The options bar has buttons for the commands too, as touch users have no keys.
 - The selection tools do not belong under Masks: a selection is temporary, and a mask is only one of the things it can become.
   Phones have no toolbar, so there a Tools tab has the same tools.

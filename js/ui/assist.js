@@ -28,7 +28,7 @@ import { syncAll, invalidate, cancelTweens, appEl, tweenTo, schedule, isPhone, v
 import { refineRaster } from './refine.js';
 import { commit, goHist, fmtVal } from '../app/history.js';
 import { growRegion } from '../core/region.js';
-import { dropMask, setTool, maxCrop, scr2src } from './masks.js';
+import { dropMask, maxCrop, scr2src, dropTool } from './masks.js';
 import { bandWeights, shimmer } from './interactions.js';
 import { smallCanvas, blobOf, libSave, uid, dbDel, thumbUrl } from '../app/library.js';
 import { lookTransfer } from '../core/look-transfer.js';
@@ -215,7 +215,7 @@ export function objectAt(u, v) {
   }
   const placed = placeGrown(r, 'Object'); // null when the photo has no room for another mask (placeGrown said so)
   if (placed) placed.then(() => toast('Selected ' + Math.round(r.cover * 100) + '% of the frame. Paint or erase to refine it.', 2800));
-  setTool('view');
+  dropTool();
 }
 // select by description: Claude looks at a 512 px rendition and returns boxes and points on it
 export async function selectByDescription(desc, ui) {

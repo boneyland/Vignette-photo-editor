@@ -28,7 +28,7 @@ import { coarse, DPR, syncers, syncAll, invalidate, HDR_KEYS, HDR_ONE_CLICK, twe
 import { closeImage, askFor } from '../app/photos.js';
 import { commit, setP, goHist, persist, syncUndoTips } from '../app/history.js';
 import { slider, pslider, seg, ibtn, section, resetKeys, SEC, lumHist } from './components.js';
-import { setTool, zoom100 } from './masks.js';
+import { setTool, zoom100, dropTool, toggleTool } from './masks.js';
 import { LEAK_NAMES } from './simple.js';
 import { openVibe, wireVibeDrop } from './vibe.js';
 import { moreBtn } from './photo-menu.js';
@@ -88,7 +88,7 @@ export function buildDevelop() {
   const wbB = el('button', 'chip');
   wbB.type = 'button';
   wbB.append(icon('drop'), el('span', null, 'Pick a neutral'));
-  wbB.onclick = () => setTool(S.tool === 'wb' ? 'view' : 'wb');
+  wbB.onclick = () => toggleTool('wb');
   syncers.push(() => wbB.classList.toggle('on', S.tool === 'wb'));
   const wbA = el('button', 'chip', 'As shot');
   wbA.type = 'button';
@@ -396,7 +396,7 @@ function buildCurve() {
   tg.append(icon('target'), el('span', null, 'Drag on photo'));
   tg.title = 'Drag up or down on the photo: the region of the curve under your finger moves';
   tg.onclick = () => {
-    if (S.tool === 'target' && S.targetMode === 'curve') setTool('view');
+    if (S.tool === 'target' && S.targetMode === 'curve') dropTool();
     else {
       S.targetMode = 'curve';
       setTool('target');
@@ -649,7 +649,7 @@ function buildHSL() {
   tg.dataset.tip = 'Drag on a colour in the photo';
   tg.setAttribute('aria-label', 'Targeted adjustment: drag on a colour in the photo');
   tg.onclick = () => {
-    if (S.tool === 'target' && S.targetMode === 'color') setTool('view');
+    if (S.tool === 'target' && S.targetMode === 'color') dropTool();
     else {
       S.targetMode = 'color';
       S.colorTouch = S.hsl === 2 ? 'l' : 'hs';

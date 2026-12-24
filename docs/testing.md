@@ -57,7 +57,7 @@ A feather must be as wide on the photo in a perspective correction as without, a
 It also checks adjustments, groups, layer masks, Copy to layer, the Masks panel, undo, a lost graphics context and a reload.
 `test:selection` draws selections with real pointer and key events: every tool, operation and shaping key, on turned and perspective-corrected photos, and moves them by dragging and by the arrow keys.
 It checks the marching edge, the selection's own undo among edits, that undoing a step gives back the selection it used, the browser's keys it takes, and Adjust, Copy, Cut and Erase against exported alpha.
-Also the status line, when the options bar shows with other tools, and the Tools tab on a phone.
+Also which tool is in hand by default and after others, the status line, when the options bar shows with other tools, and the Tools tab on a phone.
 Also touch, a second finger, Esc, a photo switched, Simple mode, and what it says when the photo has no room for another mask.
 `test:vector-layers` checks text and shape layers (placement, colours, blend modes, opacity, sharp type, the panel, undo, reload).
 `test:library` checks the Library picks up added and removed photos, that virtual copies of folder photos open and come and go with the file, and that another `--photos` folder leaves the first one's photos and edits alone.
