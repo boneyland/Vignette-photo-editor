@@ -159,12 +159,7 @@ function wire() {
       b.onclick = () => setScope(b.dataset.m);
     });
   $('#scope-c').addEventListener('click', () => {
-    if (!isPhone()) return;
-    // on a phone a tap goes from the histogram to the waveform, then folds it off the photo, then back to the histogram
-    const box = $('#scope'),
-      min = box.classList.contains('min');
-    box.classList.toggle('min', !min && S.scope === 'wave');
-    if (min || S.scope === 'hist') setScope(min ? 'hist' : 'wave');
+    if (isPhone()) setScope(S.scope === 'hist' ? 'wave' : 'hist');
   });
   // drag-drop and paste
   let dragN = 0;

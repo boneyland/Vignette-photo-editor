@@ -926,15 +926,20 @@ async function run(name) {
     await tp.locator('#sec-tools [data-tool="crop"]').click();
     r = await tp.evaluate(() => [window.__app.S.tool, document.querySelector('#mtabs .on').dataset.tab]);
     check('Crop goes to its own tab', r.join() === 'crop,geo', r);
-    // its histogram starts at full height; a tap shows the waveform, the next folds it away, the third brings it back
+    // its histogram and its waveform are the same size, and let the photo show through
     await tp.locator('#mtabs [data-tab="tools"]').click();
     await tp.locator('#sec-tools [data-tool="view"]').click();
     r = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       if (i) await tp.locator('#scope-c').click();
-      r.push(await tp.evaluate(() => window.__app.S.scope + ':' + (document.querySelector('#scope-c').offsetHeight >= 50 ? 'open' : 'folded')));
+      r.push(
+        await tp.evaluate(() => {
+          const c = document.querySelector('#scope-c');
+          return [window.__app.S.scope, c.offsetHeight, getComputedStyle(c).opacity].join(':');
+        }),
+      );
     }
-    check('a tap on the phone histogram: waveform, folded, histogram again', r.join() === 'hist:open,wave:open,wave:folded,hist:open', r);
+    check('a tap on the phone histogram swaps it with the waveform, same height and translucent', r.join() === 'hist:56:0.55,wave:56:0.55,hist:56:0.55', r);
     await tall.close();
 
     // ---- Rectangle is the tool in hand by default, and the one that others go back to ----
