@@ -399,11 +399,21 @@ async function run(name) {
     await idle();
     r = await on(`const L = a.P.layers[0]; return [L.name, L.w > 500, S.layerSel === L.id, S.cur.name, S.cur.hist[S.cur.hi].label]`);
     check('a sample photo becomes a layer of the open photo', (await rows()) === '#develop,Beach,#background' && r[1] && r[2] && r[3] === 'three', r);
+    await on(`await s.photo('four')`);
+    await page.locator('#layer-double').click();
+    r = await on(`return [document.querySelectorAll('#menu').length, document.querySelector('#menu').getAttribute('aria-label')]`);
+    check('Double exposure… opens the same menu', r.join() === '1,Double exposure…', r);
+    await page.locator('#menu [data-sample="portrait"]').click();
+    await page.waitForFunction(() => window.__app.P.layers.length === 1, null, { timeout: 15000 });
+    await idle();
+    r = await on(`const L = a.P.layers[0]; return [L.name, L.blend, a.P.masks.filter(m => m.layer === L.id).length]`);
+    check('a sample photo there gets the preset', r[0] === 'Portrait' && r[1] !== 'normal', r);
+    await on(`await s.photo('five')`);
     await page.locator('#layer-add').click();
     await page.route('**/samples/camera.jpg', q => q.abort());
     await page.locator('#menu [data-sample="camera"]').click();
     await page.waitForFunction(() => /Could not load the sample photo Camera/.test(document.querySelector('#toast').textContent), null, { timeout: 10000 });
-    check('one that does not load says so and adds nothing', (await rows()) === '#develop,Beach,#background');
+    check('one that does not load says so and adds nothing', (await rows()) === '#develop,#background');
     check('no page errors', !errs.length, [...new Set(errs)].slice(0, 10));
   } finally {
     if (browser) await browser.close();

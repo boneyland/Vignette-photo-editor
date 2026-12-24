@@ -318,16 +318,17 @@ export const layerCommands = {
   duplicate: () => copyLayer(selLayer()),
   remove: () => deleteLayer(selLayer()),
 };
-// Add image…: a file of your own, or one of the sample photos
-function addImageMenu(anchor) {
+// Add image… and Double exposure…: a file of your own, or one of the sample photos; o: for addLayer()
+function addImageMenu(anchor, o) {
   const old = $('#menu'),
-    again = old && old.classList.contains('laymenu');
+    again = old && old._for === anchor;
   if (old) old.remove();
   if (again) return;
   const m = el('div', 'pmenu laymenu');
   m.id = 'menu';
+  m._for = anchor;
   m.setAttribute('role', 'menu');
-  m.setAttribute('aria-label', 'Add image');
+  m.setAttribute('aria-label', anchor.textContent);
   const it = (pic, label, fn) => {
     const b = el('button');
     b.type = 'button';
@@ -340,17 +341,17 @@ function addImageMenu(anchor) {
     m.appendChild(b);
     return b;
   };
-  it(icon('open'), 'Choose a file…', () => hooks.pickFile(f => addLayer(f))).id = 'la-file';
+  it(icon('open'), 'Choose a file…', () => hooks.pickFile(f => addLayer(f, o))).id = 'la-file';
   m.append(el('div', 'msep'), el('div', 'mhead', 'Sample photos'));
   for (const key of SAMPLE_ORDER) {
     const pic = el('img');
     pic.src = sampleURL(key);
     pic.alt = '';
-    it(pic, sampleName(key), () => addSampleLayer(key)).dataset.sample = key;
+    it(pic, sampleName(key), () => addSampleLayer(key, o)).dataset.sample = key;
   }
   showMenu(m, anchor);
 }
-async function addSampleLayer(key) {
+async function addSampleLayer(key, o) {
   const on = S.cur; // the photo it is for, should another be opened while the sample loads
   let f;
   try {
@@ -360,7 +361,7 @@ async function addSampleLayer(key) {
     toast('Could not load the sample photo ' + sampleName(key), 4200);
     return;
   }
-  await addLayer(f, { on });
+  await addLayer(f, { ...o, on });
 }
 export function buildLayers() {
   const b = section('layers', 'Layers', { home: 'r:layers', plain: true, glOnly: true, keys: ['layers', 'bg'] });
@@ -378,8 +379,24 @@ export function buildLayers() {
   const top = el('div', 'row');
   top.id = 'layer-foot';
   const add = ch('layer-add', 'Add image…', 'plus', () => addImageMenu(add));
-  add.setAttribute('aria-haspopup', 'menu');
-  add.addEventListener('pointerdown', e => e.stopPropagation()); // a press elsewhere closes the menu; a press here toggles it
+  const dbl = ch('layer-double', 'Double exposure…', 'layers', () => {
+    const L = selLayer();
+    if (L && !VL.isVec(L)) {
+      if (applyLayerPreset(L, 'double')) {
+        syncAll();
+        invalidate(0);
+        commit('Layer preset: Double exposure');
+      }
+    } else addImageMenu(dbl, { preset: 'double' });
+  });
+  for (const b of [add, dbl]) {
+    b.setAttribute('aria-haspopup', 'menu');
+    // a press outside a menu closes it; a press on its own button leaves that to the click
+    b.addEventListener('pointerdown', e => {
+      const m = $('#menu');
+      if (m && m._for === b) e.stopPropagation();
+    });
+  }
   top.append(
     add,
     ch('layer-add-text', 'Text', 'text', () => {
@@ -394,16 +411,7 @@ export function buildLayers() {
         }, 60);
     }),
     ch('layer-add-shape', 'Shape', 'shape', () => addVectorLayer({ kind: 'shape', shape: 'rect' })),
-    ch('layer-double', 'Double exposure…', 'layers', () => {
-      const L = selLayer();
-      if (L && !VL.isVec(L)) {
-        if (applyLayerPreset(L, 'double')) {
-          syncAll();
-          invalidate(0);
-          commit('Layer preset: Double exposure');
-        }
-      } else hooks.pickFile(f => addLayer(f, { preset: 'double' }));
-    }),
+    dbl,
   );
   // of the active layer
   const act = (id, ic, tip, fn) => {

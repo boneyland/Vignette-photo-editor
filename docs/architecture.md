@@ -69,7 +69,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.dial` and `hooks.shimmer` from `core/hooks.js`
   - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
     it reads ten names from `core/hooks.js`, such as `hooks.endIntro`
-  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` (its Add image… menu offers a file or a sample photo) and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
+  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` (its Add image… and Double exposure… menu offers a file or a sample photo) and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
   - `js/ui/layer-list.js`: the Layers panel's rows, `buildLayerList()` and `syncLayerList()` (they are made again only when what they say changes): picking a layer or its mask (`pickLayer()`, `pickMask()`), dragging, Alt and the arrows, renaming;
     it reads five names from `core/hooks.js`, such as `hooks.pickFile`;
     the layer textures, `layerTex()`, `layerSource()` and `sharpLayersAt()` are in `js/app/layer-tex.js`
