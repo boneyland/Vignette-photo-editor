@@ -44,7 +44,8 @@ import {
 import { commit, goHist, setP } from '../app/history.js';
 import { histReady } from '../app/hist-store.js';
 import { cutEdge, uncutEdge, dropMask, manualCrop, maxCrop } from './masks.js';
-import { addVectorLayer, applyLayerPreset, layerMaskHead, moveLayer, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
+import { addVectorLayer, applyLayerPreset, removeLayer, selectionToLayer, setLayerMask } from './layers-panel.js';
+import { duplicateLayer, layerMaskHead, moveLayer, renameLayer, textName } from '../app/layer-stack.js';
 import { stateForClaude, geoForClaude, ADJ_DOC, ADJ_MORE } from './claude.js';
 import { P1000, outToSrc, placeGrown } from './assist.js';
 import { growRegion } from '../core/region.js';
@@ -846,7 +847,7 @@ export function makeTools(log, who = 'Claude') {
         VL.BLENDS.map(b => b[0]).join(', ') +
         ' (behind puts it under the picture: it shows only where that is transparent). opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
         VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') +
-        '. order: up, down, top, bottom. remove: true deletes it.',
+        '. order: up, down, top, bottom. duplicate: true copies the layer with its mask, in the same place and right above it, and makes the other changes to the copy, whose index it returns. remove: true deletes it.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -865,6 +866,7 @@ export function makeTools(log, who = 'Claude') {
           mask_invert: { type: 'boolean' },
           preset: { type: 'string', enum: VL.PRESETS.map(p => p.id) },
           order: { type: 'string', enum: ['up', 'down', 'top', 'bottom'] },
+          duplicate: { type: 'boolean' },
           remove: { type: 'boolean' },
           name: { type: 'string' },
           text: { type: 'string' },
@@ -889,8 +891,7 @@ export function makeTools(log, who = 'Claude') {
         required: ['index'],
       },
       execute: q(async i => {
-        const ix = i.index,
-          L = state.P.layers[ix];
+        let L = state.P.layers[i.index];
         if (!L) throw new Error('no layer at that index (' + state.P.layers.length + ' layers)');
         if (i.remove) {
           removeLayer(L);
@@ -898,6 +899,11 @@ export function makeTools(log, who = 'Claude') {
           return { removed: true };
         }
         const scale = i.scale == null || i.scale === 'fit' ? 0 : numberArg(i.scale, 'scale'); // before anything is changed
+        if (i.duplicate) {
+          const { layer, why } = duplicateLayer(L);
+          if (!layer) throw new Error(why);
+          L = layer;
+        }
         S.layerSel = L.id;
         const notes = [];
         if (i.preset != null) {
@@ -929,11 +935,12 @@ export function makeTools(log, who = 'Claude') {
             L.rot = Math.round(ln.rot * 10) / 10;
             o.w = ln.w / L.scale;
           }
+          const follows = L.kind === 'text' && L.name === textName(L.text);
           Object.assign(L, VL.vecProps(Object.assign({}, L, o), L));
           if (L.kind === 'text' && i.size != null) L.scale = num(i.size, 0.5, 150, L.scale * 100) / 100;
-          if (L.kind === 'text' && i.text != null && typeof i.name !== 'string') L.name = String(L.text).split('\n')[0].slice(0, 40) || 'Text';
+          if (follows) L.name = textName(L.text); // a name it was given stays
         }
-        if (typeof i.name === 'string' && i.name.trim()) L.name = i.name.trim().slice(0, 60);
+        if (typeof i.name === 'string') renameLayer(L, i.name);
         {
           const r = VL.scaleRange(L);
           if (i.scale === 'fit') L.scale = VL.fitScale(L, curPhoto().w / curPhoto().h);
@@ -948,8 +955,9 @@ export function makeTools(log, who = 'Claude') {
           if (h >= 0) state.P.masks[h].invert = i.mask_invert;
           else notes.push('mask_invert ignored: the layer has no mask');
         }
+        const ix = state.P.layers.indexOf(L);
         if (i.order) moveLayer(L, { up: ix + 1, down: ix - 1, top: state.P.layers.length - 1, bottom: 0 }[i.order]);
-        await done('Layer ' + L.name);
+        await done((i.duplicate ? 'Duplicate layer ' : 'Layer ') + L.name);
         const st = stateForClaude().layers.find(l => l.index === state.P.layers.indexOf(L));
         return Object.assign({ applied: st }, notes.length ? { note: notes.join('; ') } : {});
       }),

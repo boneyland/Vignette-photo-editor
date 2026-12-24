@@ -21,6 +21,8 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
+| Heal has no button on phones | Bug | S | The toolbar is hidden there and no tab has it, so only search finds it; Paint light and shadow is the same in Pro mode. The Tools tab in step 3a of [selections-and-layers.md](selections-and-layers.md#steps) fixes both. |
+| Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
 
 ## Features
 
@@ -28,7 +30,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | --- | --- | --- | --- |
 | Cleaner cutout edges at export size | Feature | L | Make transparent erases by the 768 × 768 mask, so thin or hairy edges keep a rim of the old background. See Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts). |
 | Copy a selection to another photo | Feature | M | Copy to layer puts the piece on the same photo only. The piece is a PNG of its own under a `layer:` key, so pasting it needs a clipboard for layers and a placement for a photo of another size. |
-| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections are built; a Layers panel with the photo in it and the wand are next: steps 3 to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
+| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections and the Layers panel are built; an options bar for every selection, unlocking the Background and masks that move with their layer are next: steps 3a to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |
 | Auto: detect mottling and purple fringing | Feature | M | Moiré and lens corrections stay manual; detection is unreliable. |
 | Stacking from 16-bit sources | Feature | M | Shots are decoded at 8 bits per channel today. |
@@ -42,6 +44,8 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | Vertical flip for layers | Feature | S | Only `flipH` exists in the layer model (`js/layers.js`). |
 | Transform a selection or mask on its own | Feature | M | Same handles as Free Transform, applied to the mask only. |
 | Right-click context menu | Feature | M | Photo, layer, mask and Library items; step 7 of [selections-and-layers.md](selections-and-layers.md#steps). |
+| Clearer mode button on phones | Design improvement | S | It works as designed: `#b-mode` (`js/ui/simple.js`) names the mode a tap switches to, so it says Simple in Pro mode, but it reads as the current mode. Show both with the current one marked, as the desktop's Simple / Pro switch does. |
+| Say in Simple mode that a photo has layers | Feature | S | Simple mode shows a photo's layers but has no list or controls for them, and nothing says they are there. A small chip such as "3 layers", only when there are any, could open the Layers panel in Pro mode. No layer editing in Simple mode. |
 | Open OpenRaster and Krita files | Feature | M | ZIP of PNG layers; maps onto image layers. |
 | Open PSD, PSB and layered TIFF | Feature | L | Parser library; partial blend and adjustment-layer support. |
 | Animated GIF, WebP, APNG and AVIF frames, and GIF export | Feature | M | Only the first frame is imported today. WebCodecs `ImageDecoder` could read every frame where the browser has it; otherwise a WebAssembly decoder. |

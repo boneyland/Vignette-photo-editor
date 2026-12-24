@@ -55,6 +55,9 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/app/export.js`: the export: `renderExport()`, `renderTiled()` and its tiles, the encoders, `exportName()`, `safeBase()` (the one file-name rule), `savedMeta()` (the dialog's saved Camera details, Author and Copyright, which `renderExport()` uses for any caller that passes none) with `metaReserve()` and `capHonoured()` (the File size limit and the formats it applies to), the pair and corner-mark helpers and `canvasBlob()`, and `exportZip()`, which renders many library photos into a zip and names those that failed (the Library's export, a batch and a set use it);
     it reads `hooks.composeFrame` and `hooks.withPhoto` from `core/hooks.js`;
     the export dialog and `EXP` are in `js/ui/actions.js`
+  - `js/app/layer-stack.js`: the stack of layers as the panel shows it: `selLayer()` (the active layer; `S.layerSel` is 0 for the Background), `layerMaskHead()`, `maskInHand()`, `placeLayer()`, `stepLayer()`, `moveLayer()`, `renameLayer()` and `duplicateLayer()`;
+  - `js/app/layer-thumbs.js`: the panel's thumbnails, `layerThumb()`, `maskThumb()` and `photoThumb()`, each drawn again only when its key changes, between renders (`runLayerThumb()`, from `runThumbJob()`);
+    a mask's and the Background's come from the geometry and cut passes (`liftThumb()` in lift.js), a picture's from its texture (`E.readPicture()`);
   - `js/app/lift.js`: a mask group's part of the photo as a picture of its own (Copy to layer, Cut to layer): `liftSelection()` draws the undeveloped photo in tiles at the original's size and crops it, with `liftRecipe()`, `liftHead()` and `watchGroup()` (whether the group changed meanwhile);
     `selectionToLayer()` in `js/ui/layers-panel.js` adds it as a layer
   - `js/app/export-data.js`: export's pixel conversion and metadata writers, pure: `coverPixels()` (the 8-bit rule for a transparent picture), `samples16()` and `widen16()` (16-bit samples from a float or 8-bit frame), `exifTags()`, `exifSegment()`, `pngMeta()` and `withExif()`, which finishes a JPEG, PNG or WebP with its metadata and the sRGB profile (a profile the browser's encoder wrote, as Chromium's does in JPEG and WebP, is kept instead);
@@ -66,7 +69,8 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     it reads `hooks.dial` and `hooks.shimmer` from `core/hooks.js`
   - `js/ui/masks.js`: tool switching, the Masks panel, the Crop and geometry panel, the screen/photo coordinates, zoom, the brush stamp and the crop and mask handle hit tests: `setTool()`, `addMask()`, `setCut()` (Make transparent), `buildMasks()`, `buildGeo()`, `scr2src()`, `setZoom()`, `stamp()`;
     it reads ten names from `core/hooks.js`, such as `hooks.endIntro`
-  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `moveLayer()`, `removeLayer()`, the Layers panel `buildLayers()` and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
+  - `js/ui/layers-panel.js`: image, text and shape layers: `addLayer()`, `selectionToLayer()` (Copy to layer, Cut to layer), `addVectorLayer()`, `setLayerMask()`, `applyLayerPreset()`, `removeLayer()`, the Layers panel `buildLayers()` and the layer box on the photo, `layerDown()`, `layerMove()`, `drawLayerBox()`;
+  - `js/ui/layer-list.js`: the Layers panel's rows, `buildLayerList()` and `syncLayerList()` (they are made again only when what they say changes): picking a layer or its mask (`pickLayer()`, `pickMask()`), dragging, Alt and the arrows, renaming;
     it reads five names from `core/hooks.js`, such as `hooks.pickFile`;
     the layer textures, `layerTex()`, `layerSource()` and `sharpLayersAt()` are in `js/app/layer-tex.js`
   - `js/ui/interactions.js`: direct interactions on the photo: the pointer handlers, `drawOverlay()`, hold to compare `wipeStart()`, touch to adjust `targetStart()`, painting light and shadow, the 100% loupe, pan inertia, `lightUp()`, `shimmer()`, `stepFx()`, `drawDirect()` and the steerable looks;
@@ -215,6 +219,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   A layer's mask is one of the photo's masks marked `layer: id`; the layer pass runs right after the geometry pass, so develop applies to the composite and Before stays the photo.
   Originals live in the library blob store under `layer:` keys.
   A layer's mask stays where it is on the photo when the layer moves.
+  The panel lists the layers with the blend mode Behind under the photo (`VL.stack()`), and moving one there or back changes its blend mode and their order (`VL.restack()`); the Background and Develop rows are the panel's only, never in `P.layers`.
   A piece copied or cut out of the photo (`piece: true`) therefore has the selection in its own alpha, as a cropped PNG, and no mask.
   It is drawn by `E.lift()`: `FS_GEOM` over the whole photo, with the lens correction centred on the crop (`frameOverPhoto()` in `js/core/model.js`), then `FS_CUT`, which leaves only the group marked 2.
   `VL.pieceAt()` gives its placement, `addLayer()` puts it right above the photo, under the other layers, and `sharpLayersAt()` decodes it at an export's full size.

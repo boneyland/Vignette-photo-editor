@@ -1013,12 +1013,35 @@ kbd{font:500 10.5px var(--m);background:var(--bg3);border:1px solid var(--ln2);b
   #invite .itile canvas{aspect-ratio:3/2}
 }
 
-/* Layers panel (js/layers.js): text on top, image layers, the photo at the bottom */
-.li.lay .lay-bl{font-style:normal;font-size:11px;color:var(--t4);white-space:nowrap}
-.li.lay .ib:disabled{opacity:.25!important;cursor:default}
+/* Layers panel (js/ui/layer-list.js): the frame's text, Develop, the layers, the Background, the layers behind it */
+#layer-head.off{opacity:.4;pointer-events:none}
+#layer-head select.lsel-s{min-width:0;flex:1}
+#layer-list{margin:8px 0;user-select:none;-webkit-user-select:none}
+#layer-list.dragging,#layer-list.dragging *{cursor:grabbing}
+#layer-foot{flex-wrap:wrap;gap:6px}
+#layer-sel{flex-wrap:wrap;gap:6px;margin-bottom:6px}
+#layer-sel[hidden]{display:none}
+#layer-sel>span{color:var(--t2)}
+#layer-foot .lacts{margin-left:auto;gap:2px}
+#layer-foot .ib:disabled{opacity:.3;cursor:default}
+.li.lay{height:38px;gap:6px;position:relative}
+.li.lay .ib,.li.lay .gap{opacity:1;flex:none;width:24px}
+.li.lay.off>:not(.ib){opacity:.5}
+.li.lay.drag{opacity:.4}
+.li.lay .nm{height:100%}
 .li.lay.text .nm{font-style:italic}
-.li.lay.base{cursor:default;color:var(--t4)}
-.li.lay.base:hover{background:none;color:var(--t4)}
+.li.lay.dev,.li.lay.base:not(.on){color:var(--t3)}
+.li.lay .lay-bl{font-style:normal;font-size:11px;color:var(--t4);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;max-width:50%}
+.li.lay.dev .lay-bl{max-width:none;flex:none}
+.li.lay.dropa::before,.li.lay.dropb::before{content:"";position:absolute;left:0;right:0;height:2px;background:var(--t1);pointer-events:none}
+.li.lay.dropa::before{top:-1px}
+.li.lay.dropb::before{bottom:-1px}
+.lth{width:34px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid transparent;border-radius:2px}
+.li[data-layer]>span.lth{touch-action:none}
+.lth canvas{display:block;max-width:30px;max-height:24px;min-width:3px;min-height:3px;background:repeating-conic-gradient(#666 0 25%,#444 0 50%) 0 0/8px 8px}
+.lth.ed{border-color:var(--t1)}
+.lth.lmk.off{opacity:.4}
+@media (max-width:820px),(pointer:coarse) and (max-height:500px){.li.lay{height:44px}.li.lay .ib,.li.lay .gap{width:32px}#layer-foot .ib{width:36px;height:36px}}
 #layer-edit select.lsel-s{min-width:0;flex:1}
 
 /* library selection: the Select button's menu, the quick All / None / Invert in the selection bar, and the drag box */

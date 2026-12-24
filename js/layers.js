@@ -148,6 +148,25 @@ export const VL = (() => {
     return out;
   }
 
+  // the layers as a panel lists them, each part from top to bottom: over the photo, and those with the blend mode Behind,
+  // which are under it wherever they are in the list
+  function stack(layers) {
+    const under = layers.filter(l => l.blend === 'behind'),
+      over = layers.filter(l => l.blend !== 'behind').reverse();
+    return { over, under };
+  }
+  // the layers with L put over or behind the photo, `at` places from the top of that part, itself not counted; null when that is where
+  // it is. Those behind come first, so that they are drawn as they are listed: nothing over the photo blends with them
+  function restack(layers, L, behind, at) {
+    const now = stack(layers),
+      to = stack(layers.filter(l => l !== L)),
+      side = behind ? to.under : to.over;
+    at = clamp(at, 0, side.length);
+    if ((behind ? now.under : now.over).indexOf(L) === at) return null;
+    side.splice(at, 0, L);
+    return [...to.under, ...to.over.reverse()];
+  }
+
   // ---- text metrics: the block's size in ems, padded so outlines and overhanging letters stay inside it -----------
   /** @type {CanvasRenderingContext2D | null} */
   let mctx = null;
@@ -568,6 +587,8 @@ void main(){
     PRESETS,
     make,
     sanitize,
+    stack,
+    restack,
     size,
     fitScale,
     pieceAt,

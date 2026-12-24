@@ -41,6 +41,8 @@ import { drawCurve, lookCanvas, renderSnaps } from './panels.js';
 import { stepIntro } from './intro.js';
 import { drawExtra } from './heal.js';
 import { drawSelection } from './selection.js';
+import { syncLayerList } from './layer-list.js';
+import { runLayerThumb } from '../app/layer-thumbs.js';
 
 export const REDUCE_MOTION0 = matchMedia('(prefers-reduced-motion:reduce)').matches;
 // instant mode: no animations and no pauses at the pace of an eye, for agents (often in a headless browser). On with
@@ -243,6 +245,7 @@ export function runThumbJob() {
   if (!img || S.imgs.indexOf(img) < 0) return;
   if (GL && img.kind === 'demo') demoPlaceholder(img);
   if (GL ? !img.src : !img.bitmap) return;
+  if (j.kind === 'layers') return runLayerThumb();
   let p = img.P,
     cv;
   if (j.kind === 'look') {
@@ -270,6 +273,7 @@ export function runThumbJob() {
   const ras = img === S.cur || cutsOut(p);
   if (ras) syncMasks(img, p);
   renderWith(thumbPipe, img, p, w, h, 0, { scale: s, noRaster: !ras, sel: -1 });
+  if (E.lost) return; // nothing was drawn: the thumbnail stays as it was
   const px = applyCov(E.readFinal(thumbPipe), thumbPipe, 'checks');
   if (cv.width !== w || cv.height !== h) {
     cv.width = w;
@@ -281,7 +285,10 @@ export function runThumbJob() {
   if (j.kind === 'look') lookThumbDone(j.look);
   else {
     inviteThumbs();
-    if (img === S.cur) refreshTemplateTiles();
+    if (img === S.cur) {
+      refreshTemplateTiles();
+      syncLayerList(); // a brush stroke or a crop changes its thumbnails
+    }
   }
 }
 

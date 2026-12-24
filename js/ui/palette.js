@@ -11,6 +11,7 @@ import { SEC } from './components.js';
 import { setTool, zoom100, zoomFit, selMask } from './masks.js';
 import { addDetected, refineSel, setOvMode } from './refine.js';
 import { liftHead } from '../app/lift.js';
+import { selLayer } from '../app/layer-stack.js';
 import { adjustRegion, canReselect, canSelect, deselect, eraseRegion, hasRegion, invertRegion, liftRegion, reselect, selectAll } from './selection.js';
 import { setMode } from './simple.js';
 import { toggleClaude } from './claude.js';
@@ -537,6 +538,14 @@ export function openKeys() {
       ],
     ],
     [
+      'Layers list (Pro)',
+      [
+        ['Alt ↑ ↓', 'Move the layer up or down'],
+        ['↑ ↓', 'Go from row to row'],
+        ['F2', 'Rename the layer (or double-click its name)'],
+      ],
+    ],
+    [
       'Edit',
       [
         ['A', 'Auto tone'],
@@ -620,6 +629,7 @@ window.addEventListener(
 );
 
 // the Masks commands (refine.js cannot import this module: palette.js reaches it through simple.js and interactions.js)
+const hasLayer = () => !!selLayer();
 const canLift = () => !!selMask() && !liftHead(state.P.masks, S.sel).why;
 CMD_EXTRA.push(() =>
   S.cur && !hooks.libVisible() && appEl.dataset.mode === 'pro' && GL
@@ -651,6 +661,11 @@ CMD_EXTRA.push(() =>
         { g: 'Masks', name: 'Refine mask edge', keys: '', run: refineSel, when: () => !!(selMask() && selMask().raster) },
         { g: 'Masks', name: 'Copy mask to layer', keys: '', run: () => hooks.selectionToLayer(S.sel), when: canLift },
         { g: 'Masks', name: 'Cut mask to layer', keys: '', run: () => hooks.selectionToLayer(S.sel, { cut: true }), when: canLift },
+        { g: 'Layers', name: 'Rename layer', keys: 'F2', ic: 'text', run: () => hooks.layerCommands.rename(), when: hasLayer },
+        { g: 'Layers', name: 'Move layer up', keys: 'Alt ↑', ic: 'layers', run: () => hooks.layerCommands.step(-1), when: hasLayer },
+        { g: 'Layers', name: 'Move layer down', keys: 'Alt ↓', ic: 'layers', run: () => hooks.layerCommands.step(1), when: hasLayer },
+        { g: 'Layers', name: 'Duplicate layer', keys: '', ic: 'copy', run: () => hooks.layerCommands.duplicate(), when: hasLayer },
+        { g: 'Layers', name: 'Delete layer', keys: '', ic: 'trash', run: () => hooks.layerCommands.remove(), when: hasLayer },
         { g: 'Masks', name: 'Overlay: red', keys: '', run: () => setOvMode('red') },
         { g: 'Masks', name: 'Overlay: white on black', keys: '', run: () => setOvMode('bw') },
         { g: 'Masks', name: 'Overlay: marching edge', keys: '', run: () => setOvMode('edge') },

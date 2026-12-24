@@ -88,6 +88,7 @@ export function setTool(t, quiet) {
   }
   hooks.endIntro();
   S.tool = t;
+  if (t === 'layer') S.layerMask = null; // the layer is in hand again, not its mask
   appEl.dataset.tool = t;
   if (t === 'crop' || prev === 'crop') {
     S.zoom = null;

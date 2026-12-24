@@ -1,7 +1,7 @@
 # Selections and layers that feel familiar
 
-Status: **steps 1 and 2 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
-How they work is in [architecture.md](architecture.md#drawn-selections).
+Status: **steps 1 to 3 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+How they work is in [architecture.md](architecture.md#drawn-selections); the Layers panel is under `js/layers.js` there.
 Order and scope are in the [roadmap](roadmap.md); the gaps this closes are in [missing-features.md](missing-features.md#selections-and-cutouts).
 
 ## Goal
@@ -15,7 +15,7 @@ Existing edits must render exactly as they do now, and every edit stays a recipe
 | ----------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Selection   | One temporary selection that any command can act on | Each selection is a saved mask with its own sliders                                                 |
 | Combining   | Shift adds, Alt subtracts, while drawing            | Add, Subtract and Intersect join whole masks in the Masks panel, and each part uses one of 10 masks |
-| Photo       | The bottom layer in the list                        | Not in the list                                                                                     |
+| Photo       | The bottom layer in the list                        | The same since step 3; it was not in the list                                                       |
 | Layer mask  | Moves with its layer, and has a thumbnail           | Stays where it is on the photo, and is a dropdown                                                   |
 | Adjustments | Act where they sit in the stack                     | Develop always applies to the photo and all layers together                                         |
 
@@ -79,24 +79,27 @@ Instead, the outlines are drawn at the resolution being rendered:
 - With a selection tool, dragging inside the selection in New mode moves the outline only; a click deselects.
   Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
-- The options bar has buttons for the commands too, as touch users have no keys, and the Masks panel has the tools, as phones have no toolbar.
+- The options bar shows only with a selection tool, so Ctrl A with another tool shows no buttons, and Select all and Reselect have none: step 3a.
+- The options bar has buttons for the commands too, as touch users have no keys.
+- The selection tools do not belong under Masks: a selection is temporary, and a mask is only one of the things it can become.
+  They are there because phones have no toolbar, so step 3a gives phones a Tools tab and takes them out of the Masks panel.
 - The marching edge is a line on the view's overlay canvas, traced round what the shapes come to together.
   The mask overlay's own (`uOvMode` 2 in `js/gpu/shaders.js`) needs a mask in the recipe, and one of its 10 places.
   It stands still when reduced motion is set.
 
 ### Commands
 
-| Command                            | Keys                           | Result                                                                                   |
-| ---------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------- |
-| Select all, Deselect, Invert       | Ctrl A, Ctrl D, Ctrl I         | As in the Library.                                                                       |
-| Reselect                           | Ctrl Shift D                   | Brings back the last selection.                                                          |
-| Feather, Grow, Shrink, Refine edge |                                | Change the selection. Refine makes it a pixel selection.                                 |
-| Adjust                             |                                | A new `area` mask, with the Masks panel open.                                            |
-| Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                                       |
-| Mask layer                         |                                | The selection becomes the active layer's mask.                                           |
-| Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.                      |
+| Command                            | Keys                           | Result                                                                                                                                                        |
+| ---------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Select all, Deselect, Invert       | Ctrl A, Ctrl D, Ctrl I         | As in the Library.                                                                                                                                            |
+| Reselect                           | Ctrl Shift D                   | Brings back the last selection.                                                                                                                               |
+| Feather, Grow, Shrink, Refine edge |                                | Change the selection. Refine makes it a pixel selection.                                                                                                      |
+| Adjust                             |                                | A new `area` mask, with the Masks panel open.                                                                                                                 |
+| Copy to layer, Cut to layer        | Ctrl J, Ctrl Shift J           | `liftSelection()`, from the photo.                                                                                                                            |
+| Mask layer                         |                                | The selection becomes the active layer's mask.                                                                                                                |
+| Fill                               | Shift F5                       | A solid colour layer above the active one, masked by the selection.                                                                                           |
 | Erase                              | Delete                         | On the Background, Make transparent. On a layer, takes the area out of the layer's mask (step 5; until then the key only says so while the layer tool is on). |
-| Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                          |
+| Load                               | Ctrl click on a mask thumbnail | Makes a selection of that mask.                                                                                                                               |
 
 Commands act on the active layer, as in Photoshop.
 Copy to layer can only cut from the photo at first; on another layer it duplicates the layer with the selection as its mask.
@@ -126,16 +129,37 @@ A headless browser cannot show whether a desktop one keeps Ctrl Shift J or Ctrl 
 4. **Background**: the photo. It cannot be deleted, moved or blended, and its thumbnail shows what has been erased.
 5. Layers with the blend mode Behind.
 
-Each row has an eye, a thumbnail, a mask thumbnail with a link between them, its name, and its blend mode and opacity when they are not the defaults.
+Each layer's row has an eye, a thumbnail, a mask thumbnail, its name, and its blend mode and opacity when they are not the defaults.
+The link between the two thumbnails comes with step 4.
+Develop and the Background have no eye: nothing hides them (Before shows the photo alone).
 Above the list are Blend mode and Opacity for the active layer; below it are Add, Mask, Duplicate and Delete.
 The layer's other settings stay under the list.
 
 - Drag a row to reorder, with Alt and the arrow keys as the keyboard way; this replaces the ↑ and ↓ buttons.
-- Dragging a layer under Background sets its blend mode to Behind and puts it before the ordinary layers in `P.layers`.
-  Dragging it back sets Normal.
-- Double-click a name to rename it.
+- Dragging a layer under Background sets its blend mode to Behind; dragging it back sets Normal.
+  Any move in the list puts the layers behind before the ordinary ones in `P.layers`, so that they are drawn as they are listed.
+  Choosing Behind as the blend mode moves the row but not the layer's place in `P.layers`, so changing it back loses nothing.
+- On touch, a drag starts on the thumbnail: elsewhere a finger scrolls the panel.
+- Copy to layer and Cut to layer are in the panel while something is selected.
+- The command palette has Rename, Move up, Move down, Duplicate and Delete.
+- Double-click a name, or press F2, to rename it. A text layer is named after its text until then.
+- Mask below the list adds a brush mask that hides nothing yet, to paint away from; for a layer that has a mask it edits that one.
+- Duplicate copies the mask too, so it needs room for it among the photo's 10.
 - Clicking the mask thumbnail makes the mask the thing being edited, with a visible frame around it; clicking the layer's goes back.
 - Background and Develop are rows of the panel only, never entries in `P.layers`, so saved edits do not change.
+
+### Unlocking the Background
+
+In GIMP the Background is an ordinary layer; in Photoshop it is locked until its lock is clicked.
+Today it is locked here with no way to unlock it: Select all and Cut to layer comes close, but makes an 8-bit copy, which loses what a RAW keeps above white.
+
+- An Unlock button on the row; locked stays the default, and a recipe without the new fields renders as it does now.
+- Unlocked, the photo itself takes the settings, not a copy, so a RAW keeps its range.
+- Step 3b: an eye, opacity, and exposure, contrast and saturation of the photo alone, applied before the layers are added.
+  Develop still applies to everything.
+- Step 3c: position, scale, rotation and flip, with the frame staying where it is.
+  Masks, heal spots and drawn selections are stored as places on the photo, so they must move with it.
+  Its place among the layers and a blend mode come last: blending the photo with what is behind it is new to the layer pass.
 
 ### Masks that move with their layer
 
@@ -183,17 +207,20 @@ Layer masks do not need them: giving each layer pass only its own group separate
 Each is one pull request, and each is useful alone.
 Existing edits must stay pixel-exact after every one.
 
-| Step  | What                                                                                                                                    | Size | Needs   |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
-| [x] 1 | `area` masks: the model, validation, the sharp drawing in view and export                                                               | L    |         |
-| [x] 2 | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo | L    | 1       |
-| [ ] 3 | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                               | M    |         |
-| [ ] 4 | Linked layer masks                                                                                                                      | M    |         |
-| [ ] 5 | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                            | M    | 2, 3, 4 |
-| [ ] 6 | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                           | M    | 2       |
-| [ ] 7 | Right-click menu                                                                                                                        | M    | 3       |
-| [ ] 8 | Photoshop shortcuts setting, and separate limits for layer masks                                                                        | M    | 2, 3    |
-| [ ] 9 | Adjustment layers, then groups                                                                                                          | L    | 3, 8    |
+| Step   | What                                                                                                                                                                                                                 | Size | Needs   |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ------- |
+| [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                                                                                                                            | L    |         |
+| [x] 2  | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo                                                                              | L    | 1       |
+| [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                                                                                                            | M    |         |
+| [ ] 3a | Selection commands in reach: the options bar whenever something is selected, with Select all and Reselect in it; a Tools tab on phones, with the desktop toolbar's tools; the selection tools out of the Masks panel | S    | 2       |
+| [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                                                                                                                 | M    | 3       |
+| [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode                                                                                                  | L    | 3b      |
+| [ ] 4  | Linked layer masks                                                                                                                                                                                                   | M    |         |
+| [ ] 5  | Selections with layers: Mask layer, Erase on a layer, Fill, Load from a mask                                                                                                                                         | M    | 2, 3, 4 |
+| [ ] 6  | Polygon, Magic wand, and the detectors as selections; Grow, Shrink and Refine                                                                                                                                        | M    | 2       |
+| [ ] 7  | Right-click menu                                                                                                                                                                                                     | M    | 3       |
+| [ ] 8  | Photoshop shortcuts setting, and separate limits for layer masks                                                                                                                                                     | M    | 2, 3    |
+| [ ] 9  | Adjustment layers, then groups                                                                                                                                                                                       | L    | 3, 8    |
 
 After steps 2 and 3, try it with someone who uses GIMP or Photoshop before building the rest.
 

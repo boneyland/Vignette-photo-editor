@@ -15,7 +15,7 @@ A mask limits its own adjustments, or a layer's visibility, or erases the photo 
 Copy to layer and Cut to layer make an image layer of what it selects.
 There is also a temporary selection, as in GIMP and Photoshop (`js/ui/selection.js`): Rectangle, Ellipse and Lasso, with add, subtract, intersect, invert and feather.
 It can become a mask or a layer, or be erased, but cannot be copied to another photo or filled.
-The rest of it, and a more familiar Layers panel, are designed in [selections-and-layers.md](selections-and-layers.md).
+The rest of it is designed in [selections-and-layers.md](selections-and-layers.md).
 
 | Missing | Today's workaround | Notes |
 | --- | --- | --- |
@@ -30,7 +30,8 @@ The rest of it, and a more familiar Layers panel, are designed in [selections-an
 
 | Feature | Size | Status | Notes |
 | --- | --- | --- | --- |
-| Familiar Layers panel | Medium | Designed | The photo is not in the list, there are no thumbnails, layers move by ↑ and ↓ buttons, and a mask stays put when its layer moves. See [selections-and-layers.md](selections-and-layers.md#layers-panel). |
+| Unlock the Background | Large | Designed | The photo takes no opacity, tone or placement of its own in the Layers panel. See [selections-and-layers.md](selections-and-layers.md#unlocking-the-background). |
+| Masks that move with their layer | Medium | Designed | A mask stays put when its layer moves. See [selections-and-layers.md](selections-and-layers.md#masks-that-move-with-their-layer). |
 | Adjustment layers and groups | Large | Designed | Develop always applies to the photo and all layers together. |
 | Free Transform for layers | Large | Proposed | Layers can only move, scale, rotate and flip horizontally. Skew, four-corner distort and perspective need a corner-based placement in the layer shader and new on-photo handles, plus Transform Again, vertical flip, and transforming a selection or mask on its own. Text stays editable because the transform sits outside the drawing. |
 | Right-click context menu | Medium | Not started | There is no custom menu on the photo, layers, masks or Library; every action goes through panels, buttons and search. |

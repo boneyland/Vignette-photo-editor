@@ -483,7 +483,7 @@ export function selectImage(img) {
   }
   S.scrub = null;
   S.textSel = -1;
-  S.layerSel = null;
+  S.layerSel = S.layerMask = null;
   store.set('lastPhoto', img.dbid || null);
   if (S.cull) hooks.syncCullBadge();
   hooks.ghostArm();

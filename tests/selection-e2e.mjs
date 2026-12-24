@@ -439,7 +439,8 @@ async function run(name) {
     await key('Delete');
     r = await state();
     check('Delete leaves the photo alone while a layer is being moved', !r.masks && r.n === e1.n && r.sel, r);
-    await on(`a.setTool('rect', true)`);
+    // but with the Background active in the Layers panel, the photo is what it acts on
+    await on(`document.querySelector('#layer-list .li.base').click()`);
     await key('Delete');
     await idle();
     r = await on('return [await s.alpha(), await s.alpha(arg)]', [

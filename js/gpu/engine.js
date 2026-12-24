@@ -472,6 +472,23 @@ export function Engine(canvas, force) {
     return px;
   };
 
+  // a layer's picture, small, with its transparency: straight sRGB RGBA bytes (soft edges are a little off: E.premul()'s
+  // colours are divided out after encoding, which is near enough for a thumbnail)
+  E.readPicture = function (src, w, h) {
+    const T = target(w, h, '8');
+    use(progs.copy);
+    bind(T);
+    U.t('uT', 0, src.tex);
+    U.f('uEnc', 1);
+    U.f('uHasA', 1); // the coverage is the picture's own alpha: uCov is on uT's unit (see readSmall)
+    draw();
+    U.f('uHasA', 0);
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    freeTarget(T);
+    return px;
+  };
+
   // ---- pipeline targets ---------------------------------------------------
   E.gen = 0; // goes up with each restored context: what was made under another number belongs to a dead one
   E.pipe = function () {

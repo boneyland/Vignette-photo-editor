@@ -13,6 +13,7 @@ import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } fro
 import { seg, slider } from './components.js';
 import { Hcur, scr2out, scr2src, setTool } from './masks.js';
 import { toast } from './toast.js';
+import { selLayer } from '../app/layer-stack.js';
 import { hooks } from '../core/hooks.js';
 
 const TOOLS = { rect: 'Rectangle', ellipse: 'Ellipse', lasso: 'Lasso' };
@@ -348,7 +349,7 @@ export function selKey(e, k, onControl) {
   if (k === 'Delete' || k === 'Backspace') {
     if (e.repeat) return true;
     // with a layer in hand, it would be a surprise to lose part of the photo under it
-    if (S.tool === 'layer') toast('Erase takes from the photo, not from a layer. Choose a selection tool first.', 3200);
+    if (S.tool === 'layer' && selLayer()) toast('Erase takes from the photo, not from a layer. Choose a selection tool first.', 3200);
     else eraseRegion();
     return true;
   }
