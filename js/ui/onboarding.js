@@ -20,6 +20,7 @@ import {
   printTone,
   sanitizeRecipe,
   subjectMask,
+  SCENERY,
   toLin,
 } from '../core/model.js';
 import { exifNum, findHorizon, skyMask } from '../core/analysis.js';
@@ -874,7 +875,7 @@ export function blurBackground() {
   syncAll();
   invalidate(1);
   commit('Lens blur behind the subject');
-  toast('Background blurred: the subject mask is the depth. Adjust Lens blur in the mask.', 3200);
+  toast('Background blurred: the subject mask is the depth. ' + (r.scenery ? SCENERY : 'Adjust Lens blur in the mask.'), r.scenery ? 4200 : 3200);
 }
 // ---- auto level ------------------------------------------------------------------------------
 export function autoLevel() {
