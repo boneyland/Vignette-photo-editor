@@ -26,6 +26,8 @@ All four are built: try them with a GIMP or Photoshop user now, before the steps
 
 - **Unlock the Background** ([steps 3b and 3c](selections-and-layers.md#unlocking-the-background)): the photo takes an eye, opacity and tone of its own like any layer, and then moves like one.
 - **The rest of selections and layers** ([steps 4 to 8](selections-and-layers.md#steps)): masks that move with their layer, selections on layers, fill, polygon and magic wand, a right-click menu, and Photoshop shortcuts.
+- **Drawing layer**: draw on the photo with a brush, on a layer that saves each stroke as a path with a colour, size and softness, not as pixels.
+  Saved edits stay small, strokes stay sharp at any export size, and the layer moves and masks like any other. After step 5; smudging and textured brushes are out of scope.
 - **Faster stripe removal**: the slider takes about a second at 12 MP.
   Profile it first: the heavy passes already run on the GPU, so a worker alone may not help.
 - **Free Transform for layers**: corner handles for skew, four-corner distort and perspective, plus Transform Again, for image, text and shape layers. Large, and mostly for compositing.
