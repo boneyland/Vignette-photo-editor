@@ -378,6 +378,42 @@ async function run(name) {
       r.push(await now());
     }
     check('Undo takes back the selection first, then the edit', r.slice(1).join() === '10:0.5,none:0.5,none:0,none:0.5' && /Add to selection/.test(r[0]), r);
+    // hidden while cropping and culling: Undo and Redo, and their buttons, pass over its changes
+    const tips = () => on(`return ['#b-undo', '#b-redo'].map(q => document.querySelector(q).getAttribute('aria-label')).join('|')`);
+    for (const [mode, enter, leave] of [
+      ['cropping', 'r', 'Enter'],
+      ['culling', 'c', 'c'],
+    ]) {
+      await fresh();
+      await on(`a.set('exposure', 0); a.set('exposure', 0.5)`);
+      await drag([0.2, 0.2], [0.4, 0.4]);
+      await key(enter);
+      r = [await tips()];
+      await key('Control+z');
+      r.push(await on('return !!S.region + ":" + a.P.exposure'));
+      await key('Control+Shift+z');
+      r.push(await on('return !!S.region + ":" + a.P.exposure'));
+      await key(leave);
+      check(mode + ', Undo and Redo pass over the hidden selection', !/Rectangle/.test(r[0]) && r.slice(1).join() === 'true:0,true:0.5', r);
+
+      await fresh();
+      await drag([0.2, 0.2], [0.4, 0.4]);
+      await key('v');
+      r = [await tips()];
+      await key(enter);
+      r.push(await tips());
+      await key(leave);
+      r.push(await tips());
+      await key('Control+z');
+      r.push(await on('return !!S.region'));
+      check(
+        mode + ', the buttons follow, and with no edit made the selection can be undone afterwards',
+        /Undo: Rectangle/.test(r[0]) && !/Rectangle/.test(r[1]) && r[2] === r[0] && r[3] === false,
+        r,
+      );
+    }
+    await fresh();
+    await on(`a.set('exposure', 0.5)`);
     await drag([0.2, 0.2], [0.4, 0.4]);
     await key('Control+z');
     await key('Control+Shift+z');

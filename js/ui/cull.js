@@ -3,7 +3,7 @@
 
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
-import { appEl, DPR, invalidate, schedule } from '../app/render.js';
+import { appEl, DPR, invalidate, schedule, syncAll } from '../app/render.js';
 import { libSave, libCanvas, recipeSig, smallCanvas, thumbUrl } from '../app/library.js';
 import { decodeOriginal, isSvgFile, isTiffFile, isHeifFile } from '../app/formats.js';
 import { isRawFile } from '../app/raw.js';
@@ -676,6 +676,7 @@ export function setCull(on) {
     zoomFit();
     hideInvite(true);
   } else dropTool();
+  syncAll(); // the tool may not have changed, and Undo's button says what it takes back here
   const b = $('#b-cull');
   if (b) b.classList.toggle('on', !!on);
   syncCullBadge();

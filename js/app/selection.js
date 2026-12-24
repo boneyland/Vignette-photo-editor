@@ -2,7 +2,7 @@
 // holds the changes made since the last History step; Undo takes those back first, and the next edit forgets them.
 import { S } from '../core/state.js';
 import { drawOutlines } from '../gpu/area.js';
-import { schedule, syncAll } from './render.js';
+import { cropMode, schedule, syncAll } from './render.js';
 
 /** @type {Record<string, string>} the selection tools; everything that asks whether a tool is one looks here */
 export const SEL_TOOLS = { rect: 'Rectangle', ellipse: 'Ellipse', lasso: 'Lasso' };
@@ -91,10 +91,12 @@ export function dropRegion() {
   forgetSteps();
 }
 export const lastRegion = () => last;
-export const nextUndo = () => (steps.length ? steps[steps.length - 1].label : '');
-export const nextRedo = () => (redone.length ? redone[redone.length - 1].label : '');
+// cropping and culling hide the selection: Undo and Redo then pass over its own changes
+export const regionHidden = () => !!S.cull || cropMode();
+export const nextUndo = () => (steps.length && !regionHidden() ? steps[steps.length - 1].label : '');
+export const nextRedo = () => (redone.length && !regionHidden() ? redone[redone.length - 1].label : '');
 function travel(from, to) {
-  const s = from.pop();
+  const s = regionHidden() ? null : from.pop();
   if (!s) return '';
   to.push({ was: S.region || null, label: s.label, t: 0 });
   held = undefined;
@@ -102,7 +104,7 @@ function travel(from, to) {
   show();
   return s.label;
 }
-// each returns what it took or put back, or '' when there is nothing of the selection's own
+// each returns what it took or put back, or '' when there is nothing of the selection's own, or it is hidden
 export const undoRegion = () => travel(steps, redone);
 export const redoRegion = () => travel(redone, steps);
 

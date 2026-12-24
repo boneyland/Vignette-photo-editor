@@ -89,7 +89,7 @@ export function goHist(i) {
   // with a selection given back comes the tool it was used with, unless another was taken since: those steps leave these in hand
   if (isResting(tool) && (S.tool === 'layer' || isResting(S.tool)) && !S.cull) hooks.setTool(tool, true);
 }
-// changes of the selection since the last step come first (selection.js)
+// changes of the selection since the last step come first, unless it is hidden (selection.js)
 export const undo = () => {
   const own = undoRegion();
   if (own) return hooks.toast('Undo: ' + own, 1100);
