@@ -13,7 +13,7 @@ import { renderTiledSync } from '../app/export.js';
 import { askFor, selectImage } from '../app/photos.js';
 import { seg, ibtn } from './components.js';
 import { buildFramePane } from './frames.js';
-import { setTool, maxCrop, manualCrop, refitCrop, buildToolbar2 } from './masks.js';
+import { setTool, maxCrop, manualCrop, refitCrop, buildToolbar2, dropTool } from './masks.js';
 import { shimmer } from './interactions.js';
 import { MY_FAM, wireVibeDrop, openVibe } from './vibe.js';
 import { toast } from './toast.js';
@@ -1367,7 +1367,7 @@ export function setMode(m, quiet) {
     syncUndoTips();
     if (S.splitOn) hooks.setSplit(false);
     applySToolMode();
-  } else if (S.tool === 'frame' || (prev === 'simple' && (S.tool === 'target' || S.tool === 'paint'))) setTool('view', true);
+  } else if (S.tool === 'frame' || (prev !== 'pro' && (S.tool === 'view' || S.tool === 'target' || S.tool === 'paint'))) dropTool();
   buildToolbar2();
   hooks.layout();
   hooks.syncCta();

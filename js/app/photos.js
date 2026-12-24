@@ -458,7 +458,7 @@ export function selectImage(img) {
   if (S.cur !== img) dropRegion();
   if (S.cur && S.cur !== img) settleAnims(); // tweens, coasts and glides land (and commit) on the photo they began on
   demoPlaceholder(img);
-  if (S.tool !== 'view') hooks.setTool('view');
+  hooks.dropTool();
   hooks.attachPhotoLooks(img);
   S.closed.delete(img);
   S.cur = img;

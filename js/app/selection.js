@@ -4,6 +4,12 @@ import { S } from '../core/state.js';
 import { drawOutlines } from '../gpu/area.js';
 import { schedule, syncAll } from './render.js';
 
+/** @type {Record<string, string>} the selection tools; everything that asks whether a tool is one looks here */
+export const SEL_TOOLS = { rect: 'Rectangle', ellipse: 'Ellipse', lasso: 'Lasso' };
+export const isSelTool = t => Object.hasOwn(SEL_TOOLS, t);
+// a tool that can stay in hand between others (restTool() in ui/masks.js)
+export const isResting = t => t === 'view' || isSelTool(t);
+
 /** @typedef {import('../core/outline.js').Region} Region */
 /** @typedef {{ was: Region | null, label: string, key?: string, t: number }} Step what the selection was before (in `redone`: after) a change */
 /** @type {Step[]} */

@@ -44,6 +44,7 @@ import { commit } from '../app/history.js';
 import { repainted } from '../app/mask-px.js';
 import { section, seg, slider, ibtn } from './components.js';
 import { toast } from './toast.js';
+import { isResting } from '../app/selection.js';
 import { hooks } from '../core/hooks.js';
 // ============================================================================
 // Masks, geometry, the viewport tools and the overlay drawn on top of the photo
@@ -78,7 +79,22 @@ const TOOL_HINT = {
   ellipse: () => selectHint('round'),
   lasso: () => 'Draw around what to select. ' + addHint(''),
 };
+// The tool that others go back to when they are done: Rectangle, until Move and zoom or another selection tool is picked in Pro
+let resting = 'rect';
+export const restTool = () => (GL && appEl.dataset.mode === 'pro' && !S.cull ? resting : 'view');
+// done with a tool; one that is resting already stays
+export function dropTool() {
+  if (S.tool === restTool()) return;
+  setTool(restTool(), true);
+  hooks.hint(null);
+}
+// a tool's button or key: again, it puts the tool down
+export function toggleTool(t) {
+  if (S.tool !== t) setTool(t);
+  else if (!isResting(t)) dropTool();
+}
 export function setTool(t, quiet) {
+  if (isResting(t) && GL && appEl.dataset.mode === 'pro' && !S.cull) resting = t;
   if (S.tool === t) return;
   const prev = S.tool;
   if (!GL && t !== 'view' && t !== 'crop' && t !== 'wb' && t !== 'frame') {
@@ -102,8 +118,8 @@ export function setTool(t, quiet) {
       const i = state.P.masks.findIndex(x => x.type === 'brush');
       if (i >= 0) S.sel = i;
       else if (!addMask('brush', true)) {
-        S.tool = 'view';
-        appEl.dataset.tool = 'view';
+        S.tool = restTool();
+        appEl.dataset.tool = S.tool;
       }
     }
   }
@@ -111,8 +127,8 @@ export function setTool(t, quiet) {
     const i = state.P.masks.findIndex(x => x.type === t);
     if (i >= 0) S.sel = i;
     else if (!addMask(t, true)) {
-      S.tool = 'view';
-      appEl.dataset.tool = 'view';
+      S.tool = restTool();
+      appEl.dataset.tool = S.tool;
     }
   }
   if (!quiet) {
@@ -138,7 +154,7 @@ export function buildToolbar2() {
   if (S.tool === 'target' || S.tool === 'paint') {
     const done = el('button', 'btn ln', 'Done');
     done.type = 'button';
-    done.onclick = () => setTool('view');
+    done.onclick = dropTool;
     if (S.tool === 'target')
       tb.append(
         seg(
@@ -234,7 +250,7 @@ export function buildToolbar2() {
   er.classList.toggle('on', S.brush.erase);
   const done = el('button', 'btn ln', 'Done');
   done.type = 'button';
-  done.onclick = () => setTool('view');
+  done.onclick = dropTool;
   tb.append(mk('size', 'Size', 1, 60), mk('feather', 'Feather', 0, 100), mk('flow', 'Flow', 5, 100), er, done);
   tb.querySelectorAll('.sl').forEach(s => s.sync());
 }
@@ -264,7 +280,7 @@ export function addMask(type, quiet) {
     if (type === 'brush') setTool('brush');
     else if (type === 'linear' || type === 'radial') setTool(type);
     else if (type === 'color') setTool('pick');
-    else if (S.tool !== 'view') setTool('view');
+    else dropTool();
   }
   syncAll();
   invalidate(1);
@@ -350,7 +366,7 @@ export function buildMasks() {
     bt.dataset.add = 'object';
     bt.append(icon('target'), el('span', null, 'Object'));
     bt.title = 'Tap an object in the photo to select it';
-    bt.onclick = () => setTool(S.tool === 'object' ? 'view' : 'object');
+    bt.onclick = () => toggleTool('object');
     add.appendChild(bt);
     syncers.push(() => bt.classList.toggle('on', S.tool === 'object'));
   }
@@ -486,7 +502,7 @@ export function buildMasks() {
     'Paint',
     'brush',
     () => S.tool === 'brush',
-    () => setTool(S.tool === 'brush' ? 'view' : 'brush'),
+    () => toggleTool('brush'),
   );
   const cErase = chip(
     'Erase',
@@ -502,7 +518,7 @@ export function buildMasks() {
     'Pick colour',
     'drop',
     () => S.tool === 'pick',
-    () => setTool(S.tool === 'pick' ? 'view' : 'pick'),
+    () => toggleTool('pick'),
   );
   // false when nothing was found: the mask then stays as it was
   const reMask = m => {
@@ -530,7 +546,7 @@ export function buildMasks() {
     () => S.tool === 'linear' || S.tool === 'radial',
     () => {
       const m = selMask();
-      setTool(S.tool === m.type ? 'view' : m.type);
+      toggleTool(m.type);
     },
   );
   tsp.append(cPaint, cErase, cPick, cRe, cEdit);
@@ -709,7 +725,7 @@ export function buildMasks() {
       li.appendChild(
         ibtn('trash', 'Delete mask', () => {
           const n = dropMask(i);
-          if (S.tool !== 'view' && S.tool !== 'crop') setTool('view');
+          if (S.tool !== 'crop') dropTool();
           syncAll();
           invalidate(1);
           commit('Delete mask: ' + m.name + (n > 1 ? ' and ' + (n - 1) + ' combined with it' : ''));
@@ -718,7 +734,7 @@ export function buildMasks() {
       li.onclick = () => {
         if (S.sel !== i) {
           S.sel = i;
-          if (S.tool !== 'view' && S.tool !== 'crop') setTool('view');
+          if (S.tool !== 'crop') dropTool();
           syncAll();
           invalidate(1);
         }
@@ -883,7 +899,7 @@ export function buildGeo() {
   };
   const dn = el('button', 'btn pri', 'Done');
   dn.type = 'button';
-  dn.onclick = () => setTool('view');
+  dn.onclick = dropTool;
   const sp = el('span');
   sp.style.flex = '1';
   f.append(rs, sp, dn);

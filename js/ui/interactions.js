@@ -32,7 +32,7 @@ import {
 import { rrect, MONO_STACK, frameOnScreen, drawFrameOverlay } from './frames.js';
 import {
   selMask,
-  setTool,
+  dropTool,
   Hcur,
   scr2out,
   out2scr,
@@ -156,7 +156,7 @@ viewEl.addEventListener('pointerdown', e => {
     if (!c) return;
     const [t, ti] = wbFromColor(c[0], c[1], c[2]);
     tweenTo({ temp: t, tint: ti }, 320, () => commit('White balance from picked neutral'));
-    setTool('view');
+    dropTool();
     return;
   }
   if (S.tool === 'pick') {
@@ -166,7 +166,7 @@ viewEl.addEventListener('pointerdown', e => {
     m.lab = oklab(toLin(c[0] / 255), toLin(c[1] / 255), toLin(c[2] / 255));
     invalidate(1);
     commit('Colour range picked');
-    setTool('view');
+    dropTool();
     return;
   }
   if (S.tool === 'brush') {

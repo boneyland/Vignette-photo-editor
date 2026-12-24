@@ -6,7 +6,7 @@ import { MAX_SPOTS } from '../core/model.js';
 import { healSource } from '../core/analysis.js';
 import { GL } from '../app/gl.js';
 import { appEl, ovc, viewEl, DPR, invalidate, schedule } from '../app/render.js';
-import { setTool, scr2src, src2scr } from './masks.js';
+import { scr2src, src2scr, toggleTool } from './masks.js';
 import { adoptPtr, ptrsDown } from './interactions.js';
 import { commit } from '../app/history.js';
 import { setProof } from './onboarding.js';
@@ -174,6 +174,6 @@ window.addEventListener('keydown', e => {
   )
     return;
   const k = e.key.toLowerCase();
-  if (k === 'q' && appEl.dataset.mode === 'pro') setTool(S.tool === 'heal' ? 'view' : 'heal');
+  if (k === 'q' && appEl.dataset.mode === 'pro') toggleTool('heal');
   else if (k === 'p' && GL) setProof(!S.proof);
 });

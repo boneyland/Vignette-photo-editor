@@ -29,7 +29,14 @@ function selTips(s) {
     if (s.live.move) return [['Release', 'move the outline here'], esc];
     return [['Release', s.live.op === 'new' ? 'select this' : OP[s.live.op]], ...shaping, esc];
   }
-  if (!s.region) return [['Drag', SHAPE[S.tool]], ...shaping, [MODK + ' A', 'select all'], ['Esc', 'put the tool down']];
+  if (!s.region)
+    return [
+      ['Drag', SHAPE[S.tool]],
+      ...shaping,
+      [MODK + ' A', 'select all'],
+      ...(S.zoom != null ? /** @type {Tip[]} */ ([['H drag', 'pan']]) : []),
+      ['V', 'move and zoom'],
+    ];
   const inside = s.inside && !!hoverAt();
   if (keys.alt && keys.mod) {
     if (!inside) return [['Drag', 'from inside the selection, to move ' + (keys.shift ? 'a copy of its pixels' : 'its pixels')]];
@@ -43,6 +50,7 @@ function selTips(s) {
   else if (inside && s.region.parts.length) out.push(['Drag', 'move the outline'], ['Arrows', 'nudge it']);
   else out.push(['Drag', 'new selection']);
   if (S.selOp === 'new' && !inside) out.push(['Click', 'deselect']);
+  if (S.zoom != null) out.push(['H drag', 'pan']);
   if (inside) out.push([LIFT + ' drag', 'move the pixels'], [COPY + ' drag', 'move a copy']);
   return [...out, ['Shift', 'add'], ['Alt', 'subtract'], ['Shift Alt', 'intersect'], ['Delete', 'erase']];
 }

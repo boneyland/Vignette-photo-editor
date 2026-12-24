@@ -25,7 +25,7 @@ const SLOTS = [
   'deliver withPhoto renderLibFoot SYNC_GROUPS libExportDialog libMatchDialog libSyncDialog libDeleteDialog applySync libStats', // ui/library-bar.js
   'syncLibNote libTile syncLibButton libVisible renderLibrary libTrimOpen closeLibrary libUnload libLeave LV libSelAll libSelBy libSelInvert libSelNone openLibrary LIB_SEL_BY libOpen libFiltered libStill', // ui/library.js
   'selectionToLayer layerCommands', // ui/layers-panel.js
-  'setTool', // ui/masks.js
+  'setTool dropTool', // ui/masks.js
   'selBar noRoomFor regionMask pushRegion', // ui/selection.js
   'cap ctaChips developShow showTools syncCta blurBackground autoLevel canReplay exportReplay sceneGuess subjectLift', // ui/onboarding.js
   'lookCanvas renderSnaps renderHistory renderStrip applyDevelop openImg', // ui/panels.js

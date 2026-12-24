@@ -9,15 +9,13 @@ import { drawOutlines, placeOutline } from '../gpu/area.js';
 import { GL } from '../app/gl.js';
 import { appEl, cropMode, DPR, fullOut, invalidate, ovc, schedule, settleAnims, syncAll, syncers, viewEl, viewRect, viewSize } from '../app/render.js';
 import { commit } from '../app/history.js';
-import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
+import { isSelTool, SEL_TOOLS, lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
 import { seg, slider } from './components.js';
-import { buildToolbar2, Hcur, scr2out, scr2src, setTool } from './masks.js';
+import { buildToolbar2, dropTool, gizmoHit, Hcur, scr2out, scr2src } from './masks.js';
 import { toast } from './toast.js';
 import { selLayer } from '../app/layer-stack.js';
 import { hooks } from '../core/hooks.js';
 
-const TOOLS = { rect: 'Rectangle', ellipse: 'Ellipse', lasso: 'Lasso' };
-const isSelTool = t => Object.hasOwn(TOOLS, t);
 S.selOp = 'new';
 S.selFeather = 0;
 
@@ -26,7 +24,7 @@ S.selFeather = 0;
  * under it; b, the pointer, is in the view's pixels */
 let live = null;
 export function selDown(e, x, y) {
-  if (!isSelTool(S.tool) || !canSelect()) return null;
+  if (!isSelTool(S.tool) || !canSelect() || gizmoHit(x, y)) return null; // a mask's handle, when they show, is for that mask
   settleAnims(); // as in need(): the drag is dropped if the selection changes under it
   const r = S.region,
     inside = !!r && inRegion(r, scr2src(x, y)),
@@ -141,7 +139,7 @@ export function selUp(g) {
   const fresh = { parts: [], invert: false, feather: g.r ? g.r.feather : S.selFeather || 0 },
     { region, why } = g.op === 'new' ? combine(fresh, 'add', to) : combine(g.r, g.op, to);
   if (!region) toast(why, 4200);
-  else put(region, { new: '', add: 'Add to selection: ', sub: 'Subtract from selection: ', int: 'Intersect selection: ' }[g.op] + TOOLS[g.tool]);
+  else put(region, { new: '', add: 'Add to selection: ', sub: 'Subtract from selection: ', int: 'Intersect selection: ' }[g.op] + SEL_TOOLS[g.tool]);
 }
 // one that holds nothing is no selection
 function put(r, label, key) {
@@ -328,7 +326,7 @@ export function adjustRegion() {
     { tool } = S;
   if (!m) return;
   S.overlay = true;
-  setTool('view');
+  dropTool();
   hooks.showMasksPanel();
   syncAll();
   invalidate(1);
@@ -389,9 +387,6 @@ export function selKey(e, k, onControl) {
 /** @type {HTMLElement[] | null} */
 let bar = null,
   shown = false;
-/** @type {HTMLElement[]} what is only there with a selection tool: the operations, Done, and Reselect, as with another tool
- * the bar goes away with the selection */
-let forTool = [];
 // tools that fill the bar with options of their own; the selection is not shown while cropping
 const OWN_BAR = /^(brush|target|paint|heal|crop)$/;
 const barWanted = () => !!GL && appEl.dataset.mode !== 'simple' && (isSelTool(S.tool) || (!!S.region && !OWN_BAR.test(S.tool)));
@@ -454,11 +449,18 @@ function buildBar() {
     sync();
     return b;
   });
-  const done = /** @type {HTMLButtonElement} */ (el('button', 'btn ln', 'Done'));
-  done.type = 'button';
-  done.onclick = () => setTool('view');
-  forTool = [ops, acts[acts.length - 1], done];
-  return [ops, feather, ...acts, done];
+  // the bar is small until something is selected: a selection tool is in hand by default
+  const [again] = acts.slice(-1),
+    fit = () => {
+      const none = !S.region;
+      ops.hidden = none || !isSelTool(S.tool);
+      for (const b of acts) if (b.id !== 'sel-all') b.hidden = none !== (b === again);
+      again.hidden = again.hidden || !lastRegion();
+      appEl.classList.toggle('selnone', none);
+    };
+  syncers.push(fit);
+  fit();
+  return [ops, feather, ...acts];
 }
 // fills the bar under the photo (buildToolbar2 in ui/masks.js); false when there is neither a selection nor a tool to make one
 export function selBar() {
@@ -466,7 +468,6 @@ export function selBar() {
   appEl.classList.toggle('selbar', shown);
   if (!shown) return false;
   bar = bar || buildBar();
-  for (const e of forTool) e.hidden = !isSelTool(S.tool);
   $('#toolbar2').append(...bar);
   syncAll();
   return true;

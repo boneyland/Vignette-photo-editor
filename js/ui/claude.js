@@ -10,7 +10,7 @@ import { canvasBlob } from '../app/export.js';
 import { cpuFlat } from '../app/fallback2d.js';
 import { applyCov } from '../app/formats.js';
 import { goHist } from '../app/history.js';
-import { setTool } from './masks.js';
+import { dropTool } from './masks.js';
 import { layerMaskHead } from '../app/layer-stack.js';
 import { toast } from './toast.js';
 import { layersReady } from '../app/layer-tex.js';
@@ -467,7 +467,7 @@ export async function askClaude(text) {
     return;
   }
   hooks.endIntro();
-  if (S.tool !== 'view') setTool('view');
+  dropTool();
   askBusy = true;
   askLastText = text;
   state.askCtl = new AbortController();

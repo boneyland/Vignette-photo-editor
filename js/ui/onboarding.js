@@ -31,7 +31,7 @@ import { RAW_RX, headBytes } from '../app/raw.js';
 import { capHonoured, cornerMark, exportOutDims, fileBase, fullOutSize, rawOf } from '../app/export.js';
 import { sampleCredit, sampleURL } from '../app/photos.js';
 import { ibtn, seg, slider } from './components.js';
-import { manualCrop, maxCrop, refitCrop, setTool } from './masks.js';
+import { manualCrop, maxCrop, refitCrop, dropTool } from './masks.js';
 import { bez, edgeGlow, shimmer } from './interactions.js';
 import { ADJ_DOC, askClaude, renditionBlob, showAsk } from './claude.js';
 import { EXP, autoTilt, closeDialog, fmtBytes, openDialog, renderCanvas } from './actions.js';
@@ -370,7 +370,7 @@ async function developShow2() {
   S.show = true;
   showStop = false;
   hooks.endIntro();
-  if (S.tool !== 'view' && appEl.dataset.mode !== 'simple') setTool('view');
+  if (appEl.dataset.mode !== 'simple') dropTool();
   syncCta();
   cancelTweens();
   const I = curPhoto(), // developShow() checked there is one
@@ -583,7 +583,7 @@ async function claudeVersions(signal) {
 export async function threeVersions() {
   if (state.showBusy || !S.cur) return;
   hooks.endIntro();
-  if (S.tool !== 'view') setTool('view');
+  dropTool();
   const body = el('div'),
     note = el('p', 'note'),
     grid = el('div', 'vers');
@@ -849,7 +849,7 @@ function healBar() {
   };
   const dn = el('button', 'btn ln', 'Done');
   dn.type = 'button';
-  dn.onclick = () => setTool('view');
+  dn.onclick = dropTool;
   tb.append(md, sz, cl, dn);
   sz.sync();
 }

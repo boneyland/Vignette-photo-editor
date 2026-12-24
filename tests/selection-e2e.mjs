@@ -425,7 +425,7 @@ async function run(name) {
     await idle();
     e1 = await state();
     r = await on(`return [S.sel, document.querySelector('#mask-edit').offsetParent !== null, S.tool]`);
-    check('Adjust makes a mask, opens Masks and spends the selection', e1.masks === 'area' && !e1.sel && r.join() === '0,true,view', [e1, r]);
+    check('Adjust makes a mask, opens Masks, spends the selection and keeps the tool', e1.masks === 'area' && !e1.sel && r.join() === '0,true,rect', [e1, r]);
 
     await fresh();
     await drag([0.2, 0.2], [0.4, 0.4]);
@@ -871,7 +871,8 @@ async function run(name) {
     r.push(await bar());
     await on(`document.querySelector('#sel-again').click()`);
     r.push(await at([[0.99, 0.99]]));
-    check('Select all and Reselect are buttons in it', /^011[01],1,0111,1$/.test(r.join()), r);
+    check('Select all and Reselect are buttons in it', /^001[01],1,0011,1$/.test(r.join()), r);
+    await on(`a.setTool('view', true)`);
     await on(`document.querySelector('#sel-adjust').click()`);
     r = await on(
       `return [S.tool, a.P.masks.length, !!document.querySelector('#toolbar2').offsetParent, document.querySelectorAll('#sec-masks [data-add="rect"],#sec-masks [data-add="lasso"]').length]`,
@@ -919,13 +920,69 @@ async function run(name) {
       ];
     });
     check('the options bar fits over the photo there', r[0] && r[1] && r[2] < 40, r);
-    await tp.locator('#sec-tools [data-tool="lasso"]').click();
+    await tp.locator('#sec-tools [data-tool="view"]').click();
     r = await tp.evaluate(() => [window.__app.S.tool, !!document.querySelector('#sel-adjust')?.offsetParent]);
-    check('a second tap puts the tool down, and the selection keeps its bar', r.join() === 'view,true', r);
+    check('with Move the selection keeps its bar', r.join() === 'view,true', r);
     await tp.locator('#sec-tools [data-tool="crop"]').click();
     r = await tp.evaluate(() => [window.__app.S.tool, document.querySelector('#mtabs .on').dataset.tab]);
     check('Crop goes to its own tab', r.join() === 'crop,geo', r);
     await tall.close();
+
+    // ---- Rectangle is the tool in hand by default, and the one that others go back to ----
+    const dp = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage();
+    dp.on('pageerror', e => errs.push(String(e)));
+    await exposeHooks(dp);
+    await dp.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await dp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await dp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    r = await dp.evaluate(() => {
+      const a = window.__app,
+        S = a.S,
+        press = k => () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })),
+        tab = t => document.querySelector('#rtabs [data-tab="' + t + '"]').click(),
+        out = [S.tool + (document.querySelector('#toolbar2').offsetParent ? '+bar' : '')];
+      for (const f of [
+        ...['r', 'Enter', 'w', 'Escape', 's'].map(press),
+        () => tab('layers'),
+        () => tab('develop'),
+        () => a.selectImage(S.imgs.find(i => i !== S.cur)),
+        ...['c', 'c'].map(press),
+        () => a.setMode('simple'),
+        () => a.setMode('pro'),
+        ...['v', 'r', 'Enter'].map(press),
+      ]) {
+        f();
+        out.push(S.tool);
+      }
+      return out;
+    });
+    check(
+      'Rectangle is in hand from the start and after other tools, until another is picked',
+      r.join() === 'rect+bar,crop,rect,wb,rect,rect,layer,rect,rect,view,rect,view,rect,view,crop,view',
+      r,
+    );
+    r = await dp.evaluate(async () => {
+      const a = window.__app,
+        { addMask, src2scr } = await import('/js/ui/masks.js');
+      document.querySelector('#rtabs [data-tab="masks"]').click(); // the handles show with the Masks panel
+      const mk = addMask('linear', true);
+      a.setTool('rect', true);
+      await a.idle();
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        p = src2scr(mk.p0);
+      return [v.left + p[0], v.top + p[1], mk.p0[1]];
+    });
+    await dp.mouse.move(r[0], r[1]);
+    await dp.mouse.down();
+    await dp.mouse.move(r[0], r[1] + 40, { steps: 3 });
+    await dp.mouse.up();
+    r = await dp.evaluate(y => [window.__app.P.masks[0].p0[1] > y + 0.01, !!window.__app.S.region], r[2]);
+    check('with it, a handle of a mask still moves the mask', r.join() === 'true,false', r);
+    await dp.close();
 
     // ---- the top bar on a phone held sideways ----
     const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
