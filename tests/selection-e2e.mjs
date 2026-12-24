@@ -686,6 +686,90 @@ async function run(name) {
       return [two[1] === two[0] + ' 2', ...a.P.masks.map(q => q.name)]`);
     check('a mask added after one was deleted has a name of its own', r[0] && r.length === 3 && r[1] !== r[2], r);
 
+    // ---- the options bar, whatever the tool ----
+    await fresh({}, 'view');
+    const bar = () =>
+      on(`const v = id => { const e = document.querySelector(id); return !!e && !!e.offsetParent && !e.disabled; };
+        return [v('#toolbar2') && v('#sel-adjust'), v('#sel-ops'), v('#sel-all'), v('#sel-again')].map(Number).join('')`);
+    r = [await bar()];
+    await key('Control+a');
+    r.push(await bar());
+    check('Ctrl A with another tool shows the options bar, without what only a selection tool uses', r.join() === '0000,1010', r);
+    await on(`document.querySelector('#sel-none').click()`);
+    r = [await bar(), (await state()).sel];
+    await key('Control+Shift+d');
+    r.push(await bar());
+    check('Deselect puts it away and Reselect brings it back', r.join() === '0000,false,1010', r);
+    r = [];
+    for (const t of ['brush', 'view', 'heal', 'layer', 'crop', 'view']) {
+      await on('a.setTool(arg, true)', t);
+      r.push(await on(`return document.querySelector('#toolbar2').offsetParent ? (document.querySelector('#toolbar2 #sel-adjust') ? 'sel' : 'own') : 'none'`));
+    }
+    check('a tool with options of its own keeps its bar, and cropping has none', r.join() === 'own,sel,own,sel,none,sel', r);
+    await on(`await s.fresh({}); a.setTool('rect', true)`);
+    r = [await bar()];
+    await on(`document.querySelector('#sel-all').click()`);
+    r.push(await at([[0.01, 0.01]]));
+    await on(`document.querySelector('#sel-none').click()`);
+    r.push(await bar());
+    await on(`document.querySelector('#sel-again').click()`);
+    r.push(await at([[0.99, 0.99]]));
+    check('Select all and Reselect are buttons in it', /^011[01],1,0111,1$/.test(r.join()), r);
+    await on(`document.querySelector('#sel-adjust').click()`);
+    r = await on(
+      `return [S.tool, a.P.masks.length, !!document.querySelector('#toolbar2').offsetParent, document.querySelectorAll('#sec-masks [data-add="rect"],#sec-masks [data-add="lasso"]').length]`,
+    );
+    check('Adjust leaves no bar behind, and the Masks panel has no selection tools', r.join() === 'view,1,false,0', r);
+
+    // ---- the Tools tab on a phone (clicked: Playwright's tap() sends nothing to an installed Firefox) ----
+    const tall = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
+    const tp = await tall.newPage();
+    tp.on('pageerror', e => errs.push(String(e)));
+    await exposeHooks(tp);
+    await tp.addInitScript(() => {
+      try {
+        localStorage.setItem('lumens.inviteOff', 'true');
+      } catch (e) {}
+    });
+    await tp.goto(ORIGIN + '/?instant=1', { waitUntil: 'load' });
+    await tp.waitForFunction(() => window.__app.libReady() && window.__app.S.cur, null, { timeout: 30000 });
+    await tp.evaluate(() => window.__app.setMode('pro'));
+    await tp.locator('#mtabs [data-tab="tools"]').click();
+    r = await tp.evaluate(() => {
+      const ids = q => [...document.querySelectorAll(q)].filter(b => q[1] === 'g' || b.offsetParent).map(b => b.dataset.tool);
+      return [ids('#g-tools [data-tool]').join(), ids('#sec-tools [data-tool]').join()];
+    });
+    check('on a phone the Tools tab has every tool of the desktop toolbar', r[0].length > 40 && r[0] === r[1], r);
+    r = [];
+    for (const t of ['heal', 'paint', 'lasso']) {
+      await tp.locator('#sec-tools [data-tool="' + t + '"]').click();
+      r.push(
+        await tp.evaluate(
+          () =>
+            window.__app.S.tool + ':' + [...document.querySelectorAll('#sec-tools .on')].map(b => b.dataset.tool + b.getAttribute('aria-pressed')).join('+'),
+        ),
+      );
+    }
+    check('its buttons take the tools and show which is on', r.join() === 'heal:healtrue,paint:painttrue,lasso:lassotrue', r);
+    await tp.locator('#sel-all').click();
+    r = await tp.evaluate(() => {
+      const v = document.querySelector('#view').getBoundingClientRect(),
+        b = document.querySelector('#toolbar2').getBoundingClientRect();
+      return [
+        !!window.__app.S.region,
+        b.left >= v.left && b.right <= v.right && b.top >= v.top && b.bottom <= v.bottom,
+        Math.round((100 * b.height) / v.height),
+      ];
+    });
+    check('the options bar fits over the photo there', r[0] && r[1] && r[2] < 40, r);
+    await tp.locator('#sec-tools [data-tool="lasso"]').click();
+    r = await tp.evaluate(() => [window.__app.S.tool, !!document.querySelector('#sel-adjust')?.offsetParent]);
+    check('a second tap puts the tool down, and the selection keeps its bar', r.join() === 'view,true', r);
+    await tp.locator('#sec-tools [data-tool="crop"]').click();
+    r = await tp.evaluate(() => [window.__app.S.tool, document.querySelector('#mtabs .on').dataset.tab]);
+    check('Crop goes to its own tab', r.join() === 'crop,geo', r);
+    await tall.close();
+
     // ---- the top bar on a phone held sideways ----
     const phone = await browser.newContext({ viewport: { width: 844, height: 390 }, hasTouch: true, ...(name === 'chromium' ? { isMobile: true } : {}) });
     const pp = await phone.newPage();

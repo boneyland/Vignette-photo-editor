@@ -1,10 +1,10 @@
 // The tabs and the layout: the left and right tabs, the phone's tab row and bottom sheet, layout() and the tab helpers
 // that the rest of the editor uses (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes;
 // rtabIs() and showMasksPanel() came with them, since they read the tab state.
-import { $, el, clamp } from '../core/util.js';
+import { $, el, icon, clamp } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';
 import { GL } from '../app/gl.js';
-import { viewEl, appEl, isPhone, invalidate, schedule } from '../app/render.js';
+import { viewEl, appEl, isPhone, invalidate, schedule, syncers } from '../app/render.js';
 import { SEC } from './components.js';
 import { setTool } from './masks.js';
 import { drawCurve, wheelDraws } from './panels.js';
@@ -24,6 +24,7 @@ export const RTABS = [
 ];
 export const MTABS = [
   'strip',
+  'tools',
   'looks',
   'light',
   'hdr',
@@ -73,7 +74,7 @@ export function buildTabs() {
   );
   const mt = $('#mtabs');
   MTABS.forEach(id => {
-    const b = el('button', 'tab', id === 'strip' ? 'Photos' : id === 'geo' ? 'Crop' : SEC[id].title);
+    const b = el('button', 'tab', id === 'strip' ? 'Photos' : id === 'tools' ? 'Tools' : id === 'geo' ? 'Crop' : SEC[id].title);
     b.type = 'button';
     b.dataset.tab = id;
     b.onclick = () => {
@@ -83,6 +84,50 @@ export function buildTabs() {
     mt.appendChild(b);
   });
   buildDrawerHandle(mt);
+  buildToolsTab();
+}
+// the desktop toolbar's tools (#g-tools in index.html), which a phone has no room for
+const toolsSec = el('section', 'sec');
+toolsSec.id = 'sec-tools';
+const TOOL_NAMES = {
+  view: 'Move',
+  crop: 'Crop',
+  wb: 'White bal.',
+  heal: 'Heal',
+  rect: 'Rectangle',
+  ellipse: 'Ellipse',
+  lasso: 'Lasso',
+  brush: 'Brush',
+  linear: 'Linear',
+  radial: 'Radial',
+  target: 'Adjust',
+  paint: 'Paint light',
+};
+function buildToolsTab() {
+  const body = el('div', 'body');
+  for (const grp of $('#g-tools').querySelectorAll('.grp')) {
+    const name = grp.getAttribute('aria-label'),
+      row = el('div', 'madd');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', name);
+    for (const from of grp.querySelectorAll('[data-tool]')) {
+      const t = from.dataset.tool;
+      if (!GL && !/^(view|crop|wb)$/.test(t)) continue; // as setTool() has it
+      const b = el('button');
+      b.type = 'button';
+      b.dataset.tool = t;
+      b.setAttribute('aria-label', from.getAttribute('aria-label'));
+      b.append(icon(from.querySelector('use').getAttribute('href').slice(3)), el('span', null, TOOL_NAMES[t]));
+      b.onclick = () => setTool(S.tool === t ? 'view' : t);
+      syncers.push(() => {
+        b.classList.toggle('on', S.tool === t);
+        b.setAttribute('aria-pressed', String(S.tool === t));
+      });
+      row.appendChild(b);
+    }
+    if (row.firstChild) body.append(el('p', 'tgh', name), row);
+  }
+  toolsSec.appendChild(body);
 }
 // phone Pro: the controls are a bottom sheet. Its handle drags it down to just the tab row (the whole screen for the photo)
 // or up for more rows; a tap toggles between the tab row and the normal height
@@ -204,6 +249,8 @@ export function layout() {
       stripSec.appendChild($('#strip'));
     }
     stripSec.classList.toggle('cur', mtab === 'strip');
+    if (toolsSec.parentNode !== dr) dr.appendChild(toolsSec);
+    toolsSec.classList.toggle('cur', mtab === 'tools');
     if ($('#scope').parentNode !== viewEl) viewEl.appendChild($('#scope'));
     $('#mtabs')
       .querySelectorAll('.tab')

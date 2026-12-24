@@ -1,6 +1,6 @@
 # Selections and layers that feel familiar
 
-Status: **steps 1 to 3 built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
+Status: **steps 1 to 3a built** · Written 24 December 2026 against `b9bc8c8`, from reading the code only.
 How they work is in [architecture.md](architecture.md#drawn-selections); the Layers panel is under `js/layers.js` there.
 Order and scope are in the [roadmap](roadmap.md); the gaps this closes are in [missing-features.md](missing-features.md#selections-and-cutouts).
 
@@ -79,10 +79,11 @@ Instead, the outlines are drawn at the resolution being rendered:
 - With a selection tool, dragging inside the selection in New mode moves the outline only; a click deselects.
   Arrow keys nudge it by 1 px and with Shift by 10, instead of changing photo.
 - With nothing selected, any mode starts a new selection, and Shift and Alt shape it from the start.
-- The options bar shows only with a selection tool, so Ctrl A with another tool shows no buttons, and Select all and Reselect have none: step 3a.
+- The options bar shows while something is selected, whatever the tool, and with a selection tool also before that.
+  With another tool it leaves out the operations, Reselect and Done; Brush, Heal and the Touch tools show their own options instead, and cropping hides the selection and its bar.
 - The options bar has buttons for the commands too, as touch users have no keys.
 - The selection tools do not belong under Masks: a selection is temporary, and a mask is only one of the things it can become.
-  They are there because phones have no toolbar, so step 3a gives phones a Tools tab and takes them out of the Masks panel.
+  Phones have no toolbar, so there a Tools tab has the same tools.
 - The marching edge is a line on the view's overlay canvas, traced round what the shapes come to together.
   The mask overlay's own (`uOvMode` 2 in `js/gpu/shaders.js`) needs a mask in the recipe, and one of its 10 places.
   It stands still when reduced motion is set.
@@ -212,7 +213,7 @@ Existing edits must stay pixel-exact after every one.
 | [x] 1  | `area` masks: the model, validation, the sharp drawing in view and export                                                                                                                                            | L    |         |
 | [x] 2  | The selection: Rectangle, Ellipse and Lasso, add, subtract and intersect, marching edge, undo; Adjust, Copy, Cut and Erase on the photo                                                                              | L    | 1       |
 | [x] 3  | Layers panel: Background and Develop rows, thumbnails, drag to reorder, rename, duplicate                                                                                                                            | M    |         |
-| [ ] 3a | Selection commands in reach: the options bar whenever something is selected, with Select all and Reselect in it; a Tools tab on phones, with the desktop toolbar's tools; the selection tools out of the Masks panel | S    | 2       |
+| [x] 3a | Selection commands in reach: the options bar whenever something is selected, with Select all and Reselect in it; a Tools tab on phones, with the desktop toolbar's tools; the selection tools out of the Masks panel | S    | 2       |
 | [ ] 3b | Unlock the Background: an eye, opacity and its own exposure, contrast and saturation                                                                                                                                 | M    | 3       |
 | [ ] 3c | The unlocked Background moves: position, scale, rotation and flip, then its place among the layers and a blend mode                                                                                                  | L    | 3b      |
 | [ ] 4  | Linked layer masks                                                                                                                                                                                                   | M    |         |

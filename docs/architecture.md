@@ -125,7 +125,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
     looks, presets, history and snapshots in `buildLeft()`, with `applyDevelop()`, the preset links `presetCode()` and `importPresetCode()`, `renderPresets()`, `renderHistory()` and `renderSnaps()`;
     and the filmstrip, `stripList()`, `openImg()` and `renderStrip()`;
     it reads `hooks.compareSnap`, `hooks.compareBase`, `hooks.openReference` and `hooks.suggestPresetName` from `core/hooks.js`
-  - `js/ui/layout.js`: the tabs and the layout: `LTABS`, `RTABS`, `MTABS`, `buildTabs()`, the phone's bottom sheet `setDrawer()`, `setRightTab()`, `setMobileTab()`, `cropTab()`, `layout()`, and the two readers of the tab state, `rtabIs()` and `showMasksPanel()`;
+  - `js/ui/layout.js`: the tabs and the layout: `LTABS`, `RTABS`, `MTABS`, `buildTabs()`, the phone's Tools tab (the tools of `#g-tools`, which is hidden there), its bottom sheet `setDrawer()`, `setRightTab()`, `setMobileTab()`, `cropTab()`, `layout()`, and the two readers of the tab state, `rtabIs()` and `showMasksPanel()`;
     it imports only modules, `panels.js` among them
   - `js/core/region.js`: edge-aware region growing: `geodesic()` and `growRegion()`;
     it reads `hooks.sourcePixels` from `core/hooks.js`
@@ -138,7 +138,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   - `js/core/outline.js`: the geometry of the selection tools: `toPhoto()`, `combine()`, `moveRegion()`, `simplify()`, `inRegion()` and `traceEdges()` (see [The selection](#the-selection));
     imports `clamp` and constants only
   - `js/app/selection.js`: the open photo's selection and its own undo list: `setRegion()`, `undoRegion()`, `dropRegion()`
-  - `js/ui/selection.js`: the selection tools' pointer handling, the options bar, `drawSelection()` (the marching edge), and the commands and keys;
+  - `js/ui/selection.js`: the selection tools' pointer handling, the options bar (there while something is selected, or a selection tool is on), `drawSelection()` (the marching edge), and the commands and keys;
     `ui/masks.js` and `ui/layers-panel.js` reach it through `core/hooks.js`
   - `js/core/curve-edit.js`: the tone curve's point editing without the DOM: `insertPoint()`, `movePoint()`, `parseLevel()`;
     imports `clamp` only

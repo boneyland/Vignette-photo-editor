@@ -11,7 +11,7 @@ import { appEl, cropMode, DPR, fullOut, invalidate, ovc, schedule, settleAnims, 
 import { commit } from '../app/history.js';
 import { lastRegion, previewRegion, selectsNothing, setRegion, spendRegion } from '../app/selection.js';
 import { seg, slider } from './components.js';
-import { Hcur, scr2out, scr2src, setTool } from './masks.js';
+import { buildToolbar2, Hcur, scr2out, scr2src, setTool } from './masks.js';
 import { toast } from './toast.js';
 import { selLayer } from '../app/layer-stack.js';
 import { hooks } from '../core/hooks.js';
@@ -363,7 +363,14 @@ export function selKey(e, k, onControl) {
 
 // ---- the options bar -----------------------------------------------------------------------------------------
 /** @type {HTMLElement[] | null} */
-let bar = null;
+let bar = null,
+  shown = false;
+/** @type {HTMLElement[]} what is only there with a selection tool: the operations, Done, and Reselect, as with another tool
+ * the bar goes away with the selection */
+let forTool = [];
+// tools that fill the bar with options of their own; the selection is not shown while cropping
+const OWN_BAR = /^(brush|target|paint|heal|crop)$/;
+const barWanted = () => !!GL && appEl.dataset.mode !== 'simple' && (isSelTool(S.tool) || (!!S.region && !OWN_BAR.test(S.tool)));
 function buildBar() {
   const ops = seg(
       [
@@ -400,9 +407,11 @@ function buildBar() {
     ['copy', 'copy', 'Copy to layer', 'in the same place  (Ctrl J)', () => liftRegion(false)],
     ['cut', 'layers', 'Cut to layer', 'the photo becomes transparent there  (Ctrl Shift J)', () => liftRegion(true)],
     ['erase', 'erase', 'Erase', 'make the photo transparent there  (Delete)', eraseRegion],
+    ['all', 'select', 'Select all', 'the whole photo  (Ctrl A)', selectAll, () => true],
     ['invert', 'invert', 'Invert', 'select everything else  (Ctrl I)', invertRegion],
     ['none', 'x', 'Deselect', 'back to no selection  (Ctrl D)', deselect],
-  ].map(([id, ic, name, tip, run]) => {
+    ['again', 'reset', 'Reselect', 'bring back the last selection  (Ctrl Shift D)', reselect, () => !S.region && !!lastRegion()],
+  ].map(([id, ic, name, tip, run, can = () => !!S.region]) => {
     const b = /** @type {HTMLButtonElement} */ (el('button', id === 'adjust' ? 'chip' : 'ib'));
     b.type = 'button';
     b.id = 'sel-' + id;
@@ -411,20 +420,29 @@ function buildBar() {
     b.append(icon(ic));
     if (id === 'adjust') b.append(el('span', null, /** @type {string} */ (name)));
     b.onclick = /** @type {() => void} */ (run);
-    syncers.push(() => (b.disabled = !S.region));
-    b.disabled = !S.region;
+    const sync = () => (b.disabled = !(/** @type {() => boolean} */ (can)()));
+    syncers.push(sync);
+    sync();
     return b;
   });
   const done = /** @type {HTMLButtonElement} */ (el('button', 'btn ln', 'Done'));
   done.type = 'button';
   done.onclick = () => setTool('view');
+  forTool = [ops, acts[acts.length - 1], done];
   return [ops, feather, ...acts, done];
 }
-// fills the bar under the photo (buildToolbar2 in ui/masks.js); false when no selection tool is on
+// fills the bar under the photo (buildToolbar2 in ui/masks.js); false when there is neither a selection nor a tool to make one
 export function selBar() {
-  if (!isSelTool(S.tool) || appEl.dataset.mode === 'simple') return false;
+  shown = barWanted();
+  appEl.classList.toggle('selbar', shown);
+  if (!shown) return false;
   bar = bar || buildBar();
+  for (const e of forTool) e.hidden = !isSelTool(S.tool);
   $('#toolbar2').append(...bar);
   syncAll();
   return true;
 }
+// something was selected, or deselected, with another tool in hand
+syncers.push(() => {
+  if (barWanted() !== shown) buildToolbar2();
+});

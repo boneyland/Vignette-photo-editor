@@ -21,7 +21,6 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | RAW that falls back to its preview reports the sensor's size | Bug | S | `decodeRaw()` in `js/app/raw.js` returns the sensor's `size` with the smaller preview, so a full-size export upscales it. L11 in the [io audit](../audits/2026-12-21-io.md). |
 | TIFF export has no fallback when compression fails | Bug | S | `deflate()` in `js/stack.js` lets the error through, where the 16-bit PNG encoder stores the data uncompressed. L7 in the [io audit](../audits/2026-12-21-io.md). |
 | Prune `tests/software-gl-known-failures.txt` | Chore | S | Remove each line once it passes in CI. The Firefox background-tab line has gone since the first list. |
-| Heal has no button on phones | Bug | S | The toolbar is hidden there and no tab has it, so only search finds it; Paint light and shadow is the same in Pro mode. The Tools tab in step 3a of [selections-and-layers.md](selections-and-layers.md#steps) fixes both. |
 | Moving a layer in the Layers panel is not announced | Bug | S | Alt ↑ and Alt ↓ keep the focus on the moved row, but a screen reader hears nothing of its new place. A polite live region in `js/ui/layer-list.js` could say "Sun, 2 of 4", or that it is now behind the photo. The panel has not been tried with a screen reader. |
 
 ## Features
@@ -30,7 +29,7 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | --- | --- | --- | --- |
 | Cleaner cutout edges at export size | Feature | L | Make transparent erases by the 768 × 768 mask, so thin or hairy edges keep a rim of the old background. See Sharp mask edges in [Selections and cutouts](missing-features.md#selections-and-cutouts). |
 | Copy a selection to another photo | Feature | M | Copy to layer puts the piece on the same photo only. The piece is a PNG of its own under a `layer:` key, so pasting it needs a clipboard for layers and a placement for a photo of another size. |
-| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections and the Layers panel are built; an options bar for every selection, unlocking the Background and masks that move with their layer are next: steps 3a to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
+| Selections and layers that feel familiar | Feature | L | Rectangle, ellipse and lasso selections and the Layers panel are built; unlocking the Background and masks that move with their layer are next: steps 3b to 9 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | Impulse noise removal on RAW | Feature | M | Skipped for RAW when the tool was added; confirm and enable. |
 | Auto: detect mottling and purple fringing | Feature | M | Moiré and lens corrections stay manual; detection is unreliable. |
 | Stacking from 16-bit sources | Feature | M | Shots are decoded at 8 bits per channel today. |
