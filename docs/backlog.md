@@ -34,7 +34,6 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | Super-resolution above 48 MP | Feature | L | Needs tiled processing to fit tab memory (`SR_OUT` in `js/app/stacking.js`). |
 | Hue and saturation curves | Feature | M | Hue vs saturation, hue vs hue, hue vs luma, luma vs saturation and saturation vs saturation. Today the colour mixer covers the first three in 8 fixed bands. |
 | HSL secondary keying with a matte view | Feature | M | Colour range masks pick one colour with a tolerance and show a tinted overlay; add separate hue, saturation and luma ranges and a black and white matte view. |
-| Vertical flip for layers | Feature | S | Only `flipH` exists in the layer model (`js/layers.js`). |
 | Transform a selection or mask on its own | Feature | M | Same handles as Free Transform, applied to the mask only. |
 | Right-click context menu | Feature | M | Photo, layer, mask and Library items; step 7 of [selections-and-layers.md](selections-and-layers.md#steps). |
 | Clearer mode button on phones | Design improvement | S | It works as designed: `#b-mode` (`js/ui/simple.js`) names the mode a tap switches to, so it says Simple in Pro mode, but it reads as the current mode. Show both with the current one marked, as the desktop's Simple / Pro switch does. |

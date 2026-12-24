@@ -550,6 +550,24 @@ async function run(name) {
     await idle();
     r = span(await on('return s.shown()')); // 0.3 x 0.25 of a 3:2 photo: the width reaches the edges
     check('Fit inside takes what shows to the photo’s edges', near(r, [0, 0.0833, 1, 0.9167], 0.003), r);
+    // flipped, the piece's margin is on the other side: the box and the round handle above it must follow
+    await on('a.P.layers[0].scale /= 2; await s.set([], [a.P.layers[0]])');
+    await page.locator('#layer-flipv').click();
+    await idle();
+    r = await on('const q = s.shown(); return [a.P.layers[0].flipV, a.P.layers[0].flipH, q[0][1] > q[2][1], (q[0][0] + q[2][0]) / 2, q[2][1], q[0][1]]');
+    check('Flip vertical turns the layer upside down', r.slice(0, 3).join() === 'true,false,true', r);
+    const up = await pt(r[3], r[4]),
+      low = await pt(r[3], r[5]);
+    const holds = [];
+    for (const [px, py] of [
+      [up[0], up[1] - 26],
+      [low[0], low[1] + 26],
+    ]) {
+      await page.mouse.move(px, py);
+      await idle();
+      holds.push(await on(`return document.querySelector('#view').dataset.grip || 'none'`));
+    }
+    check('and its round handle stays on top', holds.join() === 'rot,none', holds);
     for (const [kind, L] of [
       ['a shape', shape(1, 'A', { w: 0.6, h: 0.2 })],
       ['a text', { id: 1, kind: 'text', text: 'Hello', name: 'Hello' }],

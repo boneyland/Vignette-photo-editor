@@ -140,7 +140,7 @@ export const DEF = {
   spots: /** @type {any[]} */ ([]), // heal spots: {x, y, r, dx, dy, g} in source coordinates
   frame: { style: 'none', size: 5, color: '#f3efe6', aspect: 'fit', date: false, dateText: '' },
   text: /** @type {any[]} */ ([]), // text layers: {t, font, size, x, y, color, align, hide}
-  layers: /** @type {any[]} */ ([]), // layers, bottom to top (js/layers.js): {id, name, on, blend, opacity, x, y, scale, rot, flipH, exposure, contrast, saturation} and, for a picture,
+  layers: /** @type {any[]} */ ([]), // layers, bottom to top (js/layers.js): {id, name, on, blend, opacity, x, y, scale, rot, flipH, flipV, exposure, contrast, saturation} and, for a picture,
   // {src, w, h}; for text {kind: 'text', text, font, color, align, ls, lh, outline, outlineW}; for a shape {kind: 'shape', shape, fill, stroke, strokeW, radius, w, h}
   bg: /** @type {{ on: boolean, opacity: number, exposure: number, contrast: number, saturation: number, lock?: boolean } | null} */ (null), // the Background: what the photo itself takes, under its layers, and with lock, that it is locked again; null until it is unlocked
 };

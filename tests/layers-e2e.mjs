@@ -273,6 +273,31 @@ async function run(name) {
       worst(out, placed) <= 4 && off(at(out, 300, 150), ramp(0.5, 0.25)) <= 4,
       'worst ' + worst(out, placed),
     );
+    const flips = [];
+    for (const [flip, flip_vertical] of [
+      [false, true],
+      [true, true],
+      [true, false],
+    ]) {
+      j = jp((await call('update_layer', { index: 0, flip, flip_vertical })).t);
+      out = await exported();
+      flips.push([
+        j.applied.flip === flip && j.applied.flip_vertical === flip_vertical,
+        // layer pixels only, off the edge: at its rim a turned-over texel mixes with the photo
+        worst(out, (px, py) => {
+          if (Math.abs(px - 300) > 145 || Math.abs(py - 200) > 95) return at(out, px, py);
+          const u = (px - 150) / 300,
+            v = (py - 100) / 200;
+          return ramp(flip ? 1 - u : u, flip_vertical ? 1 - v : v);
+        }),
+      ]);
+    }
+    check(
+      'a layer flips top to bottom, left to right, or both',
+      flips.every(f => f[0] && f[1] <= 5),
+      JSON.stringify(flips),
+    );
+    await call('update_layer', { index: 0, flip: false, flip_vertical: false });
 
     x = await call('update_layer', { index: 0, scale: 1, mask: 'linear' });
     j = jp(x.t);

@@ -121,6 +121,18 @@ for (const [op, shown] of [
     }
   check('a piece keeps its place through validation, inside the photo and around the selection', kept);
   check('a piece goes back to the pixel', off < 0.02, off);
+  const there = [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ].map(([flipH, flipV]) => {
+    const L = VL.sanitize([{ id: 1, src: 'layer:x', w: 4, h: 3, x: 0.4, y: 0.6, scale: 0.5, rot: 0, flipH, flipV }])[0],
+      p = VL.toSrc(L, 1.5, 0.1, 0.2),
+      q = VL.fromSrc({ ...L, rot: 33 }, 1.5, ...VL.toSrc({ ...L, rot: 33 }, 1.5, 0.1, 0.2));
+    return p[0] > L.x === flipH && p[1] > L.y === flipV && Math.hypot(q[0] - 0.1, q[1] - 0.2) < 1e-9;
+  });
+  check('a flipped layer has its corners the other way round, and finds a point of the photo again', there.every(Boolean), there);
   const least = o => VL.sanitize([{ id: 1, src: 'layer:x', w: 4, h: 3, scale: 0, ...o }])[0].scale;
   check('a piece can be made smaller than other layers', least({ piece: true }) === 0.01 && least({}) === 0.05, [least({ piece: true }), least({})]);
   // the lens correction of the framed photo, worked out on the whole photo: the same distance from the frame's middle

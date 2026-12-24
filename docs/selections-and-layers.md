@@ -192,7 +192,7 @@ Decided on 24 December 2026, after trying steps 3 to 3b by hand; it is step 3d, 
 ### Masks that move with their layer
 
 A mask is evaluated at the photo's position today, so it stays when its layer moves.
-A linked mask keeps the layer's placement at the time of linking (`x, y, scale, rot, flipH`), and the layer shader takes the sample back through the move since then, as one matrix per layer.
+A linked mask keeps the layer's placement at the time of linking (`x, y, scale, rot, flipH, flipV`), and the layer shader takes the sample back through the move since then, as one matrix per layer.
 
 - New drawn masks are linked; Subject and Sky are not (open question 1).
   Existing masks have no such field and stay unlinked, so old edits render the same.

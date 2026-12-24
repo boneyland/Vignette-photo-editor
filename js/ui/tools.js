@@ -872,7 +872,7 @@ export function makeTools(log, who = 'Claude') {
       description:
         'Changes a layer (a picture, text or shape over the photo; get_photo_state lists them, bottom first) by index. Text layers also take the drawing fields of add_text_layer (text, font, size, color, align, letter_spacing, line_height, outline, outline_width) and shape layers those of add_shape_layer (shape, width, height, from, to, fill, stroke, stroke_width, corner_radius). blend: ' +
         VL.BLENDS.map(b => b[0]).join(', ') +
-        ' (behind puts it under the picture: it shows only where that is transparent). opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip, exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
+        ' (behind puts it under the picture: it shows only where that is transparent). opacity 0..100, visible, center [x,y] in 0..1 photo coordinates (y down, before the crop), scale (1 covers the photo; "fit" fits it inside), rotation degrees -180..180, flip (left to right) and flip_vertical (upside down), exposure -3..3, contrast and saturation -100..100 (of the layer alone). mask: none, subject, sky, linear, radial, luminance, color (a new mask the layer shows through; refine it with update_mask on its index), mask_invert. preset: ' +
         VL.PRESETS.map(p => p.id + ' (' + p.name + ')').join(', ') +
         '. order: up, down, top, bottom. duplicate: true copies the layer with its mask, in the same place and right above it, and makes the other changes to the copy, whose index it returns. remove: true deletes it. Index -1 is the photo itself (photo_itself in get_photo_state): it takes only visible, opacity, exposure, contrast and saturation, applied to the photo alone before the layers are added, which unlock it, or remove: true, which takes these settings off again, locks it and leaves the photo.',
       inputSchema: {
@@ -886,6 +886,7 @@ export function makeTools(log, who = 'Claude') {
           scale: {},
           rotation: { type: 'number' },
           flip: { type: 'boolean' },
+          flip_vertical: { type: 'boolean' },
           exposure: { type: 'number' },
           contrast: { type: 'number' },
           saturation: { type: 'number' },
@@ -951,6 +952,7 @@ export function makeTools(log, who = 'Claude') {
         if (i.opacity != null) L.opacity = num(i.opacity, 0, 100, L.opacity);
         if (typeof i.visible === 'boolean') L.on = i.visible;
         if (typeof i.flip === 'boolean') L.flipH = i.flip;
+        if (typeof i.flip_vertical === 'boolean') L.flipV = i.flip_vertical;
         if (Array.isArray(i.center)) {
           L.x = num(i.center[0], -1, 2, L.x);
           L.y = num(i.center[1], -1, 2, L.y);
