@@ -59,5 +59,3 @@ The banding and Firefox relay items were checked and closed on 20 December 2026 
 | Item | Kind | Size | Notes |
 | --- | --- | --- | --- |
 | Faster stripe removal | Perf | M | About 1 s per slider move at 12 MP. `E.destripe` in `js/gpu/engine.js` runs its passes on the GPU, with up to six blocking `readPixels` calls (three spans, two directions): profile it, then reduce or defer the readbacks. |
-| Relay on a paid Render instance | Decision | S | Only if the agent is needed without a tab keeping it awake. |
-| Local `claude -p` stand-in for the AI buttons | Idea | M | Keeps the in-app buttons working without a key; check plan terms first. Less needed since More > AI provider and key. |
