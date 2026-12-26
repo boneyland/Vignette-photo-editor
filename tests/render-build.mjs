@@ -17,6 +17,11 @@ const check = (name, ok, info) => {
 const yaml = fs.readFileSync(path.join(ROOT, 'render.yaml'), 'utf8');
 const cmd = (/^\s*buildCommand:\s*(rm -rf public.+)$/m.exec(yaml) || [])[1];
 check('render.yaml has the static site build command', !!cmd);
+// the build filter lists each name the build copies (a folder as name/**), so a change to anything published triggers a deploy
+const copied = ((/\bcp -R ([^&]+?) public\//.exec(cmd || '') || [, ''])[1] || '').split(/\s+/).filter(Boolean);
+const filter = [...(/^\s*buildFilter:\s*\n\s*paths:\s*\n((?:\s*- .+\n)+)/m.exec(yaml) || [, ''])[1].matchAll(/- (\S+)/g)].map(m => m[1]);
+const unfiltered = copied.filter(f => !filter.includes(fs.statSync(path.join(ROOT, f)).isDirectory() ? f + '/**' : f));
+check('the build filter names every file and folder the build command copies', copied.length > 5 && unfiltered.length === 0, unfiltered.join(', '));
 const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 const precache = [...(/const PRECACHE = \[([^\]]*)\]/.exec(sw) || [, ''])[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
 check('sw.js lists files to precache', precache.length > 20, precache.length);

@@ -42,6 +42,7 @@ How it behaves:
   The relay names itself from `PUBLIC_URL`, or `RENDER_EXTERNAL_URL` on Render, or the request's Host header.
   Access tokens last an hour, refresh tokens 30 days and are rotated.
   Which codes and refresh tokens were used is remembered in memory only, so after a restart (a Render sleep or redeploy) a code from before it is refused (sign in again) but a refresh token already used before it works once more until it expires; a stolen, already-rotated refresh token is therefore replayable across a restart, and changing `OAUTH_SECRET` revokes it.
+- Builds: Render rebuilds the editor, and makes a pull request's preview, only when a file it publishes changes (the build filter in `render.yaml`).
 - PR previews: each pull request's temporary static site is a new address that the relay's `ALLOWED_ORIGINS` does not name, so its editor cannot pair an agent with the production relay; add the preview's address there to try that. `RELAY_URL` must be a plain address (the build stops otherwise), and `PUBLIC_URL` should be set on the relay if it has a custom domain.
 - Up time: the static site is always up.
   A free web service sleeps after 15 minutes without traffic and takes about a minute to wake on the next request or connection.

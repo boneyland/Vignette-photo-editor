@@ -14,6 +14,22 @@ services:
       - key: RELAY_URL       # the relay's public address; empty: tabs connect only to a relay set by hand
         value: https://vignette-relay.onrender.com
     staticPublishPath: ./public
+    # Render rebuilds the editor only when a file it publishes changes, not for docs, tests or the relay, to save build
+    # minutes; this also skips the preview of a pull request that changes none of them. Each name the buildCommand copies is
+    # listed here, a folder with /** (tests/render-build.mjs checks it): add a new one to both
+    buildFilter:
+      paths:
+        - index.html
+        - manifest.webmanifest
+        - sw.js
+        - thumb.png
+        - icons/**
+        - css/**
+        - js/**
+        - agent/**
+        - lib/**
+        - samples/**
+        - render.yaml
     # the same headers serve.mjs sends: cross-origin isolation lets the RAW decoder use threads
     headers:
       - path: /*
