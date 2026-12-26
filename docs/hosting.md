@@ -43,6 +43,7 @@ How it behaves:
   Access tokens last an hour, refresh tokens 30 days and are rotated.
   Which codes and refresh tokens were used is remembered in memory only, so after a restart (a Render sleep or redeploy) a code from before it is refused (sign in again) but a refresh token already used before it works once more until it expires; a stolen, already-rotated refresh token is therefore replayable across a restart, and changing `OAUTH_SECRET` revokes it.
 - PR previews: each pull request's temporary static site is a new address that the relay's `ALLOWED_ORIGINS` does not name, so its editor cannot pair an agent with the production relay; add the preview's address there to try that. `RELAY_URL` must be a plain address (the build stops otherwise), and `PUBLIC_URL` should be set on the relay if it has a custom domain.
+- PR previews are made only when asked for, with the `render-preview` label or `[render preview]` in the pull request's title.
 - Up time: the static site is always up.
   A free web service sleeps after 15 minutes without traffic and takes about a minute to wake on the next request or connection.
   An open, connected tab pings it every 30 seconds, which counts as traffic, so it stays awake while any tab is open; the first agent call after it has slept waits for it to wake, and the tab keeps retrying meanwhile.

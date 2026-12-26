@@ -38,11 +38,13 @@ services:
       - path: /*
         name: Referrer-Policy
         value: no-referrer
-    # each pull request gets a temporary deployment, linked on the PR; a Blueprint without this turns them off. A preview
+    # a pull request gets a temporary deployment, linked on the PR, only when asked for: the `render-preview` label, or
+    # [render preview] in its title (each push to it is then a build, which costs Render build minutes); a Blueprint
+    # without this turns them off. A preview
     # is a new address (https://vignette-photo-editor-pr-N.onrender.com) that the production relay's ALLOWED_ORIGINS does
     # not name, so a preview's editor shows the page but cannot pair an agent with it; add its address there to try that.
     previews:
-      generation: automatic
+      generation: manual
   # the relay: editor tabs over wss://<host>/page, agents over https://<host>/mcp (OAuth, or the token)
   - type: web
     runtime: node
