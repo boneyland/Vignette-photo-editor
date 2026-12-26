@@ -373,6 +373,14 @@ same('luma weights in computeStats (model) vs LW (shader)', mst ? mst.slice(1).m
 // HSL hue centres
 const hc = /const float HC\[8\]=float\[8\]\(([^)]*)\)/.exec(sh);
 same('HSL hue centres HC vs HSL_HUES', HSL_HUES, hc ? hc[1].split(',').map(Number) : []);
+// heal spots: the shader's uSP and uSS arrays and its loop bound against MAX_SPOTS
+const maxSpots = Number((/export const MAX_SPOTS = (\d+);/.exec(mdl) || [])[1]);
+const spotNums = [...sh.matchAll(/uSP\[(\d+)\]|uSS\[(\d+)\]|i<(\d+);i\+\+\)\{ if\(i>=uNS\)/g)].map(m => Number(m[1] || m[2] || m[3]));
+check(
+  'shader mirrors model.js: heal spot arrays and loop bound equal MAX_SPOTS',
+  maxSpots > 0 && spotNums.length === 3 && spotNums.every(n => n === maxSpots),
+  `MAX_SPOTS ${maxSpots}, shader [${spotNums}]`,
+);
 // white balance exponents: model Math.pow(2, 0.5 * t) ... against exp2(.5*t) ...
 const mw = [...grab('wbGain').matchAll(/Math\.pow\(2, (-?[\d.]+) \* (t|ti)\)/g)].map(m => [m[2], Number(m[1])]);
 const sw2 = /vec3 wbGain\(float t,float ti\)\{vec3 g=vec3\(([^;]*)\);/.exec(sh);
