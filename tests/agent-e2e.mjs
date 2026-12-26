@@ -364,13 +364,14 @@ let current = '';
 // SOFTWARE_GL=1 (CI: no GPU, Chromium and Firefox on Mesa llvmpipe, see chrome-gl.mjs) tolerates the image-quality checks listed in
 // tests/software-gl-known-failures.txt: they still run and print, as KNOWN, but do not fail the run. Only the exact name is tolerated, and only
 // while the caller's `within` bound holds (a size llvmpipe stays under): a bigger failure, or an error from the tool, is a FAIL
-const KNOWN = process.env.SOFTWARE_GL === '1'
-  ? fs
-      .readFileSync(new URL('software-gl-known-failures.txt', import.meta.url), 'utf8')
-      .split('\n')
-      .map(l => l.trim())
-      .filter(l => l && !l.startsWith('#'))
-  : [];
+const KNOWN =
+  process.env.SOFTWARE_GL === '1'
+    ? fs
+        .readFileSync(new URL('software-gl-known-failures.txt', import.meta.url), 'utf8')
+        .split('\n')
+        .map(l => l.trim())
+        .filter(l => l && !l.startsWith('#'))
+    : [];
 const isKnown = full => KNOWN.includes(full);
 const check = (name, ok, info, within = true) => {
   const full = current + ': ' + name,
