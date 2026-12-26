@@ -11,7 +11,7 @@ On the agent side, a step can commit to a photo opened meanwhile, some steps han
 Hot spots (last 300 commits): `js/ui/actions.js` 27 (all sections), `agent/vignette-webmcp.js` 24, `js/ui/tools.js` 13, `js/app/render.js` 12, `js/gpu/engine.js` 9, `js/ui/view.js` 8, `js/ui/agent-hooks.js` 8.
 
 ## Fix plan
-In progress.
+Done: every item below is merged.
 Each item is one branch and one pull request against main, reviewed and squash-merged by the maintainer once CI passes, in this order.
 Line numbers are at commit 0f4afa9; if they have moved, find the code by the quoted evidence.
 Tick an item, with its PR number, in a commit on that PR's own branch.

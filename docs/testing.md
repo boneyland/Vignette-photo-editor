@@ -125,5 +125,6 @@ Its last part, which `connection` as an argument runs alone, puts a stand-in rel
   The helper also removes its temp folders and stops its servers on Ctrl-C.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
 - CI (`.github/workflows/test.yml`) runs the lint and the quick checks, then every browser suite in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1`, which puts Chromium's WebGL on Mesa llvmpipe instead of SwiftShader (`tests/chrome-gl.mjs`, 2-3× faster there) and tolerates the GPU-less failures listed by exact name in `tests/software-gl-known-failures.txt`, each only up to a size bound set in `tests/agent-e2e.mjs`.
-  A push to a PR that changes only docs (`*.md`, `.claude/`) skips the test jobs (the `changes` job looks at that push's files, since `paths-ignore` judges the whole PR), and the Gemini review runs when a PR opens or reopens, not on every push.
+  A PR that changes only docs (`*.md`, `.claude/`) skips the test jobs; `paths-ignore` judges the whole PR, so a docs-only push to a PR that also changes code still runs them.
+  The Gemini review runs when a PR opens or reopens and on every push to it, with the same `paths-ignore`.
   A new push to a PR cancels its superseded run; pushes to `main` each keep theirs.
