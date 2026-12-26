@@ -45,7 +45,7 @@ Most of these commits are the typecheck, strictNullChecks and Prettier sweeps (#
 
 ## Fix plan
 
-Not started.
+Done: every item below is merged.
 Each item is one branch and one pull request against main, reviewed and squash-merged by the maintainer once CI passes, in this order.
 Line numbers are at commit 4f8ce01; if they have moved, find the code by the quoted evidence.
 Tick an item, with its PR number, in a commit on that PR's own branch.

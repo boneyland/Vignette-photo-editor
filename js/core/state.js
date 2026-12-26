@@ -83,7 +83,7 @@ const s0 = {
   lib: [], // the library's photos (ui/library.js)
   textSel: -1, // the selected text box (ui/frames.js), -1 for none
   fsub: 'style', // the Frame pane's sub-tab (ui/frames.js)
-  healSize: 2.2, // the heal brush, % of the long side (ui/onboarding.js)
+  healSize: 2.2, // the heal brush's radius, % of the photo's height (ui/heal.js, ui/onboarding.js)
   healMode: 'heal', // or 'clone'
   closed: new Set(), // photos you closed with the filmstrip's ×: left out of the strip until you open them again
 };
