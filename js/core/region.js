@@ -1,4 +1,4 @@
-// Edge-aware region growing: geodesic distance in OKLab from seed points, guided-filter edges (moved from vignette.js, step 4.9).
+// Edge-aware region growing: geodesic distance in OKLab from seed points, guided-filter edges (moved from vignette.js).
 import { clamp } from './util.js';
 import { finishMask, keepLargest, oklab, toLin } from './model.js';
 import { hooks } from './hooks.js';

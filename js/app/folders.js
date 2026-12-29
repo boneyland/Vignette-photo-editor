@@ -1,6 +1,6 @@
 // Pro folders, the logic: link a folder (live handle, <input webkitdirectory> or dropped), list it, keep its records, read
-// and write sidecar files, thumbnails and originals, and the photos folder that serve.mjs shares (docs/es-modules-migration.md,
-// step 4.10). Moved out of vignette.js without changes; the sidebar and the two dialogs are in ui/folders.js.
+// and write sidecar files, thumbnails and originals, and the photos folder that serve.mjs shares.
+// Moved out of vignette.js without changes; the sidebar and the two dialogs are in ui/folders.js.
 import { RAW_RX } from './raw.js';
 import { APP_SLUG, APP_NAME } from '../core/constants.js';
 import { __last, S, LIB, STORE_SLUG, store } from '../core/state.js';

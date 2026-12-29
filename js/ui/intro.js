@@ -1,4 +1,4 @@
-// The hint line and the intro wipe (moved out of js/vignette.js, step 4.11).
+// The hint line and the intro wipe (moved out of js/vignette.js).
 import { lerp, $ } from '../core/util.js';
 import { store, S, state } from '../core/state.js';
 import { appEl, schedule } from '../app/render.js';

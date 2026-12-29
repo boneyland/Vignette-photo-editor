@@ -1,4 +1,4 @@
-// Picture analysis on the 320 px proxy: the sky mask, horizon, heal sources and EXIF (docs/es-modules-migration.md, step 1.8).
+// Picture analysis on the 320 px proxy: the sky mask, horizon, heal sources and EXIF.
 import { MASK_RES } from './constants.js';
 import { clamp } from './util.js';
 import { __last } from './state.js';

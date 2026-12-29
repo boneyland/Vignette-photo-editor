@@ -1,5 +1,5 @@
-// Compare and survey, for culling: the sharpness badges, Claude's eyes and picks, and the two overlays; and the one-at-a-time cull
-// (step 4.6). Moved out of vignette.js without changes.
+// Compare and survey, for culling: the sharpness badges, Claude's eyes and picks, and the two overlays; and the one-at-a-time cull.
+// Moved out of vignette.js without changes.
 
 import { $, el, icon, clamp, ctx2d } from '../core/util.js';
 import { store, S, state, __last } from '../core/state.js';

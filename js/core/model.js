@@ -1,4 +1,4 @@
-// The edit recipe, looks, colour maths, geometry, curves, image statistics and automatic masks (docs/es-modules-migration.md, step 1.7).
+// The edit recipe, looks, colour maths, geometry, curves, image statistics and automatic masks.
 import { MAXM, MASK_RES, AREA_PARTS, AREA_PTS, AREA_ALL_PTS, AREA_LINK_PTS, LUT_N, FILM_W } from './constants.js';
 import { clamp, ctx2d } from './util.js';
 import { state, __last } from './state.js';

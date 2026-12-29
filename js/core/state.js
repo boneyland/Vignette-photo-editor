@@ -1,4 +1,4 @@
-// The editor state shared between modules (docs/es-modules-migration.md, step 1.5). Objects here are mutated in place;
+// The editor state shared between modules. Objects here are mutated in place;
 // a value that gets replaced (the recipe P, the LUT key and so on) is a property of `state`, so read it as state.P every
 // time and never keep a reference to it. Each `state` property is set where js/vignette.js used to declare it.
 

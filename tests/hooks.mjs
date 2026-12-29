@@ -1,4 +1,4 @@
-// The editor puts nothing on window (step 4.12). The tests read its internals through window.__app (tests/in-page/test-hooks.mjs),
+// The editor puts nothing on window. The tests read its internals through window.__app (tests/in-page/test-hooks.mjs),
 // window.__vignetteAgent (the agent hooks) and the three agent-script links, so this adds them to each page from the
 // test's side: once the page's own modules have run, it imports the same module instances and exposes them.
 // usage: await exposeHooks(page)   (before the first goto; reloads and later pages of that page are covered)
@@ -7,7 +7,7 @@ export async function exposeHooks(page) {
     if (!/^https?:/.test(location.href)) return;
     const base = n => new URL(n, document.baseURI).href;
     let links = null;
-    // a setter too: a checkout from before step 4.12 still assigns these itself, and a getter-only property would throw there
+    // a setter too: an older checkout still assigns these itself, and a getter-only property would throw there
     const link = k => ({
       configurable: true,
       get: () => (links && links[k]) || undefined,
@@ -27,7 +27,7 @@ export async function exposeHooks(page) {
       Promise.all(urls.map(u => import(u))).then(
         ([t, l]) => {
           links = l.agentLinks;
-          if (t.app) window.__app = t.app; // a checkout from before step 4.12 sets its own, and exports neither
+          if (t.app) window.__app = t.app; // an older checkout sets its own, and exports neither
           if (t.agentHooks) window.__vignetteAgent = t.agentHooks;
         },
         async e => {

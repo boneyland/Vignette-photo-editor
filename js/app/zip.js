@@ -1,4 +1,4 @@
-// The zip writer and the CRC-32 it (and the PNG chunks in export.js) use (docs/es-modules-migration.md, step 4.4). No imports.
+// The zip writer and the CRC-32 it (and the PNG chunks in export.js) use. No imports.
 const CRC_T = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {

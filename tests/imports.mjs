@@ -2,9 +2,9 @@
 //  1. import only files that exist, by a relative path (no import map; the page may be served from a subfolder), and only names those files export
 //     (a browser fails to load the page otherwise); import('...') with a literal path counts too, for the file and the layers,
 //     but not for cycles: it runs after both modules have loaded. A computed import(path), as for the RAW decoder in lib/, is not checked.
-//  2. form no import cycle (docs/es-modules-migration.md, rule 4),
-//  3. import only from its own layer or one below: ui/ > app/ > core/ > gpu/ (docs/es-modules-migration.md, "Layering"),
-//     except that gpu/ may import core/constants.js and core/util.js (leaf modules: step 1.2 put the shaders' constants there),
+//  2. form no import cycle,
+//  3. import only from its own layer or one below: ui/ > app/ > core/ > gpu/ (docs/architecture.md, "Layering"),
+//     except that gpu/ may import core/constants.js and core/util.js (leaf modules; the shaders' constants are there),
 //     and the standalone modules at js/ top level (layers, formats, stack, superres, their workers) import none of them,
 //  4. read only hooks.NAME that core/hooks.js has a slot for, and leave no slot unread (the slots are read by importing it).
 // A module that needs a name from a layer above, or one an import would close a cycle with, reads it through core/hooks.js.
@@ -181,7 +181,7 @@ for (const [f, m] of mods)
 // 3. layering; a module in a js/ folder that LAYERS does not name would go unchecked, so it fails instead
 for (const f of mods.keys())
   if (/^js\/[^/]+\//.test(rel(f)) && !layerOf(f))
-    fail(`${rel(f)}: its folder is in no layer: add it to LAYERS in tests/imports.mjs (and to the layering in docs/es-modules-migration.md)`);
+    fail(`${rel(f)}: its folder is in no layer: add it to LAYERS in tests/imports.mjs (and to "Layering" in docs/architecture.md)`);
 for (const [f, m] of mods) {
   const a = layerOf(f);
   if (!a) continue;

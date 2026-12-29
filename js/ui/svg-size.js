@@ -1,4 +1,4 @@
-// The dialog that asks what size to open an SVG at (moved out of js/vignette.js, step 4.11).
+// The dialog that asks what size to open an SVG at (moved out of js/vignette.js).
 import { el } from '../core/util.js';
 import { appEl } from '../app/render.js';
 import { svgDoc, svgSize, svgMax } from '../app/formats.js';

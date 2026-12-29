@@ -1,4 +1,4 @@
-// The toast and the busy bar (moved out of js/vignette.js, docs/es-modules-migration.md step 4.11).
+// The toast and the busy bar (moved out of js/vignette.js).
 import { $ } from '../core/util.js';
 
 export function toast(msg, ms) {

@@ -1,4 +1,4 @@
-// Edit a set: five to ten photos made to sit together as one carousel (docs/es-modules-migration.md, step 4.10).
+// Edit a set: five to ten photos made to sit together as one carousel.
 // Moved out of vignette.js without changes.
 import { libCanvas, blobOf, thumbUrl } from '../app/library.js';
 import { libStats, libQuick, deliver } from './library-bar.js';

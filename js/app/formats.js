@@ -1,4 +1,4 @@
-// Decoding of every original but camera RAW: browser formats, alpha, SVG, TIFF and HEIF/HEIC (docs/es-modules-migration.md, step 2.5).
+// Decoding of every original but camera RAW: browser formats, alpha, SVG, TIFF and HEIF/HEIC.
 import { E, GL } from './gl.js';
 import { FMT } from '../core/state.js';
 import { readExif } from '../core/analysis.js';

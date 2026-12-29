@@ -1,4 +1,4 @@
-// Canvas-2D fallback (no WebGL2): a reduced pipeline, honest about what is missing (docs/es-modules-migration.md, step 2.8).
+// Canvas-2D fallback (no WebGL2): a reduced pipeline, honest about what is missing.
 import { clamp, lerp, $, ctx2d } from '../core/util.js';
 import { LUT_N, PIVOT } from '../core/constants.js';
 import { S, state } from '../core/state.js';

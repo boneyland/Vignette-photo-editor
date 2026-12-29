@@ -3,7 +3,7 @@
 // line (the first line, by convention), which must be listed in tests/ts-nocheck.txt. The list only shrinks: this fails when a file has the
 // marker and is not listed (a new file is checked from the start), and when a listed file no longer has it (take it
 // off the list). Options: --list-errors-by-file prints the error count of every file, the marked ones included.
-// strictNullChecks is on (jsconfig.json; step 5.3, docs/es-modules-migration.md).
+// strictNullChecks is on (jsconfig.json).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';

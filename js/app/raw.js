@@ -1,4 +1,4 @@
-// Camera RAW decoding and the float RAW path (docs/es-modules-migration.md, step 2.4). The RAW developer's glue lives here.
+// Camera RAW decoding and the float RAW path. The RAW developer's glue lives here.
 import { E, GL } from './gl.js';
 import { RAW } from '../core/state.js';
 import { ctx2d } from '../core/util.js';

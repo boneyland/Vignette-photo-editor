@@ -1,6 +1,6 @@
 // The library's selection bar: rate, flag, label, album, sync, match, quick develop, stack, export, copy, delete, and the
-// dialogs behind them; withPhoto() and deliver() are shared with batch and templates (docs/es-modules-migration.md,
-// step 4.6). Moved out of vignette.js without changes.
+// dialogs behind them; withPhoto() and deliver() are shared with batch and templates.
+// Moved out of vignette.js without changes.
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { APP_SLUG } from '../core/constants.js';
 import { store, S, state, LIB, __last } from '../core/state.js';

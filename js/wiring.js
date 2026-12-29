@@ -1,5 +1,5 @@
 // Fills core/hooks.js once: the names a module needs but cannot import (an import would make a cycle, or app/ would reach
-// up into ui/). Step 4.13 replaced the bind*() calls of step 4.11 with these hooks. js/main.js imports this module first, so the
+// up into ui/). js/main.js imports this module first, so the
 // hooks are filled before js/pwa.js, the agent script and boot run.
 // The imports are in the old evaluation order on purpose: modules register listeners when they run, and the order of those matters.
 import './core/demo.js';

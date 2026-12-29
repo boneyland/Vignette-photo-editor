@@ -40,4 +40,4 @@ First written 16 December 2026 at `07fcb12`; checked against `main` at `96c3a36`
 | HEIC decodes natively only in Safari | Browser | Elsewhere a 1.5 MB WebAssembly decoder loads on first use. |
 | RAW threads need isolation | Browser | The RAW decoder needs COOP and COEP headers for threads. With `--no-isolation` it runs single-threaded. |
 | The free relay sleeps | Hosting | Render's free web service sleeps after 15 minutes and takes about a minute to wake. An open tab keeps it awake; always-on needs a paid instance. |
-| Cloud sessions cannot use the maintainer's browsers | Workflow | The Flatpak Chromium and Firefox Developer Edition run only through Remote Control on the maintainer's machine. |
+| Cloud sessions cannot use the maintainer's browsers | Workflow | Google Chrome and Firefox Developer Edition run only through Remote Control on the maintainer's machine. |

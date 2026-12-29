@@ -1,4 +1,4 @@
-// Masks, the crop and geometry panel, the viewport coordinates and the brush (docs/es-modules-migration.md, step 3.3).
+// Masks, the crop and geometry panel, the viewport coordinates and the brush.
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, curPhoto } from '../core/state.js';

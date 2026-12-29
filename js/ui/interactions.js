@@ -1,5 +1,5 @@
 // Direct interactions on the photo: the pointer handlers, the overlay, hold to compare, touch to adjust, painting light and shadow, the 100% loupe,
-// pan inertia, the develop-in animation and the shimmer, and the steerable looks of Simple mode (docs/es-modules-migration.md, step 3.5).
+// pan inertia, the develop-in animation and the shimmer, and the steerable looks of Simple mode.
 import { MAXM, MASK_RES, LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el, ctx2d } from '../core/util.js';
 import { store, S, state, curPhoto } from '../core/state.js';

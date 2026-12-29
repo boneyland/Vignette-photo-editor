@@ -167,7 +167,7 @@ Structure findings are candidates, not defects.
 
    Name each one in the report's Coverage table, with the area it joined; if it will stay there, add it to that area in this file too.
 2. **Hot spots:** count which files change most: `git log -300 --no-merges --name-only --pretty=format: | grep -v '^$' | sort | uniq -c | sort -rn | head -25`.
-   Leave out `js/vignette.js`: it held the whole editor until the ES modules migration deleted it (step 4.11, PR #67), so older commits count there, not against the modules that replaced it; a module's count only starts at that migration.
+   Leave out `js/vignette.js`: it held the whole editor until PR #67 finished splitting it into modules and deleted it, so older commits count there, not against the modules that replaced it; a module's count only starts at that split.
    Also map commits to areas by their subjects (`git log -300 --no-merges --format=%s`, often prefixed `Export:`, `Library:`, `Layers:`, `Super-resolution:`, `Relay:`, `Render:`).
    Since the repo moved to GitHub, each merged PR is one squash commit, so one commit can span several areas: count it for each area its files touch (`git show --stat <sha>`).
    Give each agent its area's counts: filter the file counts to the area's own files (for example `| grep -E '^(tests/|\.github/)'` for `tests`), since docs such as `docs/` and `AGENTS.md` top the repo-wide list.

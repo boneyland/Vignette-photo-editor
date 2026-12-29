@@ -185,7 +185,7 @@ try {
   for (const [name, js] of STATES) {
     const ctx = await browser.newContext({ viewport: { width: W, height: H }, deviceScaleFactor: ZOOM });
     const page = await ctx.newPage(), errors = [];
-    await exposeHooks(page);   // the editor has no window globals any more (step 4.12); on an older checkout its own are used
+    await exposeHooks(page);   // the editor has no window globals any more; on an older checkout its own are used
     page.on('pageerror', e => errors.push(String(e)));
     await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
     await page.addInitScript(PAGE_HELPERS);

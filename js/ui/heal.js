@@ -1,4 +1,4 @@
-// The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js, step 4.11).
+// The heal tool: its pointer handling, the circles drawn over the photo, and the Q and P keys (moved out of js/vignette.js).
 // Listener order matters: wiring.js imports this module after every other one.
 import { clamp, ctx2d } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';
