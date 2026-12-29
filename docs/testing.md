@@ -123,6 +123,8 @@ Its last part, which `connection` as an argument runs alone, puts a stand-in rel
   They fail at once, naming the port, when it is already in use (your own `node serve.mjs`, another worktree's run), instead of testing that server.
   The suites that start a relay (`webmcp-local-relay`, port 9333, `RELAY_PORT=…` picks another) fail the same way when that port is taken, after waiting up to 5 s for the previous browser's relay to close: a second relay on a busy port joins the first instead of failing, so the suite would drive your own editor tab's tools.
   The helper also removes its temp folders and stops its servers on Ctrl-C.
+- Chromium's WebGL runs on the GPU when there is a render node (`/dev/dri/renderD*`) the user can open, headless too, and on SwiftShader otherwise (`tests/chrome-gl.mjs`).
+  The main suite prints the renderer each browser used.
 - Headless Firefox needs a GPU for WebGL2. Without one (CI, containers): `HEADED=1 xvfb-run -a npm test`.
 - CI (`.github/workflows/test.yml`) runs the lint and the quick checks, then every browser suite in Chromium and Firefox under Xvfb with `SOFTWARE_GL=1`, which puts Chromium's WebGL on Mesa llvmpipe instead of SwiftShader (`tests/chrome-gl.mjs`, 2-3× faster there) and tolerates the GPU-less failures listed by exact name in `tests/software-gl-known-failures.txt`, each only up to a size bound set in `tests/agent-e2e.mjs`.
   A PR that changes only docs (`*.md`, `.claude/`) skips the test jobs; `paths-ignore` judges the whole PR, so a docs-only push to a PR that also changes code still runs them.

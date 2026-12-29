@@ -380,7 +380,7 @@ const check = (name, ok, info, within = true) => {
   console.log((ok ? 'PASS ' : known ? 'KNOWN FAIL (software GL) ' : 'FAIL ') + '[' + current + '] ' + name + (info ? '  ' + info : ''));
 };
 
-// WebGL2 without a GPU: Chromium uses SwiftShader, or llvmpipe with SOFTWARE_GL=1 (tests/chrome-gl.mjs). Headless Firefox needs a GPU (or Mesa render node) for WebGL;
+// WebGL2 without a GPU: Chromium uses SwiftShader, or llvmpipe with SOFTWARE_GL=1 (tests/chrome-gl.mjs, which picks the GPU where there is one). Headless Firefox needs a GPU (or Mesa render node) for WebGL;
 // on a machine without one, run headed under a virtual display: HEADED=1 xvfb-run -a npm test
 const HEADED = !!process.env.HEADED;
 const FF_PREFS = { 'webgl.force-enabled': true };
@@ -429,7 +429,13 @@ async function runSuite(name) {
       sab: typeof SharedArrayBuffer === 'function',
       gl2: !!document.createElement('canvas').getContext('webgl2'),
     }));
-    console.log(name + ' ' + browser.version() + '  crossOriginIsolated:', env.iso, ' webgl2:', env.gl2);
+    // which GPU (or SwiftShader, llvmpipe) drew this run
+    const renderer = await page.evaluate(() => {
+      const gl = document.createElement('canvas').getContext('webgl2');
+      const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+      return gl ? String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : 'none';
+    });
+    console.log(name + ' ' + browser.version() + '  crossOriginIsolated:', env.iso, ' webgl2:', env.gl2, ' renderer:', renderer);
     check('page is cross-origin isolated (RAW decoder threads)', !ISO || (env.iso && env.sab), JSON.stringify(env));
     check(
       'WebGL2 is available',

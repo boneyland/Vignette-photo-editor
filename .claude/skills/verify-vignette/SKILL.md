@@ -45,7 +45,7 @@ export FIREFOX=/usr/bin/firefox-devedition
 
 Set both on every browser command below.
 Google Chrome cannot start inside the sandboxed Bash tool (`socket() failed: Operation not permitted`, or a complaint about the SUID sandbox helper, means the sandbox, not a broken browser): run browser commands with the sandbox off.
-With the tests' default flags Google Chrome renders on SwiftShader, not the GPU (`tests/chrome-gl.mjs`), so do not report a Chromium run there as a real-GPU result; Firefox uses the GPU.
+Both browsers render on the GPU there, headless too (`tests/chrome-gl.mjs` picks it for Chrome); `npm test` prints each browser's renderer, so check it before reporting a real-GPU result.
 Without `CHROME`, a run fails at once with "Executable doesn't exist at ~/.cache/ms-playwright/..."; that is a setup slip, not a test result.
 
 ## 1. Set up the worktree
