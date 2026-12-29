@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 const { exposeHooks } = await import('../../../tests/hooks.mjs');
+const { CHROME_GL } = await import('../../../tests/chrome-gl.mjs').catch(() => ({ CHROME_GL: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }));   // the GPU where there is one
 
 const argv = process.argv.slice(2);
 const opt = (n, d) => { const i = argv.indexOf('--' + n); return i >= 0 && argv[i + 1] !== undefined ? argv[i + 1] : d; };
@@ -46,7 +47,7 @@ try {
   await sleep(800);
   browser = BROWSER === 'firefox'
     ? await firefox.launch({ headless: !process.env.HEADED, firefoxUserPrefs: { 'webgl.force-enabled': true }, ...(process.env.FIREFOX ? { executablePath: process.env.FIREFOX } : {}) })
-    : await chromium.launch({ headless: !process.env.HEADED, executablePath: process.env.CHROME || undefined, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+    : await chromium.launch({ headless: !process.env.HEADED, executablePath: process.env.CHROME || undefined, args: [...CHROME_GL] });
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
   const page = await ctx.newPage();
   await exposeHooks(page);
