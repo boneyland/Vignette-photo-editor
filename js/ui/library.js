@@ -1,7 +1,6 @@
 // The library UI: decoding a stored photo and opening it, the boot that reads the library, the grid, and choosing what
-// is selected (all, none, invert, by flag, rating or label, a box dragged over the grid, the keyboard)
-// (docs/es-modules-migration.md, step 4.6). Moved out of vignette.js without changes. The selection bar is in
-// library-bar.js.
+// is selected (all, none, invert, by flag, rating or label, a box dragged over the grid, the keyboard).
+// Moved out of vignette.js without changes. The selection bar is in library-bar.js.
 import { $, el, icon, clamp } from '../core/util.js';
 import { store, S, state, LIB, __last } from '../core/state.js';
 import { isEdited } from '../core/model.js';

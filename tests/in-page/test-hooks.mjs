@@ -1,5 +1,5 @@
 // Test hooks: inert unless a test calls them. No page imports this module; tests/hooks.mjs imports it into the page and
-// puts `app` on window.__app and `agentHooks` on window.__vignetteAgent there (step 4.12; both used to be set here).
+// puts `app` on window.__app and `agentHooks` on window.__vignetteAgent there (both used to be set here).
 import { DEMO_ORDER } from '../../js/core/demo.js';
 import { MASK_RES, LOOK_AMT0 } from '../../js/core/constants.js';
 import { store, S, state, LIB, RAW, FMT, __last } from '../../js/core/state.js';

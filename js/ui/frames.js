@@ -1,4 +1,4 @@
-// Frames, borders, date stamp and text (docs/es-modules-migration.md, step 3.2).
+// Frames, borders, date stamp and text.
 import { clamp, $, el, icon, sub, ctx2d, frameNo } from '../core/util.js';
 import { APP_NAME } from '../core/constants.js';
 import { S, state } from '../core/state.js';

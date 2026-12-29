@@ -1,4 +1,4 @@
-// The undo history (docs/es-modules-migration.md, step 2.1).
+// The undo history.
 import { clamp, $ } from '../core/util.js';
 import { store, S, state, curPhoto } from '../core/state.js';
 import { cloneP, rangeOf, recipeDiff } from '../core/model.js';

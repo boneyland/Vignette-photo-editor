@@ -1,4 +1,4 @@
-// The GPU engine instance on the #gl canvas, made when this module loads (docs/es-modules-migration.md, step 1.6).
+// The GPU engine instance on the #gl canvas, made when this module loads.
 import { $ } from '../core/util.js';
 import { store } from '../core/state.js';
 import { Engine } from '../gpu/engine.js';

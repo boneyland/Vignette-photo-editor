@@ -1,5 +1,5 @@
 // Pro folders, the sidebar and its two dialogs: the folder list in the library, Rescan, Reconnect, Re-link, Sidecars and
-// Unlink (docs/es-modules-migration.md, step 4.10). Moved out of vignette.js without changes; the logic is in app/folders.js.
+// Unlink. Moved out of vignette.js without changes; the logic is in app/folders.js.
 import {
   saveRoot,
   SIDE_EXT,

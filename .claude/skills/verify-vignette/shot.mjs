@@ -45,7 +45,7 @@ try {
   const shots = [], errors = [];
   for (const [k, label] of [[0, 'before'], [1, 'after']]) {
     const ctx = await browser.newContext({ viewport: { width: W, height: H } }), page = await ctx.newPage();
-    await exposeHooks(page);   // the editor has no window globals any more (step 4.12); on an older checkout its own are used
+    await exposeHooks(page);   // the editor has no window globals any more; on an older checkout its own are used
     page.on('pageerror', e => errors.push(label + ': ' + String(e)));
     await page.addInitScript(() => { try { localStorage.setItem('lumens.inviteOff', 'true'); } catch (e) {} });
     await page.goto(`http://localhost:${PORT + k}/`, { waitUntil: 'load' });

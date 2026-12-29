@@ -1,5 +1,5 @@
 // The photos: making an image record, its 320 px proxy, the built-in demo photographs and the sample photographs,
-// opening files, closing a photo and selecting one (docs/es-modules-migration.md, step 4.5). Moved out of vignette.js
+// opening files, closing a photo and selecting one. Moved out of vignette.js
 // without changes.
 import { DEMO } from '../core/demo.js';
 import { $, ctx2d } from '../core/util.js';

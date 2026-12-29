@@ -1,4 +1,4 @@
-// Image, text and shape layers: adding, masks, presets, the Layers panel and the layer box on the photo (docs/es-modules-migration.md, step 3.4).
+// Image, text and shape layers: adding, masks, presets, the Layers panel and the layer box on the photo.
 import { clamp, $, el, icon, sub } from '../core/util.js';
 import { MAXM, MASK_RES } from '../core/constants.js';
 import { S, state, curPhoto } from '../core/state.js';

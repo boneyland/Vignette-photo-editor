@@ -1,4 +1,4 @@
-// Numbers shared by the editor and the shader sources (docs/es-modules-migration.md, step 1.3).
+// Numbers shared by the editor and the shader sources.
 export const MAXM = 10; // local masks per photo (components that add to, subtract from or intersect a mask count too)
 export const MASK_RES = 768; // raster mask layers are MASK_RES^2 over source uv
 export const AREA_PARTS = 64, // shapes in one drawn selection (a mask of type `area`), and points in one shape

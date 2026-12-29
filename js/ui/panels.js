@@ -1,5 +1,5 @@
 // The panels: Light, Colour, Detail, Effects, the tone curve, the colour mixer, the grading wheels, looks, presets,
-// history and snapshots, and the filmstrip (docs/es-modules-migration.md, step 4.7). Moved out of vignette.js without changes.
+// history and snapshots, and the filmstrip. Moved out of vignette.js without changes.
 import { $, el, icon, clamp, sub, ctx2d } from '../core/util.js';
 import { insertPoint, movePoint, parseLevel } from '../core/curve-edit.js';
 import { APP_NAME, LOOK_AMT0 } from '../core/constants.js';

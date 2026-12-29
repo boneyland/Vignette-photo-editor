@@ -1,4 +1,4 @@
-// Small helpers shared by every part of the editor (docs/es-modules-migration.md, step 1.2).
+// Small helpers shared by every part of the editor.
 
 // The film frame's number for a photo: its place among the open photos, from 11 (the rebate's "14 ▸ 14A"); 12 for one that is not open.
 // The screen and the export both call it, so they print the same number.

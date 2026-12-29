@@ -1,4 +1,4 @@
-// Built-in photographs (docs/es-modules-migration.md, step 1.4). No dependencies.
+// Built-in photographs. No dependencies.
 // ============================================================================
 // Built-in photographs. Each is a fragment shader rendered once into an sRGB
 // texture, deliberately "straight out of camera": a little flat, a little off,

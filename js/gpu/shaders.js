@@ -1,4 +1,4 @@
-// GLSL sources for the GPU engine (docs/es-modules-migration.md, step 1.3). Pure data.
+// GLSL sources for the GPU engine. Pure data.
 import { MAXM, LUT_N, FILM_W, PIVOT } from '../core/constants.js';
 
 export const GLSL_COMMON = `

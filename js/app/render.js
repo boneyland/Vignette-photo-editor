@@ -1,4 +1,4 @@
-// Rendering: scheduling and the view's geometry, the CPU-cleaned source passes, tweens and the thumbnail queue (docs/es-modules-migration.md, step 2.1).
+// Rendering: scheduling and the view's geometry, the CPU-cleaned source passes, tweens and the thumbnail queue.
 import { MAXM } from '../core/constants.js';
 import { clamp, $ } from '../core/util.js';
 import { S, state, curPhoto } from '../core/state.js';

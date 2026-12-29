@@ -1,13 +1,13 @@
 # Architecture: files
 
-What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module split is described in [es-modules-migration.md](es-modules-migration.md).
+What each file does. [AGENTS.md](../AGENTS.md) has the short map; which module may import which is under [Layering](#layering).
 
 - `index.html` markup, `css/vignette.css` styles.
 - `js/main.js` the entry module:
   loaded with `type="module"`, so it runs deferred;
   `js/pwa.js` has its own module tag before it, so the service worker registers even if the editor fails to load, and `main.js` imports it for its install hook;
   the editor and the agent script, then holds the wiring and boot: `wire()` (the toolbar, drop, paste and resize handlers), `openMenu()` (the ⋯ menu) and `boot()`
-- The editor's modules, which replaced the single `js/vignette.js` (step 4.11 of `docs/es-modules-migration.md` deleted it):
+- The editor's modules, which replaced the single `js/vignette.js`:
   - `js/core/util.js`: `clamp`, `lerp`, `$`, `el`, `icon`, `sub`, and `ctx2d()`, a canvas's 2D context, typed as never null
   - `js/core/constants.js`: `MAXM`, `MASK_RES`, the limits of a drawn selection (`AREA_PARTS`, `AREA_PTS`, `AREA_ALL_PTS`, `AREA_LINK_PTS`), `LUT_N`, `FILM_W`, `PIVOT`, shared with the shaders, `APP_NAME` and `APP_SLUG`
   - `js/gpu/shaders.js`: the GLSL sources
@@ -204,7 +204,7 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   `relay/oauth.mjs` its OAuth 2.1 server (metadata, dynamic client registration, PKCE, signed stateless tokens).
   The page side is in `agent/vignette-webmcp.js` (its protocol is described there; it reads `relay.json` and keeps its session secret in `lumens.relaySession`); the Agent relay dialog is `openRelay()` in `js/ui/actions.js` and keeps a hand-set `{ url, token }` in localStorage (`lumens.agentRelay`).
 - `jsconfig.json`, `jsconfig.workers.json` (the module workers, with the worker's types) and `types/` the type check (`npm run typecheck`, `tests/typecheck.mjs`), which reads the JSDoc and is not shipped:
-  TypeScript checks every `.js` file under `js/` and `agent/` except one marked `// @ts-nocheck`, which must be listed in `tests/ts-nocheck.txt` (empty now), with `strictNullChecks` on (step 5.3 of `docs/es-modules-migration.md`).
+  TypeScript checks every `.js` file under `js/` and `agent/` except one marked `// @ts-nocheck`, which must be listed in `tests/ts-nocheck.txt` (empty now), with `strictNullChecks` on.
   The shared shapes are typed where they are made:
   `Closed<T>` in `js/core/util.js` (an object literal's type, closed, so an unknown property is an error),
   `S` and `state` in `js/core/state.js` (with `SLater`, the properties of `S` set elsewhere, and `State`, the type of `state`; `S.cur` may be null),
@@ -263,6 +263,21 @@ What each file does. [AGENTS.md](../AGENTS.md) has the short map; the module spl
   Each has a `VERSIONS.txt`.
   Keep the relay CLI in `package.json` on the same version as `lib/webmcp/`.
 - `samples/` sample photos, loaded by URL, so the page must be served, not opened as a file.
+
+## Layering
+
+Each module imports only from its own layer or one below, and the static imports form no cycle; `test:imports` checks both.
+
+```
+main.js, wiring.js (boot, wire)
+  └ ui/            panels, tools, interactions, dialogs, Claude panel
+      └ app/       export, library, history, render scheduling
+          └ core/  state, model (recipe, looks), analysis
+              └ gpu/  shaders, engine
+```
+
+`gpu/` may also import the leaf modules `core/constants.js` and `core/util.js`.
+A module that needs a name from a layer above it, or whose import would close a cycle, reads it through `core/hooks.js`: add a slot there rather than a `window` global.
 
 ## Library storage
 

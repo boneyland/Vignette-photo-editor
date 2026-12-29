@@ -1,4 +1,4 @@
-// Look transfer: the grade of a reference photo, measured statistically and written into a recipe (moved from vignette.js, step 4.9).
+// Look transfer: the grade of a reference photo, measured statistically and written into a recipe (moved from vignette.js).
 import { clamp } from './util.js';
 import { HSL_HUES } from './model.js';
 

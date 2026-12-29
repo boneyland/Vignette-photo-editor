@@ -39,12 +39,13 @@ Never edit, skip or loosen a test to get it to pass; if a test itself is wrong, 
 Playwright's own browsers are **not installed** there; do not run `npm run browsers`. The home `CLAUDE.md` on that machine says to use the installed browsers, which every test and `shot.mjs` take through env vars:
 
 ```
-export CHROME=/var/lib/flatpak/exports/bin/io.github.ungoogled_software.ungoogled_chromium
+export CHROME=/usr/bin/google-chrome
 export FIREFOX=/usr/bin/firefox-devedition
 ```
 
 Set both on every browser command below.
-The Chromium flatpak cannot start inside the sandboxed Bash tool (`open(O_TMPFILE): Read-only file system` means the sandbox, not a broken browser): run browser commands with the sandbox off.
+Google Chrome cannot start inside the sandboxed Bash tool (`socket() failed: Operation not permitted`, or a complaint about the SUID sandbox helper, means the sandbox, not a broken browser): run browser commands with the sandbox off.
+With the tests' default flags Google Chrome renders on SwiftShader, not the GPU (`tests/chrome-gl.mjs`), so do not report a Chromium run there as a real-GPU result; Firefox uses the GPU.
 Without `CHROME`, a run fails at once with "Executable doesn't exist at ~/.cache/ms-playwright/..."; that is a setup slip, not a test result.
 
 ## 1. Set up the worktree
@@ -140,7 +141,7 @@ The maintainer's machine is a working machine; keep the load small.
 - **Check memory first:** `free -m`; if less than 2 GB is available, wait, and say so.
 - **Lower priority and a time limit:** `nice -n 10 timeout 900 npm run <script>` (or `nice -n 10 timeout 900 node tests/<file>.mjs chromium`). Record how long each run took.
 - **Clean up:** each test starts and stops its own `serve.mjs` and relay.
-  After a run, check none is left: `pgrep -af "serve.mjs --port 818|webmcp-local-relay --port 9433|ungoogled_chromium|firefox-devedition"`.
+  After a run, check none is left: `pgrep -af "serve.mjs --port 818|webmcp-local-relay --port 9433|playwright_chromiumdev_profile|firefox-devedition"`.
   Stop only those you started, by PID.
 - Keep extra test photos at 12 MP or smaller. Do not copy the maintainer's `photos/` into a test.
 - A failed run is re-run once, alone, to tell flaky from broken. Report both results.

@@ -1,4 +1,4 @@
-// The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js, step 4.11).
+// The view loop (frame, drawView, thumbnails), the scopes and the before/after comparisons (moved out of js/vignette.js).
 import { LOOK_AMT0 } from '../core/constants.js';
 import { clamp, $, el, ctx2d } from '../core/util.js';
 import { S, state } from '../core/state.js';

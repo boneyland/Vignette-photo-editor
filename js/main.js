@@ -1,5 +1,5 @@
-// Entry module (docs/es-modules-migration.md): the editor's modules run when they are imported, then the wiring and boot below.
-import './wiring.js'; // every other module, in their old evaluation order, then the bind*() calls
+// Entry module: the editor's modules run when they are imported, then the wiring and boot below.
+import './wiring.js'; // every other module, in their old evaluation order, then the hooks are filled
 import { toast, busy } from './ui/toast.js';
 import { setScope, drawView } from './ui/view.js';
 import { hint, startIntro } from './ui/intro.js';

@@ -1,4 +1,4 @@
-// Export: tiled rendering of the original, the encoders and file names (docs/es-modules-migration.md, step 2.6). The pixel
+// Export: tiled rendering of the original, the encoders and file names. The pixel
 // conversion and the metadata writers are in export-data.js.
 import { E, GL } from './gl.js';
 import { store, S, state, curPhoto } from '../core/state.js';

@@ -1,4 +1,4 @@
-// The CPU source clean-ups (descreen, impulse noise) and their worker pool (docs/es-modules-migration.md, step 2.1).
+// The CPU source clean-ups (descreen, impulse noise) and their worker pool.
 // Impulse (salt-and-pepper / random-valued) noise removal: a local median + MAD detector, then only the flagged
 // pixels are restored from the median of their clean neighbours (the window grows when it has none).
 // After "Impulse noise removal via local statistical analysis and vectorized matrix processing" (Frontiers in

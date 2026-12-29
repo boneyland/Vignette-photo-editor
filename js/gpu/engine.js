@@ -1,4 +1,4 @@
-// The GPU engine (docs/es-modules-migration.md, step 1.6). It takes everything it needs as arguments and imports only
+// The GPU engine. It takes everything it needs as arguments and imports only
 // gpu/ and the leaf helpers; the editor's instance is in js/app/gl.js.
 import { MAXM, MASK_RES, LUT_N } from '../core/constants.js';
 import { clamp } from '../core/util.js';

@@ -1,4 +1,4 @@
-// Named slots for the names a module needs but cannot import (docs/es-modules-migration.md, step 4.13): an import
+// Named slots for the names a module needs but cannot import, because an import
 // would make a cycle, or a lower layer (core/, app/) would reach up into one above it (app/, ui/). A module calls
 // hooks.toast(...) and so on; js/wiring.js fills every slot once, after all modules have run and before boot.
 // Reading a slot before then throws with its name. Each line lists the slots whose names live in that module.
