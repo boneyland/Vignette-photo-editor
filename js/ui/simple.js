@@ -402,7 +402,7 @@ dial.lastTap = undefined;
 function dialCfg(k, extra) {
   const r = rangeOf(k),
     span = k === 'exposure' ? 4 : r[0] < 0 ? 110 : (r[1] - r[0]) * 0.8;
-  const tick = k === 'exposure' ? 0.1 : r[1] - r[0] > 150 ? 2 : 2,
+  const tick = k === 'exposure' ? 0.1 : 2,
     major = k === 'exposure' ? 1 : 10;
   return Object.assign(
     {
