@@ -177,7 +177,7 @@ Agent:
 - **L15** [js/ui/tools.js:410](../js/ui/tools.js#L410): `apply_look` keeps the last look's Mood, which the palette, vibe and batch reset.
 - **L16** [agent/vignette-webmcp.js:205](../agent/vignette-webmcp.js#L205): `add_layer` ignores an unknown preset or blend, which `update_layer` refuses.
 - **L17** [agent/vignette-webmcp.js:362](../agent/vignette-webmcp.js#L362): an unknown export format becomes JPEG without a note.
-- ~~**L18** [agent/vignette-webmcp.js:367](../agent/vignette-webmcp.js#L367): "Trip 10.30" is saved as "Trip 10", since anything like an extension is cut.~~ Fixed in PR NN.
+- ~~**L18** [agent/vignette-webmcp.js:367](../agent/vignette-webmcp.js#L367): "Trip 10.30" is saved as "Trip 10", since anything like an extension is cut.~~ Fixed in PR #196.
 - **L19** [agent/vignette-webmcp.js:506](../agent/vignette-webmcp.js#L506): with `localStorage` blocked, each reconnect makes a new session, and the agent loses the tab.
 - **L20** [agent/vignette-webmcp.js:639](../agent/vignette-webmcp.js#L639): the page sends pings but never checks for an answer, so a dead socket can show "Connected"; uncertain for how long.
 - **L21** [agent/vignette-webmcp.js:647](../agent/vignette-webmcp.js#L647), [js/ui/actions.js:392](../js/ui/actions.js#L392): a tab that was taken over has no Reconnect.
