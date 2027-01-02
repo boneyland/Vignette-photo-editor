@@ -562,6 +562,10 @@ async function runSuite(name) {
     );
     x = await call('export_photo', { name: 'field-edit', format: 'jpg' });
     check('export_photo never overwrites', /field-edit \(1\)\.jpg/.test(x.t), x.t.slice(0, 120));
+    x = await call('export_photo', { name: 'Trip 10.30', format: 'jpg' });
+    check('export_photo keeps a name that ends in a number', /"saved":"Trip 10\.30\.jpg"/.test(x.t), x.t.slice(0, 120));
+    x = await call('export_photo', { name: 'field-edit.JPG', format: 'jpg' });
+    check('export_photo drops the extension a name already has', /"saved":"field-edit \(2\)\.jpg"/.test(x.t), x.t.slice(0, 120));
 
     // impulse noise: a clean photo is barely touched, a speckled one is restored, and the preview waits for it
     x = await call('remove_impulse_noise', { strength: 50 });
